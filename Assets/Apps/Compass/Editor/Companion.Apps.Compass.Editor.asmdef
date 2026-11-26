@@ -4,6 +4,7 @@
     "references": [
         "Companion.Apps.Compass",
         "Companion.Core",
+        "Companion.Core.Shared",
         "Companion.Core.XR"
     ],
     "includePlatforms": [

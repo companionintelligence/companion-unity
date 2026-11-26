@@ -5,6 +5,7 @@
         "Companion.Geo",
         "Companion.Geo.Unity",
         "Companion.Core",
+        "Companion.Core.Shared",
         "Companion.Core.UI",
         "Companion.Core.XR",
         "Unity.XR.CoreUtils",

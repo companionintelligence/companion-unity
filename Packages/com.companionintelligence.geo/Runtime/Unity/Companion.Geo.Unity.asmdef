@@ -4,6 +4,7 @@
     "references": [
         "Companion.Geo",
         "Companion.Core",
+        "Companion.Core.Shared",
         "Unity.InputSystem"
     ],
     "includePlatforms": [],

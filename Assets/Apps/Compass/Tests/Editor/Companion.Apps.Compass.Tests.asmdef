@@ -6,6 +6,7 @@
         "Companion.Apps.Compass.Editor",
         "Companion.Geo",
         "Companion.Geo.Unity",
+        "Companion.Core.Shared",
         "UnityEngine.TestRunner",
         "UnityEditor.TestRunner"
     ],

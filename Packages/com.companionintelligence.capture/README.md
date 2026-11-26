@@ -69,7 +69,10 @@ Camera frames with poses on each device, keyframe selection, and Scan server ses
   - `ArCpuImageFrameSource`: AR Foundation's CPU image, converted to RGBA at a 1280 px long edge, turned upright for a
     phone's orientation, intrinsics from `ARCameraManager.TryGetIntrinsics`. It asks once for the camera
     configuration closest above 1280 px, since ARCore's default CPU image can be 640 x 480.
-  - `WebCamFrameSource`: `WebCamTexture` (the Aura's camera 0), turned the right way, intrinsics from Camera2.
+  - `WebCamFrameSource`: `WebCamTexture` (the Aura's camera 0), turned the right way, intrinsics from Camera2. Its
+    `WebCamTexture` code is compiled only into Aura builds and the Editor (`UNITY_EDITOR || COMPANION_DEVICE_AURA`):
+    Unity adds the CAMERA permission and the camera features to any Android player that uses `WebCamTexture`, and its
+    webcam code to any iOS player, so the PICO build, which opens no camera, would otherwise declare one.
   - `PlaceholderFrameSource`: generated frames, for the Editor and for checking the upload path.
 - **`Camera2Facts`** reads a camera's Camera2 characteristics over JNI (lens pose, calibration, focal lengths, sensor
   sizes, and Meta's `com.meta.extra_metadata.*` keys), for the Quest's lens offset and the Aura's intrinsics.

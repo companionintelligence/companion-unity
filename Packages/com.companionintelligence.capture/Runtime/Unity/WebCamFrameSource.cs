@@ -1,3 +1,10 @@
+// WebCamTexture is compiled only into the builds that use it: the Aura's and the Editor. Unity adds the CAMERA permission
+// and the camera features to any Android player whose scripts use WebCamTexture, and its webcam code to any iOS player,
+// so without this guard the PICO build, which never opens a camera, would declare one.
+#if UNITY_EDITOR || COMPANION_DEVICE_AURA
+#define COMPANION_WEBCAM
+#endif
+
 using System;
 using System.Collections.Generic;
 using UnityEngine;
@@ -11,6 +18,8 @@ namespace Companion.Capture
     /// From the Aura scaffold's WebCamFrameSource, with three changes: frames are turned the right way
     /// (FrameOrientation.TextureRowsUpright), they are encoded off the main thread, and the intrinsics come from the
     /// camera's Camera2 characteristics (a calibration, else the focal-length estimate) instead of a fixed 60°.
+    ///
+    /// Only Aura builds and the Editor have it (see the top of this file); elsewhere Start says so and returns false.
     public sealed class WebCamFrameSource : IFrameSource
     {
         private readonly int _requestedWidth;
@@ -20,9 +29,11 @@ namespace Companion.Capture
         private readonly int _maxLongEdge;
         private readonly float _assumedFovY;
         private readonly FrameEncoder _encoder = new FrameEncoder();
+#if COMPANION_WEBCAM
         private WebCamTexture _webcam;
-        private Camera2Facts _facts;
         private bool _reported;
+#endif
+        private Camera2Facts _facts;
 
         public WebCamFrameSource(int requestedWidth = 1920, int requestedHeight = 1080, int requestedFps = 30,
                                  int jpegQuality = FrameSize.JpegQuality, int maxLongEdgePx = FrameSize.MaxLongEdgePx,
@@ -36,8 +47,25 @@ namespace Companion.Capture
             _assumedFovY = assumedFovYDegrees;
         }
 
+        /// True in the builds that have the WebCamTexture route: the Aura's and the Editor.
+        public static bool InThisBuild
+        {
+            get
+            {
+#if COMPANION_WEBCAM
+                return true;
+#else
+                return false;
+#endif
+            }
+        }
+
         public string Name { get; private set; } = "WebCamTexture";
+#if COMPANION_WEBCAM
         public bool IsReady => _webcam != null && _webcam.isPlaying;
+#else
+        public bool IsReady => false;
+#endif
         public string Status { get; private set; } = "not started";
         public FrameEncoder Encoder => _encoder;
 
@@ -47,6 +75,10 @@ namespace Companion.Capture
         /// Starts the first back-facing camera (on the Aura, camera 0). False when the device lists no camera.
         public bool Start()
         {
+#if !COMPANION_WEBCAM
+            Status = "no camera route in this build: WebCamTexture is compiled into Aura builds and the Editor only";
+            return false;
+#else
             WebCamDevice[] devices = WebCamTexture.devices;
             if (devices == null || devices.Length == 0)
             {
@@ -72,11 +104,15 @@ namespace Companion.Capture
                       " at " + _requestedFps + " Hz; Camera2: " + (_facts != null ? _facts.Describe() : "no facts"));
             Status = "camera " + name + " starting";
             return true;
+#endif
         }
 
         public bool TryBeginCapture(PoseF cameraPose, PoseSource poseSource, Action<CapturedFrame, string> done)
         {
             _encoder.Pump();
+#if !COMPANION_WEBCAM
+            return false;
+#else
             if (!IsReady || _encoder.Busy || !_webcam.didUpdateThisFrame) return false;
 
             int width = _webcam.width;
@@ -126,6 +162,7 @@ namespace Companion.Capture
                 Status = "frames " + w + "x" + h + " (" + KeyframeRecord.IntrinsicsSourceName(intrinsics.Source) + ")";
                 done(new CapturedFrame(jpeg, intrinsics, pinhole, cameraPose, poseSource, timestampMs, capturedAt), null);
             });
+#endif
         }
 
         /// Nearest-neighbour downscale of bottom-up rows (each output row samples the source row it falls in).
@@ -151,12 +188,14 @@ namespace Companion.Capture
 
         public void Dispose()
         {
+#if COMPANION_WEBCAM
             if (_webcam != null)
             {
                 _webcam.Stop();
                 UnityEngine.Object.Destroy(_webcam);
                 _webcam = null;
             }
+#endif
         }
     }
 

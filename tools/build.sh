@@ -36,8 +36,20 @@ for attempt in 1 2; do
     if [ "$code" -ne 0 ] && [ -f "$backup/manifest.json" ]; then
       cp "$backup/manifest.json" "$root/Packages/manifest.json"
       [ -f "$backup/packages-lock.json" ] && cp "$backup/packages-lock.json" "$root/Packages/packages-lock.json"
+      # Files the vendor SDK wrote into the project since the inventory (VendorPackages.Prepare) go too.
+      if [ -f "$backup/inventory.txt" ]; then
+        (
+          cd "$root"
+          LC_ALL=C sort "$backup/inventory.txt" > "$backup/before.txt"
+          { find Assets ProjectSettings -type f; find Assets ProjectSettings -mindepth 1 -type d | sed 's|$|/|'; } \
+            | LC_ALL=C sort > "$backup/now.txt"
+          LC_ALL=C comm -13 "$backup/before.txt" "$backup/now.txt" | grep -v '/$' | while IFS= read -r f; do rm -f "$f"; done
+          LC_ALL=C comm -13 "$backup/before.txt" "$backup/now.txt" | grep '/$' | awk '{ print length, $0 }' | sort -rn \
+            | cut -d' ' -f2- | while IFS= read -r d; do rmdir "${d%/}" 2>/dev/null || true; done
+        )
+      fi
       rm -rf "$backup"
-      echo "companion-$product-$device: restored Packages/manifest.json after the failed run"
+      echo "companion-$product-$device: restored Packages/manifest.json and removed the vendor SDK's files after the failed run"
     fi
     echo "companion-$product-$device: exit $code (log: $log)"
     exit "$code"

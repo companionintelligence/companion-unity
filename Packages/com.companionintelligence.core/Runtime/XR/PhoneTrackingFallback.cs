@@ -12,6 +12,9 @@ namespace Companion.Core.XR
     /// camera turns with the phone's attitude sensor, and the back camera's image (a <see cref="WebCamTexture"/>) is
     /// drawn behind the scene. Ported from CI-AR-Common's <c>CIArModeController</c> and <c>CI3DoFRig</c>, onto the
     /// Input System (the project has the legacy input manager off, so <c>Input.gyro</c> is not available).
+    /// <para>The camera image is compiled only into phone builds (and the Editor): any use of <see cref="WebCamTexture"/>
+    /// makes Unity add the CAMERA permission on Android and ask for a camera text on macOS, which headset and desktop
+    /// builds should not carry for a fallback they never run.</para>
     /// </summary>
     public sealed class PhoneTrackingFallback : MonoBehaviour
     {
@@ -24,8 +27,10 @@ namespace Companion.Core.XR
         public string Reason { get; private set; } = string.Empty;
 
         private CompanionRig _rig;
+#if COMPANION_DEVICE_ANDROID || COMPANION_DEVICE_IOS || UNITY_EDITOR
         private WebCamTexture _camera;
         private RawImage _background;
+#endif
         private Quaternion _offset = Quaternion.identity;
 
         /// <summary>Whether an AR session in <paramref name="state"/> means the phone has no 6DoF tracking.</summary>
@@ -70,6 +75,7 @@ namespace Companion.Core.XR
 
         private void StartCameraImage()
         {
+#if COMPANION_DEVICE_ANDROID || COMPANION_DEVICE_IOS || UNITY_EDITOR
             if (WebCamTexture.devices.Length == 0) return;
             var chosen = WebCamTexture.devices[0];
             foreach (var device in WebCamTexture.devices)
@@ -95,6 +101,7 @@ namespace Companion.Core.XR
             _camera = new WebCamTexture(chosen.name, Screen.width, Screen.height);
             _background.texture = _camera;
             _camera.Play();
+#endif
         }
 
         private void Update()
@@ -105,6 +112,7 @@ namespace Companion.Core.XR
             if (sensor != null && sensor.enabled)
                 _rig.Camera.transform.localRotation = _offset * AttitudeToUnity(sensor.attitude.ReadValue());
 
+#if COMPANION_DEVICE_ANDROID || COMPANION_DEVICE_IOS || UNITY_EDITOR
             if (_camera != null && _background != null && _camera.width > 16)
             {
                 var rect = _background.rectTransform;
@@ -114,6 +122,7 @@ namespace Companion.Core.XR
                 bool sideways = _camera.videoRotationAngle % 180 != 0;
                 fitter.aspectRatio = sideways ? (float)_camera.height / _camera.width : (float)_camera.width / _camera.height;
             }
+#endif
         }
 
         /// <summary>Turns the view so the phone's current heading is straight ahead.</summary>
@@ -132,7 +141,9 @@ namespace Companion.Core.XR
 
         private void OnDestroy()
         {
+#if COMPANION_DEVICE_ANDROID || COMPANION_DEVICE_IOS || UNITY_EDITOR
             if (_camera != null) _camera.Stop();
+#endif
         }
     }
 }

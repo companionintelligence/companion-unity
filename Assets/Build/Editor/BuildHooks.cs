@@ -1,0 +1,95 @@
+using System.IO;
+using System.Linq;
+using System.Xml.Linq;
+using Companion.Core.Devices;
+using UnityEditor;
+using UnityEditor.Android;
+using UnityEditor.Build;
+using UnityEditor.Build.Reporting;
+using UnityEngine;
+
+namespace Companion.Build
+{
+    /// <summary>The profile being built by <see cref="CLI"/>, for the build callbacks. Null for other builds.</summary>
+    public static class BuildContext
+    {
+        public static BuildProfile Current { get; internal set; }
+    }
+
+    /// <summary>
+    /// Fails a release build whose Player Settings allow plain http everywhere. UnityWebRequest on Android ignores
+    /// the network security config, so this setting and <c>CleartextPolicy</c> are what keep release builds on HTTPS.
+    /// Ported in spirit from companion-agent-unity's <c>UnityHttpBuildGuard</c>.
+    /// </summary>
+    public sealed class HttpBuildGuard : IPreprocessBuildWithReport
+    {
+        public int callbackOrder => -1000;
+
+        public void OnPreprocessBuild(BuildReport report)
+        {
+            bool development = (report.summary.options & BuildOptions.Development) != 0;
+            if (!development && PlayerSettings.insecureHttpOption == InsecureHttpOption.AlwaysAllowed)
+                throw new BuildFailedException("Release builds must not allow plain http: set Player Settings > " +
+                                               "Allow downloads over HTTP to \"Not allowed\" (the builder does this).");
+        }
+    }
+
+    /// <summary>
+    /// The PICO build on the Khronos route has no vendor plug-in to write its manifest, so this adds what PICO OS
+    /// looks for: the Khronos immersive-HMD launcher category and PICO's <c>pvr.app.type</c> = <c>vr</c> flag.
+    /// </summary>
+    public sealed class PicoManifestPatcher : IPostGenerateGradleAndroidProject
+    {
+        const string Android = "http://schemas.android.com/apk/res/android";
+        public const string ImmersiveHmd = "org.khronos.openxr.intent.category.IMMERSIVE_HMD";
+
+        public int callbackOrder => 1000;
+
+        public void OnPostGenerateGradleAndroidProject(string path)
+        {
+            var profile = BuildContext.Current;
+            if (profile == null || profile.Device != CompanionDevice.Pico4Pro || profile.Route != XrRoute.KhronosOpenXR) return;
+
+            // path is unityLibrary; the launcher activity is declared in one of the two modules' manifests.
+            var root = Directory.GetParent(path)?.FullName ?? path;
+            foreach (var manifestPath in new[]
+                     {
+                         Path.Combine(path, "src", "main", "AndroidManifest.xml"),
+                         Path.Combine(root, "launcher", "src", "main", "AndroidManifest.xml"),
+                     })
+            {
+                if (File.Exists(manifestPath)) Patch(manifestPath);
+            }
+        }
+
+        internal static bool Patch(string manifestPath)
+        {
+            XNamespace android = Android;
+            var doc = XDocument.Load(manifestPath);
+            bool changed = false;
+
+            foreach (var filter in doc.Descendants("intent-filter"))
+            {
+                bool launcher = filter.Elements("category").Any(c => (string)c.Attribute(android + "name") == "android.intent.category.LAUNCHER");
+                if (!launcher) continue;
+                if (filter.Elements("category").Any(c => (string)c.Attribute(android + "name") == ImmersiveHmd)) continue;
+                filter.Add(new XElement("category", new XAttribute(android + "name", ImmersiveHmd)));
+                changed = true;
+            }
+
+            var application = doc.Root?.Element("application");
+            if (application != null && !application.Elements("meta-data").Any(m => (string)m.Attribute(android + "name") == "pvr.app.type"))
+            {
+                application.Add(new XElement("meta-data", new XAttribute(android + "name", "pvr.app.type"), new XAttribute(android + "value", "vr")));
+                changed = true;
+            }
+
+            if (changed)
+            {
+                doc.Save(manifestPath);
+                Debug.Log("[Companion.Build] Added the PICO launcher category and pvr.app.type to " + manifestPath);
+            }
+            return changed;
+        }
+    }
+}

@@ -1,0 +1,217 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Text;
+using UnityEditor;
+using UnityEditor.XR.Management;
+using UnityEditor.XR.Management.Metadata;
+using UnityEditor.XR.OpenXR;
+using UnityEditor.XR.OpenXR.Features;
+using UnityEngine;
+using UnityEngine.XR.Management;
+using UnityEngine.XR.OpenXR;
+using UnityEngine.XR.OpenXR.Features;
+
+namespace Companion.Build
+{
+    /// <summary>
+    /// Sets XR Plug-in Management and OpenXR up for one build: the profile's loader (and no other) for its build
+    /// target, its OpenXR feature groups, and exactly its OpenXR features. Hidden OpenXR features (the vendor
+    /// packages' life-cycle helpers) manage their own state and are left alone.
+    /// </summary>
+    public static class XrConfigurator
+    {
+        const string GeneralSettingsPath = "Assets/XR/XRGeneralSettingsPerBuildTarget.asset";
+        const string LoadersFolder = "Assets/XR/Loaders";
+
+        public static XRGeneralSettingsPerBuildTarget EnsureGeneralSettings()
+        {
+            if (EditorBuildSettings.TryGetConfigObject(XRGeneralSettings.settingsKey, out XRGeneralSettingsPerBuildTarget existing) && existing != null)
+                return existing;
+            var guid = AssetDatabase.FindAssets("t:XRGeneralSettingsPerBuildTarget").FirstOrDefault();
+            XRGeneralSettingsPerBuildTarget perTarget = guid != null
+                ? AssetDatabase.LoadAssetAtPath<XRGeneralSettingsPerBuildTarget>(AssetDatabase.GUIDToAssetPath(guid))
+                : null;
+            if (perTarget == null)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(GeneralSettingsPath));
+                perTarget = ScriptableObject.CreateInstance<XRGeneralSettingsPerBuildTarget>();
+                AssetDatabase.CreateAsset(perTarget, GeneralSettingsPath);
+            }
+            EditorBuildSettings.AddConfigObject(XRGeneralSettings.settingsKey, perTarget, true);
+            return perTarget;
+        }
+
+        public static XRManagerSettings EnsureManager(BuildTargetGroup group)
+        {
+            var perTarget = EnsureGeneralSettings();
+            if (!perTarget.HasSettingsForBuildTarget(group)) perTarget.CreateDefaultSettingsForBuildTarget(group);
+            if (!perTarget.HasManagerSettingsForBuildTarget(group)) perTarget.CreateDefaultManagerSettingsForBuildTarget(group);
+            return perTarget.ManagerSettingsForBuildTarget(group);
+        }
+
+        /// <summary>Applies the profile's XR set-up. Returns what it did, for the build log.</summary>
+        public static string Apply(BuildProfile profile)
+        {
+            var log = new StringBuilder();
+            var group = profile.Group;
+            var manager = EnsureManager(group);
+            var general = EnsureGeneralSettings().SettingsForBuildTarget(group);
+            general.InitManagerOnStart = profile.Loaders.Count > 0;
+            EditorUtility.SetDirty(general);
+
+            SetLoaders(manager, group, profile.Loaders, log);
+
+            if (profile.UsesOpenXR) ConfigureOpenXR(profile, group, log);
+            AssetDatabase.SaveAssets();
+            return log.ToString();
+        }
+
+        /// <summary>Makes <paramref name="loaderTypes"/>, in order, the only loaders of the group.</summary>
+        static void SetLoaders(XRManagerSettings manager, BuildTargetGroup group, IReadOnlyList<string> loaderTypes, StringBuilder log)
+        {
+            foreach (var loader in manager.activeLoaders.ToList())
+            {
+                if (loader == null) continue;
+                string typeName = loader.GetType().FullName;
+                if (loaderTypes.Contains(typeName)) continue;
+                if (!XRPackageMetadataStore.RemoveLoader(manager, typeName, group)) manager.TryRemoveLoader(loader);
+                log.Append("removed loader ").Append(typeName).Append("; ");
+            }
+
+            foreach (var typeName in loaderTypes)
+            {
+                if (manager.activeLoaders.Any(l => l != null && l.GetType().FullName == typeName)) continue;
+                bool assigned = XRPackageMetadataStore.AssignLoader(manager, typeName, group);
+                if (!assigned || !manager.activeLoaders.Any(l => l != null && l.GetType().FullName == typeName))
+                {
+                    // The package metadata is not always ready in batch mode: add the loader asset directly.
+                    var loader = FindOrCreateLoader(typeName);
+                    if (loader == null || !manager.TryAddLoader(loader))
+                        throw new InvalidOperationException("Could not assign the XR loader " + typeName + " for " + group + ".");
+                }
+                log.Append("loader ").Append(typeName).Append("; ");
+            }
+            EditorUtility.SetDirty(manager);
+
+            var active = manager.activeLoaders.Where(l => l != null).Select(l => l.GetType().FullName).ToArray();
+            if (!active.SequenceEqual(loaderTypes))
+                throw new InvalidOperationException("XR loaders for " + group + " are [" + string.Join(", ", active) +
+                                                    "], expected [" + string.Join(", ", loaderTypes) + "].");
+        }
+
+        static XRLoader FindOrCreateLoader(string typeName)
+        {
+            var type = TypeCache.GetTypesDerivedFrom<XRLoader>().FirstOrDefault(t => t.FullName == typeName);
+            if (type == null) throw new InvalidOperationException("The XR loader type " + typeName + " is not in the project. Is its package installed?");
+            foreach (var guid in AssetDatabase.FindAssets("t:" + type.Name))
+            {
+                var asset = AssetDatabase.LoadAssetAtPath(AssetDatabase.GUIDToAssetPath(guid), type) as XRLoader;
+                if (asset != null) return asset;
+            }
+            Directory.CreateDirectory(LoadersFolder);
+            var loader = (XRLoader)ScriptableObject.CreateInstance(type);
+            AssetDatabase.CreateAsset(loader, LoadersFolder + "/" + type.Name + ".asset");
+            return loader;
+        }
+
+        static void ConfigureOpenXR(BuildProfile profile, BuildTargetGroup group, StringBuilder log)
+        {
+            FeatureHelpers.RefreshFeatures(group);
+            var settings = OpenXRSettings.GetSettingsForBuildTargetGroup(group);
+            if (settings == null) throw new InvalidOperationException("No OpenXR settings for " + group + ".");
+            settings.renderMode = OpenXRSettings.RenderMode.SinglePassInstanced;
+
+            // Feature groups first: they switch on their required features (and hidden helpers).
+            OpenXRFeatureSetManager.InitializeFeatureSets();
+            var sets = OpenXRFeatureSetManager.FeatureSetsForBuildTarget(group) ?? new List<OpenXRFeatureSetManager.FeatureSet>();
+            foreach (var set in sets)
+            {
+                bool wanted = profile.FeatureSets.Contains(set.featureSetId);
+                if (set.isEnabled != wanted)
+                {
+                    set.isEnabled = wanted;
+                    log.Append(wanted ? "feature group on: " : "feature group off: ").Append(set.featureSetId).Append("; ");
+                }
+            }
+            foreach (var id in profile.FeatureSets)
+            {
+                if (!sets.Any(s => s.featureSetId == id))
+                    throw new InvalidOperationException("OpenXR feature group " + id + " is not installed for " + group + ".");
+            }
+            OpenXRFeatureSetManager.SetFeaturesFromEnabledFeatureSets(group);
+
+            // Then exactly the profile's visible features.
+            int on = 0, off = 0;
+            var found = new HashSet<string>();
+            foreach (var feature in settings.GetFeatures())
+            {
+                if (feature == null) continue;
+                var attribute = FeatureAttribute(feature);
+                if (attribute == null || attribute.Hidden) continue;
+                string id = attribute.FeatureId;
+                bool wanted = profile.Features.Contains(id);
+                if (wanted) found.Add(id);
+                if (feature.enabled == wanted) continue;
+                feature.enabled = wanted;
+                EditorUtility.SetDirty(feature);
+                if (wanted) on++; else off++;
+            }
+            var missing = profile.Features.Where(id => !found.Contains(id)).ToArray();
+            if (missing.Length > 0)
+                throw new InvalidOperationException("OpenXR features not installed for " + group + ": " + string.Join(", ", missing));
+
+            ConfigureMetaQuest(settings, profile, log);
+            EditorUtility.SetDirty(settings);
+            log.Append("OpenXR features: ").Append(string.Join(", ", profile.Features)).Append(" (").Append(on).Append(" switched on, ")
+               .Append(off).Append(" off); ");
+        }
+
+        /// <summary>Quest build: target Quest 3 and 3S, keep the INTERNET permission the apps need.</summary>
+        static void ConfigureMetaQuest(OpenXRSettings settings, BuildProfile profile, StringBuilder log)
+        {
+            var quest = settings.GetFeature<UnityEngine.XR.OpenXR.Features.MetaQuestSupport.MetaQuestFeature>();
+            if (quest == null || !quest.enabled) return;
+            quest.ForceRemoveInternetPermission = false;
+            EditorUtility.SetDirty(quest);
+        }
+
+        static OpenXRFeatureAttribute FeatureAttribute(OpenXRFeature feature) =>
+            feature.GetType().GetCustomAttribute<OpenXRFeatureAttribute>(true);
+
+        /// <summary>The OpenXR project-validation issues for the group, as "error:" or "warning:" lines.</summary>
+        public static List<string> ValidationIssues(BuildTargetGroup group, bool applyAutomaticFixes, out int errors)
+        {
+            var lines = new List<string>();
+            errors = 0;
+            var issues = new List<OpenXRFeature.ValidationRule>();
+            OpenXRProjectValidation.GetCurrentValidationIssues(issues, group);
+            if (applyAutomaticFixes && issues.Any(i => i.fixIt != null && i.fixItAutomatic))
+            {
+                foreach (var issue in issues.Where(i => i.fixIt != null && i.fixItAutomatic))
+                {
+                    try
+                    {
+                        issue.fixIt();
+                        lines.Add("fixed: " + issue.message);
+                    }
+                    catch (Exception e)
+                    {
+                        lines.Add("fix failed: " + issue.message + " (" + e.Message + ")");
+                    }
+                }
+                AssetDatabase.SaveAssets();
+                issues.Clear();
+                OpenXRProjectValidation.GetCurrentValidationIssues(issues, group);
+            }
+            foreach (var issue in issues)
+            {
+                if (issue.error) errors++;
+                lines.Add((issue.error ? "error: " : "warning: ") + issue.message);
+            }
+            return lines;
+        }
+    }
+}

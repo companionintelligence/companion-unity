@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Builds one product for one device: tools/build.sh <scan|avatar|compass> <quest3|pico4pro|aura|android|ios|macos> <out-dir> [extra Unity args]
+# Runs Companion.Build.CLI.Build, and runs it again when the first run changed the package set (exit code 3).
+# UNITY overrides the editor (default: the version in ProjectSettings/ProjectVersion.txt under /Applications/Unity/Hub/Editor).
+set -euo pipefail
+
+if [ $# -lt 3 ]; then
+  echo "usage: $0 <product> <device> <out-dir> [extra Unity args]" >&2
+  exit 2
+fi
+product=$1 device=$2 out=$3; shift 3
+root=$(cd "$(dirname "$0")/.." && pwd)
+version=$(sed -n 's/^m_EditorVersion: //p' "$root/ProjectSettings/ProjectVersion.txt")
+unity=${UNITY:-/Applications/Unity/Hub/Editor/$version/Unity.app/Contents/MacOS/Unity}
+case "$device" in
+  ios) target=iOS ;;
+  macos) target=StandaloneOSX ;;
+  quest3|pico4pro|aura|android) target=Android ;;
+  *) echo "unknown device: $device" >&2; exit 2 ;;
+esac
+mkdir -p "$out"
+out=$(cd "$out" && pwd)
+
+for attempt in 1 2; do
+  log="$out/companion-$product-$device.unity-$attempt.log"
+  set +e
+  "$unity" -batchmode -quit -projectPath "$root" -buildTarget "$target" \
+    -executeMethod Companion.Build.CLI.Build -product "$product" -device "$device" -out "$out" \
+    -logFile "$log" "$@"
+  code=$?
+  set -e
+  if [ "$code" -ne 3 ]; then
+    # A run that failed before the builder could clean up (a vendor SDK that does not compile stops Unity before
+    # any of our code runs) would leave that SDK in the manifest and break every later build: put it back.
+    backup="$root/Library/CompanionBuild/packages"
+    if [ "$code" -ne 0 ] && [ -f "$backup/manifest.json" ]; then
+      cp "$backup/manifest.json" "$root/Packages/manifest.json"
+      [ -f "$backup/packages-lock.json" ] && cp "$backup/packages-lock.json" "$root/Packages/packages-lock.json"
+      rm -rf "$backup"
+      echo "companion-$product-$device: restored Packages/manifest.json after the failed run"
+    fi
+    echo "companion-$product-$device: exit $code (log: $log)"
+    exit "$code"
+  fi
+  echo "companion-$product-$device: package set changed for $device; running again"
+done
+echo "companion-$product-$device: the package set changed twice; see $out" >&2
+exit 1

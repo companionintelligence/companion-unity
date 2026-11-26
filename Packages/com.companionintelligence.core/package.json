@@ -4,5 +4,15 @@
   "displayName": "Companion Core",
   "description": "Devices and rigs for phones and headsets, settings (PlayerPrefs, then env, then asset), HTTPS-only networking, Portal sign-in and a world-space UI kit.",
   "unity": "6000.6",
-  "author": { "name": "Companion Intelligence" }
+  "author": { "name": "Companion Intelligence" },
+  "dependencies": {
+    "com.unity.inputsystem": "1.20.1",
+    "com.unity.ugui": "2.6.0",
+    "com.unity.xr.arfoundation": "6.7.1",
+    "com.unity.xr.core-utils": "2.6.0",
+    "com.unity.xr.interaction.toolkit": "3.7.0",
+    "com.unity.xr.management": "4.7.0",
+    "com.unity.xr.openxr": "1.19.0",
+    "com.unity.modules.unitywebrequest": "1.0.0"
+  }
 }

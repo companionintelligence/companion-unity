@@ -1,0 +1,74 @@
+using Companion.Core.Devices;
+using NUnit.Framework;
+using UnityEngine;
+
+namespace Companion.Core.Tests
+{
+    public class DeviceCatalogTests
+    {
+        [Test]
+        public void Ids_RoundTrip_ForEveryBuildDeviceAndProduct()
+        {
+            foreach (var device in DeviceCatalog.BuildDevices)
+            {
+                Assert.IsTrue(DeviceCatalog.TryParseDevice(DeviceCatalog.DeviceId(device), out var parsed));
+                Assert.AreEqual(device, parsed);
+            }
+            foreach (var product in DeviceCatalog.Products)
+            {
+                Assert.IsTrue(DeviceCatalog.TryParseProduct(DeviceCatalog.ProductId(product).ToUpperInvariant(), out var parsed));
+                Assert.AreEqual(product, parsed);
+            }
+            Assert.IsFalse(DeviceCatalog.TryParseDevice("hololens", out _));
+        }
+
+        [Test]
+        public void TheMatrixIsThreeProductsBySixDevices()
+        {
+            CollectionAssert.AreEqual(new[] { "quest3", "pico4pro", "aura", "android", "ios", "macos" },
+                System.Array.ConvertAll(DeviceCatalog.BuildDevices, DeviceCatalog.DeviceId));
+            CollectionAssert.AreEqual(new[] { "scan", "avatar", "compass" },
+                System.Array.ConvertAll(DeviceCatalog.Products, DeviceCatalog.ProductId));
+        }
+
+        [Test]
+        public void Defines()
+        {
+            Assert.AreEqual("COMPANION_DEVICE_PICO4PRO", DeviceCatalog.DeviceDefine(CompanionDevice.Pico4Pro));
+            Assert.AreEqual("COMPANION_PRODUCT_COMPASS", DeviceCatalog.ProductDefine(CompanionProduct.Compass));
+            Assert.AreEqual("Companion Avatar", DeviceCatalog.ProductName(CompanionProduct.Avatar));
+        }
+
+        [Test]
+        public void Traits()
+        {
+            var aura = DeviceCatalog.Traits(CompanionDevice.XrealAura);
+            Assert.IsTrue(aura.IsHeadset);
+            Assert.AreEqual(DisplayKind.OpticalSeeThrough, aura.Display);
+            Assert.AreEqual(XrStack.OpenXR, aura.Stack);
+
+            var phone = DeviceCatalog.Traits(CompanionDevice.AndroidPhone);
+            Assert.IsTrue(phone.UsesArFoundation);
+            Assert.IsTrue(phone.Has(InputKinds.Touch));
+            Assert.IsFalse(phone.IsHeadset);
+
+            Assert.AreEqual(XrStack.None, DeviceCatalog.Traits(CompanionDevice.MacOS).Stack);
+        }
+
+        [TestCase(RuntimePlatform.Android, "Oculus Quest", CompanionDevice.Quest3)]
+        [TestCase(RuntimePlatform.Android, "Pico PICO 4 Pro", CompanionDevice.Pico4Pro)]
+        [TestCase(RuntimePlatform.Android, "samsung SM-X906B", CompanionDevice.AndroidPhone)]
+        [TestCase(RuntimePlatform.IPhonePlayer, "iPhone18,2", CompanionDevice.IPhone)]
+        [TestCase(RuntimePlatform.OSXPlayer, "Mac16,1", CompanionDevice.MacOS)]
+        public void DetectDevice(RuntimePlatform platform, string model, CompanionDevice expected)
+        {
+            Assert.AreEqual(expected, BuildIdentity.DetectDevice(platform, model));
+        }
+
+        [Test]
+        public void TheEditorIsTheEditor()
+        {
+            Assert.AreEqual(CompanionDevice.Editor, BuildIdentity.Device);
+        }
+    }
+}

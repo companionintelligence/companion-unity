@@ -3,7 +3,8 @@
     Runs the geo package's engine-free code and its NUnit tests outside Unity, on .NET 8, against the nunit.framework.dll
     that ships inside the Unity editor (com.unity.ext.nunit). The same test files run in Unity's Test Runner.
       dotnet run -c Release                       (from this folder)
-      dotnet run -c Release -p:UnityEditor=<Unity.app>   to use another editor's NUnit
+      dotnet run -c Release -p:UnityEditor=<Unity.app>   to use another editor's NUnit (or set UNITY_EDITOR_APP)
+    By default it uses the editor named in ProjectSettings/ProjectVersion.txt.
   -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>
@@ -16,7 +17,12 @@
     <NoWarn>$(NoWarn);NU1701</NoWarn>
     <InvariantGlobalization>false</InvariantGlobalization>
     <RootNamespace>Companion.Geo.DotNetTests</RootNamespace>
-    <UnityEditor Condition="'$(UnityEditor)' == ''">/Applications/Unity/Hub/Editor/6000.6.9f1/Unity.app</UnityEditor>
+    <!-- The editor that matches ProjectSettings/ProjectVersion.txt, so the NUnit used here moves with the project's
+         Unity version. -p:UnityEditor=<Unity.app> or UNITY_EDITOR_APP picks another one. -->
+    <ProjectVersionFile>$(MSBuildThisFileDirectory)../../../../ProjectSettings/ProjectVersion.txt</ProjectVersionFile>
+    <ProjectUnityVersion Condition="Exists('$(ProjectVersionFile)')">$([System.Text.RegularExpressions.Regex]::Replace($([System.IO.File]::ReadAllText('$(ProjectVersionFile)')), '(?s).*m_EditorVersion: (\S+).*', '$1'))</ProjectUnityVersion>
+    <UnityEditor Condition="'$(UnityEditor)' == '' And '$(UNITY_EDITOR_APP)' != ''">$(UNITY_EDITOR_APP)</UnityEditor>
+    <UnityEditor Condition="'$(UnityEditor)' == '' And '$(ProjectUnityVersion)' != ''">/Applications/Unity/Hub/Editor/$(ProjectUnityVersion)/Unity.app</UnityEditor>
   </PropertyGroup>
   <ItemGroup>
     <!-- Everything under Runtime/ except Runtime/Unity/, which needs the engine. -->
@@ -29,4 +35,7 @@
       <HintPath>$(UnityEditor)/Contents/Resources/PackageManager/BuiltInPackages/com.unity.ext.nunit/net472/unity-custom/nunit.framework.dll</HintPath>
     </Reference>
   </ItemGroup>
+  <Target Name="CheckUnityNUnit" BeforeTargets="ResolveAssemblyReferences">
+    <Error Condition="!Exists('$(UnityEditor)/Contents/Resources/PackageManager/BuiltInPackages/com.unity.ext.nunit/net472/unity-custom/nunit.framework.dll')" Text="Unity's NUnit was not found under $(UnityEditor). Install Unity $(ProjectUnityVersion), or set UNITY_EDITOR_APP to an installed Unity.app." />
+  </Target>
 </Project>

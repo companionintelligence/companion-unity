@@ -4,8 +4,8 @@ One Unity project for the Unity builds of Companion Scan, Companion Avatar and C
 apps share one set of packages and one build pipeline, and build for every device in the owner's kit that
 Unity supports.
 
-Created on 2026-11-25 by the planning session. It is local only: there is no remote and nothing is pushed.
-The GitHub repo, the licence and the final app ids are the owner's calls.
+Created on 2026-11-25 by the planning session. It is the private GitHub repo `companionintelligence/companion-unity`, and
+#1 to #4 merged into `main` on 2026-11-26. The licence and the final app ids are the owner's calls.
 
 ## Unity version
 
@@ -105,7 +105,7 @@ Port code with its tests.
 
 - Each session works in its own git worktree, on its own branch (`unity/core`, `unity/avatar`, `unity/scan`,
   `unity/compass`), never on `main`. The planning session merges.
-- Commit as `Liam Broza <mrhegemon@users.noreply.github.com>`. There is no remote, so nothing is pushed.
+- Commit as `Liam Broza <mrhegemon@users.noreply.github.com>`. Push only with the owner's yes, as a draft PR.
 - Run one heavy Unity, Gradle or Xcode job at a time, and check `uptime` first: this Mac is shared by many
   sessions. Each worktree needs its own `Library/`, so the first import is slow.
 - File owners:

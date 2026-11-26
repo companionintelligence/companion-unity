@@ -16,7 +16,7 @@ namespace Companion.Geo.Tests
     {
         private static readonly string[] Files = { "distances.json", "bearings.json", "ecef.json", "enu.json", "wmm2025.json" };
 
-        /// <summary>The SHA-256 of each file as copied from f06f531 (SOURCE.md): a hand edit here fails.</summary>
+        /// <summary>The SHA-256 of each file as copied from companion-compass b4b698d (SOURCE.md): a hand edit here fails.</summary>
         private static readonly Dictionary<string, string> Sums = new Dictionary<string, string>
         {
             { "README.md", "12ae810b8cc9331182dcb1c9b5c8f504340cf03e244c158bdbd012ac58066b9d" },

@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The engine-free Runtime/Core assembly, built as Unity builds it: .NET Standard 2.1, C# 9, no engine. -->
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <AssemblyName>Companion.Capture</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../../Runtime/Core/**/*.cs" />
+  </ItemGroup>
+</Project>

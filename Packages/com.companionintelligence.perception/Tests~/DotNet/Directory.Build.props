@@ -1,0 +1,15 @@
+<Project>
+  <!-- The NUnit the Unity Editor ships (com.unity.ext.nunit, NUnit 3.5), so these runs use the same framework as the
+       Editor's Test Runner. Override with -p:UnityNUnit=/path/to/nunit.framework.dll. -->
+  <PropertyGroup>
+    <UnityEditorsRoot Condition="'$(UnityEditorsRoot)' == ''">/Applications/Unity/Hub/Editor</UnityEditorsRoot>
+    <UnityNUnitRelative>Unity.app/Contents/Resources/PackageManager/BuiltInPackages/com.unity.ext.nunit/net472/unity-custom/nunit.framework.dll</UnityNUnitRelative>
+    <UnityNUnit Condition="'$(UnityNUnit)' == '' And Exists('$(UnityEditorsRoot)/6000.6.10f1/$(UnityNUnitRelative)')">$(UnityEditorsRoot)/6000.6.10f1/$(UnityNUnitRelative)</UnityNUnit>
+    <UnityNUnit Condition="'$(UnityNUnit)' == '' And Exists('$(UnityEditorsRoot)/6000.6.9f1/$(UnityNUnitRelative)')">$(UnityEditorsRoot)/6000.6.9f1/$(UnityNUnitRelative)</UnityNUnit>
+    <LangVersion>9.0</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+</Project>

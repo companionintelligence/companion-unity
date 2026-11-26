@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The engine-free Runtime/Core assembly, built as Unity builds it: .NET Standard 2.1, C# 9, no engine. Newtonsoft.Json
+       13.0.1 stands in for com.unity.nuget.newtonsoft-json (Unity's build of 13.0.2). -->
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <AssemblyName>Companion.Perception</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../../Runtime/Core/**/*.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../../../com.companionintelligence.capture/Tests~/DotNet/Core/Companion.Capture.csproj" />
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.1" />
+  </ItemGroup>
+</Project>

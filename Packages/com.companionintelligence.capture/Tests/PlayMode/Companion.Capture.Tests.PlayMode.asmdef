@@ -1,0 +1,27 @@
+{
+    "name": "Companion.Capture.Tests.PlayMode",
+    "rootNamespace": "Companion.Capture.Tests.PlayMode",
+    "references": [
+        "Companion.Capture",
+        "Companion.Capture.Runtime",
+        "Companion.Core",
+        "Companion.Core.Shared",
+        "UnityEngine.TestRunner",
+        "Unity.XR.ARFoundation",
+        "Unity.XR.ARSubsystems"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": true,
+    "precompiledReferences": [
+        "nunit.framework.dll"
+    ],
+    "autoReferenced": false,
+    "defineConstraints": [
+        "UNITY_INCLUDE_TESTS",
+        "COMPANION_PRODUCT_SCAN || UNITY_EDITOR"
+    ],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

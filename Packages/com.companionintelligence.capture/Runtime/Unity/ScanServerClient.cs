@@ -1,0 +1,235 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Text;
+using Companion.Core.Net;
+using UnityEngine;
+using UnityEngine.Networking;
+
+namespace Companion.Capture
+{
+    /// The outcome of one request. Status is the HTTP status, or 0 when no response arrived.
+    public struct ApiResult
+    {
+        public bool Ok;
+        public long Status;
+        public string Error;
+        public string Body;
+
+        public static ApiResult From(UnityWebRequest request)
+        {
+            return new ApiResult
+            {
+                Ok = request.result == UnityWebRequest.Result.Success,
+                Status = request.responseCode,
+                Error = request.error ?? "",
+                Body = request.downloadHandler != null ? request.downloadHandler.text : null,
+            };
+        }
+
+        public static ApiResult Refused(string why)
+        {
+            return new ApiResult { Ok = false, Status = 0, Error = why };
+        }
+
+        public string Describe()
+        {
+            if (Ok) return "ok";
+            string status = Status > 0 ? "HTTP " + Status : "no response";
+            return string.IsNullOrEmpty(Error) ? status : status + " (" + Error + ")";
+        }
+    }
+
+    /// The Scan server's capture-session routes (ScanServer has the table), as coroutines on the main thread. The
+    /// address is an EndpointCheck from Companion Core's ServiceEndpoints (CompanionService.ScanServer), so a release
+    /// build only ever sends to an https address. From the Aura scaffold's CompanionClient.
+    public sealed class ScanServerClient
+    {
+        private readonly EndpointCheck _endpoint;
+        private readonly string _bearerToken;
+        private UnityWebRequest _inflight;
+        private int _cancelGeneration;
+
+        public ScanServerClient(EndpointCheck endpoint, string bearerToken)
+        {
+            _endpoint = endpoint;
+            _bearerToken = bearerToken ?? "";
+        }
+
+        public bool IsUsable => _endpoint.IsUsable;
+        public string Address => _endpoint.UrlOrUnavailable("Scan server");
+        public string Problem => _endpoint.IsUsable ? null : _endpoint.ToString();
+
+        /// POST /sessions with an empty JSON body, as the web client sends it. Calls back with the new session id.
+        public IEnumerator CreateSession(Action<ApiResult, string> done)
+        {
+            if (!TryUrl(ScanServer.SessionsPath, out string url, out ApiResult refused))
+            {
+                done(refused, null);
+                yield break;
+            }
+            using (var request = new UnityWebRequest(url, UnityWebRequest.kHttpVerbPOST))
+            {
+                request.uploadHandler = new UploadHandlerRaw(Encoding.UTF8.GetBytes("{}"));
+                request.downloadHandler = new DownloadHandlerBuffer();
+                request.SetRequestHeader("Content-Type", "application/json");
+                request.timeout = UploadPolicy.ControlTimeoutSeconds;
+                Authorize(request);
+                yield return request.SendWebRequest();
+
+                ApiResult result = ApiResult.From(request);
+                string sessionId = null;
+                if (result.Ok && !ScanServer.TryParseSessionId(result.Body, out sessionId))
+                {
+                    // The server's web front answers any route it does not know with its index.html and a 200, so a
+                    // reply without a sessionId is the wrong server, not a session.
+                    result.Ok = false;
+                    result.Error = "the reply has no sessionId: is this the Scan server's address?";
+                }
+                done(result, sessionId);
+            }
+        }
+
+        /// POST /sessions/:id/keyframes as multipart { image, meta }. A failed attempt is retried only when UploadPolicy
+        /// allows it, with the web client's back-off. Calls back once, with the last attempt's result.
+        public IEnumerator UploadKeyframe(string sessionId, int index, byte[] jpeg, string metaJson, Action<ApiResult> done)
+        {
+            if (!TryUrl(ScanServer.KeyframesPath(sessionId), out string url, out ApiResult refused))
+            {
+                done(refused);
+                yield break;
+            }
+            int generation = _cancelGeneration;
+            ApiResult result = default;
+            for (int attempt = 0; attempt < UploadPolicy.Attempts; attempt++)
+            {
+                var form = new List<IMultipartFormSection>
+                {
+                    new MultipartFormFileSection("image", jpeg, ScanServer.UploadFileName(index), "image/jpeg"),
+                    new MultipartFormDataSection("meta", metaJson),
+                };
+                using (UnityWebRequest request = UnityWebRequest.Post(url, form))
+                {
+                    request.timeout = UploadPolicy.UploadTimeoutSeconds;
+                    Authorize(request);
+                    _inflight = request;
+                    yield return request.SendWebRequest();
+                    _inflight = null;
+                    result = ApiResult.From(request);
+                }
+
+                if (result.Ok || generation != _cancelGeneration || !UploadPolicy.IsRetryable(result.Status)) break;
+                yield return new WaitForSecondsRealtime(UploadPolicy.BackoffSeconds(attempt));
+                if (generation != _cancelGeneration) break;
+            }
+            done(result);
+        }
+
+        /// POST /sessions/:id/finalize with an empty JSON object: the server counts the keyframes it holds.
+        public IEnumerator FinalizeSession(string sessionId, Action<ApiResult> done)
+        {
+            if (!TryUrl(ScanServer.FinalizePath(sessionId), out string url, out ApiResult refused))
+            {
+                done(refused);
+                yield break;
+            }
+            using (var request = new UnityWebRequest(url, UnityWebRequest.kHttpVerbPOST))
+            {
+                request.uploadHandler = new UploadHandlerRaw(Encoding.UTF8.GetBytes("{}"));
+                request.downloadHandler = new DownloadHandlerBuffer();
+                request.SetRequestHeader("Content-Type", "application/json");
+                request.timeout = UploadPolicy.ControlTimeoutSeconds;
+                Authorize(request);
+                yield return request.SendWebRequest();
+                done(ApiResult.From(request));
+            }
+        }
+
+        /// DELETE /sessions/:id, which removes that session's frames: the consent withdrawal. 404 means already gone.
+        public IEnumerator DeleteSession(string sessionId, Action<ApiResult> done)
+        {
+            if (!TryUrl(ScanServer.SessionPath(sessionId), out string url, out ApiResult refused))
+            {
+                done(refused);
+                yield break;
+            }
+            using (var request = new UnityWebRequest(url, UnityWebRequest.kHttpVerbDELETE))
+            {
+                request.downloadHandler = new DownloadHandlerBuffer();
+                request.timeout = UploadPolicy.ControlTimeoutSeconds;
+                Authorize(request);
+                yield return request.SendWebRequest();
+                done(ApiResult.From(request));
+            }
+        }
+
+        /// GET /sessions: every session record, as JSON text (the macOS viewer's list).
+        public IEnumerator ListSessions(Action<ApiResult> done)
+        {
+            yield return Get(ScanServer.SessionsPath, done);
+        }
+
+        /// GET /sessions/:id/keyframes/kf-NNNNN.jpg: one keyframe's JPEG, in the result's bytes callback.
+        public IEnumerator GetKeyframeImage(string sessionId, int index, Action<ApiResult, byte[]> done)
+        {
+            if (!TryUrl(ScanServer.KeyframeImagePath(sessionId, index), out string url, out ApiResult refused))
+            {
+                done(refused, null);
+                yield break;
+            }
+            using (UnityWebRequest request = UnityWebRequest.Get(url))
+            {
+                request.timeout = UploadPolicy.ControlTimeoutSeconds;
+                Authorize(request);
+                yield return request.SendWebRequest();
+                ApiResult result = ApiResult.From(request);
+                result.Body = null;
+                done(result, result.Ok ? request.downloadHandler.data : null);
+            }
+        }
+
+        /// Aborts the upload in flight, and stops any upload from retrying. Used when consent is withdrawn.
+        public void CancelUploads()
+        {
+            _cancelGeneration++;
+            if (_inflight != null) _inflight.Abort();
+        }
+
+        private IEnumerator Get(string path, Action<ApiResult> done)
+        {
+            if (!TryUrl(path, out string url, out ApiResult refused))
+            {
+                done(refused);
+                yield break;
+            }
+            using (UnityWebRequest request = UnityWebRequest.Get(url))
+            {
+                request.timeout = UploadPolicy.ControlTimeoutSeconds;
+                Authorize(request);
+                yield return request.SendWebRequest();
+                done(ApiResult.From(request));
+            }
+        }
+
+        private bool TryUrl(string path, out string url, out ApiResult refused)
+        {
+            refused = default;
+            url = null;
+            try
+            {
+                url = HttpsRequests.UrlFor(_endpoint, path);
+                return true;
+            }
+            catch (InvalidOperationException e)
+            {
+                refused = ApiResult.Refused(e.Message);
+                return false;
+            }
+        }
+
+        private void Authorize(UnityWebRequest request)
+        {
+            if (_bearerToken.Length > 0) request.SetRequestHeader("Authorization", "Bearer " + _bearerToken);
+        }
+    }
+}

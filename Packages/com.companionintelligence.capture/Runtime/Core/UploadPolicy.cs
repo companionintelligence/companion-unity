@@ -1,0 +1,33 @@
+namespace Companion.Capture
+{
+    /// Which failed keyframe uploads are worth another attempt, and how long to wait. The same rule as
+    /// keyframeUploadRetryable in Companion-Scan src/capture/keyframes.ts: a network error (status 0) or a 5xx is retried,
+    /// and so are 408 and 429, which HTTP defines as "try again later". Any other 4xx means the request itself is wrong, so
+    /// a retry would only repeat the failure. Only meaningful for a failed response.
+    public static class UploadPolicy
+    {
+        /// Attempts per keyframe, the web client's UPLOAD_RETRIES.
+        public const int Attempts = 3;
+        /// Seconds an upload attempt may take, the web client's UPLOAD_TIMEOUT_MS.
+        public const int UploadTimeoutSeconds = 20;
+        /// Seconds a session request (open, finalize, delete) may take.
+        public const int ControlTimeoutSeconds = 10;
+        /// After a keyframe finally fails, capture pauses this long (the web client's OFFLINE_RETRY_MS).
+        public const float FailurePauseSeconds = 10f;
+        /// How long a stop lets the last upload land before it is cancelled (the web client drains for 5 s).
+        public const float DrainSeconds = 5f;
+
+        public static bool IsRetryable(long status)
+        {
+            if (status == 408 || status == 429) return true;
+            return !(status >= 400 && status < 500);
+        }
+
+        /// The wait before attempt `attempt` + 1 (0-based), doubling from half a second.
+        public static float BackoffSeconds(int attempt)
+        {
+            if (attempt < 0) return 0f;
+            return 0.5f * (1 << System.Math.Min(attempt, 10));
+        }
+    }
+}

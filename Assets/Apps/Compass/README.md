@@ -27,9 +27,12 @@ This folder holds only what the Compass app uses; the geodesy, placement and pla
 Android intent extras, command-line arguments, environment variables or PlayerPrefs (core's `CompanionSetting`):
 
 ```bash
-adb shell am start -n com.companionintelligence.compass.unity/com.unity3d.player.UnityPlayerGameActivity \
+adb shell am start -n com.companionintelligence.compass.unity/com.unity3d.player.UnityPlayerActivity \
   --es position "37.8047,-122.443,20" --es memoryUrl "https://memory.example"
 ```
+
+The activity is the build's own (`adb shell cmd package resolve-activity --brief com.companionintelligence.compass.unity`
+prints it).
 
 `memoryKey` (or `COMPANION_MEMORY_API_KEY`, or PlayerPrefs `Companion.Compass.MemoryApiKey`) is a CI-Server API key with
 the Read-only capability and no scopes. Keys never go in an asset.

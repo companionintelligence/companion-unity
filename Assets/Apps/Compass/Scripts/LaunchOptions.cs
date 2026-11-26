@@ -9,9 +9,11 @@ namespace Companion.Apps.Compass
     /// variable or a PlayerPrefs override, in that order. They set a starting position on a device with no GPS and a
     /// CI-Server for the memories, without typing in a headset:
     /// <code>
-    /// adb shell am start -n com.companionintelligence.compass.unity/com.unity3d.player.UnityPlayerGameActivity \
+    /// adb shell am start -n com.companionintelligence.compass.unity/com.unity3d.player.UnityPlayerActivity \
     ///   --es position "37.8047,-122.443,20" --es memoryUrl "https://memory.example"
     /// </code>
+    /// The activity is the one the build uses: <c>UnityPlayerActivity</c> (the builder's choice for phones) or
+    /// <c>UnityPlayerGameActivity</c>; <c>adb shell cmd package resolve-activity --brief &lt;app id&gt;</c> prints it.
     /// The API key is never logged.
     /// </summary>
     public sealed class LaunchOptions

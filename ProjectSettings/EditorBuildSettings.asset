@@ -8,5 +8,6 @@ EditorBuildSettings:
   m_configObjects:
     UnityEditor.XR.ARCore.ARCoreSettings: {fileID: 11400000, guid: 4ef1ad2a84c5944b882727afc5ed22e7, type: 2}
     UnityEditor.XR.ARKit.ARKitSettings: {fileID: 11400000, guid: a684f03d29e0649ebaf52686a75242fa, type: 2}
+    com.unity.xr.arfoundation.simulation_settings: {fileID: 11400000, guid: 4717dd5ea6b534b538037f60a9c11ed1, type: 2}
     com.unity.xr.management.loader_settings: {fileID: 11400000, guid: b32b02d30f70c4a4eb039790aed8a6fe, type: 2}
     com.unity.xr.openxr.settings4: {fileID: 11400000, guid: 4f4070b440a404e6088e9d49b117922d, type: 2}

@@ -29,6 +29,28 @@ namespace Companion.Apps.Compass.Tests
         }
 
         [Test]
+        public void TheManifestIsWrittenAsTheUtf8ItSaysItIs()
+        {
+            // The hook writes the result with File.WriteAllText (UTF-8). A declaration of utf-16 there made Gradle's
+            // manifest merger fail on the first Android and Quest builds, so read it back the way Gradle does: as bytes.
+            string text = CompassBuildHooks.AddLocationToManifest(Manifest);
+            StringAssert.Contains("encoding=\"utf-8\"", text);
+            StringAssert.DoesNotContain("utf-16", text);
+            string path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "compass-manifest-" + System.Guid.NewGuid().ToString("N") + ".xml");
+            try
+            {
+                System.IO.File.WriteAllText(path, text);
+                var doc = new System.Xml.XmlDocument();
+                doc.Load(path);
+                Assert.AreEqual("manifest", doc.DocumentElement.Name);
+            }
+            finally
+            {
+                System.IO.File.Delete(path);
+            }
+        }
+
+        [Test]
         public void ALaunchPositionIsLatLonAndAnOptionalAccuracy()
         {
             Assert.IsTrue(FixedLocationSource.TryParse("37.8047,-122.443", out GeoPoint p, out double accuracy));

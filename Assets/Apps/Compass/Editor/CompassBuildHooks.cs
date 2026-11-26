@@ -114,11 +114,18 @@ namespace Companion.Apps.Compass.Editor
                 if (!Has(root, "uses-feature", feature)) Append(doc, root, "uses-feature", feature, "false");
             }
 
-            using (var writer = new StringWriter())
+            // A plain StringWriter is UTF-16, and XmlDocument writes that into the declaration; the file is written as UTF-8,
+            // and Gradle's manifest merger then refuses to parse it (the first Android and Quest builds failed so).
+            using (var writer = new Utf8StringWriter())
             {
                 doc.Save(writer);
                 return writer.ToString();
             }
+        }
+
+        private sealed class Utf8StringWriter : StringWriter
+        {
+            public override System.Text.Encoding Encoding => new System.Text.UTF8Encoding(false);
         }
 
         private static bool Has(XmlElement root, string element, string name)

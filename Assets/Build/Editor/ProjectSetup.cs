@@ -54,6 +54,17 @@ namespace Companion.Build
             {
                 var data = AssetDatabase.LoadAssetAtPath<UniversalRendererData>(path);
                 if (data == null) { Debug.LogWarning("[Companion.Build] No URP renderer at " + path); continue; }
+                // SSAO is costly on headsets and phones (OpenXR's validation warns about it); the template's PC renderer
+                // has it, and the desktop test builds do not need it.
+                foreach (var ssao in data.rendererFeatures.Where(f => f != null && f.GetType().Name == "ScreenSpaceAmbientOcclusion").ToList())
+                {
+                    data.rendererFeatures.Remove(ssao);
+                    AssetDatabase.RemoveObjectFromAsset(ssao);
+                    UnityEngine.Object.DestroyImmediate(ssao, true);
+                    data.SetDirty();
+                    EditorUtility.SetDirty(data);
+                    Debug.Log("[Companion.Build] Removed SSAO from " + path);
+                }
                 if (data.rendererFeatures.Any(f => f is ARBackgroundRendererFeature)) continue;
                 var feature = ScriptableObject.CreateInstance<ARBackgroundRendererFeature>();
                 feature.name = "ARBackgroundRendererFeature";
@@ -108,6 +119,10 @@ namespace Companion.Build
 
             var arcore = UnityEditor.XR.ARCore.ARCoreSettings.GetOrCreateSettings();
             arcore.requirement = UnityEditor.XR.ARCore.ARCoreSettings.Requirement.Required;
+            // Depth optional: "Required" (the enum's first value, so the default) makes the manifest require
+            // com.google.ar.core.depth, and Google Play then hides the apps from ARCore phones without depth. No app
+            // needs depth yet; one that does should ask the core session for a per-product setting.
+            arcore.depth = UnityEditor.XR.ARCore.ARCoreSettings.Requirement.Optional;
             EditorUtility.SetDirty(arcore);
             var arkit = UnityEditor.XR.ARKit.ARKitSettings.GetOrCreateSettings();
             arkit.requirement = UnityEditor.XR.ARKit.ARKitSettings.Requirement.Required;

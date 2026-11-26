@@ -1,0 +1,8 @@
+{
+  "name": "com.companionintelligence.capture",
+  "version": "0.1.0",
+  "displayName": "Companion Capture",
+  "description": "Camera frames with poses on each device, keyframe selection, and Scan server sessions.",
+  "unity": "6000.6",
+  "author": { "name": "Companion Intelligence" }
+}

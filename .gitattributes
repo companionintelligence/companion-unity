@@ -1,0 +1,27 @@
+# Unity writes YAML assets with LF line endings; check them out with LF everywhere.
+*.asset    text=auto eol=lf
+*.meta     text=auto eol=lf
+*.unity    text=auto eol=lf
+*.prefab   text=auto eol=lf
+*.mat      text=auto eol=lf
+*.anim     text=auto eol=lf
+*.controller text=auto eol=lf
+*.cs       text=auto eol=lf
+*.asmdef   text=auto eol=lf
+*.json     text=auto eol=lf
+*.md       text=auto eol=lf
+# Binary assets: no diffs, no line-ending changes. No Git LFS, like the other Unity repos.
+*.glb binary
+*.gltf binary
+*.fbx binary
+*.vrm binary
+*.png binary
+*.jpg binary
+*.exr binary
+*.hdr binary
+*.wav binary
+*.mp3 binary
+*.ogg binary
+*.mp4 binary
+*.onnx binary
+*.bytes binary

@@ -1,0 +1,8 @@
+{
+  "name": "com.companionintelligence.core",
+  "version": "0.1.0",
+  "displayName": "Companion Core",
+  "description": "Devices and rigs for phones and headsets, settings (PlayerPrefs, then env, then asset), HTTPS-only networking, Portal sign-in and a world-space UI kit.",
+  "unity": "6000.6",
+  "author": { "name": "Companion Intelligence" }
+}

@@ -1,0 +1,8 @@
+{
+  "name": "com.companionintelligence.geo",
+  "version": "0.1.0",
+  "displayName": "Companion Geo",
+  "description": "Geodesy, heading and declination, and labels placed at real-world locations.",
+  "unity": "6000.6",
+  "author": { "name": "Companion Intelligence" }
+}

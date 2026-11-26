@@ -8,7 +8,8 @@
         "Companion.AI.Avatar",
         "Companion.Avatar.App",
         "Companion.Core",
-        "Companion.Core.XR"
+        "Companion.Core.XR",
+        "Companion.Build"
     ],
     "includePlatforms": [
         "Editor"

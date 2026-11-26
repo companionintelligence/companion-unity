@@ -1,0 +1,89 @@
+{
+  "schema": "companion-compass/geo-vectors/1",
+  "generator": "scripts/geo-vectors.mjs",
+  "datum": "WGS-84 (a = 6378137 m, f = 1/298.257223563); latitudes and longitudes in degrees, heights in metres above the ellipsoid",
+  "quantity": "Earth-centred, earth-fixed coordinates of a geodetic point, in metres",
+  "tolerance": {
+    "metres": 0.0001
+  },
+  "cases": [
+    {
+      "id": "equator, prime meridian",
+      "point": {
+        "lat": 0,
+        "lon": 0,
+        "h": 0
+      },
+      "expected": {
+        "x": 6378137,
+        "y": 0,
+        "z": 0
+      }
+    },
+    {
+      "id": "equator, 90 E",
+      "point": {
+        "lat": 0,
+        "lon": 90,
+        "h": 0
+      },
+      "expected": {
+        "x": 3.90548253079e-10,
+        "y": 6378137,
+        "z": 0
+      }
+    },
+    {
+      "id": "north pole",
+      "point": {
+        "lat": 90,
+        "lon": 0,
+        "h": 0
+      },
+      "expected": {
+        "x": 3.91862092481e-10,
+        "y": 0,
+        "z": 6356752.31425
+      }
+    },
+    {
+      "id": "south pole, 100 m up",
+      "point": {
+        "lat": -90,
+        "lon": 0,
+        "h": 100
+      },
+      "expected": {
+        "x": 3.91868215715e-10,
+        "y": 0,
+        "z": -6356852.31425
+      }
+    },
+    {
+      "id": "the Marina, 5 m up",
+      "point": {
+        "lat": 37.8047,
+        "lon": -122.443,
+        "h": 5
+      },
+      "expected": {
+        "x": -2706844.57435,
+        "y": -4258237.35018,
+        "z": 3888342.41392
+      }
+    },
+    {
+      "id": "Sydney, 58 m up",
+      "point": {
+        "lat": -33.87,
+        "lon": 151.21,
+        "h": 58
+      },
+      "expected": {
+        "x": -4646059.66005,
+        "y": 2553137.04785,
+        "z": -3534515.22954
+      }
+    }
+  ]
+}

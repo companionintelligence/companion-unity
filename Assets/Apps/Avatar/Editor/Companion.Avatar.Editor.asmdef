@@ -1,0 +1,31 @@
+{
+    "name": "Companion.Avatar.Editor",
+    "rootNamespace": "Companion.Avatar.EditorTools",
+    "references": [
+        "Companion.Core.Shared",
+        "Companion.AI",
+        "Companion.AI.Unity",
+        "Companion.AI.Avatar",
+        "Companion.Avatar.App",
+        "Companion.Core",
+        "Companion.Core.XR",
+        "uLipSync.Runtime"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [
+        {
+            "name": "com.hecomi.ulipsync",
+            "expression": "3.0.0",
+            "define": "COMPANION_ULIPSYNC"
+        }
+    ],
+    "noEngineReferences": false
+}

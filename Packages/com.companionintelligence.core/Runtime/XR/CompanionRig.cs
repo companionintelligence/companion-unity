@@ -1,0 +1,222 @@
+using Companion.Core.Devices;
+using Companion.Core.UI;
+using Unity.XR.CoreUtils;
+using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.XR;
+using UnityEngine.XR.ARFoundation;
+using UnityEngine.XR.Interaction.Toolkit;
+using UnityEngine.XR.Interaction.Toolkit.Inputs.Readers;
+using UnityEngine.XR.Interaction.Toolkit.Interactors;
+using UnityEngine.XR.Interaction.Toolkit.Interactors.Visuals;
+
+namespace Companion.Core.XR
+{
+    /// <summary>
+    /// One rig for every device. Put this component in a scene and it builds, at start, the rig the device needs:
+    /// <list type="bullet">
+    /// <item><b>Phones (ARCore, ARKit):</b> an AR Session and an XR Origin whose camera has an AR Camera Manager and an
+    /// AR Camera Background, so the camera feed draws behind the scene. The pose comes from the phone's AR tracking;
+    /// without it, <see cref="PhoneTrackingFallback"/> drops to 3DoF. Touch reaches world-space panels through the XR
+    /// UI input module.</item>
+    /// <item><b>Headsets (OpenXR):</b> an XR Origin at floor level whose camera follows the headset, with a ray
+    /// interactor on each hand that a controller or a tracked hand aims. On passthrough headsets the camera clears to
+    /// transparent black and has an AR Camera Manager, which turns Meta's passthrough on. On see-through glasses black
+    /// is transparent, so the camera clears to black.</item>
+    /// <item><b>macOS and the Editor:</b> a plain camera at eye height with mouse look (<see cref="DesktopLook"/>).</item>
+    /// </list>
+    /// The rig is made from code, not from a prefab, so it is the same in every scene and needs no input action asset.
+    /// </summary>
+    [DisallowMultipleComponent]
+    [DefaultExecutionOrder(-1000)]
+    public sealed class CompanionRig : MonoBehaviour
+    {
+        [Tooltip("Eye height of the desktop camera, in metres.")]
+        public float desktopEyeHeight = 1.6f;
+
+        [Tooltip("Show a ray from each hand on headsets.")]
+        public bool showRays = true;
+
+        public static CompanionRig Instance { get; private set; }
+
+        public DeviceTraits Traits { get; private set; }
+        public XROrigin Origin { get; private set; }
+        public Camera Camera { get; private set; }
+        public Transform Head => Camera != null ? Camera.transform : null;
+        public ARSession Session { get; private set; }
+        public ARCameraManager CameraManager { get; private set; }
+        public XRRayInteractor LeftRay { get; private set; }
+        public XRRayInteractor RightRay { get; private set; }
+        /// <summary>Phones only: the 3DoF fallback for a phone without AR tracking.</summary>
+        public PhoneTrackingFallback Fallback { get; private set; }
+        public bool IsBuilt { get; private set; }
+
+        private void Awake()
+        {
+            if (Instance != null && Instance != this)
+            {
+                Debug.LogWarning("[CompanionRig] A second rig in the scene was removed.", this);
+                Destroy(gameObject);
+                return;
+            }
+            Instance = this;
+            Build(BuildIdentity.Traits);
+        }
+
+        private void OnDestroy()
+        {
+            if (Instance == this) Instance = null;
+        }
+
+        /// <summary>Builds the rig for <paramref name="traits"/>. Called once from Awake; public for tests.</summary>
+        public void Build(DeviceTraits traits)
+        {
+            if (IsBuilt) return;
+            Traits = traits;
+            RemoveOtherCameras();
+
+            if (traits.Stack == XrStack.None) BuildDesktop();
+            else BuildXr(traits);
+
+            WorldUi.EnsureEventSystem();
+            IsBuilt = true;
+            Debug.Log("[CompanionRig] Built the " + traits.DisplayName + " rig (" + traits.Stack + ", " + traits.Display + ").");
+        }
+
+        private void BuildDesktop()
+        {
+            var cameraGo = new GameObject("Main Camera", typeof(Camera), typeof(AudioListener));
+            cameraGo.tag = "MainCamera";
+            cameraGo.transform.SetParent(transform, false);
+            cameraGo.transform.localPosition = new Vector3(0f, desktopEyeHeight, 0f);
+            Camera = cameraGo.GetComponent<Camera>();
+            Camera.clearFlags = CameraClearFlags.SolidColor;
+            Camera.backgroundColor = UiTheme.Hex(0x101917);
+            Camera.nearClipPlane = 0.05f;
+            cameraGo.AddComponent<DesktopLook>();
+        }
+
+        private void BuildXr(DeviceTraits traits)
+        {
+            // AR Foundation's session drives ARCore and ARKit, and the AR features of Meta OpenXR and Android XR.
+            var sessionGo = new GameObject("AR Session");
+            sessionGo.transform.SetParent(transform, false);
+            Session = sessionGo.AddComponent<ARSession>();
+            sessionGo.AddComponent<ARInputManager>();
+
+            // Build the origin inactive, so XR Origin's Awake sees its camera and offset already set.
+            var originGo = new GameObject("XR Origin");
+            originGo.SetActive(false);
+            originGo.transform.SetParent(transform, false);
+            Origin = originGo.AddComponent<XROrigin>();
+
+            var offsetGo = new GameObject("Camera Offset");
+            offsetGo.transform.SetParent(originGo.transform, false);
+
+            var cameraGo = new GameObject("Main Camera", typeof(Camera), typeof(AudioListener));
+            cameraGo.tag = "MainCamera";
+            cameraGo.transform.SetParent(offsetGo.transform, false);
+            Camera = cameraGo.GetComponent<Camera>();
+            Camera.nearClipPlane = 0.05f;
+            Camera.farClipPlane = 200f;
+            Camera.clearFlags = CameraClearFlags.SolidColor;
+
+            var head = cameraGo.AddComponent<TrackedPoseDriver>();
+            head.positionInput = new InputActionProperty(RigInput.HeadPosition());
+            head.rotationInput = new InputActionProperty(RigInput.HeadRotation());
+            head.trackingStateInput = new InputActionProperty(RigInput.HeadTrackingState());
+
+            Origin.Camera = Camera;
+            Origin.CameraFloorOffsetObject = offsetGo;
+
+            if (traits.UsesArFoundation)
+            {
+                // Phone: the camera feed is the background.
+                Origin.RequestedTrackingOriginMode = XROrigin.TrackingOriginMode.NotSpecified;
+                Origin.CameraYOffset = 0f;
+                Camera.backgroundColor = Color.black;
+                CameraManager = cameraGo.AddComponent<ARCameraManager>();
+                cameraGo.AddComponent<ARCameraBackground>();
+                // Without AR tracking, fall back to 3DoF with the camera image (CI-AR-Common's approach).
+                Fallback = gameObject.AddComponent<PhoneTrackingFallback>();
+            }
+            else
+            {
+                Origin.RequestedTrackingOriginMode = XROrigin.TrackingOriginMode.Floor;
+                Origin.CameraYOffset = 0f;
+                // Transparent black: passthrough shows through on Quest (Meta asks for alpha 0), and black is clear on
+                // an additive see-through display.
+                Camera.backgroundColor = new Color(0f, 0f, 0f, 0f);
+                if (traits.Display == DisplayKind.VideoPassthrough) CameraManager = cameraGo.AddComponent<ARCameraManager>();
+
+                var manager = new GameObject("XR Interaction Manager").AddComponent<XRInteractionManager>();
+                manager.transform.SetParent(transform, false);
+                LeftRay = BuildHand(offsetGo.transform, true, manager);
+                RightRay = BuildHand(offsetGo.transform, false, manager);
+            }
+
+            originGo.SetActive(true);
+        }
+
+        private XRRayInteractor BuildHand(Transform parent, bool left, XRInteractionManager manager)
+        {
+            var handGo = new GameObject(left ? "Left Hand" : "Right Hand");
+            handGo.SetActive(false);
+            handGo.transform.SetParent(parent, false);
+
+            var pose = handGo.AddComponent<TrackedPoseDriver>();
+            pose.positionInput = new InputActionProperty(RigInput.AimPosition(left));
+            pose.rotationInput = new InputActionProperty(RigInput.AimRotation(left));
+            pose.trackingStateInput = new InputActionProperty(RigInput.AimTrackingState(left));
+
+            var ray = handGo.AddComponent<XRRayInteractor>();
+            ray.interactionManager = manager;
+            ray.enableUIInteraction = true;
+            ray.maxRaycastDistance = 20f;
+            UseActions(ray.selectInput, RigInput.Select(left), RigInput.SelectValue(left));
+            UseActions(ray.uiPressInput, RigInput.Select(left), RigInput.SelectValue(left));
+            ray.activateInput.inputSourceMode = XRInputButtonReader.InputSourceMode.Unused;
+            ray.uiScrollInput.inputSourceMode = XRInputValueReader.InputSourceMode.Unused;
+
+            if (showRays)
+            {
+                var line = handGo.AddComponent<XRInteractorLineVisual>();
+                line.lineWidth = 0.004f;
+                line.validColorGradient = Solid(UiTheme.Hex(0x8ff0d4));
+                line.invalidColorGradient = Solid(UiTheme.Hex(0xc5e8dc, 0.35f));
+                var renderer = handGo.GetComponent<LineRenderer>();
+                var shader = Shader.Find("Sprites/Default");
+                if (renderer != null && shader != null) renderer.sharedMaterial = new Material(shader) { name = "Companion Ray" };
+            }
+
+            handGo.SetActive(true);
+            return ray;
+        }
+
+        private static void UseActions(XRInputButtonReader reader, InputAction performed, InputAction value)
+        {
+            reader.inputSourceMode = XRInputButtonReader.InputSourceMode.InputAction;
+            reader.inputActionPerformed = performed;
+            reader.inputActionValue = value;
+        }
+
+        private static Gradient Solid(Color color)
+        {
+            var gradient = new Gradient();
+            gradient.SetKeys(new[] { new GradientColorKey(color, 0f), new GradientColorKey(color, 1f) },
+                             new[] { new GradientAlphaKey(color.a, 0f), new GradientAlphaKey(color.a, 1f) });
+            return gradient;
+        }
+
+        /// <summary>The rig owns the main camera: any other camera in the scene would render over it.</summary>
+        private void RemoveOtherCameras()
+        {
+            foreach (var other in FindObjectsByType<Camera>(FindObjectsInactive.Exclude))
+            {
+                if (other.transform.IsChildOf(transform)) continue;
+                Debug.LogWarning("[CompanionRig] Disabled the scene camera '" + other.name + "': the rig provides the camera.", other);
+                other.gameObject.SetActive(false);
+            }
+        }
+    }
+}

@@ -1,0 +1,4 @@
+bin/
+obj/
+# The repository ignores *.csproj (Unity generates them); this one is the harness itself.
+!Companion.AI.Harness.csproj

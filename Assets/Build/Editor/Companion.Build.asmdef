@@ -1,0 +1,30 @@
+{
+    "name": "Companion.Build",
+    "rootNamespace": "Companion.Build",
+    "references": [
+        "Companion.Core",
+        "Companion.Core.Shared",
+        "Companion.Core.XR",
+        "Unity.XR.Management",
+        "Unity.XR.Management.Editor",
+        "Unity.XR.OpenXR",
+        "Unity.XR.OpenXR.Features.MetaQuestSupport",
+        "Unity.XR.OpenXR.Editor",
+        "Unity.XR.ARFoundation",
+        "Unity.XR.ARCore.Editor",
+        "Unity.XR.ARKit.Editor",
+        "Unity.RenderPipelines.Core.Runtime",
+        "Unity.RenderPipelines.Universal.Runtime"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

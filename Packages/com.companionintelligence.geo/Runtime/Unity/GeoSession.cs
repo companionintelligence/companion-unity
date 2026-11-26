@@ -1,0 +1,359 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Text;
+using Companion.Geo.Heading;
+using Companion.Geo.Magnetic;
+using Companion.Geo.Places;
+using Companion.Geo.Registration;
+using UnityEngine;
+
+namespace Companion.Geo.Unity
+{
+    /// <summary>
+    /// Ties the device's tracking frame to the earth, every frame, and lays out a content root in east-up-north metres of
+    /// a floating origin, so anything placed under <see cref="ContentRoot"/> by its geodetic position
+    /// (<see cref="GeoAnchor"/>) sits where it is in the world.
+    ///
+    /// The session reads positions from its location sources (GPS, the network location, the user's phone's trail, a
+    /// hand-set position) and north from its heading sources (a magnetometer), feeds them to a
+    /// <see cref="TrackingRegistration"/>, and takes an aim at the sun or a place when the user gives one. The tracking
+    /// frame is <see cref="trackingSpace"/>'s local space: the XR Origin, so that AR Foundation's or a headset's tracking
+    /// moves the camera inside it and the session never fights it.
+    /// </summary>
+    [DefaultExecutionOrder(-100)]
+    public sealed class GeoSession : MonoBehaviour
+    {
+        public const string ManualPositionPrefsKey = "Companion.Geo.ManualPosition";
+
+        [Tooltip("The tracking frame: the XR Origin's transform (or the desktop rig's root).")]
+        public Transform trackingSpace;
+
+        [Tooltip("The viewer: the camera that tracking moves.")]
+        public Transform viewer;
+
+        [Tooltip("Eye height over the ground, metres, for heights when no fix has a trusted altitude.")]
+        public float eyeHeightM = 1.6f;
+
+        [Tooltip("Whether the compass still counts after the user has aimed at the sun or a place.")]
+        public bool compassAfterAim;
+
+        [Tooltip("Remember a hand-set position between runs.")]
+        public bool rememberManualPosition = true;
+
+        [Tooltip("Compass readings per second fed to the filter.")]
+        public float headingRateHz = 10f;
+
+        private readonly List<ILocationSource> _locations = new List<ILocationSource>();
+        private readonly List<IHeadingSource> _headings = new List<IHeadingSource>();
+        private TrackingRegistration _registration;
+        private Transform _contentRoot;
+        private double _nextHeadingTime;
+        private Declination _declination = new Declination(DeclinationStatus.NotYetValid, double.NaN, double.NaN, double.NaN);
+        private double _expectedFieldMicroTesla;
+        private GeoPoint? _declinationAt;
+        private DateTime _declinationTimeUtc;
+        private bool _wasPlaced;
+        private string _lastFixSource = "none";
+        private LocationReading? _lastReading;
+
+        public TrackingRegistration Registration => _registration ?? (_registration = CreateRegistration());
+
+        public RegistrationEstimate Estimate => Registration.Current;
+
+        /// <summary>Children of this are laid out in east-up-north metres of the floating origin (Unity axes).</summary>
+        public Transform ContentRoot
+        {
+            get
+            {
+                if (_contentRoot == null)
+                {
+                    _contentRoot = new GameObject("Geo Content (east-up-north)").transform;
+                    _contentRoot.SetParent(trackingSpace != null ? trackingSpace : transform, false);
+                }
+                return _contentRoot;
+            }
+        }
+
+        public IReadOnlyList<ILocationSource> LocationSources => _locations;
+        public IReadOnlyList<IHeadingSource> HeadingSources => _headings;
+
+        /// <summary>The declination at the user, from WMM2025.</summary>
+        public Declination Declination => _declination;
+
+        /// <summary>Raised the first time content can be placed (a position and a north), and again after a reset.</summary>
+        public event Action Placed;
+
+        /// <summary>Raised when the floating origin moves: everything under the content root must be laid out again.</summary>
+        public event Action OriginMoved;
+
+        public void AddLocationSource(ILocationSource source)
+        {
+            _locations.Add(source);
+            if (isActiveAndEnabled) source.Start();
+        }
+
+        public void AddHeadingSource(IHeadingSource source)
+        {
+            _headings.Add(source);
+            if (isActiveAndEnabled) source.Start();
+        }
+
+        /// <summary>The tracking frame's clock: seconds since start-up.</summary>
+        public static double Now => Time.realtimeSinceStartupAsDouble;
+
+        private TrackingRegistration CreateRegistration()
+        {
+            var registration = new TrackingRegistration(new RegistrationSettings { EyeHeightM = eyeHeightM, CompassAfterAim = compassAfterAim });
+            registration.OriginMoved += _ => OriginMoved?.Invoke();
+            return registration;
+        }
+
+        private void OnEnable()
+        {
+            foreach (ILocationSource s in _locations) s.Start();
+            foreach (IHeadingSource s in _headings) s.Start();
+        }
+
+        private void Start()
+        {
+            // After the app has set the tracking space and viewer (AddComponent runs OnEnable before it can).
+            if (rememberManualPosition) RestoreManualPosition();
+        }
+
+        private void OnDisable()
+        {
+            foreach (ILocationSource s in _locations) s.Stop();
+            foreach (IHeadingSource s in _headings) s.Stop();
+        }
+
+        /// <summary>The viewer's pose in the tracking frame.</summary>
+        public void ViewerPose(out Vec3d position, out Quatd rotation)
+        {
+            if (viewer == null || trackingSpace == null)
+            {
+                position = Vec3d.Zero;
+                rotation = Quatd.Identity;
+                return;
+            }
+            position = trackingSpace.InverseTransformPoint(viewer.position).ToVec3d();
+            rotation = (Quaternion.Inverse(trackingSpace.rotation) * viewer.rotation).ToQuatd();
+        }
+
+        private void Update()
+        {
+            if (trackingSpace == null || viewer == null) return;
+            double now = Now;
+            ViewerPose(out Vec3d viewerPosition, out Quatd viewerRotation);
+            TrackingRegistration registration = Registration;
+
+            foreach (ILocationSource source in _locations)
+            {
+                if (source is ITickingSource ticking) ticking.Tick();
+                while (source.TryDequeue(out LocationReading reading))
+                {
+                    registration.AddFix(new PositionFix(reading.Position, reading.HorizontalAccuracyM, reading.VerticalAccuracyM,
+                        viewerPosition, now, reading.Kind));
+                    _lastFixSource = source.Name + " (" + reading.Provider + ")";
+                    _lastReading = reading;
+                }
+            }
+
+            UpdateDeclination();
+            if (now >= _nextHeadingTime && _declination.HasValue)
+            {
+                _nextHeadingTime = now + 1.0 / Math.Max(1, headingRateHz);
+                var context = new HeadingContext(viewerRotation, Screen.orientation, _declination.DeclinationDeg, _expectedFieldMicroTesla);
+                foreach (IHeadingSource source in _headings)
+                {
+                    if (source.TryGetYaw(context, out double yaw, out double sigma)) registration.AddCompassYaw(yaw, sigma, now);
+                }
+            }
+
+            RegistrationEstimate estimate = registration.Solve(now);
+            if (estimate.HasPosition)
+            {
+                registration.EnuRootPose(out Vec3d rootPosition, out double rootYaw);
+                Transform root = ContentRoot;
+                root.localPosition = rootPosition.ToVector3();
+                root.localRotation = Quaternion.Euler(0f, (float)rootYaw, 0f);
+            }
+            if (estimate.IsPlaced && !_wasPlaced) Placed?.Invoke();
+            _wasPlaced = estimate.IsPlaced;
+        }
+
+        private void UpdateDeclination()
+        {
+            GeoPoint? here = DevicePosition;
+            if (!here.HasValue) return;
+            DateTime nowUtc = DateTime.UtcNow;
+            if (_declinationAt.HasValue && Geodesy.HaversineDistanceM(_declinationAt.Value, here.Value) < 5000 &&
+                (nowUtc - _declinationTimeUtc).TotalHours < 6) return;
+            _declinationAt = here;
+            _declinationTimeUtc = nowUtc;
+            _declination = MagneticModel.GetDeclination(here.Value.LatitudeDeg, Wrap(here.Value.LongitudeDeg), 0, nowUtc);
+            _expectedFieldMicroTesla = MagneticModel.TryGetField(here.Value.LatitudeDeg, Wrap(here.Value.LongitudeDeg), 0, nowUtc, out MagneticFieldVector field)
+                ? field.FNT / 1000.0
+                : 0;
+        }
+
+        private static double Wrap(double lon) => Angles.Wrap180(lon);
+
+        /// <summary>The viewer's own geodetic position, when there is a position.</summary>
+        public GeoPoint? DevicePosition
+        {
+            get
+            {
+                if (!Estimate.HasPosition) return null;
+                ViewerPose(out Vec3d p, out _);
+                return Registration.TrackingToGeodetic(p);
+            }
+        }
+
+        /// <summary>The true bearing the viewer faces (the middle of the view), when the session is placed.</summary>
+        public double? ViewerBearingDeg
+        {
+            get
+            {
+                if (!Estimate.IsPlaced) return null;
+                ViewerPose(out _, out Quatd q);
+                double azimuth = HeadingMath.ForwardAzimuthDeg(q);
+                return double.IsNaN(azimuth) ? (double?)null : Angles.Wrap360(azimuth + Estimate.YawDeg);
+            }
+        }
+
+        /// <summary>Where the sun is to aim at, or why not.</summary>
+        public AimTarget TargetSun()
+        {
+            GeoPoint? here = DevicePosition;
+            return here.HasValue ? AimCalibration.Sun(here.Value, DateTime.UtcNow) : AimTarget.Refused("Waiting for your position.");
+        }
+
+        /// <summary>Where a place is to aim at, or why not.</summary>
+        public AimTarget TargetPlace(Place place)
+        {
+            GeoPoint? here = DevicePosition;
+            return here.HasValue
+                ? AimCalibration.Place(here.Value, Estimate.PositionSigmaM, place.Point, place.Name)
+                : AimTarget.Refused("Waiting for your position.");
+        }
+
+        /// <summary>
+        /// The user has the target in the middle of the view: north is now whatever makes the view face it. Refused when
+        /// the view points nearly straight up or down, where its azimuth means little.
+        /// </summary>
+        public bool ConfirmAim(AimTarget target, out string problem)
+        {
+            problem = null;
+            if (!target.Ok)
+            {
+                problem = target.Problem;
+                return false;
+            }
+            ViewerPose(out _, out Quatd q);
+            if (Math.Abs(HeadingMath.ForwardPitchDeg(q)) > 75)
+            {
+                problem = "Hold the view closer to level, then try again.";
+                return false;
+            }
+            double yaw = HeadingMath.YawFromBearing(target.BearingDeg, HeadingMath.ForwardAzimuthDeg(q));
+            Registration.SetAim(yaw, target.SigmaDeg, Now);
+            return true;
+        }
+
+        public void ClearAim() => Registration.ClearAim();
+
+        /// <summary>A position set by hand (a map, a list, an intent extra) for where the viewer is now.</summary>
+        public void SetManualPosition(GeoPoint position, double accuracyM)
+        {
+            ViewerPose(out Vec3d p, out _);
+            Registration.SetManualPosition(position, accuracyM, p, Now);
+            _lastFixSource = "set by hand";
+            if (rememberManualPosition)
+            {
+                PlayerPrefs.SetString(ManualPositionPrefsKey, string.Format(CultureInfo.InvariantCulture, "{0:R},{1:R},{2:R}",
+                    position.LatitudeDeg, position.LongitudeDeg, accuracyM));
+                PlayerPrefs.Save();
+            }
+        }
+
+        /// <summary>Moves the hand-set position by metres east and north (the user lining labels up by eye).</summary>
+        public bool NudgeManualPosition(double eastM, double northM)
+        {
+            GeoPoint? here = DevicePosition;
+            if (!here.HasValue) return false;
+            var frame = new EnuFrame(here.Value.LatitudeDeg, here.Value.LongitudeDeg);
+            GeoPoint moved = frame.ToGeodetic(eastM, northM, 0);
+            SetManualPosition(new GeoPoint(moved.LatitudeDeg, moved.LongitudeDeg, 0), Math.Max(5, Estimate.PositionSigmaM));
+            return true;
+        }
+
+        public void ForgetManualPosition()
+        {
+            Registration.ClearManualPosition();
+            PlayerPrefs.DeleteKey(ManualPositionPrefsKey);
+        }
+
+        private void RestoreManualPosition()
+        {
+            string saved = PlayerPrefs.GetString(ManualPositionPrefsKey, string.Empty);
+            if (FixedLocationSource.TryParse(saved, out GeoPoint position, out double accuracy))
+            {
+                // A remembered position is where the user was last time: weaker than it was when set.
+                ViewerPose(out Vec3d p, out _);
+                Registration.SetManualPosition(position, Math.Max(accuracy, 50), p, Now);
+                _lastFixSource = "remembered from last time";
+            }
+        }
+
+        /// <summary>The tracking frame restarted (a new AR session, a headset recentre).</summary>
+        public void OnTrackingReset(bool userStayedPut)
+        {
+            ViewerPose(out Vec3d p, out _);
+            Registration.ResetTracking(p, Now, userStayedPut);
+            _wasPlaced = false;
+        }
+
+        /// <summary>A few lines for a diagnostics panel: what each source says and what the registration found.</summary>
+        public string Describe()
+        {
+            var sb = new StringBuilder();
+            RegistrationEstimate e = Estimate;
+            sb.Append("Position: ");
+            if (e.HasPosition)
+            {
+                GeoPoint? here = DevicePosition;
+                sb.AppendFormat(CultureInfo.InvariantCulture, "{0:0.00000}, {1:0.00000} ±{2:0} m, from {3}", here?.LatitudeDeg, here?.LongitudeDeg,
+                    e.PositionSigmaM, _lastFixSource);
+            }
+            else
+            {
+                sb.Append("none yet");
+            }
+            sb.Append('\n').Append("North: ");
+            if (e.HasYaw) sb.AppendFormat(CultureInfo.InvariantCulture, "{0} ±{1:0.0}°", Describe(e.YawSource), e.YawSigmaDeg);
+            else sb.Append(_registration != null && _registration.Compass.Refused > 0 ? "compass readings refused as disturbed" : "not found yet");
+            sb.Append('\n').Append("Declination: ");
+            if (!_declinationAt.HasValue) sb.Append("not worked out yet (it needs a position)");
+            else if (_declination.HasValue)
+                sb.AppendFormat(CultureInfo.InvariantCulture, "{0:0.0}° {1} ({2})", Math.Abs(_declination.DeclinationDeg),
+                    _declination.DeclinationDeg >= 0 ? "E" : "W", MagneticModel.ModelName);
+            else sb.Append(_declination.Status).Append(" (").Append(MagneticModel.ModelName).Append(')');
+            foreach (ILocationSource s in _locations) sb.Append('\n').Append(s.Name).Append(": ").Append(s.State).Append(", ").Append(s.Status);
+            foreach (IHeadingSource s in _headings) sb.Append('\n').Append(s.Name).Append(": ").Append(s.State).Append(", ").Append(s.Status);
+            return sb.ToString();
+        }
+
+        private static string Describe(YawSource source)
+        {
+            switch (source)
+            {
+                case YawSource.Aim: return "aimed by hand";
+                case YawSource.Compass: return "compass";
+                case YawSource.Trajectory: return "your walk";
+                case YawSource.Combined: return "compass, aim and walk";
+                default: return "none";
+            }
+        }
+    }
+}

@@ -1,0 +1,418 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Security.Cryptography;
+using Companion.Core.Devices;
+using UnityEditor;
+using UnityEditor.Build.Reporting;
+using UnityEngine;
+using Debug = UnityEngine.Debug;
+
+namespace Companion.Build
+{
+    /// <summary>
+    /// The command-line builder: one entry point for every product and device.
+    /// <code>
+    /// Unity -batchmode -quit -projectPath . -buildTarget &lt;Android|iOS|StandaloneOSX&gt; \
+    ///   -executeMethod Companion.Build.CLI.Build -product &lt;scan|avatar|compass&gt; \
+    ///   -device &lt;quest3|pico4pro|aura|android|ios|macos&gt; -out &lt;dir&gt; [-development]
+    /// </code>
+    /// Exit codes: 0 built; 1 the build failed; 2 bad arguments; 3 the package set was changed for this device's
+    /// vendor SDK, so run the same command again (<c>tools/build.sh</c> does). Each run writes
+    /// <c>&lt;out&gt;/&lt;artifact&gt;.build.json</c>: the result, the artifact, its size and sha256, and what is missing.
+    /// </summary>
+    public static class CLI
+    {
+        public const int ExitBuilt = 0;
+        public const int ExitFailed = 1;
+        public const int ExitUsage = 2;
+        public const int ExitPackagesChanged = 3;
+
+        /// <summary>Meta XR Operator's OpenXR API layer, as its manifest is named inside an APK.</summary>
+        public const string XrOperatorLayerName = "XrApiLayer_METAX_operator";
+
+        /// <summary>Entry point for <c>-executeMethod Companion.Build.CLI.Build</c>.</summary>
+        public static void Build() => Exit(Run(Environment.GetCommandLineArgs()));
+
+        /// <summary>Entry point for <c>-executeMethod Companion.Build.CLI.Setup</c>: the one-time project set-up.</summary>
+        public static void Setup()
+        {
+            int code = ExitBuilt;
+            try { ProjectSetup.Run(); }
+            catch (Exception e) { Debug.LogException(e); code = ExitFailed; }
+            Exit(code);
+        }
+
+        /// <summary>Entry point for <c>-executeMethod Companion.Build.CLI.ListProfiles</c>.</summary>
+        public static void ListProfiles()
+        {
+            foreach (var profile in BuildMatrix.All())
+                Debug.Log("[Companion.Build] " + profile.Id + " -> " + profile.BuildTargetArgument + ", " + profile.Route + ", " +
+                          profile.ApplicationId + ", " + profile.ArtifactName + ". " + profile.Notes);
+            Exit(ExitBuilt);
+        }
+
+        [MenuItem("Companion/Build/Set up project", false, 0)]
+        static void SetupMenu() => ProjectSetup.Run();
+
+        [MenuItem("Companion/Build/Remake icons and minimal scenes", false, 1)]
+        static void RemakeMenu() => ProjectSetup.EnsureAssets(overwrite: true);
+
+        internal static int Run(string[] args)
+        {
+            if (!TryParse(args, out var product, out var device, out var outDir, out bool development, out var usage))
+            {
+                Debug.LogError("[Companion.Build] " + usage);
+                return ExitUsage;
+            }
+
+            var profile = BuildMatrix.Get(product, device, development);
+            Debug.Log("[Companion.Build] Building " + profile + " into " + outDir + (development ? " (development)" : ""));
+
+            if (!VendorPackages.IsReady(profile, out var add, out var remove))
+            {
+                VendorPackages.Prepare(profile);
+                Debug.LogWarning("[Companion.Build] The " + profile.DeviceId + " build needs a different package set (add: " +
+                                 string.Join(", ", add) + "; remove: " + string.Join(", ", remove) + "). Packages/manifest.json " +
+                                 "is changed; run the same command again (exit code " + ExitPackagesChanged + ").");
+                return ExitPackagesChanged;
+            }
+            foreach (var package in profile.Packages)
+            {
+                if (!VendorPackages.IsInstalled(package.Name))
+                {
+                    Debug.LogError("[Companion.Build] " + package + " is in the manifest but did not install. See the Package Manager lines above.");
+                    VendorPackages.RestoreIfChanged();
+                    return ExitFailed;
+                }
+            }
+
+            if (EditorUserBuildSettings.activeBuildTarget != profile.Target)
+            {
+                Debug.LogWarning("[Companion.Build] Switching the active build target to " + profile.Target +
+                                 "; pass -buildTarget " + profile.BuildTargetArgument + " to skip this.");
+                if (!EditorUserBuildSettings.SwitchActiveBuildTarget(profile.Group, profile.Target))
+                {
+                    Debug.LogError("[Companion.Build] Could not switch to " + profile.Target + ". Is its module installed?");
+                    return ExitFailed;
+                }
+            }
+
+            ProjectSetup.EnsureAssets(overwrite: false);
+            var record = new BuildRecord(profile, development);
+            var snapshot = SettingsSnapshot.Take();
+            var clock = Stopwatch.StartNew();
+            try
+            {
+                BuildContext.Current = profile;
+                BuildContext.Development = development;
+                PlayerConfigurator.Apply(profile, development);
+                record.xrSetup = XrConfigurator.Apply(profile);
+                if (profile.UsesOpenXR)
+                {
+                    record.validation = XrConfigurator.ValidationIssues(profile.Group, applyAutomaticFixes: true, out int errors).ToArray();
+                    foreach (var line in record.validation) Debug.Log("[Companion.Build] OpenXR validation " + line);
+                    if (errors > 0) Debug.LogWarning("[Companion.Build] " + errors + " OpenXR validation error(s) remain; the build will likely stop on them.");
+                }
+                AssetDatabase.SaveAssets();
+
+                var scenes = profile.Scenes(ProjectRoot);
+                record.scenes = scenes;
+                record.missing = KnownGaps.For(profile, development, scenes).ToArray();
+                var absent = scenes.Where(s => !File.Exists(Path.Combine(ProjectRoot, s))).ToArray();
+                if (absent.Length > 0) throw new InvalidOperationException("Scenes not found: " + string.Join(", ", absent));
+
+                Directory.CreateDirectory(outDir);
+                var location = Path.Combine(outDir, profile.ArtifactName);
+                DeleteArtifact(location);
+                var options = new BuildPlayerOptions
+                {
+                    scenes = scenes,
+                    locationPathName = location,
+                    target = profile.Target,
+                    targetGroup = profile.Group,
+                    options = development ? BuildOptions.Development : BuildOptions.None,
+                    extraScriptingDefines = profile.Defines,
+                };
+                var report = BuildPipeline.BuildPlayer(options);
+                record.Read(report, location);
+                if (profile.Target == BuildTarget.Android && File.Exists(location))
+                {
+                    record.CheckXrOperator(location, development);
+                    record.permissions = ApkContents.Permissions(location).ToArray();
+                }
+            }
+            catch (Exception e)
+            {
+                Debug.LogException(e);
+                record.result = "Failed";
+                record.errors = record.errors.Concat(new[] { e.GetType().Name + ": " + FirstLine(e.Message) }).ToArray();
+            }
+            finally
+            {
+                BuildContext.Current = null;
+                BuildContext.Development = false;
+                try { snapshot.Restore(); }
+                catch (Exception e) { Debug.LogWarning("[Companion.Build] Restoring the settings failed: " + e.Message); }
+                VendorPackages.RestoreIfChanged();
+                record.seconds = Math.Round(clock.Elapsed.TotalSeconds, 1);
+                record.Write(outDir);
+            }
+
+            Debug.Log("[Companion.Build] " + profile.Id + ": " + record.result + " in " + record.seconds + " s, " + record.artifact +
+                      (record.sizeBytes > 0 ? ", " + (record.sizeBytes / 1048576.0).ToString("F1") + " MiB" : "") +
+                      (string.IsNullOrEmpty(record.sha256) ? "" : ", sha256 " + record.sha256));
+            return record.result == "Succeeded" ? ExitBuilt : ExitFailed;
+        }
+
+        internal static bool TryParse(string[] args, out CompanionProduct product, out CompanionDevice device, out string outDir,
+                                      out bool development, out string usage)
+        {
+            product = CompanionProduct.Unknown;
+            device = CompanionDevice.Unknown;
+            outDir = null;
+            development = args.Any(a => string.Equals(a, "-development", StringComparison.OrdinalIgnoreCase));
+            usage = "Usage: -executeMethod Companion.Build.CLI.Build -product <scan|avatar|compass> " +
+                    "-device <quest3|pico4pro|aura|android|ios|macos> -out <dir> [-development]";
+
+            string productArg = Value(args, "-product"), deviceArg = Value(args, "-device");
+            outDir = Value(args, "-out");
+            if (!DeviceCatalog.TryParseProduct(productArg, out product)) { usage = "Unknown -product '" + productArg + "'. " + usage; return false; }
+            if (!DeviceCatalog.TryParseDevice(deviceArg, out device)) { usage = "Unknown -device '" + deviceArg + "'. " + usage; return false; }
+            if (string.IsNullOrWhiteSpace(outDir)) { usage = "Missing -out <dir>. " + usage; return false; }
+            outDir = Path.GetFullPath(outDir);
+            return true;
+        }
+
+        static string Value(string[] args, string name)
+        {
+            for (int i = 0; i < args.Length - 1; i++)
+            {
+                if (string.Equals(args[i], name, StringComparison.OrdinalIgnoreCase)) return args[i + 1];
+            }
+            return null;
+        }
+
+        static string ProjectRoot => Directory.GetParent(Application.dataPath)?.FullName ?? Directory.GetCurrentDirectory();
+
+        static void DeleteArtifact(string location)
+        {
+            // A stale artifact must not pass for this build's.
+            if (File.Exists(location)) File.Delete(location);
+            else if (Directory.Exists(location)) Directory.Delete(location, true);
+        }
+
+        internal static string FirstLine(string text) => (text ?? string.Empty).Trim().Split('\n')[0].Trim();
+
+        static void Exit(int code)
+        {
+            if (Application.isBatchMode) EditorApplication.Exit(code);
+        }
+
+        /// <summary>The <c>.build.json</c> record of one build.</summary>
+        [Serializable]
+        internal sealed class BuildRecord
+        {
+            public string product;
+            public string device;
+            public string route;
+            public string applicationId;
+            public string productName;
+            public string buildTarget;
+            public string unityVersion;
+            public bool development;
+            public string[] scenes = new string[0];
+            public string[] defines = new string[0];
+            public string result = "NotRun";
+            public double seconds;
+            public string artifact;
+            public long sizeBytes;
+            public string sha256;
+            public int errorCount;
+            public int warningCount;
+            public string[] errors = new string[0];
+            public string[] validation = new string[0];
+            public string xrSetup;
+            public string[] missing = new string[0];
+            /// <summary>Android builds: "bundled" or "absent", for Meta XR Operator's OpenXR API layer.</summary>
+            public string xrOperator = string.Empty;
+            /// <summary>Android builds: the permissions the APK asks for (aapt2 dump permissions).</summary>
+            public string[] permissions = new string[0];
+            public string finishedUtc;
+
+            public BuildRecord(BuildProfile profile, bool isDevelopment)
+            {
+                product = profile.ProductId;
+                device = profile.DeviceId;
+                route = profile.Route.ToString();
+                applicationId = profile.ApplicationId;
+                productName = profile.ProductName;
+                buildTarget = profile.Target.ToString();
+                unityVersion = Application.unityVersion;
+                development = isDevelopment;
+                defines = profile.Defines;
+                missing = KnownGaps.For(profile, isDevelopment).ToArray();
+            }
+
+            /// <summary>
+            /// Records whether the APK carries Meta XR Operator's API layer, and fails a release build that does: the
+            /// layer is experimental and opens an MCP server on port 8720 inside the app.
+            /// </summary>
+            public void CheckXrOperator(string apkPath, bool isDevelopment)
+            {
+                bool bundled = ApkContents.HasEntryContaining(apkPath, XrOperatorLayerName);
+                xrOperator = bundled ? "bundled" : "absent";
+                if (bundled && !isDevelopment)
+                {
+                    result = "Failed";
+                    errors = errors.Concat(new[] { "Release build carries Meta XR Operator (" + XrOperatorLayerName + "); it must only be in development builds." }).ToArray();
+                }
+            }
+
+            public void Read(BuildReport report, string location)
+            {
+                var summary = report.summary;
+                result = summary.result.ToString();
+                errorCount = summary.totalErrors;
+                warningCount = summary.totalWarnings;
+                errors = report.steps.SelectMany(s => s.messages)
+                    .Where(m => m.type == LogType.Error || m.type == LogType.Exception || m.type == LogType.Assert)
+                    .Select(m => FirstLine(m.content))
+                    .Where(l => l.Length > 0)
+                    .Distinct()
+                    .Take(20)
+                    .ToArray();
+
+                artifact = location;
+                if (File.Exists(location))
+                {
+                    sizeBytes = new FileInfo(location).Length;
+                    sha256 = Sha256(location);
+                }
+                else if (Directory.Exists(location))
+                {
+                    sizeBytes = Directory.GetFiles(location, "*", SearchOption.AllDirectories).Sum(f => new FileInfo(f).Length);
+                }
+                if (summary.result == BuildResult.Succeeded && sizeBytes == 0)
+                {
+                    result = "Failed";
+                    errors = errors.Concat(new[] { "Unity reported success but wrote nothing to " + location }).ToArray();
+                }
+            }
+
+            public void Write(string outDir)
+            {
+                finishedUtc = DateTime.UtcNow.ToString("o");
+                Directory.CreateDirectory(outDir);
+                var stem = "companion-" + product + "-" + device;
+                File.WriteAllText(Path.Combine(outDir, stem + ".build.json"), JsonUtility.ToJson(this, true));
+            }
+
+            static string Sha256(string path)
+            {
+                using (var stream = File.OpenRead(path))
+                using (var sha = SHA256.Create())
+                    return BitConverter.ToString(sha.ComputeHash(stream)).Replace("-", string.Empty).ToLowerInvariant();
+            }
+        }
+    }
+
+    /// <summary>Reads an APK (a zip) without unpacking it.</summary>
+    public static class ApkContents
+    {
+        /// <summary>The APK's permissions, from the Android SDK's aapt2; empty when aapt2 is not found.</summary>
+        public static IEnumerable<string> Permissions(string apkPath)
+        {
+            string aapt2 = FindAapt2();
+            if (aapt2 == null) return Enumerable.Empty<string>();
+            try
+            {
+                var info = new ProcessStartInfo(aapt2, "dump permissions \"" + apkPath + "\"")
+                {
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                };
+                using (var process = Process.Start(info))
+                {
+                    string output = process.StandardOutput.ReadToEnd();
+                    process.WaitForExit(60000);
+                    return output.Split('\n')
+                        .Select(l => l.Trim())
+                        .Where(l => l.StartsWith("uses-permission", StringComparison.Ordinal))
+                        .Select(l => l.Replace("uses-permission: name=", string.Empty).Trim('\'', '"'))
+                        .ToArray();
+                }
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning("[Companion.Build] Could not read the APK's permissions: " + e.Message);
+                return Enumerable.Empty<string>();
+            }
+        }
+
+        static string FindAapt2()
+        {
+            var sdk = UnityEditor.Android.AndroidExternalToolsSettings.sdkRootPath;
+            if (string.IsNullOrEmpty(sdk)) return null;
+            var tools = Path.Combine(sdk, "build-tools");
+            if (!Directory.Exists(tools)) return null;
+            return Directory.GetDirectories(tools)
+                .OrderByDescending(d => d, StringComparer.Ordinal)
+                .Select(d => Path.Combine(d, "aapt2"))
+                .FirstOrDefault(File.Exists);
+        }
+
+        public static bool HasEntryContaining(string apkPath, string text)
+        {
+            using (var stream = File.OpenRead(apkPath))
+            using (var zip = new System.IO.Compression.ZipArchive(stream, System.IO.Compression.ZipArchiveMode.Read))
+                return zip.Entries.Any(e => e.FullName.IndexOf(text, StringComparison.Ordinal) >= 0);
+        }
+    }
+
+    /// <summary>What each build is known to lack, for the build record and the report.</summary>
+    public static class KnownGaps
+    {
+        public static IEnumerable<string> For(BuildProfile profile, bool development = false, string[] scenes = null)
+        {
+            if (scenes == null || scenes.Length == 0 || scenes[0] == BuildMatrix.MinimalScenePath(profile.Product))
+                yield return "Minimal scene only: the rig and an info panel. The product's own scenes come from its session.";
+            else
+                yield return "Scenes from " + BuildMatrix.ProductSceneListPath(profile.Product) + ": " + string.Join(", ", scenes) + ".";
+            yield return "Not run on a device.";
+            switch (profile.Route)
+            {
+                case XrRoute.MetaOpenXR:
+                    yield return development
+                        ? "Meta XR Core SDK 209 is in this development build for XR Operator only; MRUK and the platform SDK are not."
+                        : "No Meta XR SDK and no XR Operator (release build); MRUK and the platform SDK are not included.";
+                    break;
+                case XrRoute.KhronosOpenXR:
+                    yield return "No passthrough: generic OpenXR has no PICO camera provider. PICO's SDK or a blend-mode feature is needed.";
+                    yield return "No PICO controller profile: Khronos Simple, Oculus Touch and hand interaction only.";
+                    break;
+                case XrRoute.PicoIntegration:
+                    yield return "PICO SDK licence forbids reproducing it; the APK ships PICO's compiled code. Owner to confirm.";
+                    break;
+                case XrRoute.AndroidXR:
+                    yield return "Camera frames: Unity's Android XR camera feature has no image capture; the scanner needs another route.";
+                    yield return "HEAD_TRACKING and hand permissions are not requested at runtime yet.";
+                    break;
+                case XrRoute.ARCore:
+                case XrRoute.ARKit:
+                    yield return "Camera permission prompt comes from AR Foundation; no in-app explanation screen.";
+                    break;
+                case XrRoute.None:
+                    yield return "Desktop test build: no XR, unsigned, Mono.";
+                    break;
+            }
+            if (profile.Target == UnityEditor.BuildTarget.iOS)
+                yield return "Unity writes an Xcode project; tools/build-matrix.sh compiles it with xcodebuild.";
+            yield return "Portal sign-in: client code only; the server needs a shell value and return scheme for each Unity app.";
+        }
+    }
+}

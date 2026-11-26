@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Runs Tests/Editor with TestRunner.cs: `dotnet run` (or ./run.sh) from this folder. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <AssemblyName>Companion.Capture.Tests</AssemblyName>
+    <RootNamespace>Companion.Capture.Tests</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../Tests/Editor/**/*.cs" />
+    <Compile Include="TestRunner.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="Core/Companion.Capture.csproj" />
+    <Reference Include="nunit.framework">
+      <HintPath>$(UnityNUnit)</HintPath>
+    </Reference>
+  </ItemGroup>
+</Project>

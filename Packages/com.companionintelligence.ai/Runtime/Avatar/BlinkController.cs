@@ -1,0 +1,56 @@
+using UnityEngine;
+
+namespace Companion.AI.Avatar
+{
+    /// <summary>
+    /// Blinks the avatar's eyes (<c>eyeBlinkLeft</c> and <c>eyeBlinkRight</c>) every few seconds, at a random interval,
+    /// so a still face looks alive. Does nothing on a face without the blink shapes.
+    /// </summary>
+    public sealed class BlinkController : MonoBehaviour
+    {
+        [SerializeField] private SkinnedMeshRenderer faceRenderer;
+        [SerializeField] private Vector2 intervalSeconds = new Vector2(2.5f, 6f);
+        [SerializeField] private float blinkSeconds = 0.16f;
+
+        private int _left = -1, _right = -1;
+        private float _next;
+        private float _blinkStart = -1f;
+
+        public void Configure(SkinnedMeshRenderer face)
+        {
+            faceRenderer = face;
+            Bind();
+        }
+
+        private void Start() => Bind();
+
+        private void Bind()
+        {
+            _left = _right = -1;
+            if (faceRenderer == null || faceRenderer.sharedMesh == null) return;
+            _left = faceRenderer.sharedMesh.GetBlendShapeIndex(Visemes.BlinkLeft);
+            _right = faceRenderer.sharedMesh.GetBlendShapeIndex(Visemes.BlinkRight);
+            _next = Time.time + Random.Range(intervalSeconds.x, intervalSeconds.y);
+        }
+
+        private void Update()
+        {
+            if (faceRenderer == null || (_left < 0 && _right < 0)) return;
+            if (_blinkStart < 0f)
+            {
+                if (Time.time < _next) return;
+                _blinkStart = Time.time;
+            }
+
+            float t = (Time.time - _blinkStart) / Mathf.Max(0.05f, blinkSeconds);
+            float weight = t < 1f ? Mathf.Sin(t * Mathf.PI) * 100f : 0f; // close, then open
+            if (_left >= 0) faceRenderer.SetBlendShapeWeight(_left, weight);
+            if (_right >= 0) faceRenderer.SetBlendShapeWeight(_right, weight);
+            if (t >= 1f)
+            {
+                _blinkStart = -1f;
+                _next = Time.time + Random.Range(intervalSeconds.x, intervalSeconds.y);
+            }
+        }
+    }
+}

@@ -1,0 +1,27 @@
+{
+    "name": "Companion.AI.Avatar",
+    "rootNamespace": "Companion.AI.Avatar",
+    "references": [
+        "Companion.Core.Shared",
+        "Companion.AI",
+        "Companion.AI.Unity",
+        "uLipSync.Runtime"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [
+        "UNITY_EDITOR || COMPANION_PRODUCT_AVATAR"
+    ],
+    "versionDefines": [
+        {
+            "name": "com.hecomi.ulipsync",
+            "expression": "3.0.0",
+            "define": "COMPANION_ULIPSYNC"
+        }
+    ],
+    "noEngineReferences": false
+}

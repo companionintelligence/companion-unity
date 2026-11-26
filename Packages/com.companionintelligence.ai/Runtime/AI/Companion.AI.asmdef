@@ -1,0 +1,16 @@
+{
+    "name": "Companion.AI",
+    "rootNamespace": "Companion.AI",
+    "references": [
+        "Companion.Core.Shared"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": true
+}

@@ -1,0 +1,16 @@
+{
+    "name": "Companion.Core",
+    "rootNamespace": "Companion.Core",
+    "references": [
+        "Companion.Core.Shared"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

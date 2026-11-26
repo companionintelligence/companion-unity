@@ -1,0 +1,4 @@
+# The repo ignores *.csproj (Unity generates them at the root); these two are hand-written.
+!*.csproj
+bin/
+obj/

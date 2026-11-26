@@ -1,0 +1,155 @@
+{
+  "schema": "companion-compass/geo-vectors/1",
+  "generator": "scripts/geo-vectors.mjs",
+  "datum": "WGS-84 (a = 6378137 m, f = 1/298.257223563); latitudes and longitudes in degrees, heights in metres above the ellipsoid",
+  "quantity": "East, north and up of `to` in the tangent frame at `from` (from's height included), in metres. The earth's curve is in `up`",
+  "tolerance": {
+    "metres": 0.0001
+  },
+  "cases": [
+    {
+      "id": "straight up at the origin",
+      "from": {
+        "lat": 37.8047,
+        "lon": -122.443,
+        "h": 0
+      },
+      "to": {
+        "lat": 37.8047,
+        "lon": -122.443,
+        "h": 340
+      },
+      "expected": {
+        "east": 1.38498990054e-10,
+        "north": 1.42165390571e-10,
+        "up": 339.999999999
+      }
+    },
+    {
+      "id": "1 km north at the origin height",
+      "from": {
+        "lat": 47.6,
+        "lon": -122.3,
+        "h": 0
+      },
+      "to": {
+        "lat": 47.6089932161,
+        "lon": -122.3,
+        "h": 0
+      },
+      "expected": {
+        "east": -1.49157131091e-10,
+        "north": 999.889362692,
+        "up": -0.0784719550729
+      }
+    },
+    {
+      "id": "80 km east: the earth drops about 500 m",
+      "from": {
+        "lat": 33.5,
+        "lon": -112,
+        "h": 0
+      },
+      "to": {
+        "lat": 33.5,
+        "lon": -111.137223268,
+        "h": 0
+      },
+      "expected": {
+        "east": 80168.3787905,
+        "north": 333.15520359,
+        "up": -503.34260652
+      }
+    },
+    {
+      "id": "Mount Tamalpais from the Marina",
+      "from": {
+        "lat": 37.8047,
+        "lon": -122.443,
+        "h": 5
+      },
+      "to": {
+        "lat": 37.9235,
+        "lon": -122.5965,
+        "h": 784
+      },
+      "expected": {
+        "east": -13497.9169129,
+        "north": 13198.7753986,
+        "up": 751.042037116
+      }
+    },
+    {
+      "id": "Sydney Harbour Bridge from the Opera House",
+      "from": {
+        "lat": -33.8568,
+        "lon": 151.2153,
+        "h": 4
+      },
+      "to": {
+        "lat": -33.8523,
+        "lon": 151.2108,
+        "h": 134
+      },
+      "expected": {
+        "east": -416.458426726,
+        "north": 499.140339642,
+        "up": 129.966817318
+      }
+    },
+    {
+      "id": "across the antimeridian, 10 N",
+      "from": {
+        "lat": 10,
+        "lon": 179.999,
+        "h": 0
+      },
+      "to": {
+        "lat": 10,
+        "lon": -179.999,
+        "h": 0
+      },
+      "expected": {
+        "east": 219.278728096,
+        "north": 0.000664575154802,
+        "up": -0.0037689929932
+      }
+    },
+    {
+      "id": "Tromso, 10 km south-west and 1 km up",
+      "from": {
+        "lat": 69.65,
+        "lon": 18.96,
+        "h": 20
+      },
+      "to": {
+        "lat": 69.5864083397,
+        "lon": 18.7771360686,
+        "h": 1020
+      },
+      "expected": {
+        "east": -7122.26013171,
+        "north": -7084.5793975,
+        "up": 992.110116572
+      }
+    },
+    {
+      "id": "near the north pole, across it",
+      "from": {
+        "lat": 89.9,
+        "lon": 20,
+        "h": 0
+      },
+      "to": {
+        "lat": 89.9,
+        "lon": -160,
+        "h": 0
+      },
+      "expected": {
+        "east": -1.81898940355e-12,
+        "north": 22338.7503173,
+        "up": -38.9885139704
+      }
+    }
+  ]
+}

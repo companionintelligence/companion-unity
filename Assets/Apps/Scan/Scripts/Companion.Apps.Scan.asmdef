@@ -1,0 +1,29 @@
+{
+    "name": "Companion.Apps.Scan",
+    "rootNamespace": "Companion.Apps.Scan",
+    "references": [
+        "Companion.Capture",
+        "Companion.Capture.Runtime",
+        "Companion.Perception",
+        "Companion.Perception.Runtime",
+        "Companion.Core",
+        "Companion.Core.Shared",
+        "Companion.Core.UI",
+        "Companion.Core.XR",
+        "UnityEngine.UI",
+        "Unity.XR.ARFoundation",
+        "Unity.XR.ARSubsystems",
+        "Unity.XR.CoreUtils"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": false,
+    "defineConstraints": [
+        "COMPANION_PRODUCT_SCAN || UNITY_EDITOR"
+    ],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

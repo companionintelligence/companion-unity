@@ -1,0 +1,2 @@
+# The Scan app's scenes, for Companion.Build.CLI (the first is the start scene).
+Assets/Apps/Scan/Scenes/Scan.unity

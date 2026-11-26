@@ -1,0 +1,29 @@
+{
+    "name": "Companion.Perception.Runtime",
+    "rootNamespace": "Companion.Perception",
+    "references": [
+        "Companion.Perception",
+        "Companion.Capture",
+        "Companion.Capture.Runtime",
+        "Companion.Core",
+        "Companion.Core.Shared",
+        "Companion.Core.UI",
+        "UnityEngine.UI",
+        "Unity.XR.ARFoundation",
+        "Unity.XR.ARSubsystems",
+        "Unity.XR.CoreUtils"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": true,
+    "precompiledReferences": [
+        "Newtonsoft.Json.dll"
+    ],
+    "autoReferenced": true,
+    "defineConstraints": [
+        "COMPANION_PRODUCT_SCAN || UNITY_EDITOR"
+    ],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

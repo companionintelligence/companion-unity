@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Runs the geo package's engine-free code and its NUnit tests outside Unity, on .NET 8, against the nunit.framework.dll
+    that ships inside the Unity editor (com.unity.ext.nunit). The same test files run in Unity's Test Runner.
+      dotnet run -c Release                       (from this folder)
+      dotnet run -c Release -p:UnityEditor=<Unity.app>   to use another editor's NUnit
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <LangVersion>9.0</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <NoWarn>$(NoWarn);NU1701</NoWarn>
+    <InvariantGlobalization>false</InvariantGlobalization>
+    <RootNamespace>Companion.Geo.DotNetTests</RootNamespace>
+    <UnityEditor Condition="'$(UnityEditor)' == ''">/Applications/Unity/Hub/Editor/6000.6.9f1/Unity.app</UnityEditor>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Everything under Runtime/ except Runtime/Unity/, which needs the engine. -->
+    <Compile Include="../../Runtime/**/*.cs" Exclude="../../Runtime/Unity/**/*.cs" />
+    <Compile Include="../../Tests/Editor/**/*.cs" />
+    <Compile Include="Runner.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <Reference Include="nunit.framework">
+      <HintPath>$(UnityEditor)/Contents/Resources/PackageManager/BuiltInPackages/com.unity.ext.nunit/net472/unity-custom/nunit.framework.dll</HintPath>
+    </Reference>
+  </ItemGroup>
+</Project>

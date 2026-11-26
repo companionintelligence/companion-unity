@@ -1,0 +1,160 @@
+using System;
+using Companion.Core.Devices;
+using UnityEditor;
+using UnityEditor.Build;
+using UnityEngine;
+using UnityEngine.Rendering;
+
+namespace Companion.Build
+{
+    /// <summary>
+    /// The iOS permission texts, per product. Each app's session owns its wording: send changes to the core session.
+    /// ARKit needs the camera text in every product, since the AR camera runs whatever the app does with it.
+    /// </summary>
+    public static class UsageText
+    {
+        public static string Camera(CompanionProduct product)
+        {
+            switch (product)
+            {
+                case CompanionProduct.Scan: return "Companion Scan uses the camera to capture the room you scan and send it to your Scan server.";
+                case CompanionProduct.Avatar: return "Companion Avatar uses the camera to show your companion in your room.";
+                case CompanionProduct.Compass: return "Companion Compass uses the camera to show places and memories around you.";
+                default: return "This app uses the camera for augmented reality.";
+            }
+        }
+
+        public static string Location(CompanionProduct product) =>
+            product == CompanionProduct.Compass
+                ? "Companion Compass uses your location to place your places and memories around you."
+                : DeviceCatalog.ProductName(product) + " uses your location only when you ask it to place something nearby.";
+
+        /// <summary>
+        /// The avatar's only. The other apps leave the microphone out of their players (see ProductAssemblyFilter), so
+        /// they carry no microphone purpose string; if code that uses the microphone reaches them, Unity stops the iOS or
+        /// macOS build and says so.
+        /// </summary>
+        public static string Microphone(CompanionProduct product) =>
+            product == CompanionProduct.Avatar ? "Companion Avatar uses the microphone when you talk to your companion." : string.Empty;
+    }
+
+    /// <summary>Player Settings for one build: ids, name, icon, and each platform's SDK, graphics and permissions.</summary>
+    public static class PlayerConfigurator
+    {
+        /// <summary>The Apple team that signs iOS builds, from the environment. Without it Xcode asks for one.</summary>
+        public const string AppleTeamVariable = "COMPANION_IOS_TEAM_ID";
+
+        public static void Apply(BuildProfile profile, bool development)
+        {
+            PlayerSettings.companyName = "Companion Intelligence";
+            PlayerSettings.productName = profile.ProductName;
+            PlayerSettings.SetApplicationIdentifier(profile.NamedTarget, profile.ApplicationId);
+            PlayerSettings.colorSpace = ColorSpace.Linear;
+            // Release builds refuse plain http at Unity's own transport too, not only in CleartextPolicy.
+            PlayerSettings.insecureHttpOption = development ? InsecureHttpOption.DevelopmentOnly : InsecureHttpOption.NotAllowed;
+
+            var icon = AssetDatabase.LoadAssetAtPath<Texture2D>(profile.IconPath);
+            if (icon != null) PlayerSettings.SetIcons(NamedBuildTarget.Unknown, new[] { icon }, IconKind.Any);
+            else Debug.LogWarning("[Companion.Build] No icon at " + profile.IconPath + "; run Companion.Build.CLI.Setup.");
+
+            switch (profile.Target)
+            {
+                case BuildTarget.Android: ApplyAndroid(profile); break;
+                case BuildTarget.iOS: ApplyIos(profile); break;
+                case BuildTarget.StandaloneOSX: ApplyMac(profile); break;
+            }
+        }
+
+        static void ApplyAndroid(BuildProfile profile)
+        {
+            var target = NamedBuildTarget.Android;
+            var traits = profile.Traits;
+            PlayerSettings.SetScriptingBackend(target, ScriptingImplementation.IL2CPP);
+            PlayerSettings.Android.targetArchitectures = AndroidArchitecture.ARM64;
+            PlayerSettings.Android.forceInternetPermission = true;
+            PlayerSettings.SetUseDefaultGraphicsAPIs(BuildTarget.Android, false);
+
+            switch (profile.Device)
+            {
+                case CompanionDevice.Quest3:
+                    // The Meta Horizon Store asks for target API 34 exactly.
+                    SetSdk(32, 34);
+                    break;
+                case CompanionDevice.Pico4Pro:
+                    // PICO OS 5 is Android 10 (API 29).
+                    SetSdk(29, 34);
+                    break;
+                case CompanionDevice.XrealAura:
+                    // Android XR devices run Android 14; the Aura scaffold used 30 as the minimum.
+                    SetSdk(30, 0);
+                    break;
+                default:
+                    // ARCore needs API 24.
+                    SetSdk(24, 0);
+                    break;
+            }
+
+            if (traits.IsHeadset)
+            {
+                PlayerSettings.SetGraphicsAPIs(BuildTarget.Android, new[] { GraphicsDeviceType.Vulkan });
+                PlayerSettings.Android.applicationEntry = AndroidApplicationEntry.GameActivity;
+                PlayerSettings.stereoRenderingPath = StereoRenderingPath.Instancing;
+                PlayerSettings.defaultInterfaceOrientation = UIOrientation.LandscapeLeft;
+            }
+            else
+            {
+                // ARCore's camera background is best trodden on OpenGL ES 3 with the classic activity.
+                PlayerSettings.SetGraphicsAPIs(BuildTarget.Android, new[] { GraphicsDeviceType.OpenGLES3 });
+                PlayerSettings.Android.applicationEntry = AndroidApplicationEntry.Activity;
+                AllowAllOrientations();
+            }
+        }
+
+        static void SetSdk(int min, int target)
+        {
+            PlayerSettings.Android.minSdkVersion = (AndroidSdkVersions)min;
+            PlayerSettings.Android.targetSdkVersion = target == 0 ? AndroidSdkVersions.AndroidApiLevelAuto : (AndroidSdkVersions)target;
+        }
+
+        static void AllowAllOrientations()
+        {
+            PlayerSettings.defaultInterfaceOrientation = UIOrientation.AutoRotation;
+            PlayerSettings.allowedAutorotateToPortrait = true;
+            PlayerSettings.allowedAutorotateToPortraitUpsideDown = false;
+            PlayerSettings.allowedAutorotateToLandscapeLeft = true;
+            PlayerSettings.allowedAutorotateToLandscapeRight = true;
+        }
+
+        static void ApplyIos(BuildProfile profile)
+        {
+            PlayerSettings.SetScriptingBackend(NamedBuildTarget.iOS, ScriptingImplementation.IL2CPP);
+            PlayerSettings.iOS.targetOSVersionString = "16.0";
+            PlayerSettings.iOS.sdkVersion = iOSSdkVersion.DeviceSDK;
+            PlayerSettings.iOS.targetDevice = iOSTargetDevice.iPhoneAndiPad;
+            PlayerSettings.iOS.cameraUsageDescription = UsageText.Camera(profile.Product);
+            PlayerSettings.iOS.locationUsageDescription = UsageText.Location(profile.Product);
+            PlayerSettings.iOS.microphoneUsageDescription = UsageText.Microphone(profile.Product);
+            PlayerSettings.iOS.appleEnableAutomaticSigning = true;
+            var team = Environment.GetEnvironmentVariable(AppleTeamVariable);
+            if (!string.IsNullOrWhiteSpace(team)) PlayerSettings.iOS.appleDeveloperTeamID = team.Trim();
+            AllowAllOrientations();
+        }
+
+        static void ApplyMac(BuildProfile profile)
+        {
+            // The Mac IL2CPP module is not installed here; Mono builds the desktop test app.
+            PlayerSettings.SetScriptingBackend(NamedBuildTarget.Standalone, ScriptingImplementation.Mono2x);
+            // Player code that touches the camera or the microphone needs the texts, or the macOS build stops. Only the
+            // avatar's player has microphone code.
+            SetMacUsage("cameraUsageDescription", UsageText.Camera(profile.Product));
+            SetMacUsage("microphoneUsageDescription", UsageText.Microphone(profile.Product));
+        }
+
+        static void SetMacUsage(string property, string text)
+        {
+            var info = typeof(PlayerSettings.macOS).GetProperty(property, System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static);
+            if (info != null && info.CanWrite) info.SetValue(null, text);
+            else Debug.LogWarning("[Companion.Build] PlayerSettings.macOS has no " + property + " in this editor.");
+        }
+    }
+}

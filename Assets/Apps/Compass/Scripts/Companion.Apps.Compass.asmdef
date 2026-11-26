@@ -1,0 +1,27 @@
+{
+    "name": "Companion.Apps.Compass",
+    "rootNamespace": "Companion.Apps.Compass",
+    "references": [
+        "Companion.Geo",
+        "Companion.Geo.Unity",
+        "Companion.Core",
+        "Companion.Core.Shared",
+        "Companion.Core.UI",
+        "Companion.Core.XR",
+        "Unity.XR.CoreUtils",
+        "Unity.XR.ARFoundation",
+        "Unity.InputSystem",
+        "UnityEngine.UI"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": false,
+    "defineConstraints": [
+        "UNITY_EDITOR || COMPANION_PRODUCT_COMPASS"
+    ],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

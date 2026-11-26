@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
+using Companion.AI.Json;
 using Companion.AI.Permissions;
 using Companion.Core.Settings;
 using NUnit.Framework;
@@ -307,6 +308,54 @@ namespace Companion.AI.Tests
                 "only AiHttp calls the transport itself, so every failure becomes a reply");
             CollectionAssert.IsEmpty(Matching("AI", @"\bawait\b|\basync\s"),
                 "no await: on Unity's main thread its continuation leaves the main thread or waits a frame (see AiHttp)");
+        }
+
+        /// <summary>The define constraint that keeps an assembly out of every player but Companion Avatar's.</summary>
+        public const string AvatarOnly = "UNITY_EDITOR || COMPANION_PRODUCT_AVATAR";
+
+        // Calls into Unity's Microphone class or the microphone permission, and uLipSync's types. Code lines only.
+        private const string MicrophoneOrLipSync = @"(?<![\w.])Microphone\.|UserAuthorization\.Microphone|Permission\.Microphone|\buLipSync\.";
+
+        [Test]
+        public void TheMicrophoneAndULipSync_BuildOnlyIntoTheAvatarPlayer()
+        {
+            // Every other product's player must leave out the Microphone class and uLipSync. With the Microphone class in a
+            // player, iOS asks for a microphone usage text (an App Review question for an app with no voice feature) and
+            // Android adds RECORD_AUDIO. So an assembly whose code uses either, or that references one that does, compiles
+            // only in the editor and in Avatar builds. The engine-free Companion.AI uses neither and stays open to every
+            // product.
+            string runtime = TestPaths.Combine("Runtime");
+            var assemblies = Directory.GetFiles(runtime, "*.asmdef", SearchOption.AllDirectories).Select(path =>
+            {
+                var asmdef = JsonNode.Parse(File.ReadAllText(path));
+                string folder = Path.GetDirectoryName(path).Substring(runtime.Length + 1).Replace('\\', '/');
+                return new
+                {
+                    Name = asmdef["name"].AsString,
+                    References = asmdef["references"].Items.Select(r => r.AsString).ToList(),
+                    Constraints = asmdef["defineConstraints"] == null ? new List<string>() : asmdef["defineConstraints"].Items.Select(c => c.AsString).ToList(),
+                    Uses = Matching(folder, MicrophoneOrLipSync).Count > 0,
+                };
+            }).ToList();
+
+            var avatarOnly = new SortedSet<string>(assemblies.Where(a => a.Uses || a.References.Contains("uLipSync.Runtime")).Select(a => a.Name));
+            bool grew = true;
+            while (grew)
+            {
+                grew = false;
+                foreach (var a in assemblies.Where(a => !avatarOnly.Contains(a.Name) && a.References.Any(avatarOnly.Contains)))
+                {
+                    avatarOnly.Add(a.Name);
+                    grew = true;
+                }
+            }
+
+            CollectionAssert.AreEquivalent(new[] { "Companion.AI.Avatar", "Companion.AI.Unity" }, avatarOnly);
+            foreach (var a in assemblies)
+            {
+                if (avatarOnly.Contains(a.Name)) CollectionAssert.AreEqual(new[] { AvatarOnly }, a.Constraints, a.Name);
+                else CollectionAssert.IsEmpty(a.Constraints, a.Name + " is open to every product");
+            }
         }
 
         [Test]

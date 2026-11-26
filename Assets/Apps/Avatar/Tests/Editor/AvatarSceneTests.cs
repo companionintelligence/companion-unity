@@ -2,6 +2,7 @@ using System.IO;
 using System.Linq;
 using Companion.AI;
 using Companion.AI.Avatar;
+using Companion.AI.Json;
 using Companion.AI.Unity;
 using Companion.Avatar.EditorTools;
 using Companion.Core.XR;
@@ -102,6 +103,16 @@ namespace Companion.Avatar.Tests
             {
                 EditorSceneManager.CloseScene(scene, true);
             }
+        }
+
+        [Test]
+        public void TheApp_BuildsOnlyIntoTheAvatarPlayer()
+        {
+            // The app uses the ai package's Unity and avatar assemblies. Only Companion Avatar's player carries those (they
+            // hold the Microphone class and uLipSync), so the app builds only there, and in the editor.
+            var asmdef = JsonNode.Parse(File.ReadAllText(AvatarSceneBuilder.AppFolder + "/Scripts/Companion.Avatar.App.asmdef"));
+            CollectionAssert.AreEqual(new[] { "UNITY_EDITOR || COMPANION_PRODUCT_AVATAR" },
+                asmdef["defineConstraints"].Items.Select(c => c.AsString).ToArray());
         }
 
         [Test]

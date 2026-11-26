@@ -4,6 +4,7 @@
     "references": [
         "Companion.Build",
         "Companion.Core",
+        "Companion.Core.Shared",
         "UnityEngine.TestRunner",
         "UnityEditor.TestRunner"
     ],

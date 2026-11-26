@@ -28,6 +28,13 @@ namespace Companion.Build
             "com.unity.xr.picoxr",
             "https://github.com/Pico-Developer/PICO-Unity-Integration-SDK.git#e0740bf309b26a0b9adae33c506514569bfe5d38");
 
+        /// <summary>
+        /// Meta XR Core SDK 209.0.0, from Unity's registry, for Quest development builds only. It carries Meta XR
+        /// Operator: Meta's build processor bundles the Operator's OpenXR API layer into Android development builds and
+        /// leaves it out of release builds. Release Quest builds do not get the SDK at all.
+        /// </summary>
+        public static readonly VendorPackage MetaXrCoreSdk = new VendorPackage("com.meta.xr.sdk.core", "209.0.0");
+
         /// <summary>The environment variable that picks the PICO route: <c>khronos</c> (default) or <c>integration</c>.</summary>
         public const string PicoRouteVariable = "COMPANION_PICO_ROUTE";
 
@@ -73,15 +80,19 @@ namespace Companion.Build
             }
         }
 
-        public static BuildProfile Get(CompanionProduct product, CompanionDevice device) => Create(product, device, PicoRoute);
+        public static BuildProfile Get(CompanionProduct product, CompanionDevice device, bool development = false) =>
+            Create(product, device, PicoRoute, development);
 
-        public static BuildProfile Create(CompanionProduct product, CompanionDevice device, XrRoute picoRoute)
+        public static BuildProfile Create(CompanionProduct product, CompanionDevice device, XrRoute picoRoute, bool development = false)
         {
             switch (device)
             {
                 case CompanionDevice.Quest3:
                     return new BuildProfile(product, device, XrRoute.MetaOpenXR, new[] { OpenXRLoader }, new[] { MetaFeatureSet },
-                        QuestFeatures, null, "Meta Quest feature group: session and passthrough only, Touch controllers and hands.");
+                        QuestFeatures, development ? new[] { MetaXrCoreSdk } : null,
+                        development
+                            ? "Meta Quest feature group: session and passthrough only, Touch controllers and hands. Development: Meta XR Core SDK 209 with XR Operator."
+                            : "Meta Quest feature group: session and passthrough only, Touch controllers and hands. No Meta SDK, so no XR Operator.");
                 case CompanionDevice.Pico4Pro:
                     if (picoRoute == XrRoute.PicoIntegration)
                         return new BuildProfile(product, device, XrRoute.PicoIntegration, new[] { PicoLoader }, null, null,
@@ -105,12 +116,12 @@ namespace Companion.Build
             }
         }
 
-        /// <summary>All 18 profiles, products in matrix order, then devices.</summary>
+        /// <summary>All 18 release profiles, products in matrix order, then devices.</summary>
         public static IEnumerable<BuildProfile> All() =>
             DeviceCatalog.Products.SelectMany(p => DeviceCatalog.BuildDevices.Select(d => Get(p, d)));
 
         /// <summary>Every vendor package any route can add: a build removes those its own route does not use.</summary>
-        public static IEnumerable<VendorPackage> AllVendorPackages() => new[] { PicoIntegrationSdk };
+        public static IEnumerable<VendorPackage> AllVendorPackages() => new[] { PicoIntegrationSdk, MetaXrCoreSdk };
 
         public static string AppFolder(CompanionProduct product) => "Assets/Apps/" + product;
 

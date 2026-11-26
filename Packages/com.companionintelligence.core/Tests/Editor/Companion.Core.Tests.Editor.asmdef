@@ -3,6 +3,7 @@
     "rootNamespace": "Companion.Core.Tests",
     "references": [
         "Companion.Core",
+        "Companion.Core.Shared",
         "Companion.Core.UI",
         "Companion.Core.XR",
         "UnityEngine.UI",

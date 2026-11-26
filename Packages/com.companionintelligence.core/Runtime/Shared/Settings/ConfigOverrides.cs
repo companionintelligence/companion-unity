@@ -1,10 +1,9 @@
 using System;
 using System.Collections.Generic;
-using UnityEngine;
 
 namespace Companion.Core.Settings
 {
-    /// <summary>Key/value storage for runtime setting overrides (PlayerPrefs on a device).</summary>
+    /// <summary>Key/value storage for runtime setting overrides (PlayerPrefs on a device: see <c>PlayerPrefsSettingsStore</c>).</summary>
     public interface ISettingsStore
     {
         /// <summary>The stored value, or null when the key is absent.</summary>
@@ -12,15 +11,6 @@ namespace Companion.Core.Settings
         void SetString(string key, string value);
         void DeleteKey(string key);
         void Save();
-    }
-
-    /// <summary>Default store: Unity PlayerPrefs, which an in-app settings panel writes.</summary>
-    public sealed class PlayerPrefsSettingsStore : ISettingsStore
-    {
-        public string GetString(string key) => PlayerPrefs.HasKey(key) ? PlayerPrefs.GetString(key, string.Empty) : null;
-        public void SetString(string key, string value) => PlayerPrefs.SetString(key, value ?? string.Empty);
-        public void DeleteKey(string key) => PlayerPrefs.DeleteKey(key);
-        public void Save() => PlayerPrefs.Save();
     }
 
     /// <summary>In-memory store for tests and previews. It never touches the real PlayerPrefs.</summary>
@@ -40,7 +30,9 @@ namespace Companion.Core.Settings
     /// settings panel; (2) an environment variable, for the Editor, desktop builds and CI; then (3) the value
     /// serialized on the settings asset. The store and the environment reader can be swapped, so EditMode
     /// tests never read or write the real PlayerPrefs.
-    /// <para>Ported from companion-agent-unity (<c>XRScan.Core.ConfigOverrides</c>, f49ab18).</para>
+    /// <para>This assembly is engine-free, so its own default store is in memory. The engine assembly makes
+    /// <c>PlayerPrefsSettingsStore</c> the default (<see cref="DefaultStoreFactory"/>) when the player or the Editor
+    /// starts. Ported from companion-agent-unity (<c>XRScan.Core.ConfigOverrides</c>, f49ab18).</para>
     /// </summary>
     public static class ConfigOverrides
     {
@@ -48,13 +40,21 @@ namespace Companion.Core.Settings
         public const string SourceEnvironment = "environment";
         public const string SourceAsset = "settings asset";
 
-        private static ISettingsStore s_store = new PlayerPrefsSettingsStore();
+        private static Func<ISettingsStore> s_defaultStore = () => new MemorySettingsStore();
+        private static ISettingsStore s_store = s_defaultStore();
         private static Func<string, string> s_environment = Environment.GetEnvironmentVariable;
+
+        /// <summary>Makes the store <see cref="ResetToDefaults"/> goes back to. The engine assembly sets PlayerPrefs.</summary>
+        public static Func<ISettingsStore> DefaultStoreFactory
+        {
+            get => s_defaultStore;
+            set => s_defaultStore = value ?? (() => new MemorySettingsStore());
+        }
 
         public static ISettingsStore Store
         {
             get => s_store;
-            set => s_store = value ?? new PlayerPrefsSettingsStore();
+            set => s_store = value ?? s_defaultStore();
         }
 
         public static Func<string, string> EnvironmentReader
@@ -63,10 +63,10 @@ namespace Companion.Core.Settings
             set => s_environment = value ?? Environment.GetEnvironmentVariable;
         }
 
-        /// <summary>Restores the PlayerPrefs store and the process environment reader.</summary>
+        /// <summary>Restores the default store (PlayerPrefs in Unity) and the process environment reader.</summary>
         public static void ResetToDefaults()
         {
-            s_store = new PlayerPrefsSettingsStore();
+            s_store = s_defaultStore();
             s_environment = Environment.GetEnvironmentVariable;
         }
 

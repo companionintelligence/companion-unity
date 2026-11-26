@@ -1,7 +1,9 @@
 {
     "name": "Companion.Core",
     "rootNamespace": "Companion.Core",
-    "references": [],
+    "references": [
+        "Companion.Core.Shared"
+    ],
     "includePlatforms": [],
     "excludePlatforms": [],
     "allowUnsafeCode": false,

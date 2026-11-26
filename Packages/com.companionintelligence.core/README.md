@@ -7,10 +7,15 @@ world-space UI kit. Owned by the core session (see the repo README).
 
 | Assembly | Folder | What it holds |
 | --- | --- | --- |
-| `Companion.Core` | `Runtime/` | Settings (`ConfigOverrides`, `ServiceEndpoints`), networking (`CleartextPolicy`, `EndpointUrl`, `HttpsRequests`), sign-in (`Pkce`, `ShellSignIn`), devices (`DeviceCatalog`, `BuildIdentity`). Engine code only through `UnityEngine`. |
+| `Companion.Core.Shared` | `Runtime/Shared/` | Engine-free (`noEngineReferences`), so a plain .NET harness can compile it: `ConfigOverrides`, `ISettingsStore`, `MemorySettingsStore`, `CompanionSetting`; `EndpointUrl`, `EndpointCheck`, `CleartextPolicy`; the HTTP seam `IHttpTransport`, `HttpCall`, `HttpReply`; `Pkce`, `SignInReturn`, `ShellSignIn`; `DeviceCatalog`. |
+| `Companion.Core` | `Runtime/` | The engine side: `PlayerPrefsSettingsStore`, `ServiceEndpoints`, `HttpsRequests`, `UnityHttpTransport`, `BuildIdentity`, and `CoreRuntime`, which at start makes PlayerPrefs the settings store and `Debug.isDebugBuild` the development flag. |
 | `Companion.Core.UI` | `Runtime/UI/` | World-space uGUI: `WorldUi`, `WorldPanel`, `UiTheme`. |
-| `Companion.Core.XR` | `Runtime/XR/` | `CompanionRig`, `RigInput`, `DesktopLook`, `XrRuntimeInfo`, `ProductInfoPanel`. |
+| `Companion.Core.XR` | `Runtime/XR/` | `CompanionRig`, `RigInput`, `PhoneTrackingFallback`, `DesktopLook`, `XrRuntimeInfo`, `ProductInfoPanel`. |
 | `Companion.Core.Tests.Editor` | `Tests/Editor/` | EditMode tests. |
+
+Unity assembly references are not transitive: code that uses `Companion.Core` types such as `ServiceEndpoints` also
+references `Companion.Core.Shared`, where `EndpointCheck` lives. The namespaces (`Companion.Core.Settings`,
+`.Net`, `.Auth`, `.Devices`) span both assemblies.
 
 ## Devices and the rig
 
@@ -27,7 +32,9 @@ Put `CompanionRig` in a scene and it builds the rig for the device at start:
   Camera Manager, which turns Meta passthrough on. See-through glasses clear to black, which they show as clear.
 - **macOS and the Editor:** a camera at eye height; right mouse button to look, WASD to walk.
 
-Input bindings are made in code (`RigInput`), so the package needs no input action asset.
+Input bindings are made in code (`RigInput`), so the package needs no input action asset. A phone without AR tracking
+(no ARCore or ARKit support) drops to 3DoF with the camera image behind the scene (`PhoneTrackingFallback`, ported from
+CI-AR-Common).
 
 ## Settings
 
@@ -39,7 +46,9 @@ an app references from its scene (not from `Resources`, which would put every ap
 ## Networking
 
 `CleartextPolicy` (ported from companion-agent-unity) allows https always, and plain http only to an allow-listed LAN
-host in a development build. `HttpsRequests` makes every `UnityWebRequest` and refuses an endpoint the policy refused.
+host in a development build. Send requests through `IHttpTransport` (`UnityHttpTransport` in Unity), which checks every
+URL again with `CleartextPolicy.CheckRequestUrl`, or make them with `HttpsRequests`, which refuses an endpoint the
+policy refused.
 The builder sets Player Settings > Allow downloads over HTTP to "Not allowed" for release builds, and its
 `HttpBuildGuard` fails a release build that allows it everywhere.
 

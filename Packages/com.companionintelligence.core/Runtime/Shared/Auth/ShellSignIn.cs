@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using Companion.Core.Net;
-using UnityEngine;
 
 namespace Companion.Core.Auth
 {
@@ -77,13 +76,10 @@ namespace Companion.Core.Auth
             }
 
             /// <summary>The request body, <c>{"code":…,"verifier":…}</c>.</summary>
-            public string BodyJson() => JsonUtility.ToJson(new ExchangeBody { code = Code, verifier = Verifier });
+            public string BodyJson() => MiniJson.Object(("code", Code), ("verifier", Verifier));
         }
 
         public enum Outcome { Ignored, SignedIn, Failed }
-
-        [Serializable] private struct ExchangeBody { public string code; public string verifier; }
-        [Serializable] private struct ExchangeReply { public string token; public string email; public string name; public string error; }
 
         private readonly ISignInStore _store;
         private readonly Func<long> _clockMs;
@@ -136,18 +132,18 @@ namespace Companion.Core.Auth
         /// <summary>Reads the server's reply to an exchange. Signed in only once a token is kept.</summary>
         public Outcome CompleteExchange(Exchange exchange, long httpStatus, string body, out string message)
         {
-            ExchangeReply reply = default;
-            try { if (!string.IsNullOrEmpty(body)) reply = JsonUtility.FromJson<ExchangeReply>(body); }
-            catch (ArgumentException) { reply = default; }
+            MiniJson.TryGetString(body, "token", out var token);
+            MiniJson.TryGetString(body, "email", out var email);
+            MiniJson.TryGetString(body, "error", out var error);
 
-            if (httpStatus < 200 || httpStatus >= 300 || string.IsNullOrWhiteSpace(reply.token))
+            if (httpStatus < 200 || httpStatus >= 300 || string.IsNullOrWhiteSpace(token))
             {
-                string why = string.IsNullOrEmpty(reply.error) ? string.Empty : ": " + Truncate(reply.error, 200);
+                string why = string.IsNullOrEmpty(error) ? string.Empty : ": " + Truncate(error, 200);
                 message = "The sign-in did not finish (HTTP " + httpStatus + ")" + why;
                 return Outcome.Failed;
             }
-            _store.Session = new ShellSession { token = reply.token, server = exchange.Server.ToString(), email = reply.email };
-            message = reply.email ?? string.Empty;
+            _store.Session = new ShellSession { token = token, server = exchange.Server.ToString(), email = email };
+            message = email ?? string.Empty;
             return Outcome.SignedIn;
         }
 

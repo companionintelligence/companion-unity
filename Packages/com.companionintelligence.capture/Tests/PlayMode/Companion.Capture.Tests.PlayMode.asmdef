@@ -5,6 +5,7 @@
         "Companion.Capture",
         "Companion.Capture.Runtime",
         "Companion.Core",
+        "Companion.Core.Shared",
         "UnityEngine.TestRunner"
     ],
     "includePlatforms": [],

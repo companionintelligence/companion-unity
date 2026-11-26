@@ -4,6 +4,7 @@
     "references": [
         "Companion.Capture",
         "Companion.Core",
+        "Companion.Core.Shared",
         "Unity.XR.ARFoundation",
         "Unity.XR.ARSubsystems",
         "Unity.XR.CoreUtils"

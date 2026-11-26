@@ -6,6 +6,7 @@
         "Companion.Capture",
         "Companion.Capture.Runtime",
         "Companion.Core",
+        "Companion.Core.Shared",
         "Companion.Core.UI",
         "UnityEngine.UI",
         "Unity.XR.ARFoundation",

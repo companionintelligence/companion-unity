@@ -49,7 +49,7 @@ namespace Companion.Apps.Scan
 
         private IEnumerator Start()
         {
-            _rig = CompanionRig.Instance != null ? CompanionRig.Instance : FindFirstObjectByType<CompanionRig>();
+            _rig = CompanionRig.Instance != null ? CompanionRig.Instance : FindAnyObjectByType<CompanionRig>();
             if (_rig == null) _rig = new GameObject("Companion Rig").AddComponent<CompanionRig>();
             while (!_rig.IsBuilt) yield return null;
             _traits = _rig.Traits;

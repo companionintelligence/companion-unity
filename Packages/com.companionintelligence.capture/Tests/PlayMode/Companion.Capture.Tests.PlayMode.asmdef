@@ -6,7 +6,9 @@
         "Companion.Capture.Runtime",
         "Companion.Core",
         "Companion.Core.Shared",
-        "UnityEngine.TestRunner"
+        "UnityEngine.TestRunner",
+        "Unity.XR.ARFoundation",
+        "Unity.XR.ARSubsystems"
     ],
     "includePlatforms": [],
     "excludePlatforms": [],

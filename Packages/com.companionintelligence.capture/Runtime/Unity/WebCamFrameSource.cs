@@ -144,6 +144,11 @@ namespace Companion.Capture
             return result;
         }
 
+        public void Pump()
+        {
+            _encoder.Pump();
+        }
+
         public void Dispose()
         {
             if (_webcam != null)
@@ -207,6 +212,11 @@ namespace Companion.Capture
                 FrameIntrinsics intrinsics = FrameIntrinsics.FromFieldOfView(60f, w, h, w, h);
                 done(new CapturedFrame(jpeg, intrinsics, pinhole, cameraPose, poseSource, timestampMs, capturedAt), null);
             });
+        }
+
+        public void Pump()
+        {
+            _encoder.Pump();
         }
 
         public void Dispose()

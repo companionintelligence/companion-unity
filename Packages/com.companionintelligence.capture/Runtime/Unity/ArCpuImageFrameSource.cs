@@ -216,6 +216,11 @@ namespace Companion.Capture
             Debug.LogWarning("[scan] " + status);
         }
 
+        public void Pump()
+        {
+            _encoder.Pump();
+        }
+
         public void Dispose()
         {
             _started = false;

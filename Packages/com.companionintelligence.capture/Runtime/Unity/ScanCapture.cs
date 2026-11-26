@@ -281,6 +281,8 @@ namespace Companion.Capture
 
         private void Update()
         {
+            // Finished frames reach OnFrame from here, whatever the phase: one that lands after Stop is dropped there.
+            _frames?.Pump();
             if (_phase != Phase.Recording || _gate == null || _pose == null) return;
             float now = Time.realtimeSinceStartup;
             if (!_pose.TryGetCameraPose(out PoseF pose, out bool tracked)) tracked = false;
@@ -309,8 +311,12 @@ namespace Companion.Capture
             }
             string sessionId = _sessionId;
             _pendingEpoch = _gate.Epoch;
-            _captureInFlight = _frames.TryBeginCapture(pose, _pose.PoseSource, (frame, error) => OnFrame(sessionId, frame, error));
-            if (!_captureInFlight) _gate.FrameUnavailable();
+            _captureInFlight = true;
+            if (!_frames.TryBeginCapture(pose, _pose.PoseSource, (frame, error) => OnFrame(sessionId, frame, error)))
+            {
+                _captureInFlight = false;
+                _gate.FrameUnavailable();
+            }
         }
 
         private void OnFrame(string sessionId, CapturedFrame frame, string error)

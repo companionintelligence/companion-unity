@@ -59,8 +59,11 @@ namespace Companion.Capture
         bool Start();
 
         /// Begins encoding the newest frame, taken with the camera at `cameraPose` (Unity convention). `done` is called
-        /// once on the main thread, with the frame or with null and a reason. False, without a call, when there is no
-        /// new frame to take now.
+        /// once on the main thread, from a later Pump, with the frame or with null and a reason. False, without a call,
+        /// when there is no new frame to take now.
         bool TryBeginCapture(PoseF cameraPose, PoseSource poseSource, Action<CapturedFrame, string> done);
+
+        /// Delivers finished frames to their callbacks. The owner calls it every frame, on the main thread.
+        void Pump();
     }
 }

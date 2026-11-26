@@ -1,0 +1,357 @@
+using System.Text;
+using Companion.AI;
+using Companion.AI.Avatar;
+using Companion.AI.Unity;
+using Companion.Core.Devices;
+using Companion.Core.UI;
+using Companion.Core.XR;
+using Companion.Net;
+using UnityEngine;
+using UnityEngine.EventSystems;
+using UnityEngine.InputSystem;
+using UnityEngine.UI;
+
+namespace Companion.Avatar
+{
+    /// <summary>
+    /// Companion Avatar's start-up and main screen, on every device: the transport policy, the first-run AI notice, the
+    /// avatar placed in front of the user and turned toward them, push-to-talk, and a panel with what the companion is
+    /// doing and its last checked reply. The settings panel opens from the panel, the left controller's menu button or F1,
+    /// and by itself while the LLM or speech server is not usable.
+    /// <para>Talk: hold either controller's grip (or a hand's pinch on the Hold to talk button), the button on a phone, or
+    /// Space on a desktop. A typed question works on phones and desktops.</para>
+    /// </summary>
+    [DefaultExecutionOrder(-500)]
+    public sealed class AvatarApp : MonoBehaviour
+    {
+        [Header("AI")]
+        [SerializeField] private AiConfig config;
+        [SerializeField] private ConversationRunner conversation;
+
+        [Header("Avatar")]
+        [SerializeField] private AvatarRig avatar;
+        [SerializeField] private AvatarLipSync lipSync;
+        [SerializeField] private GazeController gaze;
+        [SerializeField] private BlinkController blink;
+        [Tooltip("Metres in front of the user the avatar stands.")]
+        [SerializeField] private float avatarDistance = 1.6f;
+
+        [Header("Panels")]
+        [SerializeField] private AvatarSettingsPanel settings;
+
+        private WorldPanel _main;
+        private Text _status;
+        private Text _transcript;
+        private InputField _typed;
+        private WorldPanel _notice;
+        private InputAction _talk;
+        private InputAction _menu;
+        private bool _talking;
+        private bool _placed;
+        private string _toast;
+        private float _toastUntil;
+
+        public AiConfig Config => config;
+        public ConversationRunner Conversation => conversation;
+
+        private void Awake()
+        {
+            AiRuntime.Install();
+            if (config != null)
+            {
+                config.ApplyTransportPolicy();
+                Debug.Log("[AvatarApp] " + (CleartextPolicy.IsDevelopmentBuild ? "Development" : "Release") + " build on " + BuildIdentity.Describe());
+                foreach (var line in config.Configuration.DescribeEndpoints(CleartextPolicy.IsDevelopmentBuild, CleartextPolicy.DevAllowlist))
+                    Debug.Log("[AvatarApp] " + line);
+            }
+            else
+            {
+                Debug.LogError("[AvatarApp] No AiConfig: the companion has no servers.");
+            }
+
+            _talk = new InputAction("Companion Talk", InputActionType.Button);
+            _talk.AddBinding("<XRController>{LeftHand}/grip");
+            _talk.AddBinding("<XRController>{RightHand}/grip");
+            _talk.AddBinding("<XRController>{LeftHand}/gripPressed");
+            _talk.AddBinding("<XRController>{RightHand}/gripPressed");
+            _talk.AddBinding("<Keyboard>/space");
+
+            _menu = new InputAction("Companion Settings", InputActionType.Button);
+            _menu.AddBinding("<XRController>{LeftHand}/menu");
+            _menu.AddBinding("<XRController>{LeftHand}/menuButton");
+            _menu.AddBinding("<Keyboard>/f1");
+        }
+
+        private void OnEnable()
+        {
+            _talk.Enable();
+            _menu.Enable();
+            _menu.performed += OnMenu;
+            UserNotices.Posted += OnNotice;
+            AiReplies.Recorded += OnReply;
+            AiReplies.HideRequested += OnReply;
+            if (conversation != null) conversation.Changed += RefreshStatus;
+        }
+
+        private void OnDisable()
+        {
+            _menu.performed -= OnMenu;
+            _talk.Disable();
+            _menu.Disable();
+            UserNotices.Posted -= OnNotice;
+            AiReplies.Recorded -= OnReply;
+            AiReplies.HideRequested -= OnReply;
+            if (conversation != null) conversation.Changed -= RefreshStatus;
+        }
+
+        private void OnDestroy()
+        {
+            _talk.Dispose();
+            _menu.Dispose();
+        }
+
+        private void Start()
+        {
+            WorldUi.EnsureEventSystem();
+            BindAvatar();
+            BuildMainPanel();
+
+            // The AI notice comes first, whatever the server settings are.
+            if (AiDisclosure.NoticeNeeded) ShowNotice();
+            else OpenSettingsIfNeeded();
+            RefreshStatus();
+        }
+
+        private static DeviceTraits Traits => CompanionRig.Instance != null ? CompanionRig.Instance.Traits : BuildIdentity.Traits;
+        private static Camera Viewer => CompanionRig.Instance != null && CompanionRig.Instance.Camera != null ? CompanionRig.Instance.Camera : Camera.main;
+
+        private void BindAvatar()
+        {
+            if (avatar == null) return;
+            avatar.EnsureAvatar();
+            var player = conversation != null ? conversation.SpeechPlayer : null;
+            if (lipSync != null && player != null) lipSync.Configure(player.Source, avatar.Face);
+            if (blink != null) blink.Configure(avatar.Face);
+            if (gaze != null) gaze.SetRig(avatar.AvatarRoot != null ? avatar.AvatarRoot : avatar.transform, avatar.Head);
+        }
+
+        /// <summary>Stands the avatar on the floor in front of the user, facing them, once the camera has a pose.</summary>
+        private void PlaceAvatar()
+        {
+            var viewer = Viewer;
+            if (avatar == null || viewer == null) return;
+            var traits = Traits;
+            Vector3 forward = viewer.transform.forward;
+            forward.y = 0f;
+            if (forward.sqrMagnitude < 1e-4f) forward = Vector3.forward;
+            forward.Normalize();
+
+            Vector3 position = viewer.transform.position + forward * (traits.IsHeadset ? avatarDistance : avatarDistance * 0.8f);
+            // Headsets track from the floor (the XR Origin is at floor level); a phone's AR session starts at the phone,
+            // and the desktop camera stands at eye height, so the floor is about 1.4 m under the camera there.
+            position.y = traits.IsHeadset ? 0f : viewer.transform.position.y - 1.4f;
+            var root = avatar.transform;
+            root.SetPositionAndRotation(position, Quaternion.LookRotation(-forward, Vector3.up));
+            if (gaze != null) gaze.SetViewer(viewer.transform);
+            _placed = true;
+        }
+
+        private void BuildMainPanel()
+        {
+            var traits = Traits;
+            _main = WorldPanel.Create(DeviceCatalog.ProductName(CompanionProduct.Avatar), new Vector2(720f, 520f), traits.Display, Viewer);
+            _main.transform.SetParent(transform, false);
+            _main.distance = traits.IsHeadset ? 1.1f : 0.8f;
+            _main.drop = traits.IsHeadset ? 0.35f : 0.15f;
+
+            var content = _main.Content;
+            WorldUi.Stretch(_main.Body.rectTransform, new Vector2(0, 1), new Vector2(1, 1), new Vector2(0, -60), Vector2.zero);
+            _status = _main.Body;
+            _status.fontStyle = FontStyle.Bold;
+
+            _transcript = WorldUi.AddText(content, "Transcript", string.Empty, 24, _main.Theme.Body);
+            WorldUi.Stretch(_transcript.rectTransform, new Vector2(0, 0), new Vector2(1, 1), new Vector2(0, 150), new Vector2(0, -70));
+
+            bool typing = traits.Display == DisplayKind.Screen;
+            if (typing)
+            {
+                _typed = AddInputField(content, "Ask", "Type a question and press Enter", _main.Theme);
+                WorldUi.Stretch((RectTransform)_typed.transform, new Vector2(0, 0), new Vector2(1, 0), new Vector2(0, 76), new Vector2(0, 136));
+                _typed.onEndEdit.AddListener(OnTyped);
+            }
+
+            var talk = WorldUi.AddButton(content, "Talk", "Hold to talk", _main.Theme, 28);
+            WorldUi.Stretch((RectTransform)talk.transform, new Vector2(0, 0), new Vector2(0.5f, 0), new Vector2(0, 0), new Vector2(-8, 64));
+            AddHold(talk.gameObject);
+
+            var settingsButton = WorldUi.AddButton(content, "Settings", "Settings", _main.Theme, 28);
+            WorldUi.Stretch((RectTransform)settingsButton.transform, new Vector2(0.5f, 0), new Vector2(0.78f, 0), new Vector2(8, 0), new Vector2(-4, 64));
+            settingsButton.onClick.AddListener(ToggleSettings);
+
+            var recenter = WorldUi.AddButton(content, "Recenter", "Recenter", _main.Theme, 28);
+            WorldUi.Stretch((RectTransform)recenter.transform, new Vector2(0.78f, 0), new Vector2(1, 0), new Vector2(4, 0), new Vector2(0, 64));
+            recenter.onClick.AddListener(Recenter);
+        }
+
+        private void Recenter()
+        {
+            if (_main != null) _main.PlaceInFront();
+            PlaceAvatar();
+        }
+
+        private void ShowNotice()
+        {
+            var traits = Traits;
+            _notice = WorldPanel.Create("About the answers", new Vector2(760f, 360f), traits.Display, Viewer);
+            _notice.transform.SetParent(transform, false);
+            _notice.distance = traits.IsHeadset ? 1.0f : 0.7f;
+            _notice.Body.text = AiDisclosure.Line;
+            WorldUi.Stretch(_notice.Body.rectTransform, Vector2.zero, Vector2.one, new Vector2(0, 76), Vector2.zero);
+            var ok = WorldUi.AddButton(_notice.Content, "Understood", "Understood", _notice.Theme, 30);
+            WorldUi.Stretch((RectTransform)ok.transform, new Vector2(0.6f, 0), new Vector2(1, 0), Vector2.zero, new Vector2(0, 64));
+            ok.onClick.AddListener(AcknowledgeNotice);
+            if (_main != null) _main.gameObject.SetActive(false);
+        }
+
+        /// <summary>Closes the first-run notice and records it, then carries on with the start-up.</summary>
+        public void AcknowledgeNotice()
+        {
+            AiDisclosure.Acknowledge();
+            if (_notice != null) Destroy(_notice.gameObject);
+            _notice = null;
+            if (_main != null) _main.gameObject.SetActive(true);
+            OpenSettingsIfNeeded();
+        }
+
+        public bool IsNoticeOpen => _notice != null;
+
+        private void OpenSettingsIfNeeded()
+        {
+            if (config == null || settings == null) return;
+            var configuration = config.Configuration;
+            if (configuration.OpenSettingsWhenUnconfigured && configuration.NeedsSetup(CleartextPolicy.IsDevelopmentBuild, CleartextPolicy.DevAllowlist))
+                settings.Open();
+        }
+
+        private void ToggleSettings()
+        {
+            if (settings == null || IsNoticeOpen) return;
+            if (settings.IsOpen) settings.Close();
+            else settings.Open();
+        }
+
+        private void OnMenu(InputAction.CallbackContext _) => ToggleSettings();
+
+        private void Update()
+        {
+            if (!_placed && Viewer != null && Time.frameCount > 2) PlaceAvatar();
+
+            // Push to talk with a controller grip or Space; not while a panel takes the input.
+            bool blocked = IsNoticeOpen || (settings != null && settings.IsOpen) || (_typed != null && _typed.isFocused);
+            bool held = _talk.IsPressed() && !blocked;
+            if (held && !_talking) BeginTalking();
+            else if (!held && _talking && !_holdingButton) EndTalking();
+
+            if (_toast != null && Time.unscaledTime > _toastUntil)
+            {
+                _toast = null;
+                RefreshStatus();
+            }
+        }
+
+        private bool _holdingButton;
+
+        private void BeginTalking(bool fromButton = false)
+        {
+            if (conversation == null || _talking || IsNoticeOpen) return;
+            _talking = true;
+            _holdingButton |= fromButton;
+            conversation.BeginTalking();
+            RefreshStatus();
+        }
+
+        private void EndTalking()
+        {
+            if (!_talking) return;
+            _talking = false;
+            _holdingButton = false;
+            conversation.EndTalking();
+            RefreshStatus();
+        }
+
+        private void OnTyped(string text)
+        {
+            if (string.IsNullOrWhiteSpace(text) || conversation == null) return;
+            if (conversation.Ask(text)) _typed.text = string.Empty;
+            else OnNotice("The companion is still answering; ask again in a moment.");
+        }
+
+        private void OnReply(AiReply reply) => RefreshStatus();
+
+        private void OnNotice(string message)
+        {
+            _toast = message;
+            _toastUntil = Time.unscaledTime + 6f;
+            RefreshStatus();
+        }
+
+        private void RefreshStatus()
+        {
+            if (_status == null) return;
+            _status.text = _toast ?? StatusLine();
+
+            var sb = new StringBuilder();
+            if (conversation != null && conversation.LastQuestion.Length > 0) sb.Append("You: ").Append(conversation.LastQuestion).Append('\n');
+            var reply = AiReplies.Last;
+            if (reply != null) sb.Append("Companion: ").Append(reply.Hidden ? "(hidden)" : reply.Reply);
+            if (_transcript != null) _transcript.text = sb.ToString();
+        }
+
+        private string StatusLine()
+        {
+            if (conversation == null) return "No conversation is set up.";
+            if (conversation.IsListening) return "Listening... release to send.";
+            if (conversation.IsTranscribing) return "Hearing what you said...";
+            switch (conversation.State)
+            {
+                case ConversationState.Thinking: return "Thinking...";
+                case ConversationState.Checking: return "Checking the reply...";
+            }
+            if (conversation.IsSpeaking) return "Speaking.";
+            var llm = conversation.LanguageModel;
+            if (llm != null && llm.WarmUpProblem != null && llm.WarmUpProblem != "not yet") return "The language model is not ready: " + llm.WarmUpProblem;
+            return Traits.IsHeadset ? "Hold a grip button and talk." : Traits.Display == DisplayKind.Screen && !Application.isMobilePlatform
+                ? "Hold Space or the button and talk, or type a question."
+                : "Hold the button and talk, or type a question.";
+        }
+
+        /// <summary>Talks while the button is held: pointer down starts, pointer up sends.</summary>
+        private void AddHold(GameObject target)
+        {
+            var trigger = target.AddComponent<EventTrigger>();
+            var press = new EventTrigger.Entry { eventID = EventTriggerType.PointerDown };
+            press.callback.AddListener(_ => BeginTalking(true));
+            var release = new EventTrigger.Entry { eventID = EventTriggerType.PointerUp };
+            release.callback.AddListener(_ => EndTalking());
+            trigger.triggers.Add(press);
+            trigger.triggers.Add(release);
+        }
+
+        /// <summary>A uGUI input field on a panel: a phone opens its keyboard on focus; a desktop types into it.</summary>
+        internal static InputField AddInputField(Transform parent, string name, string placeholder, UiTheme theme)
+        {
+            var background = WorldUi.AddImage(parent, name, theme.Button);
+            var field = background.gameObject.AddComponent<InputField>();
+            var text = WorldUi.AddText(background.transform, "Text", string.Empty, 26, theme.ButtonText, TextAnchor.MiddleLeft, FontStyle.Normal);
+            WorldUi.Stretch(text.rectTransform, Vector2.zero, Vector2.one, new Vector2(14, 4), new Vector2(-14, -4));
+            text.supportRichText = false;
+            var hint = WorldUi.AddText(background.transform, "Placeholder", placeholder, 26, new Color(theme.ButtonText.r, theme.ButtonText.g, theme.ButtonText.b, 0.55f), TextAnchor.MiddleLeft, FontStyle.Italic);
+            WorldUi.Stretch(hint.rectTransform, Vector2.zero, Vector2.one, new Vector2(14, 4), new Vector2(-14, -4));
+            field.textComponent = text;
+            field.placeholder = hint;
+            field.lineType = InputField.LineType.SingleLine;
+            field.characterLimit = 512;
+            return field;
+        }
+    }
+}

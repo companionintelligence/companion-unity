@@ -31,6 +31,8 @@ namespace Companion.AI.Harness
 
             int passed = 0, failed = 0, skipped = 0;
             var failures = new List<string>();
+            var perFixture = new List<string>();
+            bool verbose = Environment.GetEnvironmentVariable("HARNESS_VERBOSE") == "1";
             var clock = Stopwatch.StartNew();
 
             foreach (var fixture in fixtures)
@@ -62,6 +64,7 @@ namespace Companion.AI.Harness
                     continue;
                 }
 
+                perFixture.Add(fixture.Name + " " + tests.Count);
                 object shared = Activator.CreateInstance(fixture);
                 string oneTimeFailure = RunAll(fixture, shared, typeof(OneTimeSetUpAttribute));
                 foreach (var test in tests)
@@ -85,6 +88,7 @@ namespace Companion.AI.Harness
                 RunAll(fixture, shared, typeof(OneTimeTearDownAttribute));
             }
 
+            if (verbose) foreach (var line in perFixture) Console.WriteLine("  " + line);
             foreach (var failure in failures) Console.WriteLine("FAIL " + failure);
             Console.WriteLine(passed + " passed, " + failed + " failed, " + skipped + " skipped (" +
                               (passed + failed + skipped) + " tests, " + clock.Elapsed.TotalSeconds.ToString("0.0") + " s)");

@@ -1,0 +1,31 @@
+{
+    "name": "Companion.Avatar.Tests",
+    "rootNamespace": "Companion.Avatar.Tests",
+    "references": [
+        "Companion.Shared",
+        "Companion.AI",
+        "Companion.AI.Unity",
+        "Companion.AI.Avatar",
+        "Companion.Avatar.App",
+        "Companion.Avatar.Editor",
+        "Companion.Core",
+        "Companion.Core.XR",
+        "UnityEngine.TestRunner",
+        "UnityEditor.TestRunner"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": true,
+    "precompiledReferences": [
+        "nunit.framework.dll"
+    ],
+    "autoReferenced": false,
+    "defineConstraints": [
+        "UNITY_INCLUDE_TESTS"
+    ],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

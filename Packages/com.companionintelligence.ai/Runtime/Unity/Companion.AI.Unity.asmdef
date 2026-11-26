@@ -1,0 +1,17 @@
+{
+    "name": "Companion.AI.Unity",
+    "rootNamespace": "Companion.AI.Unity",
+    "references": [
+        "Companion.Shared",
+        "Companion.AI"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

@@ -1,0 +1,24 @@
+{
+    "name": "Companion.Avatar.Editor",
+    "rootNamespace": "Companion.Avatar.EditorTools",
+    "references": [
+        "Companion.Shared",
+        "Companion.AI",
+        "Companion.AI.Unity",
+        "Companion.AI.Avatar",
+        "Companion.Avatar.App",
+        "Companion.Core",
+        "Companion.Core.XR"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

@@ -1,0 +1,35 @@
+{
+    "name": "Companion.AI.Tests.Unity",
+    "rootNamespace": "Companion.AI.Tests.Unity",
+    "references": [
+        "Companion.Core.Shared",
+        "Companion.AI",
+        "Companion.AI.Unity",
+        "Companion.AI.Avatar",
+        "UnityEngine.TestRunner",
+        "UnityEditor.TestRunner",
+        "Companion.Core",
+        "uLipSync.Runtime"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": true,
+    "precompiledReferences": [
+        "nunit.framework.dll"
+    ],
+    "autoReferenced": false,
+    "defineConstraints": [
+        "UNITY_INCLUDE_TESTS"
+    ],
+    "versionDefines": [
+        {
+            "name": "com.hecomi.ulipsync",
+            "expression": "3.0.0",
+            "define": "COMPANION_ULIPSYNC"
+        }
+    ],
+    "noEngineReferences": false
+}

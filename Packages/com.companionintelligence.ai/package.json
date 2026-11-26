@@ -2,7 +2,13 @@
   "name": "com.companionintelligence.ai",
   "version": "0.1.0",
   "displayName": "Companion AI",
-  "description": "The LLM client (Ollama, with num_ctx), the reply check, speech (OpenAI-style /v1/audio), and the avatar rig with lip sync.",
+  "description": "The LLM client (Ollama, with num_ctx), the reply check (Granite Guardian), speech (OpenAI-style /v1/audio), the safety prompt, the AI notice, reporting a reply, and the avatar rig with lip sync. The engine-free core is tested outside Unity by Tests~/DotNet.",
   "unity": "6000.6",
-  "author": { "name": "Companion Intelligence" }
+  "author": { "name": "Companion Intelligence" },
+  "dependencies": {
+    "com.unity.cloud.gltfast": "6.14.1",
+    "com.unity.modules.audio": "1.0.0",
+    "com.unity.modules.unitywebrequest": "1.0.0",
+    "com.unity.modules.unitywebrequestaudio": "1.0.0"
+  }
 }

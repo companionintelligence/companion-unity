@@ -1,0 +1,30 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 4538c9183f787485a87746500d8547c2, type: 3}
+  m_Name: AvatarVoice
+  m_EditorClassIdentifier: Companion.AI.Unity::Companion.AI.Unity.VoiceConfig
+  settings:
+    provider: 0
+    cloudOptIn: 0
+    selfHostedBaseUrl: https://beta-red.capybara-ulmer.ts.net:18000
+    sttPath: /v1/audio/transcriptions
+    ttsPath: /v1/audio/speech
+    selfHostedRequiresToken: 0
+    cloudSttEndpoint: https://api.openai.com/v1/audio/transcriptions
+    cloudTtsEndpoint: https://api.openai.com/v1/audio/speech
+    sttModel: whisper-1
+    ttsModel: tts-1
+    ttsVoice: alloy
+    ttsFormat: wav
+    sampleRate: 16000
+    maxRecordingLength: 10
+    requestTimeoutSeconds: 30

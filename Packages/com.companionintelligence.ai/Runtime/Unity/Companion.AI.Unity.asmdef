@@ -1,0 +1,20 @@
+{
+    "name": "Companion.AI.Unity",
+    "rootNamespace": "Companion.AI.Unity",
+    "references": [
+        "Companion.Core.Shared",
+        "Companion.AI",
+        "Companion.Core"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [
+        "UNITY_EDITOR || COMPANION_PRODUCT_AVATAR"
+    ],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

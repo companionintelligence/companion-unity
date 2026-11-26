@@ -1,0 +1,26 @@
+{
+    "name": "Companion.Avatar.App",
+    "rootNamespace": "Companion.Avatar",
+    "references": [
+        "Companion.Core.Shared",
+        "Companion.AI",
+        "Companion.AI.Unity",
+        "Companion.AI.Avatar",
+        "Companion.Core",
+        "Companion.Core.UI",
+        "Companion.Core.XR",
+        "Unity.InputSystem",
+        "UnityEngine.UI"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [
+        "UNITY_EDITOR || COMPANION_PRODUCT_AVATAR"
+    ],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

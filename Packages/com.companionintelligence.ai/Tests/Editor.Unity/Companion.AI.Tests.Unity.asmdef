@@ -2,12 +2,13 @@
     "name": "Companion.AI.Tests.Unity",
     "rootNamespace": "Companion.AI.Tests.Unity",
     "references": [
-        "Companion.Shared",
+        "Companion.Core.Shared",
         "Companion.AI",
         "Companion.AI.Unity",
         "Companion.AI.Avatar",
         "UnityEngine.TestRunner",
-        "UnityEditor.TestRunner"
+        "UnityEditor.TestRunner",
+        "Companion.Core"
     ],
     "includePlatforms": [
         "Editor"

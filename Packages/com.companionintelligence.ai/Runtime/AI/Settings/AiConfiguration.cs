@@ -1,5 +1,6 @@
 using System.Collections.Generic;
-using Companion.Net;
+using Companion.AI.Net;
+using Companion.Core.Net;
 
 namespace Companion.AI
 {
@@ -36,7 +37,15 @@ namespace Companion.AI
         public string ResolveReplyReportDestination() => ReplyReporting.ResolveDestination(ReplyReportDestination);
 
         /// <summary>Applies the transport policy for the build type; returns the rejected (non-LAN) entries.</summary>
-        public List<string> ApplyTransportPolicy(bool isDevelopmentBuild) => CleartextPolicy.Apply(DevCleartextHosts, isDevelopmentBuild);
+        public List<string> ApplyTransportPolicy(bool isDevelopmentBuild)
+        {
+            if (!isDevelopmentBuild)
+            {
+                CleartextPolicy.ClearDevAllowlist();
+                return new List<string>();
+            }
+            return CleartextPolicy.SetDevAllowlist(DevCleartextHosts);
+        }
 
         /// <summary>True while the LLM or the speech-to-text endpoint is unusable (unset or blocked by policy).</summary>
         public bool NeedsSetup(bool isDevelopmentBuild, IEnumerable<string> devAllowlist)

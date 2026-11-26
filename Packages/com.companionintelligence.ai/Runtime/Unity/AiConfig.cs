@@ -1,5 +1,6 @@
 using System.Collections.Generic;
-using Companion.Net;
+using Companion.AI.Net;
+using Companion.Core.Net;
 using UnityEngine;
 
 namespace Companion.AI.Unity

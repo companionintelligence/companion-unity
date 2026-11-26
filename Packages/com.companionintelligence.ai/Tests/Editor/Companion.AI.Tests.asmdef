@@ -2,7 +2,7 @@
     "name": "Companion.AI.Tests",
     "rootNamespace": "Companion.AI.Tests",
     "references": [
-        "Companion.Shared",
+        "Companion.Core.Shared",
         "Companion.AI",
         "UnityEngine.TestRunner",
         "UnityEditor.TestRunner"

@@ -1,8 +1,9 @@
 using System;
 using System.Collections.Generic;
-using Companion.Json;
-using Companion.Net;
-using Companion.Settings;
+using Companion.AI.Json;
+using Companion.AI.Net;
+using Companion.Core.Net;
+using Companion.Core.Settings;
 
 namespace Companion.AI
 {
@@ -73,7 +74,7 @@ namespace Companion.AI
         /// <summary>The destination: the environment variable, then the configured value, then the default address.</summary>
         public static string ResolveDestination(string configured)
         {
-            string value = SettingsResolver.Resolve(AiKeys.ReportDestination, configured, out _);
+            string value = AiSettings.Resolve(AiKeys.ReportDestination, configured, out _);
             return string.IsNullOrWhiteSpace(value) ? DefaultDestination : value;
         }
 
@@ -113,7 +114,7 @@ namespace Companion.AI
                 return report;
             }
 
-            var check = CleartextPolicy.Evaluate(target, isDevelopmentBuild, devAllowlist, SettingsResolver.SourceAsset);
+            var check = CleartextPolicy.Evaluate(target, isDevelopmentBuild, devAllowlist, ConfigOverrides.SourceAsset);
             if (!check.IsUsable) return Unavailable(report, check.Message);
 
             report.Channel = ReplyReportChannel.Https;

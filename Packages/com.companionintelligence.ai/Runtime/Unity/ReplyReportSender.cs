@@ -1,4 +1,7 @@
-using Companion.Net;
+using System.Threading;
+using System.Threading.Tasks;
+using Companion.AI.Net;
+using Companion.Core.Net;
 using UnityEngine;
 
 namespace Companion.AI.Unity
@@ -20,15 +23,21 @@ namespace Companion.AI.Unity
                     return "Your email app opens with the report to " + report.Recipient + ". Send it from there.";
 
                 case ReplyReportChannel.Https:
-                    (transport ?? UnityHttpTransport.Shared).Send(HttpRequest.PostJson(report.CheckedUrl, report.Json, 15f), response =>
-                        UserNotices.Post(response.IsSuccess
-                            ? "Report sent to " + report.Recipient + ". Thank you."
-                            : "The report could not be sent (" + response.Describe() + ")."));
+                    _ = PostAsync(report, transport ?? AiRuntime.Transport);
                     return "Sending the report to " + report.Recipient + "...";
 
                 default:
                     return "The report could not be sent: " + report.Error;
             }
+        }
+
+        private static async Task PostAsync(ReplyReport report, IHttpTransport transport)
+        {
+            var reply = await AiHttp.SendAsync(transport, AiHttp.PostJson(report.CheckedUrl, report.Json, 15f), CancellationToken.None)
+                .ConfigureAwait(false);
+            UserNotices.Post(reply.IsSuccess
+                ? "Report sent to " + report.Recipient + ". Thank you."
+                : "The report could not be sent (" + AiHttp.Describe(reply) + ").");
         }
     }
 }

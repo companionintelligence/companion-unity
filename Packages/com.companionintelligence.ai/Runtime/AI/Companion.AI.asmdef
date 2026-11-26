@@ -2,7 +2,7 @@
     "name": "Companion.AI",
     "rootNamespace": "Companion.AI",
     "references": [
-        "Companion.Shared"
+        "Companion.Core.Shared"
     ],
     "includePlatforms": [],
     "excludePlatforms": [],

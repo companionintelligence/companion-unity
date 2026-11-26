@@ -1,6 +1,9 @@
 using System;
-using Companion.Json;
-using Companion.Net;
+using System.Threading;
+using System.Threading.Tasks;
+using Companion.AI.Json;
+using Companion.AI.Net;
+using Companion.Core.Net;
 
 namespace Companion.AI
 {
@@ -57,68 +60,81 @@ namespace Companion.AI
         /// <summary>True when speech-to-text may send audio now.</summary>
         public bool CanTranscribe(out string problem) => _settings.UsableUrl(true, out problem) != null && HasKeyIfNeeded(out problem);
 
-        public IHttpCall Transcribe(byte[] wav, Action<TranscriptionResult> done)
+        /// <summary>
+        /// Sends a WAV recording to <c>/v1/audio/transcriptions</c>. <paramref name="done"/> runs once, on the thread that
+        /// completes the transport's task; a cancelled request reports that it was cancelled.
+        /// </summary>
+        public void Transcribe(byte[] wav, Action<TranscriptionResult> done, CancellationToken cancellation = default)
         {
             if (done == null) throw new ArgumentNullException(nameof(done));
             if (wav == null || wav.Length <= 44)
             {
                 done(TranscriptionResult.Failed("nothing was recorded"));
-                return CompletedCall.Instance;
+                return;
             }
 
             string url = _settings.UsableUrl(true, out string problem);
             if (url == null || !HasKeyIfNeeded(out problem))
             {
                 done(TranscriptionResult.Failed("speech-to-text is unavailable: " + problem));
-                return CompletedCall.Instance;
+                return;
             }
 
             var form = new MultipartForm()
                 .AddFile("file", "audio.wav", "audio/wav", wav)
                 .AddField("model", _settings.sttModel)
                 .AddField("response_format", "json");
-            var request = new HttpRequest("POST", url)
-                .WithBody(form.ToBytes(), form.ContentType)
-                .WithTimeout(_settings.requestTimeoutSeconds)
+            var call = AiHttp.Post(url, form.ToBytes(), form.ContentType, _settings.requestTimeoutSeconds)
                 .WithBearer(_settings.ResolveApiKey());
-
-            return _transport.Send(request, response => done(ReadTranscription(response)));
+            _ = TranscribeAsync(call, done, cancellation);
         }
 
-        public IHttpCall Synthesize(string text, Action<SynthesisResult> done)
+        private async Task TranscribeAsync(HttpCall call, Action<TranscriptionResult> done, CancellationToken cancellation)
+        {
+            var reply = await AiHttp.SendAsync(_transport, call, cancellation).ConfigureAwait(false);
+            Deliver(done, cancellation.IsCancellationRequested ? TranscriptionResult.Failed("cancelled") : ReadTranscription(reply));
+        }
+
+        /// <summary>
+        /// Asks <c>/v1/audio/speech</c> to say <paramref name="text"/>. <paramref name="done"/> runs once, on the thread that
+        /// completes the transport's task; a cancelled request reports that it was cancelled.
+        /// </summary>
+        public void Synthesize(string text, Action<SynthesisResult> done, CancellationToken cancellation = default)
         {
             if (done == null) throw new ArgumentNullException(nameof(done));
             if (string.IsNullOrWhiteSpace(text))
             {
                 done(SynthesisResult.Failed("nothing to say"));
-                return CompletedCall.Instance;
+                return;
             }
 
             string url = _settings.UsableUrl(false, out string problem);
             if (url == null || !HasKeyIfNeeded(out problem))
             {
                 done(SynthesisResult.Failed("text-to-speech is unavailable: " + problem));
-                return CompletedCall.Instance;
+                return;
             }
 
             string format = _settings.WantsWav ? "wav" : "mp3";
-            var request = HttpRequest.PostJson(url, BuildSpeechJson(_settings, text), _settings.requestTimeoutSeconds)
+            var call = AiHttp.PostJson(url, BuildSpeechJson(_settings, text), _settings.requestTimeoutSeconds)
                 .WithBearer(_settings.ResolveApiKey());
+            _ = SynthesizeAsync(call, format, done, cancellation);
+        }
 
-            return _transport.Send(request, response =>
-            {
-                if (!response.IsSuccess)
-                {
-                    done(SynthesisResult.Failed("text-to-speech failed (" + response.Describe() + ")"));
-                    return;
-                }
-                if (response.Body.Length == 0)
-                {
-                    done(SynthesisResult.Failed("the speech server sent no audio"));
-                    return;
-                }
-                done(SynthesisResult.Ok(response.Body, format));
-            });
+        private async Task SynthesizeAsync(HttpCall call, string format, Action<SynthesisResult> done, CancellationToken cancellation)
+        {
+            var reply = await AiHttp.SendAsync(_transport, call, cancellation).ConfigureAwait(false);
+            if (cancellation.IsCancellationRequested) Deliver(done, SynthesisResult.Failed("cancelled"));
+            else if (!reply.IsSuccess) Deliver(done, SynthesisResult.Failed("text-to-speech failed (" + AiHttp.Describe(reply) + ")"));
+            else if (reply.Body == null || reply.Body.Length == 0) Deliver(done, SynthesisResult.Failed("the speech server sent no audio"));
+            else Deliver(done, SynthesisResult.Ok(reply.Body, format));
+        }
+
+        // A callback that throws must not vanish with its task: log it.
+        private static void Deliver<T>(Action<T> done, T value)
+        {
+            try { done(value); }
+            catch (Exception e) { Companion.AI.Diagnostics.Log.Warning("[SpeechClient] A callback failed: " + e); }
         }
 
         /// <summary>The <c>/v1/audio/speech</c> body.</summary>
@@ -132,11 +148,11 @@ namespace Companion.AI
                 .EndObject().ToString();
 
         /// <summary>Reads a transcription answer: <c>{"text": ...}</c>.</summary>
-        public static TranscriptionResult ReadTranscription(HttpResponse response)
+        public static TranscriptionResult ReadTranscription(HttpReply response)
         {
             if (response == null) return TranscriptionResult.Failed("no answer");
-            if (!response.IsSuccess) return TranscriptionResult.Failed("transcription failed (" + response.Describe() + ")");
-            var root = JsonNode.TryParse(response.Text, out _);
+            if (!response.IsSuccess) return TranscriptionResult.Failed("transcription failed (" + AiHttp.Describe(response) + ")");
+            var root = JsonNode.TryParse(AiHttp.TextOf(response), out _);
             string text = root?["text"]?.AsString;
             if (text == null) return TranscriptionResult.Failed("the speech server's answer could not be read");
             if (string.IsNullOrWhiteSpace(text)) return TranscriptionResult.Failed("nothing was heard");

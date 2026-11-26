@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
 
-namespace Companion.Json
+namespace Companion.AI.Json
 {
     public enum JsonType { Null, Bool, Number, String, Array, Object }
 

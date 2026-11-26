@@ -1,6 +1,6 @@
 using System;
 
-namespace Companion.Diagnostics
+namespace Companion.AI.Diagnostics
 {
     /// <summary>
     /// The log for engine-free code. It writes nowhere until the Unity layer (or a test) sets the sinks; the Unity layer

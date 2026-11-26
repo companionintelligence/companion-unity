@@ -1,4 +1,4 @@
-using Companion.Settings;
+using Companion.Core.Settings;
 
 namespace Companion.AI
 {
@@ -20,8 +20,8 @@ namespace Companion.AI
         public const string NoticeVersion = "1";
 
         /// <summary>True until the user closes the notice. It does not depend on any server setting.</summary>
-        public static bool NoticeNeeded => SettingsResolver.GetOverride(AiKeys.AiNoticeAcknowledged) != NoticeVersion;
+        public static bool NoticeNeeded => AiSettings.GetOverride(AiKeys.AiNoticeAcknowledged) != NoticeVersion;
 
-        public static void Acknowledge() => SettingsResolver.SetOverride(AiKeys.AiNoticeAcknowledged, NoticeVersion);
+        public static void Acknowledge() => AiSettings.SetOverride(AiKeys.AiNoticeAcknowledged, NoticeVersion);
     }
 }

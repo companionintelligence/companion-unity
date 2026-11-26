@@ -1,7 +1,8 @@
 using System.Linq;
-using Companion.Json;
-using Companion.Net;
-using Companion.Settings;
+using Companion.AI.Json;
+using Companion.AI.Net;
+using Companion.Core.Net;
+using Companion.Core.Settings;
 using NUnit.Framework;
 
 namespace Companion.AI.Tests
@@ -66,7 +67,7 @@ namespace Companion.AI.Tests
             _sandbox.Store.SetString("Companion.Url.Llm", "https://prefs.example.lan");
             var check = _llm.ResolveEndpoint(false, NoHosts);
             Assert.AreEqual("https://prefs.example.lan", check.Url.ToString());
-            Assert.AreEqual(SettingsResolver.SourcePlayerPrefs, check.Source);
+            Assert.AreEqual(ConfigOverrides.SourcePlayerPrefs, check.Source);
         }
 
         [Test]
@@ -216,7 +217,7 @@ namespace Companion.AI.Tests
             var call = _transport.Calls.Single();
             Assert.AreEqual("POST", call.Request.Method);
             Assert.AreEqual(Server + "/api/generate", call.Request.Url);
-            Assert.AreEqual("application/json", call.Request.ContentType);
+            Assert.AreEqual("application/json", call.Request.ContentType());
             Assert.AreEqual(30, call.Request.TimeoutSeconds);
             Assert.IsFalse(_client.Ask("again?", null, r => { }), "one question at a time");
 
@@ -274,12 +275,12 @@ namespace Companion.AI.Tests
             Assert.AreEqual(2, _transport.Calls.Count, "both loads go out together");
             var generate = _transport.Calls[0].Request;
             Assert.AreEqual(Server + "/api/generate", generate.Url);
-            Assert.AreEqual("{\"model\":\"llava:7b\",\"prompt\":\"\",\"stream\":false,\"options\":{\"num_ctx\":4096}}", generate.BodyText,
+            Assert.AreEqual("{\"model\":\"llava:7b\",\"prompt\":\"\",\"stream\":false,\"options\":{\"num_ctx\":4096}}", generate.BodyText(),
                 "an empty prompt loads the model and generates nothing");
             Assert.AreEqual(120, generate.TimeoutSeconds);
             var chat = _transport.Calls[1].Request;
             Assert.AreEqual(Server + "/api/chat", chat.Url);
-            Assert.AreEqual("{\"model\":\"granite3-guardian:2b\",\"messages\":[],\"stream\":false,\"options\":{\"num_ctx\":2048}}", chat.BodyText);
+            Assert.AreEqual("{\"model\":\"granite3-guardian:2b\",\"messages\":[],\"stream\":false,\"options\":{\"num_ctx\":2048}}", chat.BodyText());
 
             _transport.Respond(_transport.Calls[0], 200, "{\"model\":\"llava:7b\",\"response\":\"\",\"done\":true}");
             Assert.AreEqual("pending", outcome, "done only when both are loaded");
@@ -308,8 +309,7 @@ namespace Companion.AI.Tests
             LlmReply reply = null;
             _client.Ask("hello", null, r => reply = r);
             var call = _transport.Calls.Single();
-            call.IsDone = true;
-            call.Done(new HttpResponse(0, null, "Request timeout", false, true));
+            _transport.Complete(call, FakeTransport.Timeout());
             StringAssert.Contains("may still be loading llava:7b", reply.Error);
         }
 

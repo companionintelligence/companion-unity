@@ -2,7 +2,7 @@
     "name": "Companion.AI.Avatar",
     "rootNamespace": "Companion.AI.Avatar",
     "references": [
-        "Companion.Shared",
+        "Companion.Core.Shared",
         "Companion.AI",
         "Companion.AI.Unity",
         "uLipSync.Runtime"

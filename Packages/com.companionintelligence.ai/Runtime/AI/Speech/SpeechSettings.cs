@@ -1,8 +1,9 @@
 using System;
 using System.Collections.Generic;
-using Companion.Diagnostics;
-using Companion.Net;
-using Companion.Settings;
+using Companion.AI.Diagnostics;
+using Companion.AI.Net;
+using Companion.Core.Net;
+using Companion.Core.Settings;
 
 namespace Companion.AI
 {
@@ -76,7 +77,7 @@ namespace Companion.AI
         {
             get
             {
-                var value = SettingsResolver.GetOverride(AiKeys.SpeechProvider);
+                var value = AiSettings.GetOverride(AiKeys.SpeechProvider);
                 if (value == null) return provider;
                 switch (value.Trim().ToLowerInvariant())
                 {
@@ -88,7 +89,7 @@ namespace Companion.AI
         }
 
         /// <summary>Cloud opt-in after the PlayerPrefs override.</summary>
-        public bool EffectiveCloudOptIn => SettingsResolver.GetBoolOverride(AiKeys.SpeechCloudOptIn) ?? cloudOptIn;
+        public bool EffectiveCloudOptIn => AiSettings.GetBoolOverride(AiKeys.SpeechCloudOptIn) ?? cloudOptIn;
 
         /// <summary>True when the reply audio is WAV (anything but "mp3").</summary>
         public bool WantsWav => !string.Equals((ttsFormat ?? string.Empty).Trim(), "mp3", StringComparison.OrdinalIgnoreCase);
@@ -116,13 +117,13 @@ namespace Companion.AI
         public string ResolveApiKey()
         {
             string value = EffectiveProvider == SpeechProvider.Cloud
-                ? SettingsResolver.GetOverride(AiKeys.SpeechCloudApiKey) ?? SettingsResolver.GetEnvironment(AiKeys.SpeechCloudApiKey)
-                : SettingsResolver.GetOverride(AiKeys.SpeechToken) ?? SettingsResolver.GetEnvironment(AiKeys.SpeechToken);
+                ? AiSettings.GetOverride(AiKeys.SpeechCloudApiKey) ?? AiSettings.GetEnvironment(AiKeys.SpeechCloudApiKey)
+                : AiSettings.GetOverride(AiKeys.SpeechToken) ?? AiSettings.GetEnvironment(AiKeys.SpeechToken);
             return value ?? string.Empty;
         }
 
         /// <summary>The self-hosted base URL after overrides (may be empty).</summary>
-        public string ResolveSelfHostedBaseUrl(out string source) => SettingsResolver.Resolve(AiKeys.SpeechUrl, selfHostedBaseUrl, out source);
+        public string ResolveSelfHostedBaseUrl(out string source) => AiSettings.Resolve(AiKeys.SpeechUrl, selfHostedBaseUrl, out source);
 
         /// <summary>The usable URL of one direction, or null with a warning logged once per distinct reason.</summary>
         public string UsableUrl(bool speechToText, out string problem)

@@ -1,5 +1,5 @@
 using System.Collections.Generic;
-using Companion.Settings;
+using Companion.Core.Settings;
 
 namespace Companion.AI
 {

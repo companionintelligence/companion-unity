@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Runtime.CompilerServices;
-using Companion.Permissions;
+using Companion.AI.Permissions;
 
 namespace Companion.AI.Tests
 {

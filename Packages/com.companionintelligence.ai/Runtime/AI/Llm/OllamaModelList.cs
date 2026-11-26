@@ -1,6 +1,6 @@
 using System;
 using System.Collections.Generic;
-using Companion.Json;
+using Companion.AI.Json;
 
 namespace Companion.AI
 {

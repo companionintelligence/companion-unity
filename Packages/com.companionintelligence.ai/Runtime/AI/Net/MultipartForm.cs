@@ -2,7 +2,7 @@ using System;
 using System.IO;
 using System.Text;
 
-namespace Companion.Net
+namespace Companion.AI.Net
 {
     /// <summary>
     /// A multipart/form-data body (RFC 7578), as an OpenAI-style <c>/v1/audio/transcriptions</c> takes it: text fields and

@@ -1,5 +1,5 @@
 using System;
-using Companion.Diagnostics;
+using Companion.AI.Diagnostics;
 
 namespace Companion.AI
 {

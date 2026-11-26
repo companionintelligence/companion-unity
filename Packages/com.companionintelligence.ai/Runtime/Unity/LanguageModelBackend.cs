@@ -1,5 +1,6 @@
 using System;
-using Companion.Net;
+using Companion.AI.Net;
+using Companion.Core.Net;
 using UnityEngine;
 
 namespace Companion.AI.Unity
@@ -42,7 +43,7 @@ namespace Companion.AI.Unity
         {
             get
             {
-                if (_client == null && config != null) _client = new OllamaClient(config.settings, _transport ?? UnityHttpTransport.Shared);
+                if (_client == null && config != null) _client = new OllamaClient(config.settings, _transport ?? AiRuntime.Transport);
                 return _client;
             }
         }
@@ -51,7 +52,7 @@ namespace Companion.AI.Unity
         {
             get
             {
-                if (_checker == null && config != null) _checker = new GuardianChecker(config.settings, _transport ?? UnityHttpTransport.Shared);
+                if (_checker == null && config != null) _checker = new GuardianChecker(config.settings, _transport ?? AiRuntime.Transport);
                 return _checker;
             }
         }
@@ -81,15 +82,15 @@ namespace Companion.AI.Unity
         }
 
         /// <summary>Reads the server's model list for the settings panel.</summary>
-        public IHttpCall ListModels(Action<ModelListResult> done)
+        public void ListModels(Action<ModelListResult> done)
         {
             var client = Client;
             if (client == null)
             {
                 done?.Invoke(new ModelListResult(null, "no LlmConfig"));
-                return CompletedCall.Instance;
+                return;
             }
-            return client.ListModels(done);
+            client.ListModels(done);
         }
 
         // ILanguageModel

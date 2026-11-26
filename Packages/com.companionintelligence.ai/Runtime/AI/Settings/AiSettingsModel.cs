@@ -1,7 +1,8 @@
 using System;
 using System.Collections.Generic;
-using Companion.Net;
-using Companion.Settings;
+using Companion.AI.Net;
+using Companion.Core.Net;
+using Companion.Core.Settings;
 
 namespace Companion.AI
 {
@@ -111,7 +112,7 @@ namespace Companion.AI
         public Func<ReplyReport, string> SendReport { get; set; }
 
         /// <summary>The app version a report names.</summary>
-        public string AppVersion { get; set; } = BuildInfo.AppVersion;
+        public string AppVersion { get; set; } = AppInfo.Version;
 
         /// <summary>True after the first Report press hid the reply, until the report is sent or cancelled.</summary>
         public bool ReportPending => _reportedReply != null;
@@ -226,27 +227,27 @@ namespace Companion.AI
             string value = text == null ? string.Empty : text.Trim();
             if (value.Length == 0)
             {
-                SettingsResolver.SetOverride(key, null);
+                AiSettings.SetOverride(key, null);
                 if (id == SettingId.LlmEndpoint)
                 {
-                    SettingsResolver.SetOverride(AiKeys.LlmHost, null);
+                    AiSettings.SetOverride(AiKeys.LlmHost, null);
                     ForgetServerModels();
                 }
                 message = "Override removed; the configured default applies.";
                 return true;
             }
 
-            var check = CleartextPolicy.Evaluate(value, _isDevelopmentBuild, _devAllowlist, SettingsResolver.SourcePlayerPrefs);
+            var check = CleartextPolicy.Evaluate(value, _isDevelopmentBuild, _devAllowlist, ConfigOverrides.SourcePlayerPrefs);
             if (check.Status == EndpointStatus.Invalid || check.Status == EndpointStatus.CleartextBlocked)
             {
                 message = check.Message;
                 return false;
             }
 
-            SettingsResolver.SetOverride(key, check.Url.ToString());
+            AiSettings.SetOverride(key, check.Url.ToString());
             if (id == SettingId.LlmEndpoint)
             {
-                SettingsResolver.SetOverride(AiKeys.LlmHost, null); // the URL supersedes the legacy host
+                AiSettings.SetOverride(AiKeys.LlmHost, null); // the URL supersedes the legacy host
                 ForgetServerModels(); // the list described the previous server
             }
 
@@ -297,7 +298,7 @@ namespace Companion.AI
         /// <summary>Removes every override the panel wrote.</summary>
         public void ResetAll()
         {
-            SettingsResolver.ClearOverrides(AiKeys.PanelKeys);
+            AiSettings.ClearOverrides(AiKeys.PanelKeys);
             CancelPending();
             ForgetServerModels(); // the LLM server may have changed back to the configured one
         }
@@ -408,7 +409,7 @@ namespace Companion.AI
             int next = index < 0
                 ? (direction >= 0 ? 0 : choices.Count - 1)
                 : ((index + (direction >= 0 ? 1 : -1)) % choices.Count + choices.Count) % choices.Count;
-            SettingsResolver.SetOverride(AiKeys.LlmModel, choices[next]);
+            AiSettings.SetOverride(AiKeys.LlmModel, choices[next]);
             return "LLM model: " + choices[next];
         }
 
@@ -451,7 +452,7 @@ namespace Companion.AI
             if (speech == null) return null;
 
             bool toCloud = speech.EffectiveProvider != SpeechProvider.Cloud;
-            SettingsResolver.SetOverride(AiKeys.SpeechProvider, toCloud ? "cloud" : "selfhosted");
+            AiSettings.SetOverride(AiKeys.SpeechProvider, toCloud ? "cloud" : "selfhosted");
             CloudOptInPending = false;
             if (!toCloud) return "Self-hosted speech selected.";
             return speech.EffectiveCloudOptIn
@@ -466,7 +467,7 @@ namespace Companion.AI
 
             if (speech.EffectiveCloudOptIn)
             {
-                SettingsResolver.SetOverride(AiKeys.SpeechCloudOptIn, "false");
+                AiSettings.SetOverride(AiKeys.SpeechCloudOptIn, "false");
                 CloudOptInPending = false;
                 return "Cloud speech opt-in removed. Speech stays on your own server.";
             }
@@ -477,7 +478,7 @@ namespace Companion.AI
                 return "Select again to confirm: audio and text will be sent to " + CloudHost(speech) + ".";
             }
 
-            SettingsResolver.SetOverride(AiKeys.SpeechCloudOptIn, "true");
+            AiSettings.SetOverride(AiKeys.SpeechCloudOptIn, "true");
             CloudOptInPending = false;
             return speech.EffectiveProvider == SpeechProvider.Cloud
                 ? "Cloud speech opt-in enabled."

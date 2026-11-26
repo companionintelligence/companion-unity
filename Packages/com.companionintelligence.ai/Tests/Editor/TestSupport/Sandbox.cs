@@ -1,8 +1,8 @@
 using System;
 using System.Collections.Generic;
-using Companion.Diagnostics;
-using Companion.Net;
-using Companion.Settings;
+using Companion.AI.Diagnostics;
+using Companion.Core.Net;
+using Companion.Core.Settings;
 
 namespace Companion.AI.Tests
 {
@@ -13,18 +13,20 @@ namespace Companion.AI.Tests
     /// </summary>
     internal sealed class Sandbox : IDisposable
     {
-        public readonly MemorySettingsStore Store = new MemorySettingsStore();
+        public readonly TestStore Store = new TestStore();
         public readonly Dictionary<string, string> Environment = new Dictionary<string, string>();
         public readonly List<string> Warnings = new List<string>();
         public readonly List<string> Infos = new List<string>();
+        private readonly Func<bool> _development;
 
         public Sandbox()
         {
-            SettingsResolver.ResetToDefaults();
-            SettingsResolver.Store = Store;
-            SettingsResolver.EnvironmentReader = key => Environment.TryGetValue(key, out var value) ? value : null;
+            _development = CleartextPolicy.DevelopmentBuildReader;
+            ConfigOverrides.Store = Store;
+            ConfigOverrides.EnvironmentReader = key => key != null && Environment.TryGetValue(key, out var value) ? value : null;
             CleartextPolicy.ClearDevAllowlist();
-            BuildInfo.IsDevelopmentBuild = false;
+            CleartextPolicy.DevelopmentBuildReader = () => false;
+            AiSettings.ResetWarnings();
             Log.WarningSink = Warnings.Add;
             Log.InfoSink = Infos.Add;
             AiReplies.Clear();
@@ -33,9 +35,10 @@ namespace Companion.AI.Tests
 
         public void Dispose()
         {
-            SettingsResolver.ResetToDefaults();
+            ConfigOverrides.ResetToDefaults();
             CleartextPolicy.ClearDevAllowlist();
-            BuildInfo.IsDevelopmentBuild = false;
+            CleartextPolicy.DevelopmentBuildReader = _development;
+            AiSettings.ResetWarnings();
             Log.WarningSink = null;
             Log.InfoSink = null;
             AiReplies.Clear();

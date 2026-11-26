@@ -34,7 +34,8 @@
   <ItemGroup>
     <Compile Include="Program.cs" />
     <Compile Include="Live.cs" />
-    <Compile Include="../../Runtime/Shared/**/*.cs" Link="Shared/%(RecursiveDir)%(Filename)%(Extension)" />
+    <!-- The core package's engine-free assembly (Companion.Core.Shared): settings, the transport policy, the HTTP seam. -->
+    <Compile Include="../../../com.companionintelligence.core/Runtime/Shared/**/*.cs" Link="Core/%(RecursiveDir)%(Filename)%(Extension)" />
     <Compile Include="../../Runtime/AI/**/*.cs" Link="AI/%(RecursiveDir)%(Filename)%(Extension)" />
     <Compile Include="../../Tests/Editor/**/*.cs" Link="Tests/%(RecursiveDir)%(Filename)%(Extension)" />
   </ItemGroup>

@@ -1,9 +1,10 @@
 using System;
 using System.Linq;
 using System.Text;
-using Companion.Json;
-using Companion.Net;
-using Companion.Settings;
+using Companion.AI.Json;
+using Companion.AI.Net;
+using Companion.Core.Net;
+using Companion.Core.Settings;
 using NUnit.Framework;
 
 namespace Companion.AI.Tests
@@ -89,7 +90,7 @@ namespace Companion.AI.Tests
     }
 
     /// <summary>Where settings come from, and the move from the XRScan names.</summary>
-    public class SettingsResolverTests
+    public class AiSettingsTests
     {
         private static readonly SettingKey Key = new SettingKey("Companion.Test.Url", "COMPANION_TEST_URL", "XRScan.TestUrl", "XRSCAN_TEST_URL");
         private Sandbox _sandbox;
@@ -102,46 +103,46 @@ namespace Companion.AI.Tests
         {
             _sandbox.Store.SetString(Key.PrefsKey, " https://prefs.example.lan ");
             _sandbox.Environment[Key.EnvKey] = "https://env.example.lan";
-            Assert.AreEqual("https://prefs.example.lan", SettingsResolver.Resolve(Key, "https://asset.example.lan", out string source));
-            Assert.AreEqual(SettingsResolver.SourcePlayerPrefs, source);
+            Assert.AreEqual("https://prefs.example.lan", AiSettings.Resolve(Key, "https://asset.example.lan", out string source));
+            Assert.AreEqual(ConfigOverrides.SourcePlayerPrefs, source);
 
             _sandbox.Store.DeleteKey(Key.PrefsKey);
-            Assert.AreEqual("https://env.example.lan", SettingsResolver.Resolve(Key, "https://asset.example.lan", out source));
-            Assert.AreEqual(SettingsResolver.SourceEnvironment, source);
+            Assert.AreEqual("https://env.example.lan", AiSettings.Resolve(Key, "https://asset.example.lan", out source));
+            Assert.AreEqual(ConfigOverrides.SourceEnvironment, source);
 
             _sandbox.Environment.Clear();
-            Assert.AreEqual("https://asset.example.lan", SettingsResolver.Resolve(Key, " https://asset.example.lan ", out source));
-            Assert.AreEqual(SettingsResolver.SourceAsset, source);
-            Assert.AreEqual(string.Empty, SettingsResolver.Resolve(Key, "  ", out _));
+            Assert.AreEqual("https://asset.example.lan", AiSettings.Resolve(Key, " https://asset.example.lan ", out source));
+            Assert.AreEqual(ConfigOverrides.SourceAsset, source);
+            Assert.AreEqual(string.Empty, AiSettings.Resolve(Key, "  ", out _));
         }
 
         [Test]
         public void TheOldNames_StillWork_AfterTheNewOnes()
         {
             _sandbox.Store.SetString(Key.LegacyPrefsKey, "https://old-prefs.example.lan");
-            Assert.AreEqual("https://old-prefs.example.lan", SettingsResolver.GetOverride(Key), "a value the migration has not moved yet");
+            Assert.AreEqual("https://old-prefs.example.lan", AiSettings.GetOverride(Key), "a value the migration has not moved yet");
             _sandbox.Store.SetString(Key.PrefsKey, "https://new-prefs.example.lan");
-            Assert.AreEqual("https://new-prefs.example.lan", SettingsResolver.GetOverride(Key), "the new key wins");
+            Assert.AreEqual("https://new-prefs.example.lan", AiSettings.GetOverride(Key), "the new key wins");
 
             _sandbox.Environment[Key.LegacyEnvKey] = "https://old-env.example.lan";
-            Assert.AreEqual("https://old-env.example.lan", SettingsResolver.GetEnvironment(Key));
+            Assert.AreEqual("https://old-env.example.lan", AiSettings.GetEnvironment(Key));
             Assert.AreEqual(1, _sandbox.Warnings.Count(w => w.Contains("XRSCAN_TEST_URL") && w.Contains("COMPANION_TEST_URL")),
                 "the old variable is named, with its replacement");
-            SettingsResolver.GetEnvironment(Key);
+            AiSettings.GetEnvironment(Key);
             Assert.AreEqual(1, _sandbox.Warnings.Count, "warned once");
 
             _sandbox.Environment[Key.EnvKey] = "https://new-env.example.lan";
-            Assert.AreEqual("https://new-env.example.lan", SettingsResolver.GetEnvironment(Key));
+            Assert.AreEqual("https://new-env.example.lan", AiSettings.GetEnvironment(Key));
         }
 
         [Test]
         public void SettingAValue_RemovesTheOldKey_SoItCannotComeBack()
         {
             _sandbox.Store.SetString(Key.LegacyPrefsKey, "https://old.example.lan");
-            SettingsResolver.SetOverride(Key, "https://new.example.lan");
+            AiSettings.SetOverride(Key, "https://new.example.lan");
             Assert.IsNull(_sandbox.Store.GetString(Key.LegacyPrefsKey));
-            SettingsResolver.SetOverride(Key, " ");
-            Assert.IsNull(SettingsResolver.GetOverride(Key), "cleared, and the old value is gone too");
+            AiSettings.SetOverride(Key, " ");
+            Assert.IsNull(AiSettings.GetOverride(Key), "cleared, and the old value is gone too");
         }
 
         [Test]
@@ -149,7 +150,7 @@ namespace Companion.AI.Tests
         {
             _sandbox.Store.SetString(Key.PrefsKey, "a");
             _sandbox.Store.SetString(Key.LegacyPrefsKey, "b");
-            SettingsResolver.ClearOverrides(new[] { Key });
+            AiSettings.ClearOverrides(new[] { Key });
             Assert.AreEqual(0, _sandbox.Store.Count);
         }
 
@@ -174,149 +175,39 @@ namespace Companion.AI.Tests
             Assert.AreEqual(1, _sandbox.Store.Saves, "a second run writes nothing");
         }
 
-        [TestCase("1", true)] [TestCase("TRUE", true)] [TestCase("yes", true)] [TestCase("on", true)]
-        [TestCase("0", false)] [TestCase("false", false)] [TestCase("no", false)] [TestCase("Off", false)]
-        [TestCase("maybe", null)] [TestCase(null, null)]
-        public void Booleans_AreParsedStrictly(string text, bool? expected)
-        {
-            Assert.AreEqual(expected, SettingsResolver.ParseBool(text));
-        }
-
         [Test]
-        public void AThrowingEnvironment_ReadsAsUnset()
+        public void ABooleanOverride_IsReadUnderEitherName()
         {
-            SettingsResolver.EnvironmentReader = _ => throw new System.Security.SecurityException("sandboxed");
-            Assert.IsNull(SettingsResolver.GetEnvironment(Key));
+            var flag = new SettingKey("Companion.Test.Flag", null, "XRScan.TestFlag");
+            _sandbox.Store.SetString(flag.LegacyPrefsKey, "on");
+            Assert.AreEqual(true, AiSettings.GetBoolOverride(flag));
+            _sandbox.Store.SetString(flag.PrefsKey, "0");
+            Assert.AreEqual(false, AiSettings.GetBoolOverride(flag));
         }
     }
 
-    /// <summary>The HTTPS-only policy (ported from companion-agent-unity's EndpointPolicyTests) and the transport's last check.</summary>
-    public class EndpointPolicyTests
+    /// <summary>
+    /// The avatar's side of the HTTPS-only policy; the policy itself is the core package's and has its own tests. The
+    /// tailnet servers the config presets pass a release build, and speech never treats a cloud provider as self-hosted.
+    /// </summary>
+    public class AvatarEndpointTests
     {
         private static readonly string[] NoHosts = new string[0];
 
         [Test]
-        public void TryParse_BareHostDefaultsToHttps()
-        {
-            Assert.IsTrue(EndpointUrl.TryParse("Ollama.Example.LAN:11434", out var url, out _));
-            Assert.AreEqual("https", url.Scheme);
-            Assert.AreEqual("ollama.example.lan", url.Host);
-            Assert.AreEqual(11434, url.Port);
-            Assert.AreEqual("https://ollama.example.lan:11434", url.ToString());
-        }
-
-        [TestCase("ftp://files.example.lan")]
-        [TestCase("https://user:pw@llm.example.lan")]
-        [TestCase("https://llm.example.lan/?key=1")]
-        [TestCase("https://llm.example.lan/#top")]
-        [TestCase("   ")]
-        public void TryParse_RejectsUnsafeOrUnusableInput(string raw)
-        {
-            Assert.IsFalse(EndpointUrl.TryParse(raw, out _, out var error));
-            Assert.IsNotEmpty(error);
-        }
-
-        [Test]
-        public void TryParse_KeepsBasePathAndBracketsIpv6()
-        {
-            Assert.IsTrue(EndpointUrl.TryParse("http://[fd00::5]:8080/api/", out var url, out _));
-            Assert.AreEqual("fd00::5", url.Host);
-            Assert.AreEqual("/api", url.Path);
-            Assert.AreEqual("http://[fd00::5]:8080/api", url.ToString());
-            Assert.AreEqual("http://[fd00::5]:8080/api/v1/audio/speech", url.Combine("v1/audio/speech"));
-        }
-
-        [Test]
-        public void TheTailnetServers_Parse()
+        public void TheTailnetServers_PassAReleaseBuild()
         {
             Assert.IsTrue(EndpointUrl.TryParse("https://beta-red.capybara-ulmer.ts.net:11443", out var llm, out _));
             Assert.AreEqual("https://beta-red.capybara-ulmer.ts.net:11443/api/generate", llm.Combine("/api/generate"));
             Assert.IsTrue(CleartextPolicy.Evaluate("beta-red.capybara-ulmer.ts.net:18000", false, NoHosts, "test").IsUsable);
-        }
-
-        [Test]
-        public void Https_IsAllowedInEveryBuild()
-        {
-            var check = CleartextPolicy.Evaluate("https://llm.example.org", false, NoHosts, "test");
-            Assert.IsTrue(check.IsUsable);
-            Assert.AreEqual("https://llm.example.org", check.Url.ToString());
-        }
-
-        [Test]
-        public void Http_IsBlockedInReleaseBuilds_EvenForAnAllowListedLanHost()
-        {
-            var check = CleartextPolicy.Evaluate("http://192.168.1.20:11434", false, new[] { "192.168.1.20" }, "test");
-            Assert.AreEqual(EndpointStatus.CleartextBlocked, check.Status);
-            Assert.IsFalse(check.IsUsable);
-            StringAssert.Contains(".invalid", check.UrlOrUnavailable("llm"));
-        }
-
-        [Test]
-        public void Http_InDevelopmentBuilds_NeedsTheExplicitAllowlist()
-        {
-            Assert.AreEqual(EndpointStatus.CleartextBlocked, CleartextPolicy.Evaluate("http://192.168.1.20:11434", true, NoHosts, "test").Status);
-            var allowed = CleartextPolicy.Evaluate("http://192.168.1.20:11434", true, new[] { "192.168.1.20" }, "test");
-            Assert.IsTrue(allowed.IsUsable);
-            Assert.AreEqual("http://192.168.1.20:11434", allowed.Url.ToString());
-        }
-
-        [Test]
-        public void Http_ToAPublicHost_IsBlockedEvenWhenListed()
-        {
-            Assert.AreEqual(EndpointStatus.CleartextBlocked,
-                CleartextPolicy.Evaluate("http://llm.example.org", true, new[] { "llm.example.org" }, "test").Status);
-        }
-
-        [TestCase("localhost", true)]
-        [TestCase("127.0.0.1", true)]
-        [TestCase("10.1.2.3", true)]
-        [TestCase("172.16.0.1", true)]
-        [TestCase("172.32.0.1", false)]
-        [TestCase("192.168.0.9", true)]
-        [TestCase("169.254.1.1", true)]
-        [TestCase("100.64.0.1", false)]
-        [TestCase("8.8.8.8", false)]
-        [TestCase("fd12::1", true)]
-        [TestCase("2001:4860::1", false)]
-        [TestCase("hub.local", true)]
-        [TestCase("nas", true)]
-        [TestCase("example.com", false)]
-        [TestCase("beta-red.capybara-ulmer.ts.net", false)]
-        [TestCase("1.2.3", false)]
-        public void IsLanHost(string host, bool expected)
-        {
-            Assert.AreEqual(expected, CleartextPolicy.IsLanHost(host));
-        }
-
-        [Test]
-        public void Sanitize_KeepsNormalizedLanHostsAndRejectsPublicOnes()
-        {
-            var kept = CleartextPolicy.Sanitize(new[] { "http://192.168.1.20:11434", "HUB.LOCAL", "example.com", "192.168.1.20", " " }, out var rejected);
-            CollectionAssert.AreEqual(new[] { "192.168.1.20", "hub.local" }, kept);
-            CollectionAssert.AreEqual(new[] { "example.com" }, rejected);
-        }
-
-        [Test]
-        public void Apply_UsesTheAllowlistOnlyInDevelopmentBuilds()
-        {
-            try
-            {
-                var rejected = CleartextPolicy.Apply(new[] { "192.168.1.20", "llm.example.org" }, true);
-                CollectionAssert.AreEqual(new[] { "192.168.1.20" }, CleartextPolicy.DevAllowlist);
-                CollectionAssert.AreEqual(new[] { "llm.example.org" }, rejected);
-                CleartextPolicy.Apply(new[] { "192.168.1.20" }, false);
-                Assert.AreEqual(0, CleartextPolicy.DevAllowlist.Count);
-            }
-            finally
-            {
-                CleartextPolicy.ClearDevAllowlist();
-            }
+            Assert.IsFalse(CleartextPolicy.IsLanHost("beta-red.capybara-ulmer.ts.net"), "a tailnet name is not a LAN host: http stays off");
         }
 
         [TestCase("api.openai.com", true)]
         [TestCase("speech.googleapis.com", true)]
         [TestCase("openai.com.example.lan", false)]
         [TestCase("hub.local", false)]
+        [TestCase("beta-red.capybara-ulmer.ts.net", false)]
         public void CloudProviderHosts_AreRecognized(string host, bool expected)
         {
             Assert.AreEqual(expected, CloudProviderHosts.IsKnownCloudHost(host));
@@ -326,13 +217,10 @@ namespace Companion.AI.Tests
         [TestCase("http://192.168.1.20:11434/api/generate", true, true)]
         [TestCase("http://192.168.1.20:11434/api/generate", false, false)]
         [TestCase("http://llm.example.org/api/generate", true, false)]
-        [TestCase("https://llm.endpoint-unavailable.invalid/api/generate", false, false)]
-        [TestCase("https://user:pw@llm.example.org/", false, false)]
         [TestCase("file:///etc/passwd", true, false)]
-        [TestCase("not a url", false, false)]
-        public void TheTransportGuard_SendsOnlyWhatThePolicyAllows(string url, bool development, bool allowed)
+        public void TheTransportsOwnCheck_SendsOnlyWhatThePolicyAllows(string url, bool development, bool allowed)
         {
-            Assert.AreEqual(allowed, TransportGuard.Allows(url, development, new[] { "192.168.1.20" }, out string reason), reason);
+            Assert.AreEqual(allowed, CleartextPolicy.CheckRequestUrl(url, development, out string reason), reason);
             if (!allowed) Assert.IsNotEmpty(reason);
         }
     }
@@ -370,31 +258,51 @@ namespace Companion.AI.Tests
         }
     }
 
-    /// <summary>Requests carry what the clients put in them.</summary>
-    public class HttpRequestTests
+    /// <summary>The ai clients' use of core's HTTP seam.</summary>
+    public class AiHttpTests
     {
         [Test]
         public void Timeouts_AreWholeSecondsOfAtLeastOne()
         {
-            Assert.AreEqual(1, HttpRequest.Get("https://a", 0f).TimeoutSeconds);
-            Assert.AreEqual(1, HttpRequest.Get("https://a", float.NaN).TimeoutSeconds);
-            Assert.AreEqual(21, HttpRequest.Get("https://a", 20.2f).TimeoutSeconds);
+            Assert.AreEqual(1, AiHttp.Get("https://a", 0f).TimeoutSeconds);
+            Assert.AreEqual(1, AiHttp.Get("https://a", float.NaN).TimeoutSeconds);
+            Assert.AreEqual(21, AiHttp.Get("https://a", 20.2f).TimeoutSeconds);
+            Assert.AreEqual("application/json", AiHttp.PostJson("https://a", "{}", 5).Headers["Content-Type"]);
+            Assert.AreEqual("audio/wav", AiHttp.Post("https://a", new byte[1], "audio/wav", 5).Headers["Content-Type"]);
         }
 
         [Test]
         public void ABlankToken_AddsNoHeader()
         {
-            Assert.IsNull(HttpRequest.Get("https://a", 5).WithBearer("").Header("Authorization"));
-            Assert.AreEqual("Bearer t0k", HttpRequest.Get("https://a", 5).WithBearer("t0k").Header("authorization"));
+            Assert.IsFalse(AiHttp.Get("https://a", 5).WithBearer("").Headers.ContainsKey("Authorization"));
+            Assert.AreEqual("Bearer t0k", AiHttp.Get("https://a", 5).WithBearer("t0k").Headers["Authorization"]);
         }
 
         [Test]
-        public void Responses_SayWhyTheyFailed()
+        public void Replies_SayWhyTheyFailed_AndATimeoutIsToldApart()
         {
             Assert.IsTrue(FakeTransport.Ok("{}").IsSuccess);
-            Assert.AreEqual("HTTP 502", FakeTransport.Status(502, "").Describe());
-            Assert.AreEqual("Cannot connect to destination host", FakeTransport.Unreachable().Describe());
-            Assert.AreEqual("cancelled", new HttpResponse(0, null, "aborted", true).Describe());
+            Assert.AreEqual("HTTP 502", AiHttp.Describe(FakeTransport.Status(502, "")));
+            Assert.AreEqual("Cannot connect to destination host", AiHttp.Describe(FakeTransport.Unreachable()));
+            Assert.IsTrue(AiHttp.TimedOut(FakeTransport.Timeout()), "UnityWebRequest's \"Request timeout\"");
+            Assert.AreEqual("no answer in time", AiHttp.Describe(FakeTransport.Timeout()));
+            Assert.IsFalse(AiHttp.TimedOut(FakeTransport.Unreachable()));
+            Assert.IsFalse(AiHttp.TimedOut(new HttpReply { Status = 0, Error = "Request aborted" }));
+            Assert.AreEqual("{}", AiHttp.TextOf(new HttpReply { Body = System.Text.Encoding.UTF8.GetBytes("{}") }), "the bytes when the transport gave no text");
+        }
+
+        [Test]
+        public void ATransportThatThrows_GivesAFailedReply()
+        {
+            var reply = AiHttp.SendAsync(new ThrowingTransport(), AiHttp.Get("https://a", 5), System.Threading.CancellationToken.None).Result;
+            Assert.IsFalse(reply.IsSuccess);
+            StringAssert.Contains("InvalidOperationException", reply.Error);
+        }
+
+        private sealed class ThrowingTransport : IHttpTransport
+        {
+            public System.Threading.Tasks.Task<HttpReply> SendAsync(HttpCall call, System.Threading.CancellationToken cancellation = default) =>
+                throw new InvalidOperationException("broken");
         }
     }
 }

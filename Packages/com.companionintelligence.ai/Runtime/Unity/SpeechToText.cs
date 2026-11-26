@@ -1,6 +1,7 @@
 using System;
-using Companion.Net;
-using Companion.Permissions;
+using Companion.AI.Net;
+using Companion.Core.Net;
+using Companion.AI.Permissions;
 using UnityEngine;
 
 namespace Companion.AI.Unity
@@ -32,7 +33,7 @@ namespace Companion.AI.Unity
         private double _startedAt;
         private bool _awaitingPermission;
         private bool _stopRequested;
-        private IHttpCall _pending;
+        private System.Threading.CancellationTokenSource _pending;
 
         public enum Phase { Idle, AskingPermission, Listening, Transcribing }
 
@@ -57,7 +58,7 @@ namespace Companion.AI.Unity
         }
 
         private SpeechClient Client =>
-            _client ?? (config != null ? _client = new SpeechClient(config.settings, _transport ?? UnityHttpTransport.Shared) : null);
+            _client ?? (config != null ? _client = new SpeechClient(config.settings, _transport ?? AiRuntime.Transport) : null);
 
         private PermissionTracker Permissions
         {
@@ -135,13 +136,16 @@ namespace Companion.AI.Unity
             DropClip();
 
             SetState(Phase.Transcribing);
-            _pending = Client.Transcribe(wav, result =>
+            var pending = new System.Threading.CancellationTokenSource();
+            _pending = pending;
+            Client.Transcribe(wav, result =>
             {
+                if (!ReferenceEquals(_pending, pending)) return; // cancelled when the component was disabled
                 _pending = null;
                 SetState(Phase.Idle);
                 if (result.IsSuccess) Transcribed?.Invoke(result.Text);
                 else Fail(result.Error);
-            });
+            }, pending.Token);
         }
 
         public void Toggle()
@@ -211,7 +215,9 @@ namespace Companion.AI.Unity
         private void OnDisable()
         {
             if (State == Phase.Listening && _device != null) Microphone.End(_device);
-            _pending?.Abort();
+            var pending = _pending;
+            _pending = null;
+            pending?.Cancel();
             DropClip();
             State = Phase.Idle;
         }

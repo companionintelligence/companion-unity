@@ -1,7 +1,8 @@
 using System;
 using System.Collections.Generic;
-using Companion.Net;
-using Companion.Settings;
+using Companion.AI.Net;
+using Companion.Core.Net;
+using Companion.Core.Settings;
 
 namespace Companion.AI
 {
@@ -89,14 +90,14 @@ namespace Companion.AI
         public int safetyContextLength = DefaultContextLength;
 
         /// <summary>The effective model: PlayerPrefs, then the environment, then <see cref="defaultModel"/>. Read per request.</summary>
-        public string Model => SettingsResolver.Resolve(AiKeys.LlmModel, defaultModel, out _);
+        public string Model => AiSettings.Resolve(AiKeys.LlmModel, defaultModel, out _);
 
         /// <summary>The effective safety model: the environment, then this object, then <see cref="DefaultSafetyModel"/>.</summary>
         public string SafetyModel
         {
             get
             {
-                string value = SettingsResolver.Resolve(AiKeys.SafetyModel, safetyModel, out _);
+                string value = AiSettings.Resolve(AiKeys.SafetyModel, safetyModel, out _);
                 return string.IsNullOrWhiteSpace(value) ? DefaultSafetyModel : value.Trim();
             }
         }
@@ -137,17 +138,17 @@ namespace Companion.AI
 
         private string ResolveRaw(out string source)
         {
-            string value = SettingsResolver.GetOverride(AiKeys.LlmEndpoint);
-            if (value != null) { source = SettingsResolver.SourcePlayerPrefs; return value; }
-            value = SettingsResolver.GetOverride(AiKeys.LlmHost);
-            if (value != null) { source = SettingsResolver.SourcePlayerPrefs; return ComposeFromHost(value); }
+            string value = AiSettings.GetOverride(AiKeys.LlmEndpoint);
+            if (value != null) { source = ConfigOverrides.SourcePlayerPrefs; return value; }
+            value = AiSettings.GetOverride(AiKeys.LlmHost);
+            if (value != null) { source = ConfigOverrides.SourcePlayerPrefs; return ComposeFromHost(value); }
 
-            value = SettingsResolver.GetEnvironment(AiKeys.LlmEndpoint);
-            if (value != null) { source = SettingsResolver.SourceEnvironment; return value; }
-            value = SettingsResolver.GetEnvironment(AiKeys.LlmHost);
-            if (value != null) { source = SettingsResolver.SourceEnvironment; return ComposeFromHost(value); }
+            value = AiSettings.GetEnvironment(AiKeys.LlmEndpoint);
+            if (value != null) { source = ConfigOverrides.SourceEnvironment; return value; }
+            value = AiSettings.GetEnvironment(AiKeys.LlmHost);
+            if (value != null) { source = ConfigOverrides.SourceEnvironment; return ComposeFromHost(value); }
 
-            source = SettingsResolver.SourceAsset;
+            source = ConfigOverrides.SourceAsset;
             if (!string.IsNullOrWhiteSpace(endpoint)) return endpoint.Trim();
             if (!string.IsNullOrWhiteSpace(host)) return ComposeFromHost(host);
             return string.Empty;

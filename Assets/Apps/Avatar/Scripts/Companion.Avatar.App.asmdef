@@ -2,7 +2,7 @@
     "name": "Companion.Avatar.App",
     "rootNamespace": "Companion.Avatar",
     "references": [
-        "Companion.Shared",
+        "Companion.Core.Shared",
         "Companion.AI",
         "Companion.AI.Unity",
         "Companion.AI.Avatar",

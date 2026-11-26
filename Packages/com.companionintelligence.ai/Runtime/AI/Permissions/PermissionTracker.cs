@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
 
-namespace Companion.Permissions
+namespace Companion.AI.Permissions
 {
     /// <summary>Where a runtime permission stands.</summary>
     public enum PermissionState

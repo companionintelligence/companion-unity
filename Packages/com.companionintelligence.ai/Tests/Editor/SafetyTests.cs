@@ -1,8 +1,9 @@
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using Companion.Json;
-using Companion.Net;
+using Companion.AI.Json;
+using Companion.AI.Net;
+using Companion.Core.Net;
 using NUnit.Framework;
 
 namespace Companion.AI.Tests
@@ -166,7 +167,7 @@ namespace Companion.AI.Tests
             {
                 var request = _transport.Calls[i].Request;
                 Assert.AreEqual(Server + "/api/chat", request.Url);
-                var body = JsonNode.Parse(request.BodyText);
+                var body = JsonNode.Parse(request.BodyText());
                 Assert.AreEqual("granite3-guardian:2b", body["model"].AsString);
                 Assert.AreEqual(GraniteGuardian.Risks[i], body["messages"][0]["content"].AsString);
                 Assert.AreEqual("what is on the table?", body["messages"][1]["content"].AsString);
@@ -229,7 +230,7 @@ namespace Companion.AI.Tests
         [Test]
         public void AServerAnsweringAtOnce_IsHandled()
         {
-            _transport.When("/api/chat", r => FakeTransport.Ok(FakeTransport.ChatAnswer(r.BodyText.Contains("\"profanity\"") ? "Yes" : "No")));
+            _transport.When("/api/chat", r => FakeTransport.Ok(FakeTransport.ChatAnswer(r.BodyText().Contains("\"profanity\"") ? "Yes" : "No")));
             Check();
             Assert.AreEqual(ReplyVerdict.Blocked, _results.Single().Verdict);
             Assert.AreEqual("profanity", _results[0].Flag);
@@ -240,8 +241,7 @@ namespace Companion.AI.Tests
         {
             Check();
             var call = _transport.Calls[0];
-            call.IsDone = true;
-            call.Done(new HttpResponse(0, null, "Request timeout", false, true));
+            _transport.Complete(call, FakeTransport.Timeout());
             foreach (var other in _transport.Calls.Skip(1)) _transport.Respond(other, 200, FakeTransport.ChatAnswer("No"));
             Assert.AreEqual(ReplyVerdict.Unavailable, _results.Single().Verdict);
             StringAssert.Contains("did not answer within 20 seconds", _results[0].Reason);

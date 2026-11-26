@@ -1,7 +1,8 @@
 using System;
 using System.Collections;
 using System.IO;
-using Companion.Net;
+using Companion.AI.Net;
+using Companion.Core.Net;
 using UnityEngine;
 using UnityEngine.Networking;
 
@@ -21,7 +22,7 @@ namespace Companion.AI.Unity
         private AudioSource _source;
         private SpeechClient _client;
         private IHttpTransport _transport;
-        private IHttpCall _pending;
+        private System.Threading.CancellationTokenSource _pending;
         private int _generation; // every Speak and Stop moves it on; audio for an older one is dropped
         private AudioClip _clip;
         private bool _playing;
@@ -43,7 +44,7 @@ namespace Companion.AI.Unity
         }
 
         private SpeechClient Client =>
-            _client ?? (config != null ? _client = new SpeechClient(config.settings, _transport ?? UnityHttpTransport.Shared) : null);
+            _client ?? (config != null ? _client = new SpeechClient(config.settings, _transport ?? AiRuntime.Transport) : null);
 
         private void Awake()
         {
@@ -63,7 +64,9 @@ namespace Companion.AI.Unity
 
             Stop(); // a newer line replaces the one playing or on its way
             int generation = ++_generation;
-            _pending = client.Synthesize(text, result =>
+            var pending = new System.Threading.CancellationTokenSource();
+            _pending = pending;
+            client.Synthesize(text, result =>
             {
                 if (generation != _generation) return; // stopped or replaced while the audio was on its way
                 _pending = null;
@@ -74,7 +77,7 @@ namespace Companion.AI.Unity
                 }
                 if (result.Format == "wav") PlayWav(result.Audio, generation);
                 else StartCoroutine(PlayCompressed(result.Audio, generation));
-            });
+            }, pending.Token);
         }
 
         public void Stop()
@@ -82,7 +85,7 @@ namespace Companion.AI.Unity
             _generation++;
             var pending = _pending;
             _pending = null;
-            pending?.Abort();
+            pending?.Cancel();
             StopPlayback();
         }
 

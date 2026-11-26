@@ -2,8 +2,9 @@
     "name": "Companion.AI.Unity",
     "rootNamespace": "Companion.AI.Unity",
     "references": [
-        "Companion.Shared",
-        "Companion.AI"
+        "Companion.Core.Shared",
+        "Companion.AI",
+        "Companion.Core"
     ],
     "includePlatforms": [],
     "excludePlatforms": [],

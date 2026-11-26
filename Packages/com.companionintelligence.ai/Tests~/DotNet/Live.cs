@@ -7,8 +7,10 @@ using System.Linq;
 using System.Net.Http;
 using System.Text;
 using System.Threading;
-using Companion.Json;
-using Companion.Net;
+using System.Threading.Tasks;
+using Companion.AI.Json;
+using Companion.AI.Net;
+using Companion.Core.Net;
 
 namespace Companion.AI.Harness
 {
@@ -28,55 +30,46 @@ namespace Companion.AI.Harness
 
             public PumpedTransport(BlockingCollection<Action> queue) { _queue = queue; }
 
-            private sealed class Call : IHttpCall
+            // As core's UnityHttpTransport: the policy's own check first, UnityWebRequest's words for a timeout and an abort,
+            // and the task completed on the pumping (main) thread.
+            public Task<HttpReply> SendAsync(HttpCall request, CancellationToken cancellation = default)
             {
-                public readonly CancellationTokenSource Cancel = new CancellationTokenSource();
-                public volatile bool Done;
-                public bool IsDone => Done;
-                public void Abort() => Cancel.Cancel();
-            }
+                if (!CleartextPolicy.CheckRequestUrl(request.Url, CleartextPolicy.IsDevelopmentBuild, out string reason))
+                    return Task.FromResult(HttpReply.Refused("Refusing to send a request: " + reason));
 
-            public IHttpCall Send(HttpRequest request, Action<HttpResponse> done)
-            {
-                if (!TransportGuard.Allows(request.Url, out string reason))
-                {
-                    done(HttpResponse.Failed("refused: " + reason));
-                    return CompletedCall.Instance;
-                }
-
-                var call = new Call();
-                call.Cancel.CancelAfter(TimeSpan.FromSeconds(request.TimeoutSeconds));
+                var done = new TaskCompletionSource<HttpReply>();
+                var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(request.TimeoutSeconds));
+                var both = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token, cancellation);
                 var message = new HttpRequestMessage(new HttpMethod(request.Method), request.Url);
-                if (request.Body != null)
+                if (request.Body != null) message.Content = new ByteArrayContent(request.Body);
+                foreach (var header in request.Headers)
                 {
-                    message.Content = new ByteArrayContent(request.Body);
-                    if (request.ContentType != null) message.Content.Headers.TryAddWithoutValidation("Content-Type", request.ContentType);
-                }
-                foreach (var header in request.Headers) message.Headers.TryAddWithoutValidation(header.Key, header.Value);
-
-                var started = Stopwatch.StartNew();
-                _http.SendAsync(message, call.Cancel.Token).ContinueWith(async task =>
-                {
-                    HttpResponse response;
-                    if (task.IsCanceled || call.Cancel.IsCancellationRequested)
+                    if (string.Equals(header.Key, "Content-Type", StringComparison.OrdinalIgnoreCase))
                     {
-                        bool timedOut = started.Elapsed.TotalSeconds >= request.TimeoutSeconds - 0.05;
-                        response = new HttpResponse(0, null, timedOut ? "Request timeout" : "aborted", !timedOut, timedOut);
+                        if (message.Content != null) message.Content.Headers.TryAddWithoutValidation(header.Key, header.Value);
                     }
-                    else if (task.IsFaulted) response = HttpResponse.Failed(task.Exception?.GetBaseException().Message);
+                    else message.Headers.TryAddWithoutValidation(header.Key, header.Value);
+                }
+
+                _http.SendAsync(message, both.Token).ContinueWith(async task =>
+                {
+                    HttpReply reply;
+                    if (task.IsCanceled || both.IsCancellationRequested)
+                        reply = new HttpReply { Status = 0, Error = timeout.IsCancellationRequested && !cancellation.IsCancellationRequested ? "Request timeout" : "Request aborted" };
+                    else if (task.IsFaulted) reply = HttpReply.Refused(task.Exception?.GetBaseException().Message);
                     else
                     {
                         var r = task.Result;
                         byte[] body = await r.Content.ReadAsByteArrayAsync();
-                        response = new HttpResponse((long)r.StatusCode, body, r.IsSuccessStatusCode ? null : "HTTP/1.1 " + (int)r.StatusCode);
+                        reply = new HttpReply
+                        {
+                            Status = (long)r.StatusCode, Body = body, Text = Encoding.UTF8.GetString(body),
+                            Error = r.IsSuccessStatusCode ? null : "HTTP/1.1 " + (int)r.StatusCode,
+                        };
                     }
-                    _queue.Add(() =>
-                    {
-                        call.Done = true;
-                        done(response);
-                    });
+                    _queue.Add(() => done.TrySetResult(reply));
                 });
-                return call;
+                return done.Task;
             }
         }
 
@@ -230,10 +223,10 @@ namespace Companion.AI.Harness
 
         private static JsonNode Get(IHttpTransport transport, string url)
         {
-            HttpResponse response = null;
-            transport.Send(HttpRequest.Get(url, 10), r => response = r);
+            HttpReply response = null;
+            transport.SendAsync(AiHttp.Get(url, 10)).ContinueWith(t => response = t.Result, TaskContinuationOptions.ExecuteSynchronously);
             Pump(() => response != null, 15);
-            return response != null && response.IsSuccess ? JsonNode.TryParse(response.Text, out _) : null;
+            return response != null && response.IsSuccess ? JsonNode.TryParse(AiHttp.TextOf(response), out _) : null;
         }
 
         private static float[] Mono(PcmAudio audio)

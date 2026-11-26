@@ -4,7 +4,8 @@ using Companion.AI.Unity;
 using Companion.Core.Devices;
 using Companion.Core.UI;
 using Companion.Core.XR;
-using Companion.Net;
+using Companion.AI.Net;
+using Companion.Core.Net;
 using UnityEngine;
 using UnityEngine.UI;
 

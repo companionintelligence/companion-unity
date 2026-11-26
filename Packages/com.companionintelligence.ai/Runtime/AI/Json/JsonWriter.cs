@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
 
-namespace Companion.Json
+namespace Companion.AI.Json
 {
     /// <summary>
     /// Writes compact JSON in the order the calls come, so a request body is exactly what a test expects. Engine-free,

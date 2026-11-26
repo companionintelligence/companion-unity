@@ -2,8 +2,8 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
-using Companion.Permissions;
-using Companion.Settings;
+using Companion.AI.Permissions;
+using Companion.Core.Settings;
 using NUnit.Framework;
 
 namespace Companion.AI.Tests
@@ -298,24 +298,23 @@ namespace Companion.AI.Tests
         }
 
         [Test]
-        public void TheEngineFreeCode_SendsOnlyThroughTheHttpSeam()
+        public void TheEngineFreeCode_SendsOnlyThroughTheCoreHttpSeam()
         {
             CollectionAssert.IsEmpty(Matching("AI", @"HttpClient|WebRequest|TcpClient|Socket\b|WebClient"));
-            CollectionAssert.IsEmpty(Matching("Shared", @"HttpClient|WebRequest|TcpClient|WebClient"));
             CollectionAssert.AreEquivalent(new[] { "Llm/OllamaClient.cs", "Safety/GuardianChecker.cs", "Speech/SpeechClient.cs" },
-                Matching("AI", @"_transport\.Send\("));
+                Matching("AI", @"AiHttp\.SendAsync\(_transport"), "every client sends through AiHttp, on core's IHttpTransport");
+            CollectionAssert.AreEquivalent(new[] { "Net/AiHttp.cs" }, Matching("AI", @"transport\.SendAsync\("),
+                "only AiHttp calls the transport itself, so every failure becomes a reply");
         }
 
         [Test]
-        public void TheEngineFreeAssemblies_HaveNoEngineReference()
+        public void TheEngineFreeAssembly_HasNoEngineReference_AndReferencesOnlyCoresSharedAssembly()
         {
-            foreach (var asmdef in new[] { TestPaths.Combine("Runtime", "Shared", "Companion.Shared.asmdef"), TestPaths.Combine("Runtime", "AI", "Companion.AI.asmdef") })
-            {
-                string text = File.ReadAllText(asmdef);
-                StringAssert.Contains("\"noEngineReferences\": true", text, asmdef);
-            }
+            string asmdef = File.ReadAllText(TestPaths.Combine("Runtime", "AI", "Companion.AI.asmdef"));
+            StringAssert.Contains("\"noEngineReferences\": true", asmdef);
+            StringAssert.Contains("\"Companion.Core.Shared\"", asmdef);
             CollectionAssert.IsEmpty(Matching("AI", @"using UnityEngine|using UnityEditor"));
-            CollectionAssert.IsEmpty(Matching("Shared", @"using UnityEngine|using UnityEditor"));
+            Assert.IsFalse(Directory.Exists(TestPaths.Combine("Runtime", "Shared")), "the interim Companion.Shared is gone: core's is the one");
         }
     }
 }

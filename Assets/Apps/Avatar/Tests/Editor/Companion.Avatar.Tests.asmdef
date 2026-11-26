@@ -2,7 +2,7 @@
     "name": "Companion.Avatar.Tests",
     "rootNamespace": "Companion.Avatar.Tests",
     "references": [
-        "Companion.Shared",
+        "Companion.Core.Shared",
         "Companion.AI",
         "Companion.AI.Unity",
         "Companion.AI.Avatar",

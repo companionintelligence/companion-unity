@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Threading;
-using Companion.Permissions;
+using Companion.AI.Permissions;
 using UnityEngine;
 
 namespace Companion.AI.Unity

@@ -1,6 +1,7 @@
 using System;
+using Companion.Core.Net;
 
-namespace Companion.Net
+namespace Companion.AI.Net
 {
     /// <summary>
     /// Hosts of third-party cloud AI and speech providers. Speech audio and text may only go to one of these after the

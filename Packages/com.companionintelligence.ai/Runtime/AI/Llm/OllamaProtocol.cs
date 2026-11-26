@@ -1,6 +1,7 @@
 using System;
-using Companion.Json;
-using Companion.Net;
+using Companion.AI.Json;
+using Companion.AI.Net;
+using Companion.Core.Net;
 
 namespace Companion.AI
 {
@@ -62,17 +63,16 @@ namespace Companion.AI
         /// Reads a <c>/api/generate</c> answer. A model the server lacks is named with the command that installs it; any other
         /// failure gives a short reason. The reply text is never logged here.
         /// </summary>
-        public static LlmReply ReadGenerateReply(string model, HttpResponse response)
+        public static LlmReply ReadGenerateReply(string model, HttpReply response)
         {
             if (response == null) return LlmReply.Failed("the LLM server gave no answer.");
-            var body = JsonNode.TryParse(response.Text, out _);
+            var body = JsonNode.TryParse(AiHttp.TextOf(response), out _);
             string serverError = body?["error"]?.AsString;
 
             if (serverError != null && serverError.IndexOf("not found", StringComparison.OrdinalIgnoreCase) >= 0)
                 return LlmReply.Failed(model + " is not installed on the LLM server. Install it there: ollama pull " + model);
-            if (response.TimedOut) return LlmReply.Failed("the LLM server did not answer in time; it may still be loading " + model + ".");
-            if (response.Aborted) return LlmReply.Failed("the request was cancelled.");
-            if (response.Status == 0) return LlmReply.Failed("the LLM server could not be reached (" + (response.TransportError ?? "no answer") + ").");
+            if (AiHttp.TimedOut(response)) return LlmReply.Failed("the LLM server did not answer in time; it may still be loading " + model + ".");
+            if (response.Status == 0) return LlmReply.Failed("the LLM server could not be reached (" + (string.IsNullOrWhiteSpace(response.Error) ? "no answer" : response.Error.Trim()) + ").");
             if (!response.IsSuccess) return LlmReply.Failed("the LLM server refused the request (HTTP " + response.Status + ").");
             if (serverError != null) return LlmReply.Failed("the LLM server reported an error running " + model + ".");
 

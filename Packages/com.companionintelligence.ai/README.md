@@ -8,9 +8,8 @@ that speaks. Ported from companion-agent-unity (`CI-Spatial-Agent-Unity`, main f
 
 | Assembly | Folder | Engine | What it holds |
 | --- | --- | --- | --- |
-| `Companion.Shared` | `Runtime/Shared` | none | Settings resolution (PlayerPrefs, then environment, then asset) with the old `XRScan.*` keys still read and migrated; the HTTPS-only endpoint policy; the HTTP seam (`IHttpTransport`); JSON; multipart forms; the permission tracker. Meant for the core package (see its README). |
-| `Companion.AI` | `Runtime/AI` | none | `LlmSettings`, `OllamaClient` (`/api/generate`, `/api/tags`, warm-up), `GuardianChecker` and `GraniteGuardian` (the reply check), `ReplyGate`, `LocalReplyRules`, `SafetyPrompt`, `SpeechSettings`, `SpeechClient` (`/v1/audio/transcriptions`, `/v1/audio/speech`), `WavCodec`, the `Conversation` loop, `AiDisclosure`, `ReplyReporting`, the settings panel's model (`AiSettingsModel`), the viseme table and a GLB reader. |
-| `Companion.AI.Unity` | `Runtime/Unity` | Unity | The config assets, the UnityWebRequest transport, PlayerPrefs, and the components: the LLM backend, microphone speech-to-text, the speaker, the conversation runner. |
+| `Companion.AI` | `Runtime/AI` | none | On the core package's engine-free `Companion.Core.Shared` (settings, the transport policy, the HTTP seam). `AiSettings` reads each setting's old `XRScan.*` key and `XRSCAN_*` variable after its current one, and `SettingsMigration` moves the old keys; `LlmSettings`, `OllamaClient` (`/api/generate`, `/api/tags`, warm-up), `GuardianChecker` and `GraniteGuardian` (the reply check), `ReplyGate`, `LocalReplyRules`, `SafetyPrompt`, `SpeechSettings`, `SpeechClient` (`/v1/audio/transcriptions`, `/v1/audio/speech`), `WavCodec`, the `Conversation` loop, `AiDisclosure`, `ReplyReporting`, the settings panel's model (`AiSettingsModel`), the viseme table and a GLB reader; JSON, multipart forms, `CloudProviderHosts` and the permission tracker. |
+| `Companion.AI.Unity` | `Runtime/Unity` | Unity | The config assets, `AiRuntime` (core's start-up, then the key migration; core's `UnityHttpTransport` for every component), and the components: the LLM backend, microphone speech-to-text, the speaker, the conversation runner. |
 | `Companion.AI.Avatar` | `Runtime/Avatar` | Unity | The avatar rig (`CI_Companion.glb`), lip sync (uLipSync when installed, else an amplitude fallback), gaze, gestures and blinks. |
 
 ## Every reply is checked
@@ -29,7 +28,8 @@ reply. The app also warms both models up at start (`OllamaClient.WarmUp`), at th
 ## Tests
 
 - In Unity: Window > General > Test Runner, EditMode, `Companion.AI.Tests` (engine-free) and `Companion.AI.Tests.Unity`.
-- Outside Unity, the engine-free tests with Unity's own NUnit, no download:
+- Outside Unity, the engine-free tests with Unity's own NUnit, no download (the harness compiles core's
+  `Runtime/Shared` sources too):
 
   ```
   dotnet run --project Packages/com.companionintelligence.ai/Tests~/DotNet

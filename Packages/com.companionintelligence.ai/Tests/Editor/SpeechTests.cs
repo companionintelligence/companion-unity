@@ -1,8 +1,9 @@
 using System;
 using System.Linq;
 using System.Text;
-using Companion.Json;
-using Companion.Net;
+using Companion.AI.Json;
+using Companion.AI.Net;
+using Companion.Core.Net;
 using NUnit.Framework;
 
 namespace Companion.AI.Tests
@@ -142,7 +143,7 @@ namespace Companion.AI.Tests
             var request = _transport.Calls.Single().Request;
             Assert.AreEqual("POST", request.Method);
             Assert.AreEqual(Server + "/v1/audio/transcriptions", request.Url);
-            StringAssert.StartsWith("multipart/form-data; boundary=", request.ContentType);
+            StringAssert.StartsWith("multipart/form-data; boundary=", request.ContentType());
             string body = Encoding.ASCII.GetString(request.Body);
             StringAssert.Contains("name=\"file\"; filename=\"audio.wav\"\r\nContent-Type: audio/wav", body);
             StringAssert.Contains("name=\"model\"\r\n\r\nwhisper-1\r\n", body);
@@ -204,8 +205,8 @@ namespace Companion.AI.Tests
 
             var request = _transport.Calls.Single().Request;
             Assert.AreEqual(Server + "/v1/audio/speech", request.Url);
-            Assert.AreEqual("application/json", request.ContentType);
-            var body = JsonNode.Parse(request.BodyText);
+            Assert.AreEqual("application/json", request.ContentType());
+            var body = JsonNode.Parse(request.BodyText());
             Assert.AreEqual("tts-1", body["model"].AsString);
             Assert.AreEqual("A cup.", body["input"].AsString);
             Assert.AreEqual("alloy", body["voice"].AsString);
@@ -213,8 +214,7 @@ namespace Companion.AI.Tests
             Assert.AreEqual(1.0, body["speed"].AsNumber);
 
             var wav = WavCodec.Encode(new[] { 0.5f, -0.5f }, 1, 24000);
-            _transport.Calls[0].IsDone = true;
-            _transport.Calls[0].Done(new HttpResponse(200, wav, null));
+            _transport.Complete(_transport.Calls[0], new HttpReply { Status = 200, Body = wav });
             Assert.IsTrue(result.IsSuccess);
             Assert.AreEqual("wav", result.Format);
             CollectionAssert.AreEqual(wav, result.Audio);

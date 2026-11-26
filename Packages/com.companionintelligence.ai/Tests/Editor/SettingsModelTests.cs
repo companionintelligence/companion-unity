@@ -1,7 +1,8 @@
 using System;
 using System.Linq;
-using Companion.Net;
-using Companion.Settings;
+using Companion.AI.Net;
+using Companion.Core.Net;
+using Companion.Core.Settings;
 using NUnit.Framework;
 
 namespace Companion.AI.Tests
@@ -36,7 +37,7 @@ namespace Companion.AI.Tests
             Assert.AreEqual("https://llm.example.lan:8443", _sandbox.Store.GetString("Companion.Url.Llm"));
             var check = _config.Llm.ResolveEndpoint(false, NoHosts);
             Assert.IsTrue(check.IsUsable);
-            Assert.AreEqual(SettingsResolver.SourcePlayerPrefs, check.Source);
+            Assert.AreEqual(ConfigOverrides.SourcePlayerPrefs, check.Source);
         }
 
         [Test]
@@ -177,7 +178,7 @@ namespace Companion.AI.Tests
             var model = Release();
             var llm = Row(model, SettingId.LlmEndpoint);
             Assert.IsFalse(llm.IsWarning);
-            StringAssert.Contains("config asset", llm.Detail);
+            StringAssert.Contains(Companion.Core.Settings.ConfigOverrides.SourceAsset, llm.Detail);
             StringAssert.Contains("/v1/audio/transcriptions", Row(model, SettingId.SpeechServer).Detail);
             Assert.IsFalse(_config.NeedsSetup(false, NoHosts));
             Assert.AreEqual("https://beta-red.capybara-ulmer.ts.net:11443", model.BeginTextEntry(SettingId.LlmEndpoint).InitialText);

@@ -1,28 +1,24 @@
-using Companion.Diagnostics;
-using Companion.Net;
-using Companion.Settings;
+using Companion.AI.Diagnostics;
+using Companion.AI.Net;
+using Companion.Core;
+using Companion.Core.Net;
 using UnityEngine;
 
 namespace Companion.AI.Unity
 {
-    /// <summary>PlayerPrefs, the store every setting override lives in on a device.</summary>
-    public sealed class PlayerPrefsSettingsStore : ISettingsStore
-    {
-        public string GetString(string key) => PlayerPrefs.HasKey(key) ? PlayerPrefs.GetString(key, string.Empty) : null;
-        public void SetString(string key, string value) => PlayerPrefs.SetString(key, value ?? string.Empty);
-        public void DeleteKey(string key) => PlayerPrefs.DeleteKey(key);
-        public void Save() => PlayerPrefs.Save();
-    }
-
     /// <summary>
-    /// Connects the engine-free code to Unity before the first scene loads: PlayerPrefs as the settings store, the log
-    /// to the console, the build type for the transport policy, the app version for reports, and the move of the old
-    /// <c>XRScan.*</c> PlayerPrefs keys to their Companion names (<see cref="AiKeys"/>). It runs once per launch, and
-    /// again whenever the Editor reloads scripts.
+    /// Connects the ai package to Unity before the first scene loads. The core package's <see cref="CoreRuntime"/> makes
+    /// PlayerPrefs the settings store and tells the transport policy the build type; on top of that this sends the
+    /// package's log to the console, records the app version reports name, and moves the old <c>XRScan.*</c> PlayerPrefs
+    /// keys to their Companion names (<see cref="AiKeys"/>), once per launch. It also holds the transport every component
+    /// uses: the core package's <see cref="UnityHttpTransport"/>, which refuses any URL the transport policy refuses.
     /// </summary>
     public static class AiRuntime
     {
         public static bool Installed { get; private set; }
+
+        /// <summary>The HTTP transport of every ai component (main thread, UnityWebRequest, policy-checked).</summary>
+        public static IHttpTransport Transport { get; } = new UnityHttpTransport();
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         private static void OnLoad() => Install();
@@ -35,11 +31,10 @@ namespace Companion.AI.Unity
         /// <summary>Safe to call more than once.</summary>
         public static void Install()
         {
-            SettingsResolver.UseDefaultStore(() => new PlayerPrefsSettingsStore());
+            CoreRuntime.Install(); // PlayerPrefs and the build type first: the migration below writes to the store
             Log.InfoSink = message => Debug.Log(message);
             Log.WarningSink = message => Debug.LogWarning(message);
-            BuildInfo.IsDevelopmentBuild = Debug.isDebugBuild;
-            BuildInfo.AppVersion = Application.version;
+            AppInfo.Version = Application.version;
 
             if (!Installed)
             {

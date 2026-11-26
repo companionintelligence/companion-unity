@@ -2,8 +2,9 @@ using System.Collections.Generic;
 using System.Linq;
 using Companion.AI.Avatar;
 using Companion.AI.Unity;
-using Companion.Net;
-using Companion.Settings;
+using Companion.AI.Net;
+using Companion.Core.Net;
+using Companion.Core.Settings;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
@@ -19,15 +20,15 @@ namespace Companion.AI.Tests.Unity
         public void SetUp()
         {
             _store = new MemorySettingsStore();
-            SettingsResolver.Store = _store;
-            SettingsResolver.EnvironmentReader = _ => null;
+            ConfigOverrides.Store = _store;
+            ConfigOverrides.EnvironmentReader = _ => null;
             CleartextPolicy.ClearDevAllowlist();
         }
 
         [TearDown]
         public void TearDown()
         {
-            SettingsResolver.ResetToDefaults();
+            ConfigOverrides.ResetToDefaults();
             CleartextPolicy.ClearDevAllowlist();
         }
 
@@ -36,10 +37,10 @@ namespace Companion.AI.Tests.Unity
         {
             AiRuntime.Install();
             Assert.IsTrue(AiRuntime.Installed);
-            Assert.AreEqual(Debug.isDebugBuild, BuildInfo.IsDevelopmentBuild);
-            Assert.AreEqual(Application.version, BuildInfo.AppVersion);
-            SettingsResolver.ResetToDefaults();
-            Assert.IsInstanceOf<PlayerPrefsSettingsStore>(SettingsResolver.Store, "the default store on a device is PlayerPrefs");
+            Assert.AreEqual(Debug.isDebugBuild, CleartextPolicy.IsDevelopmentBuild);
+            Assert.AreEqual(Application.version, AppInfo.Version);
+            ConfigOverrides.ResetToDefaults();
+            Assert.IsInstanceOf<PlayerPrefsSettingsStore>(ConfigOverrides.Store, "the default store on a device is PlayerPrefs");
         }
 
         [Test]
@@ -92,23 +93,20 @@ namespace Companion.AI.Tests.Unity
         [Test]
         public void TheTransport_RefusesCleartextInARelease_BeforeAnythingIsSent()
         {
-            bool wasDevelopment = BuildInfo.IsDevelopmentBuild;
+            var development = CleartextPolicy.DevelopmentBuildReader;
             try
             {
-                BuildInfo.IsDevelopmentBuild = false;
-                HttpResponse response = null;
-                var call = UnityHttpTransport.Shared.Send(HttpRequest.Get("http://192.168.1.20:11434/api/tags", 5), r => response = r);
-                Assert.IsTrue(call.IsDone);
-                Assert.IsNotNull(response, "refused at once, on the calling thread");
-                Assert.IsFalse(response.IsSuccess);
-                StringAssert.Contains("refused", response.TransportError);
-
-                UnityHttpTransport.Shared.Send(HttpRequest.Get(EndpointCheck.UnavailableUrl("llm") + "/api/tags", 5), r => response = r);
-                StringAssert.Contains("not configured", response.TransportError);
+                CleartextPolicy.DevelopmentBuildReader = () => false;
+                var task = AiRuntime.Transport.SendAsync(AiHttp.Get("http://192.168.1.20:11434/api/tags", 5));
+                Assert.IsTrue(task.IsCompleted, "refused at once, on the calling thread");
+                Assert.IsFalse(task.Result.IsSuccess);
+                Assert.AreEqual(0, task.Result.Status);
+                StringAssert.Contains("Release builds never send plain http", task.Result.Error);
+                Assert.IsInstanceOf<UnityHttpTransport>(AiRuntime.Transport, "the core package's transport");
             }
             finally
             {
-                BuildInfo.IsDevelopmentBuild = wasDevelopment;
+                CleartextPolicy.DevelopmentBuildReader = development;
             }
         }
 

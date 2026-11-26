@@ -1,0 +1,2 @@
+# Compass's scenes for the builder (Assets/Build): one path per line, the first is the start scene.
+Assets/Apps/Compass/Scenes/Compass.unity

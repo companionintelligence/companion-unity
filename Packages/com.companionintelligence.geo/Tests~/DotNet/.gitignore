@@ -1,0 +1,4 @@
+# The repo ignores *.csproj (Unity writes its own); this harness is hand-written, so keep it.
+!*.csproj
+bin/
+obj/

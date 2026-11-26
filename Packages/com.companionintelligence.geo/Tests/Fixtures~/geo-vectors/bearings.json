@@ -1,0 +1,613 @@
+{
+  "schema": "companion-compass/geo-vectors/1",
+  "generator": "scripts/geo-vectors.mjs",
+  "datum": "WGS-84 (a = 6378137 m, f = 1/298.257223563); latitudes and longitudes in degrees, heights in metres above the ellipsoid",
+  "quantity": "Direction of `to` in the tangent (east, north, up) frame at `from`, both at height 0: atan2(east, north) in degrees, clockwise from true north, in [0, 360). It is the direction the AR view draws a place in; a sphere's great-circle bearing differs from it by up to about 0.2 degrees",
+  "tolerance": {
+    "bearingDeg": 0.000001
+  },
+  "cases": [
+    {
+      "id": "due north along a meridian",
+      "from": {
+        "lat": 0,
+        "lon": 0
+      },
+      "to": {
+        "lat": 1,
+        "lon": 0
+      },
+      "expected": {
+        "bearingDeg": 0
+      }
+    },
+    {
+      "id": "due east along the equator",
+      "from": {
+        "lat": 0,
+        "lon": 0
+      },
+      "to": {
+        "lat": 0,
+        "lon": 1
+      },
+      "expected": {
+        "bearingDeg": 90
+      }
+    },
+    {
+      "id": "due west along the equator",
+      "from": {
+        "lat": 0,
+        "lon": 0
+      },
+      "to": {
+        "lat": 0,
+        "lon": -1
+      },
+      "expected": {
+        "bearingDeg": 270
+      }
+    },
+    {
+      "id": "due south along a meridian",
+      "from": {
+        "lat": 47.6,
+        "lon": -122.3
+      },
+      "to": {
+        "lat": 46.6,
+        "lon": -122.3
+      },
+      "expected": {
+        "bearingDeg": 180
+      }
+    },
+    {
+      "id": "San Francisco to Los Angeles",
+      "from": {
+        "lat": 37.7749,
+        "lon": -122.4194
+      },
+      "to": {
+        "lat": 34.0522,
+        "lon": -118.2437
+      },
+      "expected": {
+        "bearingDeg": 136.377052125
+      }
+    },
+    {
+      "id": "London to Paris",
+      "from": {
+        "lat": 51.5007,
+        "lon": -0.1246
+      },
+      "to": {
+        "lat": 48.8566,
+        "lon": 2.3522
+      },
+      "expected": {
+        "bearingDeg": 148.014044024
+      }
+    },
+    {
+      "id": "across the antimeridian, 10 N",
+      "from": {
+        "lat": 10,
+        "lon": 179.999
+      },
+      "to": {
+        "lat": 10,
+        "lon": -179.999
+      },
+      "expected": {
+        "bearingDeg": 89.9998263518
+      }
+    },
+    {
+      "id": "Marina, 100 m towards 30",
+      "from": {
+        "lat": 37.8047,
+        "lon": -122.443
+      },
+      "to": {
+        "lat": 37.8054788354,
+        "lon": -122.442430885
+      },
+      "expected": {
+        "bearingDeg": 30.1039436394
+      }
+    },
+    {
+      "id": "Marina, 100 m towards 135",
+      "from": {
+        "lat": 37.8047,
+        "lon": -122.443
+      },
+      "to": {
+        "lat": 37.8040640836,
+        "lon": -122.442195149
+      },
+      "expected": {
+        "bearingDeg": 134.879345438
+      }
+    },
+    {
+      "id": "Marina, 100 m towards 250",
+      "from": {
+        "lat": 37.8047,
+        "lon": -122.443
+      },
+      "to": {
+        "lat": 37.8043924139,
+        "lon": -122.444069587
+      },
+      "expected": {
+        "bearingDeg": 250.077551254
+      }
+    },
+    {
+      "id": "Marina, 10 km towards 30",
+      "from": {
+        "lat": 37.8047,
+        "lon": -122.443
+      },
+      "to": {
+        "lat": 37.8825835357,
+        "lon": -122.386088456
+      },
+      "expected": {
+        "bearingDeg": 30.0735902647
+      }
+    },
+    {
+      "id": "Marina, 10 km towards 135",
+      "from": {
+        "lat": 37.8047,
+        "lon": -122.443
+      },
+      "to": {
+        "lat": 37.7411083594,
+        "lon": -122.362514923
+      },
+      "expected": {
+        "bearingDeg": 134.842638922
+      }
+    },
+    {
+      "id": "Marina, 10 km towards 250",
+      "from": {
+        "lat": 37.8047,
+        "lon": -122.443
+      },
+      "to": {
+        "lat": 37.7739413895,
+        "lon": -122.549958716
+      },
+      "expected": {
+        "bearingDeg": 250.113815958
+      }
+    },
+    {
+      "id": "Marina, 80 km towards 30",
+      "from": {
+        "lat": 37.8047,
+        "lon": -122.443
+      },
+      "to": {
+        "lat": 38.4277682855,
+        "lon": -121.987707648
+      },
+      "expected": {
+        "bearingDeg": 29.8577716769
+      }
+    },
+    {
+      "id": "Marina, 80 km towards 135",
+      "from": {
+        "lat": 37.8047,
+        "lon": -122.443
+      },
+      "to": {
+        "lat": 37.2959668752,
+        "lon": -121.79911938
+      },
+      "expected": {
+        "bearingDeg": 134.584072805
+      }
+    },
+    {
+      "id": "Marina, 80 km towards 250",
+      "from": {
+        "lat": 37.8047,
+        "lon": -122.443
+      },
+      "to": {
+        "lat": 37.5586311164,
+        "lon": -123.298669728
+      },
+      "expected": {
+        "bearingDeg": 250.369820031
+      }
+    },
+    {
+      "id": "Sydney, 100 m towards 30",
+      "from": {
+        "lat": -33.87,
+        "lon": 151.21
+      },
+      "to": {
+        "lat": -33.8692211646,
+        "lon": 151.210541562
+      },
+      "expected": {
+        "bearingDeg": 30.1154248061
+      }
+    },
+    {
+      "id": "Sydney, 100 m towards 135",
+      "from": {
+        "lat": -33.87,
+        "lon": 151.21
+      },
+      "to": {
+        "lat": -33.8706359164,
+        "lon": 151.210765884
+      },
+      "expected": {
+        "bearingDeg": 134.867510983
+      }
+    },
+    {
+      "id": "Sydney, 100 m towards 250",
+      "from": {
+        "lat": -33.87,
+        "lon": 151.21
+      },
+      "to": {
+        "lat": -33.8703075861,
+        "lon": 151.208982197
+      },
+      "expected": {
+        "bearingDeg": 250.084897026
+      }
+    },
+    {
+      "id": "Sydney, 10 km towards 30",
+      "from": {
+        "lat": -33.87,
+        "lon": 151.21
+      },
+      "to": {
+        "lat": -33.7921164643,
+        "lon": 151.264156151
+      },
+      "expected": {
+        "bearingDeg": 30.1416598742
+      }
+    },
+    {
+      "id": "Sydney, 10 km towards 135",
+      "from": {
+        "lat": -33.87,
+        "lon": 151.21
+      },
+      "to": {
+        "lat": -33.9335916406,
+        "lon": 151.286588364
+      },
+      "expected": {
+        "bearingDeg": 134.899333131
+      }
+    },
+    {
+      "id": "Sydney, 10 km towards 250",
+      "from": {
+        "lat": -33.87,
+        "lon": 151.21
+      },
+      "to": {
+        "lat": -33.9007586105,
+        "lon": 151.108219728
+      },
+      "expected": {
+        "bearingDeg": 250.053503124
+      }
+    },
+    {
+      "id": "Sydney, 80 km towards 30",
+      "from": {
+        "lat": -33.87,
+        "lon": 151.21
+      },
+      "to": {
+        "lat": -33.2469317145,
+        "lon": 151.643249211
+      },
+      "expected": {
+        "bearingDeg": 30.326272165
+      }
+    },
+    {
+      "id": "Sydney, 80 km towards 135",
+      "from": {
+        "lat": -33.87,
+        "lon": 151.21
+      },
+      "to": {
+        "lat": -34.3787331248,
+        "lon": 151.822706911
+      },
+      "expected": {
+        "bearingDeg": 135.125267419
+      }
+    },
+    {
+      "id": "Sydney, 80 km towards 250",
+      "from": {
+        "lat": -33.87,
+        "lon": 151.21
+      },
+      "to": {
+        "lat": -34.1160688836,
+        "lon": 150.395757826
+      },
+      "expected": {
+        "bearingDeg": 249.831144889
+      }
+    },
+    {
+      "id": "Tromso, 100 m towards 30",
+      "from": {
+        "lat": 69.65,
+        "lon": 18.96
+      },
+      "to": {
+        "lat": 69.6507788354,
+        "lon": 18.9612930429
+      },
+      "expected": {
+        "bearingDeg": 30.0191542096
+      }
+    },
+    {
+      "id": "Tromso, 100 m towards 135",
+      "from": {
+        "lat": 69.65,
+        "lon": 18.96
+      },
+      "to": {
+        "lat": 69.6493640836,
+        "lon": 18.9618286387
+      },
+      "expected": {
+        "bearingDeg": 134.975374632
+      }
+    },
+    {
+      "id": "Tromso, 100 m towards 250",
+      "from": {
+        "lat": 69.65,
+        "lon": 18.96
+      },
+      "to": {
+        "lat": 69.6496924139,
+        "lon": 18.9575698743
+      },
+      "expected": {
+        "bearingDeg": 250.016270671
+      }
+    },
+    {
+      "id": "Tromso, 10 km towards 30",
+      "from": {
+        "lat": 69.65,
+        "lon": 18.96
+      },
+      "to": {
+        "lat": 69.7278835357,
+        "lon": 19.0893042859
+      },
+      "expected": {
+        "bearingDeg": 29.9140149144
+      }
+    },
+    {
+      "id": "Tromso, 10 km towards 135",
+      "from": {
+        "lat": 69.65,
+        "lon": 18.96
+      },
+      "to": {
+        "lat": 69.5864083594,
+        "lon": 19.1428638748
+      },
+      "expected": {
+        "bearingDeg": 134.848031326
+      }
+    },
+    {
+      "id": "Tromso, 10 km towards 250",
+      "from": {
+        "lat": 69.65,
+        "lon": 18.96
+      },
+      "to": {
+        "lat": 69.6192413895,
+        "lon": 18.7169874334
+      },
+      "expected": {
+        "bearingDeg": 250.142267141
+      }
+    },
+    {
+      "id": "Tromso, 80 km towards 30",
+      "from": {
+        "lat": 69.65,
+        "lon": 18.96
+      },
+      "to": {
+        "lat": 70.2730682855,
+        "lon": 19.9944342873
+      },
+      "expected": {
+        "bearingDeg": 29.1689509378
+      }
+    },
+    {
+      "id": "Tromso, 80 km towards 135",
+      "from": {
+        "lat": 69.65,
+        "lon": 18.96
+      },
+      "to": {
+        "lat": 69.1412668752,
+        "lon": 20.4229109984
+      },
+      "expected": {
+        "bearingDeg": 133.94919894
+      }
+    },
+    {
+      "id": "Tromso, 80 km towards 250",
+      "from": {
+        "lat": 69.65,
+        "lon": 18.96
+      },
+      "to": {
+        "lat": 69.4039311164,
+        "lon": 17.0158994672
+      },
+      "expected": {
+        "bearingDeg": 251.033568569
+      }
+    },
+    {
+      "id": "Phoenix, 100 m towards 30",
+      "from": {
+        "lat": 33.5,
+        "lon": -112
+      },
+      "to": {
+        "lat": 33.5007788354,
+        "lon": -111.999460765
+      },
+      "expected": {
+        "bearingDeg": 30.1158485627
+      }
+    },
+    {
+      "id": "Phoenix, 100 m towards 135",
+      "from": {
+        "lat": 33.5,
+        "lon": -112
+      },
+      "to": {
+        "lat": 33.4993640836,
+        "lon": -111.999237406
+      },
+      "expected": {
+        "bearingDeg": 134.865744968
+      }
+    },
+    {
+      "id": "Phoenix, 100 m towards 250",
+      "from": {
+        "lat": 33.5,
+        "lon": -112
+      },
+      "to": {
+        "lat": 33.4996924139,
+        "lon": -112.001013431
+      },
+      "expected": {
+        "bearingDeg": 250.086252232
+      }
+    },
+    {
+      "id": "Phoenix, 10 km towards 30",
+      "from": {
+        "lat": 33.5,
+        "lon": -112
+      },
+      "to": {
+        "lat": 33.5778835357,
+        "lon": -111.946076454
+      },
+      "expected": {
+        "bearingDeg": 30.0899418253
+      }
+    },
+    {
+      "id": "Phoenix, 10 km towards 135",
+      "from": {
+        "lat": 33.5,
+        "lon": -112
+      },
+      "to": {
+        "lat": 33.4364083594,
+        "lon": -111.92374059
+      },
+      "expected": {
+        "bearingDeg": 134.834410591
+      }
+    },
+    {
+      "id": "Phoenix, 10 km towards 250",
+      "from": {
+        "lat": 33.5,
+        "lon": -112
+      },
+      "to": {
+        "lat": 33.4692413895,
+        "lon": -112.101343116
+      },
+      "expected": {
+        "bearingDeg": 250.117192568
+      }
+    },
+    {
+      "id": "Phoenix, 80 km towards 30",
+      "from": {
+        "lat": 33.5,
+        "lon": -112
+      },
+      "to": {
+        "lat": 34.1230682855,
+        "lon": -111.568611634
+      },
+      "expected": {
+        "bearingDeg": 29.9055642918
+      }
+    },
+    {
+      "id": "Phoenix, 80 km towards 135",
+      "from": {
+        "lat": 33.5,
+        "lon": -112
+      },
+      "to": {
+        "lat": 32.9912668752,
+        "lon": -111.389924722
+      },
+      "expected": {
+        "bearingDeg": 134.613900781
+      }
+    },
+    {
+      "id": "Phoenix, 80 km towards 250",
+      "from": {
+        "lat": 33.5,
+        "lon": -112
+      },
+      "to": {
+        "lat": 33.2539311164,
+        "lon": -112.810744929
+      },
+      "expected": {
+        "bearingDeg": 250.335528601
+      }
+    }
+  ]
+}

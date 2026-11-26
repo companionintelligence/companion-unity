@@ -1,0 +1,21 @@
+{
+    "name": "Companion.Apps.Compass.Editor",
+    "rootNamespace": "Companion.Apps.Compass.Editor",
+    "references": [
+        "Companion.Apps.Compass",
+        "Companion.Core",
+        "Companion.Core.Shared",
+        "Companion.Core.XR"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": false,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

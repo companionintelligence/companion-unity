@@ -30,6 +30,9 @@ namespace Companion.Build
         public const int ExitUsage = 2;
         public const int ExitPackagesChanged = 3;
 
+        /// <summary>Meta XR Operator's OpenXR API layer, as its manifest is named inside an APK.</summary>
+        public const string XrOperatorLayerName = "XrApiLayer_METAX_operator";
+
         /// <summary>Entry point for <c>-executeMethod Companion.Build.CLI.Build</c>.</summary>
         public static void Build() => Exit(Run(Environment.GetCommandLineArgs()));
 
@@ -65,7 +68,7 @@ namespace Companion.Build
                 return ExitUsage;
             }
 
-            var profile = BuildMatrix.Get(product, device);
+            var profile = BuildMatrix.Get(product, device, development);
             Debug.Log("[Companion.Build] Building " + profile + " into " + outDir + (development ? " (development)" : ""));
 
             if (!VendorPackages.IsReady(profile, out var add, out var remove))
@@ -104,6 +107,7 @@ namespace Companion.Build
             try
             {
                 BuildContext.Current = profile;
+                BuildContext.Development = development;
                 PlayerConfigurator.Apply(profile, development);
                 record.xrSetup = XrConfigurator.Apply(profile);
                 if (profile.UsesOpenXR)
@@ -133,6 +137,7 @@ namespace Companion.Build
                 };
                 var report = BuildPipeline.BuildPlayer(options);
                 record.Read(report, location);
+                if (profile.Target == BuildTarget.Android && File.Exists(location)) record.CheckXrOperator(location, development);
             }
             catch (Exception e)
             {
@@ -143,6 +148,7 @@ namespace Companion.Build
             finally
             {
                 BuildContext.Current = null;
+                BuildContext.Development = false;
                 try { snapshot.Restore(); }
                 catch (Exception e) { Debug.LogWarning("[Companion.Build] Restoring the settings failed: " + e.Message); }
                 VendorPackages.RestoreIfChanged();
@@ -225,6 +231,8 @@ namespace Companion.Build
             public string[] validation = new string[0];
             public string xrSetup;
             public string[] missing = new string[0];
+            /// <summary>Android builds: "bundled" or "absent", for Meta XR Operator's OpenXR API layer.</summary>
+            public string xrOperator = string.Empty;
             public string finishedUtc;
 
             public BuildRecord(BuildProfile profile, bool isDevelopment)
@@ -238,7 +246,22 @@ namespace Companion.Build
                 unityVersion = Application.unityVersion;
                 development = isDevelopment;
                 defines = profile.Defines;
-                missing = KnownGaps.For(profile).ToArray();
+                missing = KnownGaps.For(profile, isDevelopment).ToArray();
+            }
+
+            /// <summary>
+            /// Records whether the APK carries Meta XR Operator's API layer, and fails a release build that does: the
+            /// layer is experimental and opens an MCP server on port 8720 inside the app.
+            /// </summary>
+            public void CheckXrOperator(string apkPath, bool isDevelopment)
+            {
+                bool bundled = ApkContents.HasEntryContaining(apkPath, XrOperatorLayerName);
+                xrOperator = bundled ? "bundled" : "absent";
+                if (bundled && !isDevelopment)
+                {
+                    result = "Failed";
+                    errors = errors.Concat(new[] { "Release build carries Meta XR Operator (" + XrOperatorLayerName + "); it must only be in development builds." }).ToArray();
+                }
             }
 
             public void Read(BuildReport report, string location)
@@ -289,17 +312,30 @@ namespace Companion.Build
         }
     }
 
+    /// <summary>Reads an APK (a zip) without unpacking it.</summary>
+    public static class ApkContents
+    {
+        public static bool HasEntryContaining(string apkPath, string text)
+        {
+            using (var stream = File.OpenRead(apkPath))
+            using (var zip = new System.IO.Compression.ZipArchive(stream, System.IO.Compression.ZipArchiveMode.Read))
+                return zip.Entries.Any(e => e.FullName.IndexOf(text, StringComparison.Ordinal) >= 0);
+        }
+    }
+
     /// <summary>What each build is known to lack, for the build record and the report.</summary>
     public static class KnownGaps
     {
-        public static IEnumerable<string> For(BuildProfile profile)
+        public static IEnumerable<string> For(BuildProfile profile, bool development = false)
         {
             yield return "Minimal scene only: the rig and an info panel. The product's own scenes come from its session.";
             yield return "Not run on a device.";
             switch (profile.Route)
             {
                 case XrRoute.MetaOpenXR:
-                    yield return "Meta XR SDK (MRUK, platform) not included; add it for the Quest build only when a feature needs it.";
+                    yield return development
+                        ? "Meta XR Core SDK 209 is in this development build for XR Operator only; MRUK and the platform SDK are not."
+                        : "No Meta XR SDK and no XR Operator (release build); MRUK and the platform SDK are not included.";
                     break;
                 case XrRoute.KhronosOpenXR:
                     yield return "No passthrough: generic OpenXR has no PICO camera provider. PICO's SDK or a blend-mode feature is needed.";

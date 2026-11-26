@@ -14,6 +14,9 @@ namespace Companion.Build
     public static class BuildContext
     {
         public static BuildProfile Current { get; internal set; }
+
+        /// <summary>True while <see cref="CLI"/> makes a development build.</summary>
+        public static bool Development { get; internal set; }
     }
 
     /// <summary>
@@ -31,6 +34,41 @@ namespace Companion.Build
             if (!development && PlayerSettings.insecureHttpOption == InsecureHttpOption.AlwaysAllowed)
                 throw new BuildFailedException("Release builds must not allow plain http: set Player Settings > " +
                                                "Allow downloads over HTTP to \"Not allowed\" (the builder does this).");
+        }
+    }
+
+    /// <summary>
+    /// Quest development builds carry Meta XR Operator. On Horizon OS v205 and later its full tool set needs the
+    /// experimental-features flag declared in the manifest (Meta's "Using Meta XR Operator with Meta Quest" page);
+    /// the headset's own <c>debug.oculus.experimentalEnabled</c> property still has to be on.
+    /// </summary>
+    public sealed class QuestOperatorManifestPatcher : IPostGenerateGradleAndroidProject
+    {
+        const string Android = "http://schemas.android.com/apk/res/android";
+        public const string ExperimentalFeature = "com.oculus.experimental.enabled";
+
+        public int callbackOrder => 1000;
+
+        public void OnPostGenerateGradleAndroidProject(string path)
+        {
+            var profile = BuildContext.Current;
+            if (profile == null || profile.Device != CompanionDevice.Quest3 || !BuildContext.Development) return;
+            var manifestPath = Path.Combine(path, "src", "main", "AndroidManifest.xml");
+            if (File.Exists(manifestPath)) Patch(manifestPath);
+        }
+
+        internal static bool Patch(string manifestPath)
+        {
+            XNamespace android = Android;
+            var doc = XDocument.Load(manifestPath);
+            var root = doc.Root;
+            if (root == null) return false;
+            if (root.Elements("uses-feature").Any(e => (string)e.Attribute(android + "name") == ExperimentalFeature)) return false;
+            root.Add(new XElement("uses-feature", new XAttribute(android + "name", ExperimentalFeature),
+                                  new XAttribute(android + "required", "false")));
+            doc.Save(manifestPath);
+            Debug.Log("[Companion.Build] Declared " + ExperimentalFeature + " for XR Operator in " + manifestPath);
+            return true;
         }
     }
 

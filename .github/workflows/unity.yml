@@ -1,0 +1,104 @@
+# Unity tests and builds for companion-unity. Manual only (workflow_dispatch): Unity needs a licence secret, and the
+# builds are heavy. Nothing runs on push or pull request.
+#
+# Secrets: UNITY_LICENSE (the .ulf contents) or UNITY_SERIAL, plus UNITY_EMAIL and UNITY_PASSWORD (GameCI's
+# activation). The owner decides whether and where this runs.
+name: Unity
+
+on:
+  workflow_dispatch:
+    inputs:
+      product:
+        description: Product to build
+        type: choice
+        options: [scan, avatar, compass]
+        default: scan
+      device:
+        description: Device to build for (iOS stops at the Xcode project)
+        type: choice
+        options: [quest3, pico4pro, aura, android, ios, macos]
+        default: quest3
+      tests:
+        description: Run the EditMode tests first
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: unity-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+  UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
+  UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+  UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+
+jobs:
+  editmode:
+    if: ${{ inputs.tests }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: false
+      - uses: actions/cache@v4
+        with:
+          path: Library
+          key: library-editmode-${{ hashFiles('Packages/packages-lock.json', 'ProjectSettings/ProjectVersion.txt') }}
+      - uses: game-ci/unity-test-runner@v4
+        id: tests
+        with:
+          unityVersion: auto
+          testMode: editmode
+          artifactsPath: test-results
+          githubToken: ${{ secrets.GITHUB_TOKEN }}
+          checkName: EditMode results
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: editmode-results
+          path: ${{ steps.tests.outputs.artifactsPath }}
+
+  build:
+    needs: editmode
+    if: ${{ always() && (needs.editmode.result == 'success' || needs.editmode.result == 'skipped') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: false
+      - name: Pick the Unity build target
+        id: target
+        run: |
+          case "${{ inputs.device }}" in
+            ios) echo "platform=iOS" >> "$GITHUB_OUTPUT" ;;
+            macos) echo "platform=StandaloneOSX" >> "$GITHUB_OUTPUT" ;;
+            *) echo "platform=Android" >> "$GITHUB_OUTPUT" ;;
+          esac
+      - uses: actions/cache@v4
+        with:
+          path: Library
+          key: library-${{ steps.target.outputs.platform }}-${{ hashFiles('Packages/packages-lock.json', 'ProjectSettings/ProjectVersion.txt') }}
+      - name: Free disk space for the Android SDK and IL2CPP
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc || true
+      - uses: game-ci/unity-builder@v4
+        env:
+          # The PICO Integration SDK route installs a vendor package mid-build, which needs a second editor run.
+          COMPANION_PICO_ROUTE: khronos
+        with:
+          unityVersion: auto
+          targetPlatform: ${{ steps.target.outputs.platform }}
+          buildMethod: Companion.Build.CLI.Build
+          customParameters: -product ${{ inputs.product }} -device ${{ inputs.device }} -out build/companion
+          allowDirtyBuild: true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: companion-${{ inputs.product }}-${{ inputs.device }}
+          path: build/companion
+          if-no-files-found: warn

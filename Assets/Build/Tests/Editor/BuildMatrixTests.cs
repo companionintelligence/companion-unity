@@ -189,3 +189,68 @@ namespace Companion.Build.Tests
         }
     }
 }
+
+namespace Companion.Build.Tests
+{
+    public class XrOperatorTests
+    {
+        [Test]
+        public void OnlyQuestDevelopmentBuildsGetTheMetaSdk()
+        {
+            var development = BuildMatrix.Create(CompanionProduct.Scan, CompanionDevice.Quest3, XrRoute.KhronosOpenXR, development: true);
+            Assert.AreEqual("com.meta.xr.sdk.core", development.Packages.Single().Name);
+            Assert.AreEqual("209.0.0", development.Packages.Single().Source);
+
+            var release = BuildMatrix.Create(CompanionProduct.Scan, CompanionDevice.Quest3, XrRoute.KhronosOpenXR);
+            Assert.IsEmpty(release.Packages, "release Quest builds carry no Meta SDK, so no XR Operator");
+
+            foreach (var device in new[] { CompanionDevice.XrealAura, CompanionDevice.AndroidPhone, CompanionDevice.IPhone, CompanionDevice.MacOS })
+                Assert.IsEmpty(BuildMatrix.Create(CompanionProduct.Scan, device, XrRoute.KhronosOpenXR, development: true).Packages);
+        }
+
+        [Test]
+        public void TheMetaSdkIsAVendorPackage_SoOtherBuildsRemoveIt()
+        {
+            CollectionAssert.Contains(BuildMatrix.AllVendorPackages().Select(p => p.Name).ToArray(), "com.meta.xr.sdk.core");
+        }
+
+        [Test]
+        public void ApkContents_FindsTheOperatorLayer()
+        {
+            var path = Path.Combine(Path.GetTempPath(), "companion-apk-" + System.Guid.NewGuid().ToString("N") + ".apk");
+            try
+            {
+                using (var stream = File.Create(path))
+                using (var zip = new System.IO.Compression.ZipArchive(stream, System.IO.Compression.ZipArchiveMode.Create))
+                {
+                    zip.CreateEntry("assets/openxr/1/api_layers/implicit.d/XrApiLayer_METAX_operator.json");
+                    zip.CreateEntry("classes.dex");
+                }
+                Assert.IsTrue(ApkContents.HasEntryContaining(path, CLI.XrOperatorLayerName));
+                Assert.IsFalse(ApkContents.HasEntryContaining(path, "libpico"));
+            }
+            finally
+            {
+                File.Delete(path);
+            }
+        }
+
+        [Test]
+        public void QuestManifest_DeclaresTheExperimentalFeatureOnce()
+        {
+            var path = Path.Combine(Path.GetTempPath(), "companion-quest-manifest-" + System.Guid.NewGuid().ToString("N") + ".xml");
+            File.WriteAllText(path, "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\">\n  <application />\n</manifest>\n");
+            try
+            {
+                Assert.IsTrue(QuestOperatorManifestPatcher.Patch(path));
+                StringAssert.Contains("com.oculus.experimental.enabled", File.ReadAllText(path));
+                StringAssert.Contains("android:required=\"false\"", File.ReadAllText(path));
+                Assert.IsFalse(QuestOperatorManifestPatcher.Patch(path));
+            }
+            finally
+            {
+                File.Delete(path);
+            }
+        }
+    }
+}

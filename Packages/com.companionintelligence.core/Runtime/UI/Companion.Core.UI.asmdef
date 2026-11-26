@@ -3,6 +3,7 @@
     "rootNamespace": "Companion.Core.UI",
     "references": [
         "Companion.Core",
+        "Companion.Core.Shared",
         "UnityEngine.UI",
         "Unity.InputSystem",
         "Unity.XR.Interaction.Toolkit"

@@ -78,6 +78,22 @@ namespace Companion.Core.Tests
             Assert.AreEqual(XROrigin.TrackingOriginMode.NotSpecified, rig.Origin.RequestedTrackingOriginMode);
             Assert.IsNull(rig.LeftRay);
             Assert.IsNull(rig.RightRay);
+            Assert.IsNotNull(rig.Fallback, "a phone without AR tracking drops to 3DoF");
+        }
+
+        [TestCase(ARSessionState.Unsupported, true)]
+        [TestCase(ARSessionState.None, true)]
+        [TestCase(ARSessionState.Ready, false)]
+        [TestCase(ARSessionState.SessionTracking, false)]
+        public void PhoneFallback_OnlyWithoutArTracking(ARSessionState state, bool fallback)
+        {
+            Assert.AreEqual(fallback, PhoneTrackingFallback.NeedsFallback(state));
+        }
+
+        [Test]
+        public void PhoneFallback_HeadsetsDoNotGetIt()
+        {
+            Assert.IsNull(Build(CompanionDevice.Quest3).Fallback);
         }
 
         [Test]

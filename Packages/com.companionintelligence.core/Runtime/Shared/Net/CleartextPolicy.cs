@@ -3,7 +3,6 @@ using System;
 using System.Collections.Generic;
 using System.Net;
 using System.Net.Sockets;
-using UnityEngine;
 
 namespace Companion.Core.Net
 {
@@ -37,8 +36,53 @@ namespace Companion.Core.Net
         /// <summary>The active development cleartext allowlist (normalized LAN hosts).</summary>
         public static IReadOnlyList<string> DevAllowlist => s_devAllowlist;
 
-        /// <summary>True in the Editor and in development player builds.</summary>
-        public static bool IsDevelopmentBuild => Debug.isDebugBuild;
+        private static Func<bool> s_developmentBuild = () => false;
+
+        /// <summary>
+        /// Says whether this is a development build. Engine-free code cannot ask Unity, so the default is false
+        /// (release rules); the engine assembly sets it to <c>Debug.isDebugBuild</c>, which is true in the Editor and
+        /// in development player builds.
+        /// </summary>
+        public static Func<bool> DevelopmentBuildReader
+        {
+            get => s_developmentBuild;
+            set => s_developmentBuild = value ?? (() => false);
+        }
+
+        /// <summary>True in the Editor and in development player builds (see <see cref="DevelopmentBuildReader"/>).</summary>
+        public static bool IsDevelopmentBuild => s_developmentBuild();
+
+        /// <summary>
+        /// The transport's own check on a request URL, whatever resolved it: https always; plain http only in a
+        /// development build and only to a LAN host. Release builds never send plain http.
+        /// </summary>
+        public static bool CheckRequestUrl(string url, bool isDevelopmentBuild, out string reason)
+        {
+            reason = string.Empty;
+            if (string.IsNullOrWhiteSpace(url) || !Uri.TryCreate(url.Trim(), UriKind.Absolute, out var uri))
+            {
+                reason = "Not an absolute URL.";
+                return false;
+            }
+            string scheme = uri.Scheme.ToLowerInvariant();
+            if (scheme == "https") return true;
+            if (scheme != "http")
+            {
+                reason = "Unsupported scheme '" + scheme + "'.";
+                return false;
+            }
+            if (!isDevelopmentBuild)
+            {
+                reason = "Release builds never send plain http (" + uri.Host + "). Use https.";
+                return false;
+            }
+            if (!IsLanHost(uri.Host))
+            {
+                reason = "Plain http only reaches LAN hosts, even in development builds (" + uri.Host + ").";
+                return false;
+            }
+            return true;
+        }
 
         /// <summary>Replaces the active allowlist; returns the entries dropped because they are not LAN hosts.</summary>
         public static List<string> SetDevAllowlist(IEnumerable<string> hosts)

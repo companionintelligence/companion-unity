@@ -31,3 +31,6 @@ crashlytics-build.properties
 *.ipa
 *.app/
 *.dmg
+
+# Native (CMake) scratch from Android builds
+/.utmp/

@@ -16,8 +16,9 @@ namespace Companion.Core.XR
     /// One rig for every device. Put this component in a scene and it builds, at start, the rig the device needs:
     /// <list type="bullet">
     /// <item><b>Phones (ARCore, ARKit):</b> an AR Session and an XR Origin whose camera has an AR Camera Manager and an
-    /// AR Camera Background, so the camera feed draws behind the scene. The pose comes from the phone's AR tracking.
-    /// Touch reaches world-space panels through the XR UI input module.</item>
+    /// AR Camera Background, so the camera feed draws behind the scene. The pose comes from the phone's AR tracking;
+    /// without it, <see cref="PhoneTrackingFallback"/> drops to 3DoF. Touch reaches world-space panels through the XR
+    /// UI input module.</item>
     /// <item><b>Headsets (OpenXR):</b> an XR Origin at floor level whose camera follows the headset, with a ray
     /// interactor on each hand that a controller or a tracked hand aims. On passthrough headsets the camera clears to
     /// transparent black and has an AR Camera Manager, which turns Meta's passthrough on. On see-through glasses black
@@ -46,6 +47,8 @@ namespace Companion.Core.XR
         public ARCameraManager CameraManager { get; private set; }
         public XRRayInteractor LeftRay { get; private set; }
         public XRRayInteractor RightRay { get; private set; }
+        /// <summary>Phones only: the 3DoF fallback for a phone without AR tracking.</summary>
+        public PhoneTrackingFallback Fallback { get; private set; }
         public bool IsBuilt { get; private set; }
 
         private void Awake()
@@ -134,6 +137,8 @@ namespace Companion.Core.XR
                 Camera.backgroundColor = Color.black;
                 CameraManager = cameraGo.AddComponent<ARCameraManager>();
                 cameraGo.AddComponent<ARCameraBackground>();
+                // Without AR tracking, fall back to 3DoF with the camera image (CI-AR-Common's approach).
+                Fallback = gameObject.AddComponent<PhoneTrackingFallback>();
             }
             else
             {

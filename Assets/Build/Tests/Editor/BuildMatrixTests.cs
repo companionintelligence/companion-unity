@@ -343,3 +343,19 @@ namespace Companion.Build.Tests
         }
     }
 }
+
+namespace Companion.Build.Tests
+{
+    public class KnownGapsTests
+    {
+        [Test]
+        public void TheSceneLine_FollowsTheScenesUsed()
+        {
+            var profile = BuildMatrix.Create(CompanionProduct.Avatar, CompanionDevice.Quest3, XrRoute.KhronosOpenXR);
+            StringAssert.StartsWith("Minimal scene only", KnownGaps.For(profile).First());
+            var own = KnownGaps.For(profile, false, new[] { "Assets/Apps/Avatar/Scenes/Avatar.unity" }).First();
+            StringAssert.Contains("Assets/Apps/Avatar/build-scenes.txt", own);
+            StringAssert.Contains("Avatar.unity", own);
+        }
+    }
+}

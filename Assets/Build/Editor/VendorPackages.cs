@@ -103,12 +103,12 @@ namespace Companion.Build
             {
                 if (Directory.Exists(dir) && !Directory.EnumerateFileSystemEntries(dir).Any()) Directory.Delete(dir);
             }
+            // No AssetDatabase.Refresh here: while the SDK is still loaded, a refresh lets its editor code write its
+            // settings again (Meta's ImmersiveDebuggerSettings did). The next editor start, without the SDK, imports the
+            // project as it now is.
             if (created.Count > 0)
-            {
                 Debug.Log("[Companion.Build] Removed " + created.Count + " file(s) the vendor SDK wrote into the project: " +
                           string.Join(", ", created.Where(f => !f.EndsWith(".meta", StringComparison.Ordinal)).Take(12)));
-                UnityEditor.AssetDatabase.Refresh();
-            }
         }
 
         public static bool IsInstalled(string packageName) =>

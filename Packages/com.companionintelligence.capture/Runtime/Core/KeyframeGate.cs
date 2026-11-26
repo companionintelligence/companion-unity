@@ -1,0 +1,120 @@
+using System;
+
+namespace Companion.Capture
+{
+    /// Why KeyframeGate.Check did or did not let a keyframe through.
+    public enum GateDecision
+    {
+        /// Take a frame now, with the index and epoch the gate hands out.
+        Capture,
+        /// No session is recording.
+        NotRecording,
+        /// The last upload has not finished; only one is in flight at a time.
+        UploadInFlight,
+        /// An upload failed a moment ago; capture waits out UploadPolicy.FailurePauseSeconds.
+        Paused,
+        /// The session holds as many keyframes as the server takes (MaxKeyframes): finalize it.
+        LimitReached,
+        /// There is no tracked pose this frame.
+        NoPose,
+        /// Tracked, but not far enough or long enough from the last keyframe.
+        NotDue,
+    }
+
+    /// The per-frame decision of the capture loop, without the engine: whether this frame becomes a keyframe, and the
+    /// index and epoch it gets. The rules are the Aura scaffold's AuraScanController.Update, which follows the web client
+    /// (src/capture/keyframes.ts): one upload in flight, a pause after a failed upload, the server's keyframe limit, the
+    /// epoch moving on after a tracking loss, and the keyframe schedule.
+    public sealed class KeyframeGate
+    {
+        private readonly KeyframeSchedule _schedule;
+        private readonly TrackingEpochs _epochs = new TrackingEpochs();
+        private readonly int _maxKeyframes;
+        private readonly float _failurePause;
+        private bool _recording;
+        private float _pausedUntil = float.NegativeInfinity;
+
+        public KeyframeGate(KeyframeSchedule schedule, int maxKeyframes = ScanServer.MaxKeyframesPerSession,
+                            float failurePauseSeconds = UploadPolicy.FailurePauseSeconds)
+        {
+            _schedule = schedule ?? throw new ArgumentNullException(nameof(schedule));
+            if (maxKeyframes <= 0) throw new ArgumentOutOfRangeException(nameof(maxKeyframes));
+            if (!(failurePauseSeconds >= 0f)) throw new ArgumentOutOfRangeException(nameof(failurePauseSeconds));
+            _maxKeyframes = maxKeyframes;
+            _failurePause = failurePauseSeconds;
+        }
+
+        /// The index the next keyframe gets.
+        public int NextIndex { get; private set; }
+        /// The tracking stretch the poses are in.
+        public int Epoch => _epochs.Current;
+        public int Sent { get; private set; }
+        public int Failed { get; private set; }
+        /// Frames the gate let through that the source could not deliver.
+        public int Unavailable { get; private set; }
+        public bool IsRecording => _recording;
+
+        /// Starts a session: index 0, epoch 0, no counts, and the next tracked frame is captured.
+        public void Begin()
+        {
+            _recording = true;
+            NextIndex = 0;
+            Sent = 0;
+            Failed = 0;
+            Unavailable = 0;
+            _pausedUntil = float.NegativeInfinity;
+            _schedule.Reset();
+            _epochs.Reset();
+        }
+
+        /// Stops recording; Check answers NotRecording until the next Begin.
+        public void End()
+        {
+            _recording = false;
+        }
+
+        /// The decision for a frame at `now` (seconds, monotonic). `tracked` and `pose` are the frame's pose sample, which
+        /// is offered to the epoch tracker whatever the decision, so a loss is seen even while uploads are busy.
+        public GateDecision Check(float now, bool uploadInFlight, bool tracked, PoseF pose)
+        {
+            TrackingVerdict verdict = _epochs.Offer(tracked, pose, now);
+            if (verdict == TrackingVerdict.AcceptedAfterLoss || verdict == TrackingVerdict.AcceptedAfterJump)
+            {
+                // The new stretch may sit in a new coordinate frame, so distances from the last keyframe mean nothing.
+                _schedule.Reset();
+            }
+
+            if (!_recording) return GateDecision.NotRecording;
+            if (uploadInFlight) return GateDecision.UploadInFlight;
+            if (now < _pausedUntil) return GateDecision.Paused;
+            if (NextIndex >= _maxKeyframes) return GateDecision.LimitReached;
+            if (verdict == TrackingVerdict.Rejected) return GateDecision.NoPose;
+            return _schedule.ShouldCapture(now, pose) ? GateDecision.Capture : GateDecision.NotDue;
+        }
+
+        /// Hands out the index for the frame Check let through. Call once per Capture decision, after the frame was taken.
+        public int TakeIndex()
+        {
+            return NextIndex++;
+        }
+
+        /// The source had no frame for a Capture decision: the next tracked frame is tried instead.
+        public void FrameUnavailable()
+        {
+            Unavailable++;
+            _schedule.Reset();
+        }
+
+        public void UploadSucceeded()
+        {
+            Sent++;
+        }
+
+        /// A keyframe failed after its retries: capture pauses, as the web client goes offline for a while.
+        public void UploadFailed(float now)
+        {
+            Failed++;
+            _pausedUntil = now + _failurePause;
+        }
+    }
+}

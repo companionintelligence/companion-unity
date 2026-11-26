@@ -1,0 +1,126 @@
+using System;
+
+namespace Companion.Capture
+{
+    /// Where a device's camera frames come from.
+    public enum FrameSourceKind
+    {
+        /// No camera frames: the device gives an app none, so only poses and scene data are captured, kept on the device.
+        None,
+        /// AR Foundation's CPU image (XRCpuImage): ARCore and ARKit on phones, and Meta OpenXR's passthrough camera image
+        /// on Quest 3 (the left camera, with "Camera Image Support" on the Meta Quest: Camera feature).
+        ArCpuImage,
+        /// Unity's WebCamTexture, which is Camera2 on Android: the Aura's camera 0, which Unity's Android XR camera
+        /// subsystem does not expose (it supports passthrough and light estimation, not image capture).
+        WebCam,
+        /// Generated frames, to test the upload path without a camera. They show no room.
+        Placeholder,
+    }
+
+    /// Where a device's pose comes from.
+    public enum PoseSourceKind
+    {
+        /// The AR camera's tracked pose (the XR Origin's camera): the camera's own pose on a phone.
+        ArCamera,
+        /// The head pose from OpenXR (the XR Origin's camera, which is the centre eye on a headset).
+        XrHead,
+        /// No pose (the macOS viewer).
+        None,
+    }
+
+    /// What the capture layer does on one device: the capture path, decided once, in one table. Keyed by Companion Core's
+    /// device ids (Companion.Core.Devices.DeviceCatalog: quest3, pico4pro, aura, android, ios, macos, editor), so there is
+    /// one device list in the project.
+    public sealed class CaptureProfile
+    {
+        /// Companion Core's device id.
+        public string DeviceId { get; }
+        public FrameSourceKind Frames { get; }
+        public PoseSourceKind Pose { get; }
+        /// True when the camera's offset on the head is read from Camera2 (LENS_POSE_*) and composed with the head pose.
+        public bool UsesLensPose { get; }
+        /// What the keyframe pose is the pose of, when the lens pose is used as planned (Head where it is not known).
+        public PoseSource RecordedPoseSource { get; }
+        /// Where the frame's intrinsics come from first.
+        public IntrinsicsSource Intrinsics { get; }
+        /// Android runtime permissions to request before the camera starts (none on iOS: the system asks on first use).
+        public string[] Permissions { get; }
+        /// True when frames go to the Scan server's session routes. False where there are no frames: the server's
+        /// keyframe route needs an image, so poses and scene data are kept on the device.
+        public bool UploadsKeyframes { get; }
+        /// One line for the log and the status panel.
+        public string Summary { get; }
+
+        private CaptureProfile(string deviceId, FrameSourceKind frames, PoseSourceKind pose, bool usesLensPose,
+                               PoseSource recordedPoseSource, IntrinsicsSource intrinsics, string[] permissions,
+                               bool uploadsKeyframes, string summary)
+        {
+            DeviceId = deviceId;
+            Frames = frames;
+            Pose = pose;
+            UsesLensPose = usesLensPose;
+            RecordedPoseSource = recordedPoseSource;
+            Intrinsics = intrinsics;
+            Permissions = permissions;
+            UploadsKeyframes = uploadsKeyframes;
+            Summary = summary;
+        }
+
+        public const string AndroidCamera = "android.permission.CAMERA";
+        /// Meta Horizon OS's permission for the passthrough cameras (the Passthrough Camera API, Horizon OS v74 or later).
+        public const string HorizonHeadsetCamera = "horizonos.permission.HEADSET_CAMERA";
+        /// Android XR's scene-understanding permission, for planes. (The Aura probe also asked for
+        /// android.permission.HEAD_TRACKING, which ARCore for Jetpack XR needs for its device pose; OpenXR's head pose,
+        /// which this app reads, needs no permission.)
+        public const string AndroidXrSceneUnderstandingCoarse = "android.permission.SCENE_UNDERSTANDING_COARSE";
+
+        /// The profile for a Companion Core device id; the Editor's (placeholder frames) for an unknown id.
+        public static CaptureProfile ForDeviceId(string deviceId)
+        {
+            switch ((deviceId ?? "").Trim().ToLowerInvariant())
+            {
+                case "quest3":
+                    return new CaptureProfile("quest3", FrameSourceKind.ArCpuImage, PoseSourceKind.XrHead, true,
+                        PoseSource.HeadAndLens, IntrinsicsSource.Runtime, new[] { HorizonHeadsetCamera, AndroidCamera }, true,
+                        "Quest 3: the left passthrough camera through Meta OpenXR's CPU image, the head pose with the lens offset from Camera2");
+                case "pico4pro":
+                    return new CaptureProfile("pico4pro", FrameSourceKind.None, PoseSourceKind.XrHead, false,
+                        PoseSource.Head, IntrinsicsSource.None, new string[0], false,
+                        "PICO 4 Pro: no camera frames (Camera Pack is for PICO's enterprise headsets), so poses and scene data only, kept on the headset");
+                case "aura":
+                    return new CaptureProfile("aura", FrameSourceKind.WebCam, PoseSourceKind.XrHead, true,
+                        PoseSource.HeadAndLens, IntrinsicsSource.FocalLengthEstimate,
+                        new[] { AndroidCamera, AndroidXrSceneUnderstandingCoarse }, true,
+                        "XREAL Aura: camera 0 through WebCamTexture (Camera2), the head pose; the HAL reports no lens pose, so the pose is the head's");
+                case "android":
+                    return new CaptureProfile("android", FrameSourceKind.ArCpuImage, PoseSourceKind.ArCamera, false,
+                        PoseSource.Camera, IntrinsicsSource.Runtime, new[] { AndroidCamera }, true,
+                        "Android: ARCore's CPU image and camera pose through AR Foundation");
+                case "ios":
+                    return new CaptureProfile("ios", FrameSourceKind.ArCpuImage, PoseSourceKind.ArCamera, false,
+                        PoseSource.Camera, IntrinsicsSource.Runtime, new string[0], true,
+                        "iPhone: ARKit's CPU image and camera pose through AR Foundation");
+                case "macos":
+                    return new CaptureProfile("macos", FrameSourceKind.None, PoseSourceKind.None, false,
+                        PoseSource.Head, IntrinsicsSource.None, new string[0], false,
+                        "macOS: the viewer only (sessions and keyframes on the Scan server); no capture");
+                default:
+                    return new CaptureProfile("editor", FrameSourceKind.Placeholder, PoseSourceKind.ArCamera, false,
+                        PoseSource.Camera, IntrinsicsSource.AssumedFieldOfView, new string[0], true,
+                        "Editor: generated frames and the scene camera's pose, to test the upload path");
+            }
+        }
+
+        /// The pose source a keyframe records, given whether the lens pose was actually read.
+        public PoseSource PoseSourceFor(bool lensPoseKnown)
+        {
+            if (Pose == PoseSourceKind.ArCamera) return PoseSource.Camera;
+            return UsesLensPose && lensPoseKnown ? PoseSource.HeadAndLens : PoseSource.Head;
+        }
+
+        public override string ToString()
+        {
+            return Summary;
+        }
+    }
+}

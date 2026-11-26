@@ -359,3 +359,46 @@ namespace Companion.Build.Tests
         }
     }
 }
+
+namespace Companion.Build.Tests
+{
+    public class ProductAssemblyFilterTests
+    {
+        static readonly string[] Player = { "Library/Bee/Companion.Core.dll", "Library/Bee/uLipSync.Runtime.dll", "Library/Bee/Companion.AI.dll" };
+
+        [Test]
+        public void ScanAndCompass_LeaveULipSyncOut_WhenNothingUsesIt()
+        {
+            var kept = ProductAssemblyFilter.Filter(Player, CompanionProduct.Compass, _ => new string[0], out var removed, out var warnings);
+            CollectionAssert.AreEqual(new[] { "uLipSync.Runtime" }, removed);
+            Assert.IsFalse(kept.Any(a => a.Contains("uLipSync")));
+            Assert.IsEmpty(warnings);
+        }
+
+        [Test]
+        public void TheAvatarKeepsIt()
+        {
+            var kept = ProductAssemblyFilter.Filter(Player, CompanionProduct.Avatar, _ => new string[0], out var removed, out _);
+            Assert.IsEmpty(removed);
+            Assert.AreEqual(3, kept.Length);
+        }
+
+        [Test]
+        public void AnAssemblyThatStillReferencesIt_KeepsIt_WithAWarning()
+        {
+            var kept = ProductAssemblyFilter.Filter(Player, CompanionProduct.Scan,
+                name => name == "Companion.AI" ? new[] { "uLipSync.Runtime" } : new string[0], out var removed, out var warnings);
+            Assert.IsEmpty(removed);
+            Assert.AreEqual(3, kept.Length);
+            StringAssert.Contains("Companion.AI references it", warnings.Single());
+        }
+
+        [Test]
+        public void OnlyTheAvatarHasAMicrophoneText()
+        {
+            Assert.IsNotEmpty(UsageText.Microphone(CompanionProduct.Avatar));
+            Assert.IsEmpty(UsageText.Microphone(CompanionProduct.Scan));
+            Assert.IsEmpty(UsageText.Microphone(CompanionProduct.Compass));
+        }
+    }
+}

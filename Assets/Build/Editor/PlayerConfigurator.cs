@@ -29,10 +29,13 @@ namespace Companion.Build
                 ? "Companion Compass uses your location to place your places and memories around you."
                 : DeviceCatalog.ProductName(product) + " uses your location only when you ask it to place something nearby.";
 
+        /// <summary>
+        /// The avatar's only. The other apps leave the microphone out of their players (see ProductAssemblyFilter), so
+        /// they carry no microphone purpose string; if code that uses the microphone reaches them, Unity stops the iOS or
+        /// macOS build and says so.
+        /// </summary>
         public static string Microphone(CompanionProduct product) =>
-            product == CompanionProduct.Avatar
-                ? "Companion Avatar uses the microphone when you talk to your companion."
-                : DeviceCatalog.ProductName(product) + " uses the microphone only when you speak to it.";
+            product == CompanionProduct.Avatar ? "Companion Avatar uses the microphone when you talk to your companion." : string.Empty;
     }
 
     /// <summary>Player Settings for one build: ids, name, icon, and each platform's SDK, graphics and permissions.</summary>
@@ -141,8 +144,8 @@ namespace Companion.Build
         {
             // The Mac IL2CPP module is not installed here; Mono builds the desktop test app.
             PlayerSettings.SetScriptingBackend(NamedBuildTarget.Standalone, ScriptingImplementation.Mono2x);
-            // Any player code that touches the microphone (uLipSync does, in every product) or the camera needs the
-            // texts, or the macOS build stops.
+            // Player code that touches the camera or the microphone needs the texts, or the macOS build stops. Only the
+            // avatar's player has microphone code.
             SetMacUsage("cameraUsageDescription", UsageText.Camera(profile.Product));
             SetMacUsage("microphoneUsageDescription", UsageText.Microphone(profile.Product));
         }

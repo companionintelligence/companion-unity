@@ -334,10 +334,11 @@ namespace Companion.Geo.Unity
             if (e.HasYaw) sb.AppendFormat(CultureInfo.InvariantCulture, "{0} ±{1:0.0}°", Describe(e.YawSource), e.YawSigmaDeg);
             else sb.Append(_registration != null && _registration.Compass.Refused > 0 ? "compass readings refused as disturbed" : "not found yet");
             sb.Append('\n').Append("Declination: ");
-            sb.Append(_declination.HasValue
-                ? string.Format(CultureInfo.InvariantCulture, "{0:0.0}° {1} ({2})", Math.Abs(_declination.DeclinationDeg),
-                    _declination.DeclinationDeg >= 0 ? "E" : "W", MagneticModel.ModelName)
-                : _declination.Status.ToString());
+            if (!_declinationAt.HasValue) sb.Append("not worked out yet (it needs a position)");
+            else if (_declination.HasValue)
+                sb.AppendFormat(CultureInfo.InvariantCulture, "{0:0.0}° {1} ({2})", Math.Abs(_declination.DeclinationDeg),
+                    _declination.DeclinationDeg >= 0 ? "E" : "W", MagneticModel.ModelName);
+            else sb.Append(_declination.Status).Append(" (").Append(MagneticModel.ModelName).Append(')');
             foreach (ILocationSource s in _locations) sb.Append('\n').Append(s.Name).Append(": ").Append(s.State).Append(", ").Append(s.Status);
             foreach (IHeadingSource s in _headings) sb.Append('\n').Append(s.Name).Append(": ").Append(s.State).Append(", ").Append(s.Status);
             return sb.ToString();

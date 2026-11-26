@@ -80,6 +80,7 @@ namespace Companion.Apps.Compass
             _session.trackingSpace = _rig.Origin != null ? _rig.Origin.transform : _rig.transform;
             _session.viewer = _rig.Head;
             _session.OriginMoved += () => { foreach (PlaceLabel label in _labels.Values) label.GetComponent<GeoAnchor>().Place(); };
+            _session.Placed += LogPlaced;
 
             _memory = CreateMemoryConnection(launch);
             AddSources(traits, launch);
@@ -92,11 +93,32 @@ namespace Companion.Apps.Compass
                 UseOverpass = settings == null || settings.openStreetMap,
             };
             _feed.Changed += LayOutLabels;
+            // Counts and failures only (no coordinates or addresses), so a device log says what each source answered.
+            _feed.Changed += () => Debug.Log("[Compass] Places refreshed: " + _feed.Describe() + "; " + _labels.Count + " labels.");
 
             _ui = CompassUi.Create(traits.Display, _rig.Camera);
             ShowHome();
             WatchForRecentres();
-            Debug.Log("[Compass] Started on " + traits.DisplayName + ". " + _session.Describe().Replace('\n', ' '));
+            Debug.Log("[Compass] Started on " + traits.DisplayName + " with " + SourceList() + ".");
+        }
+
+        /// <summary>The sources and their states, without their status lines (a set position's carries its coordinates).</summary>
+        private string SourceList()
+        {
+            List<string> names = _session.LocationSources.Select(s => s.Name + " (" + s.State + ")")
+                .Concat(_session.HeadingSources.Select(s => s.Name + " (" + s.State + ")")).ToList();
+            return names.Count > 0 ? string.Join(", ", names) : "no sources";
+        }
+
+        /// <summary>
+        /// Logs the first placement (and each one after a reset) with its accuracy and sources. No coordinates: device logs
+        /// end up in bug reports.
+        /// </summary>
+        private void LogPlaced()
+        {
+            RegistrationEstimate e = _session.Estimate;
+            Debug.Log(string.Format(CultureInfo.InvariantCulture, "[Compass] Placed: position ±{0:0} m ({1}), north ±{2:0.0}° ({3}).",
+                e.PositionSigmaM, KindName(e.PositionKind), e.YawSigmaDeg, YawName(e.YawSource)));
         }
 
         private void OnDestroy()

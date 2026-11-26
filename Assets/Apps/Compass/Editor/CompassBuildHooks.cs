@@ -55,7 +55,14 @@ namespace Companion.Apps.Compass.Editor
         public void OnPreprocessBuild(BuildReport report)
         {
             if (!IsCompassBuild(report.summary.platform)) return;
-            Debug.Log("[Compass] Compass build for " + report.summary.platform + ": adding its location permissions and the geo plug-in.");
+            string what;
+            switch (report.summary.platform)
+            {
+                case BuildTarget.Android: what = "adding the location permissions and the optional location and compass features"; break;
+                case BuildTarget.iOS: what = "adding CoreLocation, CoreMotion and the geo plug-in, and the location usage string if missing"; break;
+                default: what = "nothing to add on this platform"; break;
+            }
+            Debug.Log("[Compass] Compass build for " + report.summary.platform + ": " + what + ".");
         }
 
         public void OnPostGenerateGradleAndroidProject(string path)

@@ -31,8 +31,8 @@ namespace Companion.Geo.Unity
         private readonly List<string> _requested = new List<string>();
         private string _status = "not started";
         private volatile SourceState _state = SourceState.Unavailable;
-        private volatile string _lastProvider;
 #if COMPANION_GEO_ANDROID
+        private volatile string _lastProvider;
         private AndroidJavaObject _manager;
         private Listener _listener;
         private int _sdk;
@@ -48,7 +48,11 @@ namespace Companion.Geo.Unity
 
         public string Name => "Android location";
         public SourceState State => _state;
+#if COMPANION_GEO_ANDROID
         public string Status => _status + (_lastProvider != null ? "; last fix from " + _lastProvider : "");
+#else
+        public string Status => _status;
+#endif
 
         public void Start()
         {

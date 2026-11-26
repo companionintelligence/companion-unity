@@ -46,12 +46,12 @@ namespace Companion.AI.Net
         }
 
         /// <summary>
-        /// True when the request ran out of its time before an answer came. UnityWebRequest reports a timeout as no status
-        /// and the error "Request timeout"; a test's fake and the .NET harness use the same text.
+        /// True when the request ran out of its time before an answer came: core's <see cref="HttpReply.TimedOut"/>, or, from
+        /// a transport that does not set it, no status and an error that says so (UnityWebRequest's "Request timeout").
         /// </summary>
         public static bool TimedOut(HttpReply reply) =>
-            reply != null && reply.Status == 0 && reply.Error != null &&
-            reply.Error.IndexOf("timeout", StringComparison.OrdinalIgnoreCase) >= 0;
+            reply != null && (reply.TimedOut || (reply.Status == 0 && reply.Error != null &&
+                                                 reply.Error.IndexOf("timeout", StringComparison.OrdinalIgnoreCase) >= 0));
 
         /// <summary>The body as text (the transport's text, else the bytes as UTF-8).</summary>
         public static string TextOf(HttpReply reply)
@@ -67,6 +67,7 @@ namespace Companion.AI.Net
             if (reply == null) return "no answer";
             if (reply.IsSuccess) return "OK";
             if (TimedOut(reply)) return "no answer in time";
+            if (reply.Cancelled) return "cancelled";
             if (reply.Status > 0) return "HTTP " + reply.Status.ToString(CultureInfo.InvariantCulture);
             return string.IsNullOrWhiteSpace(reply.Error) ? "no answer" : reply.Error.Trim();
         }
@@ -115,7 +116,7 @@ namespace Companion.AI.Net
         private static void Deliver(Action<HttpReply> done, HttpReply reply)
         {
             try { done(reply); }
-            catch (Exception e) { Companion.AI.Diagnostics.Log.Warning("[Http] A reply's callback failed: " + e); }
+            catch (Exception e) { Companion.Core.CoreLog.Warning("[Http] A reply's callback failed: " + e); }
         }
     }
 

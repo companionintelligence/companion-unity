@@ -227,10 +227,10 @@ namespace Companion.AI
             string value = text == null ? string.Empty : text.Trim();
             if (value.Length == 0)
             {
-                AiSettings.SetOverride(key, null);
+                ConfigOverrides.SetOverride(key, null);
                 if (id == SettingId.LlmEndpoint)
                 {
-                    AiSettings.SetOverride(AiKeys.LlmHost, null);
+                    ConfigOverrides.SetOverride(AiKeys.LlmHost, null);
                     ForgetServerModels();
                 }
                 message = "Override removed; the configured default applies.";
@@ -244,10 +244,10 @@ namespace Companion.AI
                 return false;
             }
 
-            AiSettings.SetOverride(key, check.Url.ToString());
+            ConfigOverrides.SetOverride(key, check.Url.ToString());
             if (id == SettingId.LlmEndpoint)
             {
-                AiSettings.SetOverride(AiKeys.LlmHost, null); // the URL supersedes the legacy host
+                ConfigOverrides.SetOverride(AiKeys.LlmHost, null); // the URL supersedes the legacy host
                 ForgetServerModels(); // the list described the previous server
             }
 
@@ -298,7 +298,7 @@ namespace Companion.AI
         /// <summary>Removes every override the panel wrote.</summary>
         public void ResetAll()
         {
-            AiSettings.ClearOverrides(AiKeys.PanelKeys);
+            ConfigOverrides.ClearOverrides(AiKeys.PanelKeys);
             CancelPending();
             ForgetServerModels(); // the LLM server may have changed back to the configured one
         }
@@ -409,7 +409,7 @@ namespace Companion.AI
             int next = index < 0
                 ? (direction >= 0 ? 0 : choices.Count - 1)
                 : ((index + (direction >= 0 ? 1 : -1)) % choices.Count + choices.Count) % choices.Count;
-            AiSettings.SetOverride(AiKeys.LlmModel, choices[next]);
+            ConfigOverrides.SetOverride(AiKeys.LlmModel, choices[next]);
             return "LLM model: " + choices[next];
         }
 
@@ -452,7 +452,7 @@ namespace Companion.AI
             if (speech == null) return null;
 
             bool toCloud = speech.EffectiveProvider != SpeechProvider.Cloud;
-            AiSettings.SetOverride(AiKeys.SpeechProvider, toCloud ? "cloud" : "selfhosted");
+            ConfigOverrides.SetOverride(AiKeys.SpeechProvider, toCloud ? "cloud" : "selfhosted");
             CloudOptInPending = false;
             if (!toCloud) return "Self-hosted speech selected.";
             return speech.EffectiveCloudOptIn
@@ -467,7 +467,7 @@ namespace Companion.AI
 
             if (speech.EffectiveCloudOptIn)
             {
-                AiSettings.SetOverride(AiKeys.SpeechCloudOptIn, "false");
+                ConfigOverrides.SetOverride(AiKeys.SpeechCloudOptIn, "false");
                 CloudOptInPending = false;
                 return "Cloud speech opt-in removed. Speech stays on your own server.";
             }
@@ -478,7 +478,7 @@ namespace Companion.AI
                 return "Select again to confirm: audio and text will be sent to " + CloudHost(speech) + ".";
             }
 
-            AiSettings.SetOverride(AiKeys.SpeechCloudOptIn, "true");
+            ConfigOverrides.SetOverride(AiKeys.SpeechCloudOptIn, "true");
             CloudOptInPending = false;
             return speech.EffectiveProvider == SpeechProvider.Cloud
                 ? "Cloud speech opt-in enabled."

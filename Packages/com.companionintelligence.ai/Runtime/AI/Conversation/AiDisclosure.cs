@@ -20,8 +20,8 @@ namespace Companion.AI
         public const string NoticeVersion = "1";
 
         /// <summary>True until the user closes the notice. It does not depend on any server setting.</summary>
-        public static bool NoticeNeeded => AiSettings.GetOverride(AiKeys.AiNoticeAcknowledged) != NoticeVersion;
+        public static bool NoticeNeeded => ConfigOverrides.GetOverride(AiKeys.AiNoticeAcknowledged) != NoticeVersion;
 
-        public static void Acknowledge() => AiSettings.SetOverride(AiKeys.AiNoticeAcknowledged, NoticeVersion);
+        public static void Acknowledge() => ConfigOverrides.SetOverride(AiKeys.AiNoticeAcknowledged, NoticeVersion);
     }
 }

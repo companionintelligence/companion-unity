@@ -11,7 +11,8 @@
         "Companion.Core",
         "Companion.Core.XR",
         "UnityEngine.TestRunner",
-        "UnityEditor.TestRunner"
+        "UnityEditor.TestRunner",
+        "uLipSync.Runtime"
     ],
     "includePlatforms": [
         "Editor"
@@ -26,6 +27,12 @@
     "defineConstraints": [
         "UNITY_INCLUDE_TESTS"
     ],
-    "versionDefines": [],
+    "versionDefines": [
+        {
+            "name": "com.hecomi.ulipsync",
+            "expression": "3.0.0",
+            "define": "COMPANION_ULIPSYNC"
+        }
+    ],
     "noEngineReferences": false
 }

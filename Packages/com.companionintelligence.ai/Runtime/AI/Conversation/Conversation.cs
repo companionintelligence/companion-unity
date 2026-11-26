@@ -1,5 +1,5 @@
 using System;
-using Companion.AI.Diagnostics;
+using Companion.Core;
 
 namespace Companion.AI
 {
@@ -95,7 +95,7 @@ namespace Companion.AI
             if (_disposed || string.IsNullOrWhiteSpace(question)) return false;
             if (_llm.IsBusy)
             {
-                Log.Info("[Conversation] The model is still answering the last question; this one was not sent.");
+                CoreLog.Info("[Conversation] The model is still answering the last question; this one was not sent.");
                 return false;
             }
 
@@ -120,7 +120,7 @@ namespace Companion.AI
             if (reply == null || !reply.IsSuccess)
             {
                 string why = reply?.Error ?? "no answer";
-                Log.Warning("[Conversation] No reply: " + why);
+                CoreLog.Warning("[Conversation] No reply: " + why);
                 _speaker?.Speak(ModelUnavailableLine);
                 UserNotices.Post("The companion could not answer: " + why);
                 StateChanged?.Invoke();
@@ -128,7 +128,7 @@ namespace Companion.AI
             }
             if (string.IsNullOrWhiteSpace(reply.Text))
             {
-                Log.Info("[Conversation] The model sent an empty reply; nothing to say.");
+                CoreLog.Info("[Conversation] The model sent an empty reply; nothing to say.");
                 StateChanged?.Invoke();
                 return;
             }
@@ -151,12 +151,12 @@ namespace Companion.AI
                     break;
 
                 case ReplyVerdict.Blocked:
-                    Log.Info("[Conversation] Reply withheld: flagged by " + result.Flag + ".");
+                    CoreLog.Info("[Conversation] Reply withheld: flagged by " + result.Flag + ".");
                     _speaker?.Speak(ReplySafety.BlockedLine);
                     break;
 
                 default:
-                    Log.Warning("[Conversation] Reply withheld: the safety check is unavailable (" + result.Reason + ")");
+                    CoreLog.Warning("[Conversation] Reply withheld: the safety check is unavailable (" + result.Reason + ")");
                     _speaker?.Speak(ReplySafety.UnavailableLine);
                     UserNotices.Post(ReplySafety.UnavailableNotice(result));
                     break;

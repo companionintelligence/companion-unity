@@ -9,7 +9,7 @@
         "Companion.Avatar.App",
         "Companion.Core",
         "Companion.Core.XR",
-        "Companion.Build"
+        "uLipSync.Runtime"
     ],
     "includePlatforms": [
         "Editor"
@@ -20,6 +20,12 @@
     "precompiledReferences": [],
     "autoReferenced": true,
     "defineConstraints": [],
-    "versionDefines": [],
+    "versionDefines": [
+        {
+            "name": "com.hecomi.ulipsync",
+            "expression": "3.0.0",
+            "define": "COMPANION_ULIPSYNC"
+        }
+    ],
     "noEngineReferences": false
 }

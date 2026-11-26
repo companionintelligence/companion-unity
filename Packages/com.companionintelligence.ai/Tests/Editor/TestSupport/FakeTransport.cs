@@ -59,7 +59,7 @@ namespace Companion.AI.Tests
         {
             if (call.IsDone) return;
             call.Aborted = true;
-            call.Reply.TrySetResult(new HttpReply { Status = 0, Error = "Request aborted" });
+            call.Reply.TrySetResult(new HttpReply { Status = 0, Error = "Cancelled.", Cancelled = true });
         }
 
         public void Respond(Call call, long status, string body, string error = null)
@@ -84,7 +84,7 @@ namespace Companion.AI.Tests
         public static HttpReply Unreachable() => new HttpReply { Status = 0, Error = "Cannot connect to destination host" };
 
         /// <summary>A timeout, as UnityWebRequest reports it.</summary>
-        public static HttpReply Timeout() => new HttpReply { Status = 0, Error = "Request timeout" };
+        public static HttpReply Timeout() => new HttpReply { Status = 0, Error = "Request timeout", TimedOut = true };
 
         /// <summary>An Ollama /api/chat answer whose message says <paramref name="content"/>.</summary>
         public static string ChatAnswer(string content) =>

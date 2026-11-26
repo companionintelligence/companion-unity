@@ -8,7 +8,8 @@
         "Companion.AI.Avatar",
         "UnityEngine.TestRunner",
         "UnityEditor.TestRunner",
-        "Companion.Core"
+        "Companion.Core",
+        "uLipSync.Runtime"
     ],
     "includePlatforms": [
         "Editor"
@@ -23,6 +24,12 @@
     "defineConstraints": [
         "UNITY_INCLUDE_TESTS"
     ],
-    "versionDefines": [],
+    "versionDefines": [
+        {
+            "name": "com.hecomi.ulipsync",
+            "expression": "3.0.0",
+            "define": "COMPANION_ULIPSYNC"
+        }
+    ],
     "noEngineReferences": false
 }

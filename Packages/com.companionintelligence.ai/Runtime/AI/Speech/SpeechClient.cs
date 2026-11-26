@@ -125,7 +125,7 @@ namespace Companion.AI
         private static void Deliver<T>(Action<T> done, T value)
         {
             try { done(value); }
-            catch (Exception e) { Companion.AI.Diagnostics.Log.Warning("[SpeechClient] A callback failed: " + e); }
+            catch (Exception e) { Companion.Core.CoreLog.Warning("[SpeechClient] A callback failed: " + e); }
         }
 
         /// <summary>The <c>/v1/audio/speech</c> body.</summary>

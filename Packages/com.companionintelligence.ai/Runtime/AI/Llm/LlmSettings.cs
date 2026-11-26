@@ -90,14 +90,14 @@ namespace Companion.AI
         public int safetyContextLength = DefaultContextLength;
 
         /// <summary>The effective model: PlayerPrefs, then the environment, then <see cref="defaultModel"/>. Read per request.</summary>
-        public string Model => AiSettings.Resolve(AiKeys.LlmModel, defaultModel, out _);
+        public string Model => ConfigOverrides.Resolve(AiKeys.LlmModel, defaultModel, out _);
 
         /// <summary>The effective safety model: the environment, then this object, then <see cref="DefaultSafetyModel"/>.</summary>
         public string SafetyModel
         {
             get
             {
-                string value = AiSettings.Resolve(AiKeys.SafetyModel, safetyModel, out _);
+                string value = ConfigOverrides.Resolve(AiKeys.SafetyModel, safetyModel, out _);
                 return string.IsNullOrWhiteSpace(value) ? DefaultSafetyModel : value.Trim();
             }
         }
@@ -138,14 +138,14 @@ namespace Companion.AI
 
         private string ResolveRaw(out string source)
         {
-            string value = AiSettings.GetOverride(AiKeys.LlmEndpoint);
+            string value = ConfigOverrides.GetOverride(AiKeys.LlmEndpoint);
             if (value != null) { source = ConfigOverrides.SourcePlayerPrefs; return value; }
-            value = AiSettings.GetOverride(AiKeys.LlmHost);
+            value = ConfigOverrides.GetOverride(AiKeys.LlmHost);
             if (value != null) { source = ConfigOverrides.SourcePlayerPrefs; return ComposeFromHost(value); }
 
-            value = AiSettings.GetEnvironment(AiKeys.LlmEndpoint);
+            value = ConfigOverrides.GetEnvironment(AiKeys.LlmEndpoint);
             if (value != null) { source = ConfigOverrides.SourceEnvironment; return value; }
-            value = AiSettings.GetEnvironment(AiKeys.LlmHost);
+            value = ConfigOverrides.GetEnvironment(AiKeys.LlmHost);
             if (value != null) { source = ConfigOverrides.SourceEnvironment; return ComposeFromHost(value); }
 
             source = ConfigOverrides.SourceAsset;

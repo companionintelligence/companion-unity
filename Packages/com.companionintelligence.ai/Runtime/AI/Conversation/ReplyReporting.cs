@@ -74,7 +74,7 @@ namespace Companion.AI
         /// <summary>The destination: the environment variable, then the configured value, then the default address.</summary>
         public static string ResolveDestination(string configured)
         {
-            string value = AiSettings.Resolve(AiKeys.ReportDestination, configured, out _);
+            string value = ConfigOverrides.Resolve(AiKeys.ReportDestination, configured, out _);
             return string.IsNullOrWhiteSpace(value) ? DefaultDestination : value;
         }
 

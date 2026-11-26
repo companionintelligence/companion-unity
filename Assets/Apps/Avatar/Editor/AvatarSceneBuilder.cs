@@ -94,6 +94,10 @@ namespace Companion.Avatar.EditorTools
             player.Configure(voice);
             var lipSync = avatarObject.AddComponent<AvatarLipSync>();
             lipSync.Configure(source, avatar.Face);
+#if COMPANION_ULIPSYNC
+            if (!AvatarLipSyncProfile.Apply(lipSync, AvatarLipSyncProfile.Load()))
+                Debug.LogWarning("[AvatarSceneBuilder] The avatar has no uLipSync profile (" + AvatarLipSyncProfile.ProfilePath + ").");
+#endif
             var gaze = avatarObject.AddComponent<GazeController>();
             gaze.SetRig(avatarObject.transform, avatar.Head);
             var blink = avatarObject.AddComponent<BlinkController>();

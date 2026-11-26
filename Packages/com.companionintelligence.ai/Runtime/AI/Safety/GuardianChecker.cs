@@ -1,6 +1,6 @@
 using System;
 using System.Threading;
-using Companion.AI.Diagnostics;
+using Companion.Core;
 using Companion.AI.Net;
 using Companion.Core.Net;
 
@@ -97,7 +97,7 @@ namespace Companion.AI
                 Finished = true;
                 _cancel.Cancel(); // the requests a Yes made unnecessary
                 try { _done(result); }
-                catch (Exception e) { Log.Warning("[GuardianChecker] The check's callback failed: " + e); }
+                catch (Exception e) { CoreLog.Warning("[GuardianChecker] The check's callback failed: " + e); }
             }
         }
     }

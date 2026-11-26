@@ -1,6 +1,6 @@
 using System;
 using System.Collections.Generic;
-using Companion.AI.Diagnostics;
+using Companion.Core;
 using Companion.AI.Net;
 using Companion.Core.Net;
 using Companion.Core.Settings;
@@ -77,7 +77,7 @@ namespace Companion.AI
         {
             get
             {
-                var value = AiSettings.GetOverride(AiKeys.SpeechProvider);
+                var value = ConfigOverrides.GetOverride(AiKeys.SpeechProvider);
                 if (value == null) return provider;
                 switch (value.Trim().ToLowerInvariant())
                 {
@@ -89,7 +89,7 @@ namespace Companion.AI
         }
 
         /// <summary>Cloud opt-in after the PlayerPrefs override.</summary>
-        public bool EffectiveCloudOptIn => AiSettings.GetBoolOverride(AiKeys.SpeechCloudOptIn) ?? cloudOptIn;
+        public bool EffectiveCloudOptIn => ConfigOverrides.GetBoolOverride(AiKeys.SpeechCloudOptIn) ?? cloudOptIn;
 
         /// <summary>True when the reply audio is WAV (anything but "mp3").</summary>
         public bool WantsWav => !string.Equals((ttsFormat ?? string.Empty).Trim(), "mp3", StringComparison.OrdinalIgnoreCase);
@@ -117,13 +117,13 @@ namespace Companion.AI
         public string ResolveApiKey()
         {
             string value = EffectiveProvider == SpeechProvider.Cloud
-                ? AiSettings.GetOverride(AiKeys.SpeechCloudApiKey) ?? AiSettings.GetEnvironment(AiKeys.SpeechCloudApiKey)
-                : AiSettings.GetOverride(AiKeys.SpeechToken) ?? AiSettings.GetEnvironment(AiKeys.SpeechToken);
+                ? ConfigOverrides.GetOverride(AiKeys.SpeechCloudApiKey) ?? ConfigOverrides.GetEnvironment(AiKeys.SpeechCloudApiKey)
+                : ConfigOverrides.GetOverride(AiKeys.SpeechToken) ?? ConfigOverrides.GetEnvironment(AiKeys.SpeechToken);
             return value ?? string.Empty;
         }
 
         /// <summary>The self-hosted base URL after overrides (may be empty).</summary>
-        public string ResolveSelfHostedBaseUrl(out string source) => AiSettings.Resolve(AiKeys.SpeechUrl, selfHostedBaseUrl, out source);
+        public string ResolveSelfHostedBaseUrl(out string source) => ConfigOverrides.Resolve(AiKeys.SpeechUrl, selfHostedBaseUrl, out source);
 
         /// <summary>The usable URL of one direction, or null with a warning logged once per distinct reason.</summary>
         public string UsableUrl(bool speechToText, out string problem)
@@ -141,7 +141,7 @@ namespace Companion.AI
             if (warning != _lastWarning)
             {
                 _lastWarning = warning;
-                Log.Warning(warning);
+                CoreLog.Warning(warning);
             }
             return null;
         }

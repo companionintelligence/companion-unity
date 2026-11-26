@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Threading;
-using Companion.AI.Diagnostics;
+using Companion.Core;
 using Companion.AI.Net;
 using Companion.Core.Net;
 
@@ -168,7 +168,7 @@ namespace Companion.AI
         private static void Deliver<T>(Action<T> done, T value)
         {
             try { done?.Invoke(value); }
-            catch (Exception e) { Log.Warning("[OllamaClient] A callback failed: " + e); }
+            catch (Exception e) { CoreLog.Warning("[OllamaClient] A callback failed: " + e); }
         }
     }
 }

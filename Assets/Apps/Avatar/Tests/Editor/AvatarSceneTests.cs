@@ -84,6 +84,11 @@ namespace Companion.Avatar.Tests
                 var face = (SkinnedMeshRenderer)Field(lipSync, "faceRenderer");
                 Assert.IsNotNull(face);
                 Assert.AreEqual("Face", face.name);
+#if COMPANION_ULIPSYNC
+                var profile = Field(lipSync, "profile");
+                Assert.IsNotNull(profile, "phoneme lip sync has uLipSync's female sample profile");
+                Assert.AreEqual(AvatarLipSyncProfile.ProfilePath, AssetDatabase.GetAssetPath(profile));
+#endif
             }
             finally
             {

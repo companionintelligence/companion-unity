@@ -55,7 +55,10 @@ namespace Companion.AI.Harness
                 {
                     HttpReply reply;
                     if (task.IsCanceled || both.IsCancellationRequested)
-                        reply = new HttpReply { Status = 0, Error = timeout.IsCancellationRequested && !cancellation.IsCancellationRequested ? "Request timeout" : "Request aborted" };
+                        {
+                        bool timedOut = timeout.IsCancellationRequested && !cancellation.IsCancellationRequested;
+                        reply = new HttpReply { Status = 0, Error = timedOut ? "Request timeout" : "Cancelled.", TimedOut = timedOut, Cancelled = !timedOut };
+                    }
                     else if (task.IsFaulted) reply = HttpReply.Refused(task.Exception?.GetBaseException().Message);
                     else
                     {

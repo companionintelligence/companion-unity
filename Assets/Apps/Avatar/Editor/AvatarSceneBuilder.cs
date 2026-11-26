@@ -42,6 +42,10 @@ namespace Companion.Avatar.EditorTools
             Directory.CreateDirectory(Path.GetDirectoryName(ScenePath));
             AssetDatabase.Refresh();
 
+            // The scene first: opening a new scene unloads assets nothing references, and a reference to an unloaded
+            // asset reads as null through SerializedProperty, so the config assets are made or loaded after it.
+            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+
             var llm = LoadOrCreate<LlmConfig>(LlmPath);
             llm.settings.endpoint = LlmServer;
             llm.settings.defaultModel = "llava:7b";
@@ -59,8 +63,6 @@ namespace Companion.Avatar.EditorTools
             ai.llmModelChoices.Add("gemma3:4b");
             EditorUtility.SetDirty(ai);
             AssetDatabase.SaveAssets();
-
-            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
 
             var light = new GameObject("Light").AddComponent<Light>();
             light.type = LightType.Directional;
@@ -137,6 +139,11 @@ namespace Companion.Avatar.EditorTools
 
         private static void SetPrivate(Object target, string field, Object value)
         {
+            if (value == null)
+            {
+                // A batch build must not save a scene with a missing reference; this fails the run instead.
+                throw new System.InvalidOperationException("[AvatarSceneBuilder] " + target.GetType().Name + "." + field + " would be saved as null.");
+            }
             using (var serialized = new SerializedObject(target))
             {
                 var property = serialized.FindProperty(field);

@@ -129,6 +129,7 @@ namespace Companion.AI.Unity
             Source.clip = clip;
             Source.Play();
             _playing = true;
+            Debug.Log("[SpeechPlayer] Speaking " + clip.length.ToString("0.0") + " s of audio (" + clip.frequency + " Hz).");
             Started?.Invoke();
         }
 

@@ -120,6 +120,39 @@ namespace Companion.Avatar
             if (AiDisclosure.NoticeNeeded) ShowNotice();
             else OpenSettingsIfNeeded();
             RefreshStatus();
+
+            string question = CommandLineValue("-companionAsk");
+            if (!string.IsNullOrWhiteSpace(question)) StartCoroutine(AskFromCommandLine(question));
+        }
+
+        /// <summary>
+        /// A test of the whole loop in a player, from the command line (<c>-companionAsk "question"</c>): once the warm-up
+        /// has answered, the question goes through the same conversation and reply check as a spoken one, and the outcome
+        /// is logged. Nothing else changes: the AI notice stays as it is.
+        /// </summary>
+        private System.Collections.IEnumerator AskFromCommandLine(string question)
+        {
+            var llm = conversation != null ? conversation.LanguageModel : null;
+            float until = Time.realtimeSinceStartup + 150f;
+            while (llm != null && llm.WarmUpProblem == "not yet" && Time.realtimeSinceStartup < until) yield return null;
+
+            ReplySafety.Changed += () => Debug.Log("[AvatarApp] Reply check: " + ReplySafety.Last);
+            AiReplies.Recorded += reply => Debug.Log("[AvatarApp] Spoken reply (" + reply.Model + "): " + reply.Reply);
+            float started = Time.realtimeSinceStartup;
+            bool sent = conversation != null && conversation.Ask(question);
+            Debug.Log("[AvatarApp] Asked from the command line (" + (sent ? "sent" : "not sent") + "): " + question);
+            while (sent && conversation.State != ConversationState.Idle && Time.realtimeSinceStartup - started < 120f) yield return null;
+            Debug.Log("[AvatarApp] The question took " + (Time.realtimeSinceStartup - started).ToString("0.0") + " s to answer and check.");
+        }
+
+        private static string CommandLineValue(string name)
+        {
+            var args = System.Environment.GetCommandLineArgs();
+            for (int i = 0; i < args.Length - 1; i++)
+            {
+                if (args[i] == name) return args[i + 1];
+            }
+            return null;
         }
 
         private static DeviceTraits Traits => CompanionRig.Instance != null ? CompanionRig.Instance.Traits : BuildIdentity.Traits;

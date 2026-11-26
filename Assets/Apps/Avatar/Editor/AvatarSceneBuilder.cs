@@ -14,7 +14,8 @@ namespace Companion.Avatar.EditorTools
     /// Builds Companion Avatar's config assets and its scene, so both are made by code and can be rebuilt the same way:
     ///   Unity -batchmode -quit -projectPath . -executeMethod Companion.Avatar.EditorTools.AvatarSceneBuilder.Build
     /// or Companion > Avatar > Rebuild scene. The scene has the core rig (built for the device at start), the avatar
-    /// (<c>CI_Companion.glb</c> with lip sync, gaze and blinks), the language model and its reply check, speech in and out,
+    /// (<c>CI_Companion.glb</c> with lip sync, gaze and blinks, and the Green Orb that Settings can show in its place),
+    /// the language model and its reply check, speech in and out,
     /// the conversation loop, the app and its settings panel. The config assets preset the tailnet servers from the repo
     /// README; the settings panel, PlayerPrefs and the environment override them.
     /// </summary>
@@ -27,6 +28,7 @@ namespace Companion.Avatar.EditorTools
         public const string VoicePath = ConfigFolder + "/AvatarVoice.asset";
         public const string AiPath = ConfigFolder + "/AvatarAi.asset";
         public const string ModelPath = "Packages/com.companionintelligence.ai/Runtime/Avatar/Models/CI_Companion.glb";
+        public const string OrbShaderPath = "Packages/com.companionintelligence.ai/Runtime/Avatar/Shaders/CompanionOrb.shader";
         public const string SceneListPath = AppFolder + "/build-scenes.txt";
 
         public const string LlmServer = "https://beta-red.capybara-ulmer.ts.net:11443";
@@ -105,6 +107,17 @@ namespace Companion.Avatar.EditorTools
             var blink = avatarObject.AddComponent<BlinkController>();
             blink.Configure(avatar.Face);
 
+            // The Green Orb: the other avatar, chosen in Settings. It floats where a head would be, reads the same
+            // AudioSource, and stays off until it is chosen. The scene's reference to the shader carries it into the build.
+            var orbShader = AssetDatabase.LoadAssetAtPath<Shader>(OrbShaderPath);
+            if (orbShader == null) throw new System.InvalidOperationException("[AvatarSceneBuilder] " + OrbShaderPath + " did not import as a shader.");
+            var orbObject = new GameObject("Orb");
+            orbObject.transform.SetParent(avatarObject.transform, false);
+            orbObject.transform.localPosition = new Vector3(0f, OrbAvatar.DefaultHeight, 0f);
+            var orb = orbObject.AddComponent<OrbAvatar>();
+            orb.Configure(orbShader, source);
+            orbObject.SetActive(false);
+
             // The intelligence: the language model and its reply check, speech-to-text, and the loop that joins them.
             var companion = new GameObject("Companion");
             var backend = companion.AddComponent<LanguageModelBackend>();
@@ -126,6 +139,7 @@ namespace Companion.Avatar.EditorTools
             SetPrivate(app, "lipSync", lipSync);
             SetPrivate(app, "gaze", gaze);
             SetPrivate(app, "blink", blink);
+            SetPrivate(app, "orb", orb);
             SetPrivate(app, "settings", settings);
 
             EditorSceneManager.SaveScene(scene, ScenePath);

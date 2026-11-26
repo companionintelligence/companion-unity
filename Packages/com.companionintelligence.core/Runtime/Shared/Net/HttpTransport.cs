@@ -31,7 +31,11 @@ namespace Companion.Core.Net
         }
     }
 
-    /// <summary>The answer to an <see cref="HttpCall"/>. Status 0 means the request never got an answer.</summary>
+    /// <summary>
+    /// The answer to an <see cref="HttpCall"/>. Status 0 means no answer came: the reason is in <see cref="Error"/>, and
+    /// <see cref="TimedOut"/> and <see cref="Cancelled"/> tell a timeout ("the model may still be loading") and the
+    /// caller's own cancellation apart from a server that cannot be reached.
+    /// </summary>
     public sealed class HttpReply
     {
         public long Status;
@@ -39,7 +43,13 @@ namespace Companion.Core.Net
         public string Text;
         public string Error;
 
-        public bool IsSuccess => Status >= 200 && Status < 300 && string.IsNullOrEmpty(Error);
+        /// <summary>The request ran out of <see cref="HttpCall.TimeoutSeconds"/> before an answer came.</summary>
+        public bool TimedOut;
+
+        /// <summary>The caller cancelled the request (its token), so this is not a failure of the server.</summary>
+        public bool Cancelled;
+
+        public bool IsSuccess => Status >= 200 && Status < 300 && string.IsNullOrEmpty(Error) && !TimedOut && !Cancelled;
 
         public static HttpReply Refused(string reason) => new HttpReply { Status = 0, Error = reason };
     }
@@ -47,6 +57,12 @@ namespace Companion.Core.Net
     /// <summary>
     /// The HTTP seam: engine-free code (and its .NET tests) sends through this interface; in Unity the
     /// implementation is <c>UnityHttpTransport</c>, which runs <see cref="CleartextPolicy.CheckRequestUrl"/> first.
+    /// <para><b>Threads.</b> Call <see cref="SendAsync"/> from the main thread. In the player the returned task completes on
+    /// the main thread (UnityWebRequest's completed event), so code that awaits it there needs no locks. A .NET harness
+    /// that relies on the same must install a pumping SynchronizationContext. A refused or already-cancelled call
+    /// completes synchronously.</para>
+    /// <para><b>Cancellation.</b> Cancelling the token aborts the request; the reply then has <c>Cancelled</c> set. Cancel
+    /// from the main thread as well: UnityWebRequest.Abort is main-thread only.</para>
     /// </summary>
     public interface IHttpTransport
     {

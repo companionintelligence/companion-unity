@@ -2,7 +2,8 @@
 # Builds every product on every device, one at a time, then writes matrix.md and matrix.json:
 #   tools/build-matrix.sh <out-dir>
 # PRODUCTS and DEVICES narrow the run, e.g. DEVICES="quest3 android" tools/build-matrix.sh Builds/matrix.
-# MAX_LOAD (default 150): wait before each build until the one-minute load average is below it.
+# Before each build it waits until no other session's Unity, xcodebuild or Gradle job runs (WAIT_FOR_OTHERS=0 skips
+# that) and until the one-minute load average is below MAX_LOAD (default 150). Extra Unity arguments: UNITY_ARGS.
 set -uo pipefail
 out=${1:?usage: $0 <out-dir>}
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -21,12 +22,29 @@ wait_for_load() {
   done
 }
 
+# On a shared Mac, also wait (up to WAIT_MINUTES, default 45) until no other Unity editor, xcodebuild or Gradle
+# wrapper runs, the same rule other sessions' queue scripts use. WAIT_FOR_OTHERS=0 turns it off.
+others_busy() {
+  ps -axo pid,command | grep -E "Unity.app/Contents/MacOS/Unity |/usr/bin/xcodebuild|xcodebuild |gradlew|GradleWrapperMain" \
+    | grep -v -E "grep|unity-queue|AssetImportWorker" >/dev/null
+}
+wait_for_others() {
+  [ "${WAIT_FOR_OTHERS:-1}" = "0" ] && return
+  local start=$(date +%s) limit=$(( ${WAIT_MINUTES:-45} * 60 ))
+  while others_busy; do
+    if [ $(( $(date +%s) - start )) -gt "$limit" ]; then echo "waited ${WAIT_MINUTES:-45} min for other jobs; starting anyway"; return; fi
+    sleep 20
+  done
+}
+
 for product in $products; do
   for device in $devices; do
+    wait_for_others
     wait_for_load
     stem="companion-$product-$device"
     echo "== $stem ($(date '+%H:%M:%S'), load $(sysctl -n vm.loadavg | awk '{print $2}'))"
-    if "$root/tools/build.sh" "$product" "$device" "$out"; then
+    # shellcheck disable=SC2086
+    if "$root/tools/build.sh" "$product" "$device" "$out" ${UNITY_ARGS:-}; then
       case "$device" in
         ios) "$root/tools/xcode-build.sh" "$out/$stem" "$out" ;;
         macos) (cd "$out" && rm -f "$stem.app.zip" && ditto -c -k --keepParent "$stem.app" "$stem.app.zip") ;;

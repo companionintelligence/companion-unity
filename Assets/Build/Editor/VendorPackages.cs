@@ -21,6 +21,15 @@ namespace Companion.Build
         const string LockPath = "Packages/packages-lock.json";
         static readonly string BackupDir = Path.Combine("Library", "CompanionBuild", "packages");
 
+        /// <summary>
+        /// Folders whose files are listed before a vendor build. Meta XR Core, for one, writes its settings into
+        /// <c>Assets/Oculus</c>, <c>Assets/Resources</c> and <c>Assets/StreamingAssets</c> as it imports; Resources ship
+        /// in every build, so whatever the SDK added goes again when its build ends (tools/build.sh does the same when a
+        /// run fails before the builder can).
+        /// </summary>
+        static readonly string[] InventoryRoots = { "Assets", "ProjectSettings" };
+        const string InventoryName = "inventory.txt";
+
         /// <summary>True when the manifest holds the profile's vendor packages and no other vendor's.</summary>
         public static bool IsReady(BuildProfile profile, out string[] add, out string[] remove)
         {
@@ -44,6 +53,7 @@ namespace Companion.Build
             {
                 File.Copy(ManifestPath, backup, true);
                 if (File.Exists(LockPath)) File.Copy(LockPath, Path.Combine(BackupDir, "packages-lock.json"), true);
+                File.WriteAllLines(Path.Combine(BackupDir, InventoryName), Inventory());
             }
 
             var manifest = File.ReadAllText(ManifestPath);
@@ -67,9 +77,38 @@ namespace Companion.Build
             File.Copy(backup, ManifestPath, true);
             var lockBackup = Path.Combine(BackupDir, "packages-lock.json");
             if (File.Exists(lockBackup)) File.Copy(lockBackup, LockPath, true);
+            var inventory = Path.Combine(BackupDir, InventoryName);
+            if (File.Exists(inventory)) RemoveCreatedFiles(new HashSet<string>(File.ReadAllLines(inventory)));
             Directory.Delete(BackupDir, true);
             Debug.Log("[Companion.Build] Put Packages/manifest.json back; Unity resolves the committed package set when it next starts.");
             return true;
+        }
+
+        /// <summary>Every file under the roots, and every folder as "path/".</summary>
+        static IEnumerable<string> Inventory() =>
+            InventoryRoots.Where(Directory.Exists).SelectMany(root =>
+                    Directory.GetFiles(root, "*", SearchOption.AllDirectories)
+                        .Concat(Directory.GetDirectories(root, "*", SearchOption.AllDirectories).Select(d => d + "/")))
+                .Select(f => f.Replace('\\', '/'));
+
+        /// <summary>Deletes the files, then the folders, that were not there when the inventory was taken.</summary>
+        static void RemoveCreatedFiles(HashSet<string> before)
+        {
+            var now = Inventory().ToList();
+            var created = now.Where(f => !f.EndsWith("/", StringComparison.Ordinal) && !before.Contains(f)).ToList();
+            foreach (var file in created) File.Delete(file);
+            foreach (var dir in now.Where(d => d.EndsWith("/", StringComparison.Ordinal) && !before.Contains(d))
+                         .Select(d => d.TrimEnd('/'))
+                         .OrderByDescending(d => d.Length))
+            {
+                if (Directory.Exists(dir) && !Directory.EnumerateFileSystemEntries(dir).Any()) Directory.Delete(dir);
+            }
+            if (created.Count > 0)
+            {
+                Debug.Log("[Companion.Build] Removed " + created.Count + " file(s) the vendor SDK wrote into the project: " +
+                          string.Join(", ", created.Where(f => !f.EndsWith(".meta", StringComparison.Ordinal)).Take(12)));
+                UnityEditor.AssetDatabase.Refresh();
+            }
         }
 
         public static bool IsInstalled(string packageName) =>

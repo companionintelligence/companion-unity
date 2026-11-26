@@ -254,3 +254,92 @@ namespace Companion.Build.Tests
         }
     }
 }
+
+namespace Companion.Build.Tests
+{
+    public class ProductFeatureTests
+    {
+        [Test]
+        public void ScanOnQuest_HasPlanesRaycastsAndCameraImages()
+        {
+            var scan = BuildMatrix.Create(CompanionProduct.Scan, CompanionDevice.Quest3, XrRoute.KhronosOpenXR);
+            CollectionAssert.Contains(scan.Features, "com.unity.openxr.feature.arfoundation-meta-plane");
+            CollectionAssert.Contains(scan.Features, "com.unity.openxr.feature.arfoundation-meta-raycast");
+            var setting = scan.FeatureSettings.Single();
+            Assert.AreEqual(BuildMatrix.MetaCameraFeature, setting.FeatureId);
+            Assert.AreEqual("cameraImageSupportEnabled", setting.Member);
+            Assert.IsTrue(setting.Value);
+        }
+
+        [Test]
+        public void ScanOnAura_HasPlanesAndRaycasts_NeverFaces()
+        {
+            var scan = BuildMatrix.Create(CompanionProduct.Scan, CompanionDevice.XrealAura, XrRoute.KhronosOpenXR);
+            CollectionAssert.Contains(scan.Features, "com.unity.openxr.feature.arfoundation-androidxr-plane");
+            CollectionAssert.Contains(scan.Features, "com.unity.openxr.feature.arfoundation-androidxr-raycast");
+            CollectionAssert.DoesNotContain(scan.Features, "com.unity.openxr.feature.arfoundation-androidxr-face");
+        }
+
+        [TestCase(CompanionProduct.Avatar)]
+        [TestCase(CompanionProduct.Compass)]
+        public void TheOtherApps_LeaveSceneAndCameraFeaturesOff(CompanionProduct product)
+        {
+            var quest = BuildMatrix.Create(product, CompanionDevice.Quest3, XrRoute.KhronosOpenXR);
+            CollectionAssert.DoesNotContain(quest.Features, "com.unity.openxr.feature.arfoundation-meta-plane");
+            Assert.IsEmpty(quest.FeatureSettings);
+            var aura = BuildMatrix.Create(product, CompanionDevice.XrealAura, XrRoute.KhronosOpenXR);
+            CollectionAssert.DoesNotContain(aura.Features, "com.unity.openxr.feature.arfoundation-androidxr-plane");
+        }
+
+        [Test]
+        public void QuestDevelopmentBuilds_UseMetasOwnOpenXrFeatureForTheLoader()
+        {
+            var development = BuildMatrix.Create(CompanionProduct.Avatar, CompanionDevice.Quest3, XrRoute.KhronosOpenXR, development: true);
+            CollectionAssert.Contains(development.Features, BuildMatrix.MetaXrFeature);
+            var release = BuildMatrix.Create(CompanionProduct.Avatar, CompanionDevice.Quest3, XrRoute.KhronosOpenXR);
+            CollectionAssert.DoesNotContain(release.Features, BuildMatrix.MetaXrFeature, "the feature only exists with the Meta SDK");
+        }
+
+        [Test]
+        public void UsageTexts_ArePerProduct()
+        {
+            Assert.AreEqual("Companion Scan uses the camera to capture the room you scan and send it to your Scan server.",
+                            UsageText.Camera(CompanionProduct.Scan));
+            Assert.AreNotEqual(UsageText.Camera(CompanionProduct.Scan), UsageText.Camera(CompanionProduct.Compass));
+            StringAssert.StartsWith("Companion Compass", UsageText.Location(CompanionProduct.Compass));
+        }
+    }
+}
+
+namespace Companion.Build.Tests
+{
+    public class ProductPermissionTests
+    {
+        [Test]
+        public void ScanAndCompass_RemoveRecordAudio_TheAvatarKeepsIt()
+        {
+            CollectionAssert.AreEqual(new[] { "android.permission.RECORD_AUDIO" }, ProductPermissionPatcher.Removed(CompanionProduct.Scan));
+            CollectionAssert.AreEqual(new[] { "android.permission.RECORD_AUDIO" }, ProductPermissionPatcher.Removed(CompanionProduct.Compass));
+            Assert.IsEmpty(ProductPermissionPatcher.Removed(CompanionProduct.Avatar));
+        }
+
+        [Test]
+        public void Patch_AddsAToolsRemoveEntryOnce()
+        {
+            var path = Path.Combine(Path.GetTempPath(), "companion-launcher-" + System.Guid.NewGuid().ToString("N") + ".xml");
+            File.WriteAllText(path, "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\">\n  <application />\n</manifest>\n");
+            try
+            {
+                Assert.IsTrue(ProductPermissionPatcher.Patch(path, new[] { "android.permission.RECORD_AUDIO" }));
+                var text = File.ReadAllText(path);
+                StringAssert.Contains("xmlns:tools=\"http://schemas.android.com/tools\"", text);
+                StringAssert.Contains("tools:node=\"remove\"", text);
+                Assert.IsFalse(ProductPermissionPatcher.Patch(path, new[] { "android.permission.RECORD_AUDIO" }));
+            }
+            finally
+            {
+                File.Delete(path);
+            }
+        }
+    }
+}

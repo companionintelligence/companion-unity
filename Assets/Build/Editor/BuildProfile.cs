@@ -42,6 +42,23 @@ namespace Companion.Build
         public override string ToString() => Name + " (" + Source + ")";
     }
 
+    /// <summary>A bool setting on an OpenXR feature, such as Meta's Camera (Passthrough) "Camera Image Support".</summary>
+    public readonly struct FeatureSetting
+    {
+        public string FeatureId { get; }
+        public string Member { get; }
+        public bool Value { get; }
+
+        public FeatureSetting(string featureId, string member, bool value)
+        {
+            FeatureId = featureId;
+            Member = member;
+            Value = value;
+        }
+
+        public override string ToString() => FeatureId + "." + Member + " = " + Value;
+    }
+
     /// <summary>Everything one of the 18 builds needs: target, XR route, loader, features, scenes, ids and icon.</summary>
     public sealed class BuildProfile
     {
@@ -52,11 +69,12 @@ namespace Companion.Build
         public IReadOnlyList<string> FeatureSets { get; }
         public IReadOnlyList<string> Features { get; }
         public IReadOnlyList<VendorPackage> Packages { get; }
+        public IReadOnlyList<FeatureSetting> FeatureSettings { get; }
         public string Notes { get; }
 
         public BuildProfile(CompanionProduct product, CompanionDevice device, XrRoute route, IEnumerable<string> loaders,
                             IEnumerable<string> featureSets, IEnumerable<string> features, IEnumerable<VendorPackage> packages,
-                            string notes)
+                            string notes, IEnumerable<FeatureSetting> featureSettings = null)
         {
             Product = product;
             Device = device;
@@ -65,6 +83,7 @@ namespace Companion.Build
             FeatureSets = (featureSets ?? Enumerable.Empty<string>()).ToArray();
             Features = (features ?? Enumerable.Empty<string>()).ToArray();
             Packages = (packages ?? Enumerable.Empty<VendorPackage>()).ToArray();
+            FeatureSettings = (featureSettings ?? Enumerable.Empty<FeatureSetting>()).ToArray();
             Notes = notes ?? string.Empty;
         }
 

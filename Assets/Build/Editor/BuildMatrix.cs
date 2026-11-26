@@ -60,6 +60,45 @@ namespace Companion.Build
             "com.unity.openxr.feature.input.handtracking",
         };
 
+        /// <summary>
+        /// Meta XR Core's own OpenXR feature. With the Meta SDK installed it supplies the OpenXR loader (OVRPlugin's), and
+        /// Unity OpenXR then leaves its Khronos loader out; with the feature off both loaders reach Gradle, which stops
+        /// on two <c>libopenxr_loader.so</c>. companion-scan-unity runs the same pair this way.
+        /// </summary>
+        public const string MetaXrFeature = "com.meta.openxr.feature.metaxr";
+
+        public const string MetaCameraFeature = "com.unity.openxr.feature.arfoundation-meta-camera";
+
+        /// <summary>
+        /// What one product adds on one device. The scanner needs scene data and pins: planes and raycasts on Quest and
+        /// on the Aura, and the Quest's CPU camera images (Meta OpenXR then adds the headset camera permissions). The
+        /// other apps leave them off, so their builds don't ask for scene or camera permissions they don't use.
+        /// </summary>
+        public static IEnumerable<string> ProductFeatures(CompanionProduct product, CompanionDevice device)
+        {
+            if (product != CompanionProduct.Scan) yield break;
+            switch (device)
+            {
+                case CompanionDevice.Quest3:
+                    yield return "com.unity.openxr.feature.arfoundation-meta-plane";
+                    yield return "com.unity.openxr.feature.arfoundation-meta-raycast";
+                    break;
+                case CompanionDevice.XrealAura:
+                    // Adds SCENE_UNDERSTANDING_COARSE, which the app requests at run time. Never Android XR: Faces.
+                    yield return "com.unity.openxr.feature.arfoundation-androidxr-plane";
+                    yield return "com.unity.openxr.feature.arfoundation-androidxr-raycast";
+                    break;
+            }
+        }
+
+        public static IEnumerable<FeatureSetting> ProductFeatureSettings(CompanionProduct product, CompanionDevice device)
+        {
+            // CPU images from the Quest's passthrough camera: without this the camera subsystem reports
+            // SupportNotRequested and the scanner gets poses only. Needs minimum API 32, which the Quest profile sets.
+            if (product == CompanionProduct.Scan && device == CompanionDevice.Quest3)
+                yield return new FeatureSetting(MetaCameraFeature, "cameraImageSupportEnabled", true);
+        }
+
         static readonly string[] KhronosFeatures =
         {
             "com.unity.openxr.feature.input.khrsimpleprofile",
@@ -89,10 +128,12 @@ namespace Companion.Build
             {
                 case CompanionDevice.Quest3:
                     return new BuildProfile(product, device, XrRoute.MetaOpenXR, new[] { OpenXRLoader }, new[] { MetaFeatureSet },
-                        QuestFeatures, development ? new[] { MetaXrCoreSdk } : null,
+                        QuestFeatures.Concat(ProductFeatures(product, device)).Concat(development ? new[] { MetaXrFeature } : new string[0]),
+                        development ? new[] { MetaXrCoreSdk } : null,
                         development
-                            ? "Meta Quest feature group: session and passthrough only, Touch controllers and hands. Development: Meta XR Core SDK 209 with XR Operator."
-                            : "Meta Quest feature group: session and passthrough only, Touch controllers and hands. No Meta SDK, so no XR Operator.");
+                            ? "Meta Quest feature group: session and passthrough, Touch controllers and hands. Development: Meta XR Core SDK 209 with XR Operator."
+                            : "Meta Quest feature group: session and passthrough, Touch controllers and hands. No Meta SDK, so no XR Operator.",
+                        ProductFeatureSettings(product, device));
                 case CompanionDevice.Pico4Pro:
                     if (picoRoute == XrRoute.PicoIntegration)
                         return new BuildProfile(product, device, XrRoute.PicoIntegration, new[] { PicoLoader }, null, null,
@@ -101,7 +142,8 @@ namespace Companion.Build
                         KhronosFeatures, null, "OpenXR with the Khronos loader and standard profiles; no PICO code.");
                 case CompanionDevice.XrealAura:
                     return new BuildProfile(product, device, XrRoute.AndroidXR, new[] { OpenXRLoader }, new[] { AndroidXRFeatureSet },
-                        AuraFeatures, null, "Android XR feature group: support and session only (Faces can crash the Aura).");
+                        AuraFeatures.Concat(ProductFeatures(product, device)), null,
+                        "Android XR feature group: support and session (never Faces, which can crash the Aura).");
                 case CompanionDevice.AndroidPhone:
                     return new BuildProfile(product, device, XrRoute.ARCore, new[] { ARCoreLoader }, null, null, null,
                         "AR Foundation with ARCore.");

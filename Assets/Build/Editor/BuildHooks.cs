@@ -38,6 +38,58 @@ namespace Companion.Build
     }
 
     /// <summary>
+    /// Keeps permissions a product does not use out of its Android builds. uLipSync (the avatar's lip sync) is in the
+    /// shared project and uses Unity's Microphone class, so Unity adds RECORD_AUDIO to every Android build; Scan and
+    /// Compass do not record audio, so their app manifest removes it (<c>tools:node="remove"</c> wins the manifest merge).
+    /// </summary>
+    public sealed class ProductPermissionPatcher : IPostGenerateGradleAndroidProject
+    {
+        const string Android = "http://schemas.android.com/apk/res/android";
+        const string Tools = "http://schemas.android.com/tools";
+
+        public int callbackOrder => 1100;
+
+        public static string[] Removed(CompanionProduct product) =>
+            product == CompanionProduct.Avatar ? new string[0] : new[] { "android.permission.RECORD_AUDIO" };
+
+        public void OnPostGenerateGradleAndroidProject(string path)
+        {
+            var profile = BuildContext.Current;
+            if (profile == null) return;
+            var remove = Removed(profile.Product);
+            if (remove.Length == 0) return;
+            var root = Directory.GetParent(path)?.FullName ?? path;
+            var launcher = Path.Combine(root, "launcher", "src", "main", "AndroidManifest.xml");
+            if (File.Exists(launcher)) Patch(launcher, remove);
+        }
+
+        internal static bool Patch(string manifestPath, string[] permissions)
+        {
+            XNamespace android = Android;
+            XNamespace tools = Tools;
+            var doc = XDocument.Load(manifestPath);
+            var manifest = doc.Root;
+            if (manifest == null) return false;
+            if (manifest.Attribute(XNamespace.Xmlns + "tools") == null) manifest.Add(new XAttribute(XNamespace.Xmlns + "tools", Tools));
+            bool changed = false;
+            foreach (var permission in permissions)
+            {
+                var existing = manifest.Elements("uses-permission").FirstOrDefault(e => (string)e.Attribute(android + "name") == permission);
+                if (existing != null && (string)existing.Attribute(tools + "node") == "remove") continue;
+                existing?.Remove();
+                manifest.AddFirst(new XElement("uses-permission", new XAttribute(android + "name", permission), new XAttribute(tools + "node", "remove")));
+                changed = true;
+            }
+            if (changed)
+            {
+                doc.Save(manifestPath);
+                Debug.Log("[Companion.Build] Removed " + string.Join(", ", permissions) + " from " + manifestPath);
+            }
+            return changed;
+        }
+    }
+
+    /// <summary>
     /// Quest development builds carry Meta XR Operator. On Horizon OS v205 and later its full tool set needs the
     /// experimental-features flag declared in the manifest (Meta's "Using Meta XR Operator with Meta Quest" page);
     /// the headset's own <c>debug.oculus.experimentalEnabled</c> property still has to be on.

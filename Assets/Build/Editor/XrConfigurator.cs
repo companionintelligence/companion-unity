@@ -164,6 +164,13 @@ namespace Companion.Build
                 throw new InvalidOperationException("OpenXR features not installed for " + group + ": " + string.Join(", ", missing));
 
             ConfigureMetaQuest(settings, profile, log);
+            foreach (var setting in profile.FeatureSettings)
+            {
+                var feature = settings.GetFeatures().FirstOrDefault(f => f != null && FeatureAttribute(f)?.FeatureId == setting.FeatureId);
+                if (feature == null) throw new InvalidOperationException("OpenXR feature " + setting.FeatureId + " is not installed for " + group + ".");
+                SetBool(feature, setting.Member, setting.Value);
+                log.Append(setting).Append("; ");
+            }
             EditorUtility.SetDirty(settings);
             log.Append("OpenXR features: ").Append(string.Join(", ", profile.Features)).Append(" (").Append(on).Append(" switched on, ")
                .Append(off).Append(" off); ");
@@ -176,6 +183,22 @@ namespace Companion.Build
             if (quest == null || !quest.enabled) return;
             quest.ForceRemoveInternetPermission = false;
             EditorUtility.SetDirty(quest);
+        }
+
+        /// <summary>Sets a bool property (or field) of a feature by name; reflection keeps vendor assemblies optional.</summary>
+        static void SetBool(OpenXRFeature feature, string member, bool value)
+        {
+            const BindingFlags flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
+            var property = feature.GetType().GetProperty(member, flags);
+            if (property != null && property.CanWrite && property.PropertyType == typeof(bool)) property.SetValue(feature, value);
+            else
+            {
+                var field = feature.GetType().GetField(member, flags);
+                if (field == null || field.FieldType != typeof(bool))
+                    throw new InvalidOperationException(feature.GetType().Name + " has no bool " + member + ".");
+                field.SetValue(feature, value);
+            }
+            EditorUtility.SetDirty(feature);
         }
 
         static OpenXRFeatureAttribute FeatureAttribute(OpenXRFeature feature) =>

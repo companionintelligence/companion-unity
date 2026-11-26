@@ -7,6 +7,34 @@ using UnityEngine.Rendering;
 
 namespace Companion.Build
 {
+    /// <summary>
+    /// The iOS permission texts, per product. Each app's session owns its wording: send changes to the core session.
+    /// ARKit needs the camera text in every product, since the AR camera runs whatever the app does with it.
+    /// </summary>
+    public static class UsageText
+    {
+        public static string Camera(CompanionProduct product)
+        {
+            switch (product)
+            {
+                case CompanionProduct.Scan: return "Companion Scan uses the camera to capture the room you scan and send it to your Scan server.";
+                case CompanionProduct.Avatar: return "Companion Avatar uses the camera to show your companion in your room.";
+                case CompanionProduct.Compass: return "Companion Compass uses the camera to show places and memories around you.";
+                default: return "This app uses the camera for augmented reality.";
+            }
+        }
+
+        public static string Location(CompanionProduct product) =>
+            product == CompanionProduct.Compass
+                ? "Companion Compass uses your location to place your places and memories around you."
+                : DeviceCatalog.ProductName(product) + " uses your location only when you ask it to place something nearby.";
+
+        public static string Microphone(CompanionProduct product) =>
+            product == CompanionProduct.Avatar
+                ? "Companion Avatar uses the microphone when you talk to your companion."
+                : DeviceCatalog.ProductName(product) + " uses the microphone only when you speak to it.";
+    }
+
     /// <summary>Player Settings for one build: ids, name, icon, and each platform's SDK, graphics and permissions.</summary>
     public static class PlayerConfigurator
     {
@@ -100,9 +128,9 @@ namespace Companion.Build
             PlayerSettings.iOS.targetOSVersionString = "16.0";
             PlayerSettings.iOS.sdkVersion = iOSSdkVersion.DeviceSDK;
             PlayerSettings.iOS.targetDevice = iOSTargetDevice.iPhoneAndiPad;
-            PlayerSettings.iOS.cameraUsageDescription = profile.ProductName + " uses the camera to place things in your room.";
-            PlayerSettings.iOS.locationUsageDescription = profile.ProductName + " uses your location to place things around you.";
-            PlayerSettings.iOS.microphoneUsageDescription = profile.ProductName + " uses the microphone when you talk to it.";
+            PlayerSettings.iOS.cameraUsageDescription = UsageText.Camera(profile.Product);
+            PlayerSettings.iOS.locationUsageDescription = UsageText.Location(profile.Product);
+            PlayerSettings.iOS.microphoneUsageDescription = UsageText.Microphone(profile.Product);
             PlayerSettings.iOS.appleEnableAutomaticSigning = true;
             var team = Environment.GetEnvironmentVariable(AppleTeamVariable);
             if (!string.IsNullOrWhiteSpace(team)) PlayerSettings.iOS.appleDeveloperTeamID = team.Trim();
@@ -113,6 +141,17 @@ namespace Companion.Build
         {
             // The Mac IL2CPP module is not installed here; Mono builds the desktop test app.
             PlayerSettings.SetScriptingBackend(NamedBuildTarget.Standalone, ScriptingImplementation.Mono2x);
+            // Any player code that touches the microphone (uLipSync does, in every product) or the camera needs the
+            // texts, or the macOS build stops.
+            SetMacUsage("cameraUsageDescription", UsageText.Camera(profile.Product));
+            SetMacUsage("microphoneUsageDescription", UsageText.Microphone(profile.Product));
+        }
+
+        static void SetMacUsage(string property, string text)
+        {
+            var info = typeof(PlayerSettings.macOS).GetProperty(property, System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static);
+            if (info != null && info.CanWrite) info.SetValue(null, text);
+            else Debug.LogWarning("[Companion.Build] PlayerSettings.macOS has no " + property + " in this editor.");
         }
     }
 }

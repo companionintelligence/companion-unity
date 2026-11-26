@@ -137,7 +137,11 @@ namespace Companion.Build
                 };
                 var report = BuildPipeline.BuildPlayer(options);
                 record.Read(report, location);
-                if (profile.Target == BuildTarget.Android && File.Exists(location)) record.CheckXrOperator(location, development);
+                if (profile.Target == BuildTarget.Android && File.Exists(location))
+                {
+                    record.CheckXrOperator(location, development);
+                    record.permissions = ApkContents.Permissions(location).ToArray();
+                }
             }
             catch (Exception e)
             {
@@ -233,6 +237,8 @@ namespace Companion.Build
             public string[] missing = new string[0];
             /// <summary>Android builds: "bundled" or "absent", for Meta XR Operator's OpenXR API layer.</summary>
             public string xrOperator = string.Empty;
+            /// <summary>Android builds: the permissions the APK asks for (aapt2 dump permissions).</summary>
+            public string[] permissions = new string[0];
             public string finishedUtc;
 
             public BuildRecord(BuildProfile profile, bool isDevelopment)
@@ -315,6 +321,50 @@ namespace Companion.Build
     /// <summary>Reads an APK (a zip) without unpacking it.</summary>
     public static class ApkContents
     {
+        /// <summary>The APK's permissions, from the Android SDK's aapt2; empty when aapt2 is not found.</summary>
+        public static IEnumerable<string> Permissions(string apkPath)
+        {
+            string aapt2 = FindAapt2();
+            if (aapt2 == null) return Enumerable.Empty<string>();
+            try
+            {
+                var info = new ProcessStartInfo(aapt2, "dump permissions \"" + apkPath + "\"")
+                {
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                };
+                using (var process = Process.Start(info))
+                {
+                    string output = process.StandardOutput.ReadToEnd();
+                    process.WaitForExit(60000);
+                    return output.Split('\n')
+                        .Select(l => l.Trim())
+                        .Where(l => l.StartsWith("uses-permission", StringComparison.Ordinal))
+                        .Select(l => l.Replace("uses-permission: name=", string.Empty).Trim('\'', '"'))
+                        .ToArray();
+                }
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning("[Companion.Build] Could not read the APK's permissions: " + e.Message);
+                return Enumerable.Empty<string>();
+            }
+        }
+
+        static string FindAapt2()
+        {
+            var sdk = UnityEditor.Android.AndroidExternalToolsSettings.sdkRootPath;
+            if (string.IsNullOrEmpty(sdk)) return null;
+            var tools = Path.Combine(sdk, "build-tools");
+            if (!Directory.Exists(tools)) return null;
+            return Directory.GetDirectories(tools)
+                .OrderByDescending(d => d, StringComparer.Ordinal)
+                .Select(d => Path.Combine(d, "aapt2"))
+                .FirstOrDefault(File.Exists);
+        }
+
         public static bool HasEntryContaining(string apkPath, string text)
         {
             using (var stream = File.OpenRead(apkPath))

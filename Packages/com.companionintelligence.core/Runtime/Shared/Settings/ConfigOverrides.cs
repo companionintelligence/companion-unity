@@ -19,10 +19,43 @@ namespace Companion.Core.Settings
         private readonly Dictionary<string, string> _values = new Dictionary<string, string>(StringComparer.Ordinal);
 
         public int Count => _values.Count;
-        public string GetString(string key) => _values.TryGetValue(key, out var v) ? v : null;
+
+        /// <summary>The keys stored, for tests that check nothing else was written.</summary>
+        public IEnumerable<string> Keys => _values.Keys;
+
+        /// <summary>How often <see cref="Save"/> ran.</summary>
+        public int Saves { get; private set; }
+
+        public string GetString(string key) => key != null && _values.TryGetValue(key, out var v) ? v : null;
         public void SetString(string key, string value) => _values[key] = value ?? string.Empty;
-        public void DeleteKey(string key) => _values.Remove(key);
-        public void Save() { }
+        public void DeleteKey(string key) { if (key != null) _values.Remove(key); }
+        public void Save() => Saves++;
+    }
+
+    /// <summary>
+    /// A setting's names: the PlayerPrefs key a settings panel writes and the environment variable desktop and CI runs
+    /// set, plus the names an older app used (such as the avatar's <c>XRScan.*</c> keys and <c>XRSCAN_*</c> variables).
+    /// Old names are still read, after the current ones, and <see cref="SettingsMigration"/> moves old PlayerPrefs values
+    /// to the current key. Any name may be null. From the avatar session's <c>SettingKey</c>.
+    /// </summary>
+    public sealed class SettingKey
+    {
+        public SettingKey(string prefsKey, string envKey, string legacyPrefsKey = null, string legacyEnvKey = null)
+        {
+            PrefsKey = Blank(prefsKey);
+            EnvKey = Blank(envKey);
+            LegacyPrefsKey = Blank(legacyPrefsKey);
+            LegacyEnvKey = Blank(legacyEnvKey);
+        }
+
+        public string PrefsKey { get; }
+        public string EnvKey { get; }
+        public string LegacyPrefsKey { get; }
+        public string LegacyEnvKey { get; }
+
+        public override string ToString() => PrefsKey ?? EnvKey ?? "(unnamed setting)";
+
+        private static string Blank(string value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
     }
 
     /// <summary>
@@ -40,6 +73,7 @@ namespace Companion.Core.Settings
         public const string SourceEnvironment = "environment";
         public const string SourceAsset = "settings asset";
 
+        private static readonly HashSet<string> s_legacyWarned = new HashSet<string>(StringComparer.Ordinal);
         private static Func<ISettingsStore> s_defaultStore = () => new MemorySettingsStore();
         private static ISettingsStore s_store = s_defaultStore();
         private static Func<string, string> s_environment = Environment.GetEnvironmentVariable;
@@ -68,6 +102,7 @@ namespace Companion.Core.Settings
         {
             s_store = s_defaultStore();
             s_environment = Environment.GetEnvironmentVariable;
+            s_legacyWarned.Clear();
         }
 
         /// <summary>The trimmed PlayerPrefs override, or null when it is unset or blank.</summary>
@@ -146,6 +181,59 @@ namespace Companion.Core.Settings
             if (string.IsNullOrEmpty(prefsKey)) return;
             if (string.IsNullOrWhiteSpace(value)) s_store.DeleteKey(prefsKey);
             else s_store.SetString(prefsKey, value.Trim());
+            s_store.Save();
+        }
+
+        /// <summary>The setting's PlayerPrefs override: its current key, then its legacy key (not yet migrated).</summary>
+        public static string GetOverride(SettingKey key) =>
+            key == null ? null : GetOverride(key.PrefsKey) ?? GetOverride(key.LegacyPrefsKey);
+
+        /// <summary>The setting's environment variable: the current name, then the old one, with a warning once per old name.</summary>
+        public static string GetEnvironment(SettingKey key)
+        {
+            if (key == null) return null;
+            var value = GetEnvironment(key.EnvKey);
+            if (value != null) return value;
+            value = GetEnvironment(key.LegacyEnvKey);
+            if (value != null && s_legacyWarned.Add(key.LegacyEnvKey))
+                CoreLog.Warning("[Settings] " + key.LegacyEnvKey + " is the old name of " + (key.EnvKey ?? "a setting") +
+                                "; it still works, but set " + (key.EnvKey ?? "the new name") + " instead.");
+            return value;
+        }
+
+        /// <summary>The PlayerPrefs override, then the environment variable (current names first), then the asset value.</summary>
+        public static string Resolve(SettingKey key, string assetValue, out string source)
+        {
+            var value = GetOverride(key);
+            if (value != null) { source = SourcePlayerPrefs; return value; }
+            value = GetEnvironment(key);
+            if (value != null) { source = SourceEnvironment; return value; }
+            source = SourceAsset;
+            return string.IsNullOrWhiteSpace(assetValue) ? string.Empty : assetValue.Trim();
+        }
+
+        public static bool? GetBoolOverride(SettingKey key) => ParseBool(GetOverride(key));
+
+        /// <summary>Stores, or for a blank value clears, the override under the current key; the old key goes either way.</summary>
+        public static void SetOverride(SettingKey key, string value)
+        {
+            if (key == null || key.PrefsKey == null) return;
+            if (string.IsNullOrWhiteSpace(value)) s_store.DeleteKey(key.PrefsKey);
+            else s_store.SetString(key.PrefsKey, value.Trim());
+            if (key.LegacyPrefsKey != null) s_store.DeleteKey(key.LegacyPrefsKey);
+            s_store.Save();
+        }
+
+        /// <summary>Removes the settings' overrides, current and old keys, so a reset cannot bring an old value back.</summary>
+        public static void ClearOverrides(IEnumerable<SettingKey> keys)
+        {
+            if (keys == null) return;
+            foreach (var key in keys)
+            {
+                if (key == null) continue;
+                if (key.PrefsKey != null) s_store.DeleteKey(key.PrefsKey);
+                if (key.LegacyPrefsKey != null) s_store.DeleteKey(key.LegacyPrefsKey);
+            }
             s_store.Save();
         }
 

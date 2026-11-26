@@ -1,0 +1,152 @@
+{
+  "schema": "companion-compass/geo-vectors/1",
+  "generator": "scripts/geo-vectors.mjs",
+  "datum": "WGS-84 (a = 6378137 m, f = 1/298.257223563); latitudes and longitudes in degrees, heights in metres above the ellipsoid",
+  "quantity": "Great-circle distance on a sphere of radius 6371000 m, by the haversine formula: what Compass shows as a distance",
+  "sphereRadiusM": 6371000,
+  "tolerance": {
+    "distanceM": 0.001
+  },
+  "cases": [
+    {
+      "id": "identical points",
+      "from": {
+        "lat": 37.7749,
+        "lon": -122.4194
+      },
+      "to": {
+        "lat": 37.7749,
+        "lon": -122.4194
+      },
+      "expected": {
+        "distanceM": 0
+      }
+    },
+    {
+      "id": "San Francisco to Los Angeles",
+      "from": {
+        "lat": 37.7749,
+        "lon": -122.4194
+      },
+      "to": {
+        "lat": 34.0522,
+        "lon": -118.2437
+      },
+      "expected": {
+        "distanceM": 559120.577062
+      }
+    },
+    {
+      "id": "London to Paris",
+      "from": {
+        "lat": 51.5007,
+        "lon": -0.1246
+      },
+      "to": {
+        "lat": 48.8566,
+        "lon": 2.3522
+      },
+      "expected": {
+        "distanceM": 342806.530715
+      }
+    },
+    {
+      "id": "a quarter of a meridian, equator to north pole",
+      "from": {
+        "lat": 0,
+        "lon": 0
+      },
+      "to": {
+        "lat": 90,
+        "lon": 0
+      },
+      "expected": {
+        "distanceM": 10007543.398
+      }
+    },
+    {
+      "id": "half the equator, 0 to 180 E",
+      "from": {
+        "lat": 0,
+        "lon": 0
+      },
+      "to": {
+        "lat": 0,
+        "lon": 180
+      },
+      "expected": {
+        "distanceM": 20015086.796
+      }
+    },
+    {
+      "id": "across the antimeridian, 10 N",
+      "from": {
+        "lat": 10,
+        "lon": 179.999
+      },
+      "to": {
+        "lat": 10,
+        "lon": -179.999
+      },
+      "expected": {
+        "distanceM": 219.011251714
+      }
+    },
+    {
+      "id": "100 m north of the Marina",
+      "from": {
+        "lat": 37.8047,
+        "lon": -122.443
+      },
+      "to": {
+        "lat": 37.8055993216,
+        "lon": -122.443
+      },
+      "expected": {
+        "distanceM": 99.9999993421
+      }
+    },
+    {
+      "id": "1 km east of Tromso",
+      "from": {
+        "lat": 69.65,
+        "lon": 18.96
+      },
+      "to": {
+        "lat": 69.65,
+        "lon": 18.9858608572
+      },
+      "expected": {
+        "distanceM": 999.999993259
+      }
+    },
+    {
+      "id": "10 km south-west of Sydney",
+      "from": {
+        "lat": -33.87,
+        "lon": 151.21
+      },
+      "to": {
+        "lat": -33.9335916603,
+        "lon": 151.133411612
+      },
+      "expected": {
+        "distanceM": 9998.139392
+      }
+    },
+    {
+      "id": "Sydney to Tromso",
+      "from": {
+        "lat": -33.87,
+        "lon": 151.21
+      },
+      "to": {
+        "lat": 69.65,
+        "lon": 18.96
+      },
+      "expected": {
+        "distanceM": 15098041.8476
+      }
+    }
+  ]
+}

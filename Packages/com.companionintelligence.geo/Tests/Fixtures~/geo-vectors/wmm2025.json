@@ -1,0 +1,203 @@
+{
+  "schema": "companion-compass/geo-vectors/1",
+  "quantity": "The geomagnetic field of the World Magnetic Model WMM2025 at a point and time: NOAA's published test table",
+  "source": "WMM2025_TEST_VALUES.txt in WMM2025COF.zip, from NOAA NCEI (https://www.ncei.noaa.gov/products/world-magnetic-model). U.S. Government work, not subject to copyright. Transcribed by hand, not computed: scripts/geo-vectors.mjs leaves this file alone",
+  "model": "WMM2025: epoch 2025.0, valid from 2025-01-01 to, not including, 2030-01-01",
+  "conventions": {
+    "decimalYear": "A date as a decimal year in UTC: 2027.5 is 2027-07-02T12:00:00Z, the fraction being of that calendar year",
+    "heightKm": "Kilometres above the WGS-84 ellipsoid",
+    "lat": "Geodetic latitude, degrees",
+    "lon": "Longitude, degrees east; NOAA writes 240 for 120 W",
+    "xNT, yNT, zNT": "Field components, nanotesla: X north, Y east, Z down",
+    "hNT, fNT": "Horizontal and total intensity, nanotesla",
+    "inclinationDeg": "Inclination (dip), degrees, positive down",
+    "declinationDeg": "Declination, degrees, positive east of true north"
+  },
+  "tolerance": {
+    "nT": 0.051,
+    "degrees": 0.0051,
+    "why": "Half of the last digit NOAA prints (0.1 nT, 0.01 degrees), with room for rounding"
+  },
+  "cases": [
+    {
+      "decimalYear": 2025.0,
+      "heightKm": 0.0,
+      "lat": 80.0,
+      "lon": 0.0,
+      "expected": {
+        "xNT": 6521.6,
+        "yNT": 145.9,
+        "zNT": 54791.5,
+        "hNT": 6523.2,
+        "fNT": 55178.5,
+        "inclinationDeg": 83.21,
+        "declinationDeg": 1.28
+      }
+    },
+    {
+      "decimalYear": 2025.0,
+      "heightKm": 0.0,
+      "lat": 0.0,
+      "lon": 120.0,
+      "expected": {
+        "xNT": 39677.8,
+        "yNT": -109.6,
+        "zNT": -10580.2,
+        "hNT": 39677.9,
+        "fNT": 41064.3,
+        "inclinationDeg": -14.93,
+        "declinationDeg": -0.16
+      }
+    },
+    {
+      "decimalYear": 2025.0,
+      "heightKm": 0.0,
+      "lat": -80.0,
+      "lon": 240.0,
+      "expected": {
+        "xNT": 6117.5,
+        "yNT": 15751.9,
+        "zNT": -52022.5,
+        "hNT": 16898.1,
+        "fNT": 54698.2,
+        "inclinationDeg": -72.0,
+        "declinationDeg": 68.78
+      }
+    },
+    {
+      "decimalYear": 2025.0,
+      "heightKm": 100.0,
+      "lat": 80.0,
+      "lon": 0.0,
+      "expected": {
+        "xNT": 6216.0,
+        "yNT": 92.4,
+        "zNT": 52598.8,
+        "hNT": 6216.7,
+        "fNT": 52964.9,
+        "inclinationDeg": 83.26,
+        "declinationDeg": 0.85
+      }
+    },
+    {
+      "decimalYear": 2025.0,
+      "heightKm": 100.0,
+      "lat": 0.0,
+      "lon": 120.0,
+      "expected": {
+        "xNT": 37688.6,
+        "yNT": -96.2,
+        "zNT": -10152.1,
+        "hNT": 37688.7,
+        "fNT": 39032.1,
+        "inclinationDeg": -15.08,
+        "declinationDeg": -0.15
+      }
+    },
+    {
+      "decimalYear": 2025.0,
+      "heightKm": 100.0,
+      "lat": -80.0,
+      "lon": 240.0,
+      "expected": {
+        "xNT": 5907.6,
+        "yNT": 14780.3,
+        "zNT": -49540.7,
+        "hNT": 15917.1,
+        "fNT": 52035.0,
+        "inclinationDeg": -72.19,
+        "declinationDeg": 68.21
+      }
+    },
+    {
+      "decimalYear": 2027.5,
+      "heightKm": 0.0,
+      "lat": 80.0,
+      "lon": 0.0,
+      "expected": {
+        "xNT": 6500.8,
+        "yNT": 294.5,
+        "zNT": 54869.4,
+        "hNT": 6507.5,
+        "fNT": 55253.9,
+        "inclinationDeg": 83.24,
+        "declinationDeg": 2.59
+      }
+    },
+    {
+      "decimalYear": 2027.5,
+      "heightKm": 0.0,
+      "lat": 0.0,
+      "lon": 120.0,
+      "expected": {
+        "xNT": 39701.6,
+        "yNT": -167.4,
+        "zNT": -10381.8,
+        "hNT": 39702.0,
+        "fNT": 41036.9,
+        "inclinationDeg": -14.65,
+        "declinationDeg": -0.24
+      }
+    },
+    {
+      "decimalYear": 2027.5,
+      "heightKm": 0.0,
+      "lat": -80.0,
+      "lon": 240.0,
+      "expected": {
+        "xNT": 6200.7,
+        "yNT": 15730.3,
+        "zNT": -51783.7,
+        "hNT": 16908.3,
+        "fNT": 54474.2,
+        "inclinationDeg": -71.92,
+        "declinationDeg": 68.49
+      }
+    },
+    {
+      "decimalYear": 2027.5,
+      "heightKm": 100.0,
+      "lat": 80.0,
+      "lon": 0.0,
+      "expected": {
+        "xNT": 6196.7,
+        "yNT": 233.8,
+        "zNT": 52670.5,
+        "hNT": 6201.1,
+        "fNT": 53034.3,
+        "inclinationDeg": 83.29,
+        "declinationDeg": 2.16
+      }
+    },
+    {
+      "decimalYear": 2027.5,
+      "heightKm": 100.0,
+      "lat": 0.0,
+      "lon": 120.0,
+      "expected": {
+        "xNT": 37711.5,
+        "yNT": -148.7,
+        "zNT": -9969.8,
+        "hNT": 37711.8,
+        "fNT": 39007.4,
+        "inclinationDeg": -14.81,
+        "declinationDeg": -0.23
+      }
+    },
+    {
+      "decimalYear": 2027.5,
+      "heightKm": 100.0,
+      "lat": -80.0,
+      "lon": 240.0,
+      "expected": {
+        "xNT": 5984.0,
+        "yNT": 14760.1,
+        "zNT": -49317.7,
+        "hNT": 15927.0,
+        "fNT": 51825.7,
+        "inclinationDeg": -72.1,
+        "declinationDeg": 67.93
+      }
+    }
+  ]
+}

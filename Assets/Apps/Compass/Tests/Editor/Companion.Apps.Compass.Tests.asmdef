@@ -1,0 +1,27 @@
+{
+    "name": "Companion.Apps.Compass.Tests",
+    "rootNamespace": "Companion.Apps.Compass.Tests",
+    "references": [
+        "Companion.Apps.Compass",
+        "Companion.Apps.Compass.Editor",
+        "Companion.Geo",
+        "Companion.Geo.Unity",
+        "UnityEngine.TestRunner",
+        "UnityEditor.TestRunner"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": true,
+    "precompiledReferences": [
+        "nunit.framework.dll"
+    ],
+    "autoReferenced": false,
+    "defineConstraints": [
+        "UNITY_INCLUDE_TESTS"
+    ],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

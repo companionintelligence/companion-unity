@@ -1,0 +1,494 @@
+using System;
+using System.Collections.Generic;
+
+namespace Companion.Geo.Registration
+{
+    /// <summary>Where a position came from.</summary>
+    public enum FixKind
+    {
+        /// <summary>Satellite positioning on the device (a phone's GPS).</summary>
+        Gnss,
+        /// <summary>The OS's network location (Wi-Fi or cell), where a device without GPS has one.</summary>
+        Network,
+        /// <summary>Another device the user carries: their phone, directly or through their own CI-Server trail.</summary>
+        Paired,
+        /// <summary>Set by hand: picked on a map or typed. It never expires.</summary>
+        Manual,
+    }
+
+    /// <summary>What the current north comes from.</summary>
+    public enum YawSource
+    {
+        None,
+        Compass,
+        Aim,
+        Trajectory,
+        Combined,
+    }
+
+    /// <summary>A position, with where the device was in its tracking frame when the position was true.</summary>
+    public readonly struct PositionFix
+    {
+        public readonly GeoPoint Position;
+        /// <summary>Horizontal accuracy, metres (1 sigma, or the platform's 68 % radius).</summary>
+        public readonly double HorizontalAccuracyM;
+        /// <summary>Vertical accuracy, metres; NaN when the height is not known.</summary>
+        public readonly double VerticalAccuracyM;
+        /// <summary>The device's position in the tracking frame at <see cref="TimeS"/>.</summary>
+        public readonly Vec3d TrackingPosition;
+        public readonly double TimeS;
+        public readonly FixKind Kind;
+
+        public PositionFix(GeoPoint position, double horizontalAccuracyM, double verticalAccuracyM, Vec3d trackingPosition, double timeS, FixKind kind)
+        {
+            Position = position;
+            HorizontalAccuracyM = horizontalAccuracyM;
+            VerticalAccuracyM = verticalAccuracyM;
+            TrackingPosition = trackingPosition;
+            TimeS = timeS;
+            Kind = kind;
+        }
+    }
+
+    /// <summary>Tuning for <see cref="TrackingRegistration"/>. The defaults suit a phone or a headset walked about outdoors.</summary>
+    public sealed class RegistrationSettings
+    {
+        /// <summary>Eye height above the ground, metres: where the device is assumed to be when no height is known.</summary>
+        public double EyeHeightM { get; set; } = 1.6;
+
+        /// <summary>A fix's weight halves every this many seconds: the tracking frame drifts, so old fixes say less.</summary>
+        public double FixHalfLifeS { get; set; } = 90;
+
+        /// <summary>Fixes older than this are dropped (manual ones never are).</summary>
+        public double MaxFixAgeS { get; set; } = 600;
+
+        /// <summary>At most this many fixes are kept; the oldest go first.</summary>
+        public int MaxFixes { get; set; } = 120;
+
+        /// <summary>No fix is trusted to better than this, metres.</summary>
+        public double AccuracyFloorM { get; set; } = 3;
+
+        /// <summary>A height whose vertical accuracy is this good or better is used, metres.</summary>
+        public double TrustedVerticalAccuracyM { get; set; } = 25;
+
+        /// <summary>
+        /// Consecutive GPS fixes share most of their error (multipath, the same satellites), so the walked track is worth
+        /// this many times less than independent fixes would be when it sets north.
+        /// </summary>
+        public double TrajectoryCorrelationFactor { get; set; } = 4;
+
+        /// <summary>The walked track sets north only once it is this good or better, degrees (1 sigma).</summary>
+        public double MaxTrajectorySigmaDeg { get; set; } = 25;
+
+        /// <summary>Whether the compass keeps a say after the user has aimed. Off: an aim wins until it is cleared.</summary>
+        public bool CompassAfterAim { get; set; }
+
+        /// <summary>How fast an aim's variance grows, deg^2 per second: the tracking frame's own yaw drift.</summary>
+        public double AimDriftDeg2PerS { get; set; } = 0.003;
+
+        /// <summary>The floating origin moves to the user when they are this far from it, metres.</summary>
+        public double RecenterDistanceM { get; set; } = FloatingOrigin.RecenterDistanceM;
+    }
+
+    /// <summary>What <see cref="TrackingRegistration.Solve"/> found.</summary>
+    public readonly struct RegistrationEstimate
+    {
+        public readonly bool HasPosition;
+        public readonly bool HasYaw;
+        public readonly GeoPoint Origin;
+        /// <summary>bearing = tracking azimuth + yaw, degrees, [-180, 180).</summary>
+        public readonly double YawDeg;
+        public readonly double YawSigmaDeg;
+        public readonly YawSource YawSource;
+        /// <summary>Where the tracking frame's origin is in the floating origin's east-up-north frame (Unity axes).</summary>
+        public readonly Vec3d Translation;
+        public readonly double PositionSigmaM;
+        public readonly FixKind PositionKind;
+        /// <summary>Whether heights are real (a trusted vertical fix) rather than eye level over the assumed ground.</summary>
+        public readonly bool HeightKnown;
+
+        public RegistrationEstimate(bool hasPosition, bool hasYaw, GeoPoint origin, double yawDeg, double yawSigmaDeg, YawSource yawSource,
+            Vec3d translation, double positionSigmaM, FixKind positionKind, bool heightKnown)
+        {
+            HasPosition = hasPosition;
+            HasYaw = hasYaw;
+            Origin = origin;
+            YawDeg = yawDeg;
+            YawSigmaDeg = yawSigmaDeg;
+            YawSource = yawSource;
+            Translation = translation;
+            PositionSigmaM = positionSigmaM;
+            PositionKind = positionKind;
+            HeightKnown = heightKnown;
+        }
+
+        /// <summary>Whether content can be placed in the world: a position and a north.</summary>
+        public bool IsPlaced => HasPosition && HasYaw;
+    }
+
+    /// <summary>
+    /// Ties a device's tracking frame (AR Foundation's session space, or a headset's) to the earth. The tracking frame
+    /// is gravity-aligned (y up) with an unknown yaw and origin; the earth frame is the east-up-north frame of a floating
+    /// origin near the user. The link is a turn about up by <c>yaw</c> and a translation:
+    /// <c>enu = R(yaw) * tracking + translation</c>.
+    ///
+    /// North comes from up to three sources, combined by their information (1 / variance):
+    /// <list type="bullet">
+    /// <item>a compass (a magnetometer and the declination), through a gated <see cref="YawFilter"/>;</item>
+    /// <item>an aim at the sun or at a place, which wins over the compass unless
+    /// <see cref="RegistrationSettings.CompassAfterAim"/>;</item>
+    /// <item>the walked track: positions over time against the tracking frame's own path, a 2D Procrustes fit, which
+    /// needs no magnetometer and takes over as the user walks.</item>
+    /// </list>
+    /// The translation is the weighted mean of what each fix says, with older fixes weighing less. Heights come from
+    /// fixes with a trusted vertical accuracy, or else from eye height over the assumed ground.
+    /// </summary>
+    public sealed class TrackingRegistration
+    {
+        private readonly RegistrationSettings _settings;
+        private readonly List<PositionFix> _fixes = new List<PositionFix>();
+        private readonly YawFilter _compass = new YawFilter();
+        private FloatingOrigin _origin;
+        private bool _hasAim;
+        private double _aimYawDeg;
+        private double _aimVarianceDeg2;
+        private double _aimTimeS;
+        private double? _verticalAnchor;
+        private RegistrationEstimate _estimate;
+
+        public TrackingRegistration(RegistrationSettings settings = null)
+        {
+            _settings = settings ?? new RegistrationSettings();
+        }
+
+        public RegistrationSettings Settings => _settings;
+
+        public RegistrationEstimate Current => _estimate;
+
+        public YawFilter Compass => _compass;
+
+        public bool HasAim => _hasAim;
+
+        public IReadOnlyList<PositionFix> Fixes => _fixes;
+
+        private double? _groundHeightM;
+
+        /// <summary>
+        /// The height of the ground under the user above the ellipsoid, when an elevation source knows it. Setting it
+        /// lays heights out again from the next solve.
+        /// </summary>
+        public double? GroundHeightM
+        {
+            get => _groundHeightM;
+            set
+            {
+                _groundHeightM = value;
+                _verticalAnchor = null;
+            }
+        }
+
+        /// <summary>Raised when the floating origin moves; everything placed by geodetic coordinates must be placed again.</summary>
+        public event Action<GeoPoint> OriginMoved;
+
+        public void AddFix(PositionFix fix)
+        {
+            if (!fix.Position.IsValid || !(fix.HorizontalAccuracyM > 0) || double.IsInfinity(fix.HorizontalAccuracyM)) return;
+            if (fix.Kind == FixKind.Manual)
+            {
+                _fixes.RemoveAll(f => f.Kind == FixKind.Manual);
+            }
+            _fixes.Add(fix);
+            if (_origin == null)
+            {
+                _origin = new FloatingOrigin(new GeoPoint(fix.Position.LatitudeDeg, fix.Position.LongitudeDeg, 0));
+            }
+        }
+
+        /// <summary>A position set by hand, where the device is now in its tracking frame.</summary>
+        public void SetManualPosition(GeoPoint position, double accuracyM, Vec3d trackingPosition, double timeS) =>
+            AddFix(new PositionFix(position, accuracyM, double.NaN, trackingPosition, timeS, FixKind.Manual));
+
+        public void ClearManualPosition() => _fixes.RemoveAll(f => f.Kind == FixKind.Manual);
+
+        /// <summary>A yaw from the compass; false when the filter refused it as an outlier.</summary>
+        public bool AddCompassYaw(double yawDeg, double sigmaDeg, double timeS) => _compass.Update(yawDeg, sigmaDeg, timeS);
+
+        /// <summary>A yaw from an aim at the sun or a place (see <see cref="Heading.AimCalibration"/>).</summary>
+        public void SetAim(double yawDeg, double sigmaDeg, double timeS)
+        {
+            _hasAim = true;
+            _aimYawDeg = Angles.Wrap180(yawDeg);
+            _aimVarianceDeg2 = sigmaDeg * sigmaDeg;
+            _aimTimeS = timeS;
+        }
+
+        public void ClearAim() => _hasAim = false;
+
+        /// <summary>
+        /// The tracking frame was reset (a new AR session, a headset recentre): every tracking position and yaw so far is
+        /// meaningless. Fixes and north are dropped; a manual position is kept only when the caller says the user has not
+        /// moved, and then it is tied to where the device is now.
+        /// </summary>
+        public void ResetTracking(Vec3d trackingPositionNow, double timeS, bool keepManualHere)
+        {
+            PositionFix? manual = null;
+            foreach (PositionFix f in _fixes)
+            {
+                if (f.Kind == FixKind.Manual) manual = f;
+            }
+            _fixes.Clear();
+            _compass.Reset();
+            _hasAim = false;
+            _verticalAnchor = null;
+            if (keepManualHere && manual.HasValue)
+            {
+                PositionFix m = manual.Value;
+                _fixes.Add(new PositionFix(m.Position, m.HorizontalAccuracyM, m.VerticalAccuracyM, trackingPositionNow, timeS, FixKind.Manual));
+            }
+        }
+
+        /// <summary>Works out the registration at a time; also returned by <see cref="Current"/>.</summary>
+        public RegistrationEstimate Solve(double nowS)
+        {
+            Prune(nowS);
+            if (_fixes.Count == 0 || _origin == null)
+            {
+                _estimate = new RegistrationEstimate(false, false, _origin?.Origin ?? default, 0, double.PositiveInfinity, YawSource.None,
+                    Vec3d.Zero, double.PositiveInfinity, FixKind.Manual, false);
+                return _estimate;
+            }
+
+            PositionFix latest = _fixes[_fixes.Count - 1];
+            if (_origin.NeedsRecenter(latest.Position.LatitudeDeg, latest.Position.LongitudeDeg, _settings.RecenterDistanceM))
+            {
+                _origin.SetOrigin(new GeoPoint(latest.Position.LatitudeDeg, latest.Position.LongitudeDeg, 0));
+                _verticalAnchor = null;
+                OriginMoved?.Invoke(_origin.Origin);
+            }
+
+            List<(PositionFix fix, Vec3d enu, double weight)> used = WeightedFixes(nowS);
+
+            // North.
+            var sources = new List<(double deg, double weight)>();
+            YawSource source = YawSource.None;
+            int count = 0;
+            if (_hasAim)
+            {
+                double variance = _aimVarianceDeg2 + _settings.AimDriftDeg2PerS * Math.Max(0, nowS - _aimTimeS);
+                sources.Add((_aimYawDeg, 1 / variance));
+                source = YawSource.Aim;
+                count++;
+            }
+            if (_compass.HasValue && (!_hasAim || _settings.CompassAfterAim))
+            {
+                double sigma = _compass.SigmaAt(nowS);
+                sources.Add((_compass.YawDeg, 1 / (sigma * sigma)));
+                source = YawSource.Compass;
+                count++;
+            }
+            if (TryTrajectoryYaw(used, out double trajectoryYaw, out double trajectoryInfo) &&
+                1 / Math.Sqrt(trajectoryInfo) * Angles.RadToDeg <= _settings.MaxTrajectorySigmaDeg)
+            {
+                double sigmaDeg = 1 / Math.Sqrt(trajectoryInfo) * Angles.RadToDeg;
+                sources.Add((trajectoryYaw, 1 / (sigmaDeg * sigmaDeg)));
+                source = YawSource.Trajectory;
+                count++;
+            }
+            if (count > 1) source = YawSource.Combined;
+
+            bool hasYaw = false;
+            double yaw = 0;
+            double yawSigma = double.PositiveInfinity;
+            if (count > 0)
+            {
+                double totalWeight = 0;
+                foreach (var s in sources) totalWeight += s.weight;
+                if (Angles.TryCircularMean(sources, out double mean, out _))
+                {
+                    hasYaw = true;
+                    yaw = Angles.Wrap180(mean);
+                    yawSigma = Math.Sqrt(1 / totalWeight);
+                }
+            }
+
+            // Where the tracking frame sits.
+            Quatd r = Quatd.FromYawDeg(yaw);
+            double sumW = 0, sumX = 0, sumZ = 0, info = 0;
+            FixKind dominant = latest.Kind;
+            double best = 0;
+            foreach (var (fix, enu, weight) in used)
+            {
+                Vec3d turned = r.Rotate(fix.TrackingPosition);
+                sumW += weight;
+                sumX += weight * (enu.X - turned.X);
+                sumZ += weight * (enu.Z - turned.Z);
+                info += weight;
+                if (weight > best)
+                {
+                    best = weight;
+                    dominant = fix.Kind;
+                }
+            }
+
+            double ty = VerticalTranslation(used, latest, out bool heightKnown);
+            var translation = new Vec3d(sumX / sumW, ty, sumZ / sumW);
+            _estimate = new RegistrationEstimate(true, hasYaw, _origin.Origin, yaw, yawSigma, source, translation,
+                Math.Sqrt(1 / info), dominant, heightKnown);
+            return _estimate;
+        }
+
+        /// <summary>The east-up-north position (Unity axes, floating origin) of a tracking-frame point.</summary>
+        public Vec3d TrackingToEnu(Vec3d tracking) =>
+            Quatd.FromYawDeg(_estimate.YawDeg).Rotate(tracking) + _estimate.Translation;
+
+        /// <summary>The tracking-frame point of an east-up-north position (Unity axes, floating origin).</summary>
+        public Vec3d EnuToTracking(Vec3d enu) =>
+            Quatd.FromYawDeg(-_estimate.YawDeg).Rotate(enu - _estimate.Translation);
+
+        public GeoPoint TrackingToGeodetic(Vec3d tracking)
+        {
+            if (_origin == null) throw new InvalidOperationException("no position yet");
+            return _origin.ToGeodetic(TrackingToEnu(tracking));
+        }
+
+        public Vec3d GeodeticToTracking(GeoPoint point)
+        {
+            if (_origin == null) throw new InvalidOperationException("no position yet");
+            return EnuToTracking(_origin.ToLocal(point));
+        }
+
+        /// <summary>The floating origin's east-up-north position of a geodetic point (Unity axes).</summary>
+        public Vec3d GeodeticToEnu(GeoPoint point)
+        {
+            if (_origin == null) throw new InvalidOperationException("no position yet");
+            return _origin.ToLocal(point);
+        }
+
+        /// <summary>
+        /// Where to put a content root whose children are laid out in east-up-north metres (Unity axes) of the floating
+        /// origin: its position in the tracking frame, and its yaw (Unity: <c>Quaternion.Euler(0, rootYawDeg, 0)</c>).
+        /// </summary>
+        public void EnuRootPose(out Vec3d rootPosition, out double rootYawDeg)
+        {
+            rootYawDeg = -_estimate.YawDeg;
+            rootPosition = Quatd.FromYawDeg(rootYawDeg).Rotate(-_estimate.Translation);
+        }
+
+        private void Prune(double nowS)
+        {
+            _fixes.RemoveAll(f => f.Kind != FixKind.Manual && nowS - f.TimeS > _settings.MaxFixAgeS);
+            while (_fixes.Count > _settings.MaxFixes)
+            {
+                int oldest = _fixes.FindIndex(f => f.Kind != FixKind.Manual);
+                if (oldest < 0) break;
+                _fixes.RemoveAt(oldest);
+            }
+        }
+
+        private List<(PositionFix fix, Vec3d enu, double weight)> WeightedFixes(double nowS)
+        {
+            // A manual position is set aside while a better automatic fix is recent.
+            bool betterRecent = false;
+            double manualAccuracy = double.PositiveInfinity;
+            foreach (PositionFix f in _fixes)
+            {
+                if (f.Kind == FixKind.Manual) manualAccuracy = f.HorizontalAccuracyM;
+            }
+            foreach (PositionFix f in _fixes)
+            {
+                if (f.Kind != FixKind.Manual && nowS - f.TimeS < 60 && f.HorizontalAccuracyM < manualAccuracy) betterRecent = true;
+            }
+
+            var used = new List<(PositionFix, Vec3d, double)>(_fixes.Count);
+            foreach (PositionFix f in _fixes)
+            {
+                if (f.Kind == FixKind.Manual && betterRecent) continue;
+                double sigma = Math.Max(_settings.AccuracyFloorM, f.HorizontalAccuracyM);
+                double decay = f.Kind == FixKind.Manual ? 1 : Math.Pow(0.5, Math.Max(0, nowS - f.TimeS) / _settings.FixHalfLifeS);
+                used.Add((f, _origin.ToLocal(f.Position), decay / (sigma * sigma)));
+            }
+            if (used.Count == 0)
+            {
+                // Only a manual fix with a better one about: keep the manual one rather than nothing.
+                foreach (PositionFix f in _fixes)
+                {
+                    double sigma = Math.Max(_settings.AccuracyFloorM, f.HorizontalAccuracyM);
+                    used.Add((f, _origin.ToLocal(f.Position), 1 / (sigma * sigma)));
+                }
+            }
+            return used;
+        }
+
+        /// <summary>
+        /// North from the walked track: the turn that best lays the tracking frame's path on the fixes (weighted 2D
+        /// Procrustes), and its information, rad^-2: the sum over fixes of weight times squared distance from the centroid,
+        /// divided by the correlation factor.
+        /// </summary>
+        private bool TryTrajectoryYaw(List<(PositionFix fix, Vec3d enu, double weight)> used, out double yawDeg, out double information)
+        {
+            yawDeg = 0;
+            information = 0;
+            double w = 0, px = 0, pz = 0, gx = 0, gz = 0;
+            int n = 0;
+            foreach (var (fix, enu, weight) in used)
+            {
+                if (fix.Kind == FixKind.Manual) continue;
+                w += weight;
+                px += weight * fix.TrackingPosition.X;
+                pz += weight * fix.TrackingPosition.Z;
+                gx += weight * enu.X;
+                gz += weight * enu.Z;
+                n++;
+            }
+            if (n < 3 || w <= 0) return false;
+            px /= w;
+            pz /= w;
+            gx /= w;
+            gz /= w;
+
+            double c = 0, s = 0, spread = 0;
+            foreach (var (fix, enu, weight) in used)
+            {
+                if (fix.Kind == FixKind.Manual) continue;
+                double ax = fix.TrackingPosition.X - px, az = fix.TrackingPosition.Z - pz;
+                double bx = enu.X - gx, bz = enu.Z - gz;
+                c += weight * (bx * ax + bz * az);
+                s += weight * (bx * az - bz * ax);
+                spread += weight * (ax * ax + az * az);
+            }
+            if (spread <= 0 || (Math.Abs(c) < 1e-12 && Math.Abs(s) < 1e-12)) return false;
+            yawDeg = Angles.Wrap180(Math.Atan2(s, c) * Angles.RadToDeg);
+            information = spread / _settings.TrajectoryCorrelationFactor;
+            return information > 0;
+        }
+
+        private double VerticalTranslation(List<(PositionFix fix, Vec3d enu, double weight)> used, PositionFix latest, out bool heightKnown)
+        {
+            double sum = 0, weights = 0;
+            foreach (var (fix, enu, _) in used)
+            {
+                double v = fix.VerticalAccuracyM;
+                if (!(v > 0) || v > _settings.TrustedVerticalAccuracyM) continue;
+                double w = 1 / (Math.Max(1, v) * Math.Max(1, v));
+                sum += w * (enu.Y - fix.TrackingPosition.Y);
+                weights += w;
+            }
+            if (weights > 0)
+            {
+                heightKnown = true;
+                _verticalAnchor = sum / weights;
+                return _verticalAnchor.Value;
+            }
+
+            heightKnown = GroundHeightM.HasValue;
+            if (!_verticalAnchor.HasValue)
+            {
+                // Eye height over the ground, where the device was at the first fix.
+                double ground = GroundHeightM ?? 0;
+                double groundUp = _origin.ToLocal(new GeoPoint(latest.Position.LatitudeDeg, latest.Position.LongitudeDeg, ground)).Y;
+                _verticalAnchor = groundUp + _settings.EyeHeightM - latest.TrackingPosition.Y;
+            }
+            return _verticalAnchor.Value;
+        }
+    }
+}

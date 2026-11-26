@@ -1,0 +1,20 @@
+{
+    "name": "Companion.Geo.Unity",
+    "rootNamespace": "Companion.Geo.Unity",
+    "references": [
+        "Companion.Geo",
+        "Companion.Core",
+        "Unity.InputSystem"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [
+        "UNITY_EDITOR || COMPANION_PRODUCT_COMPASS"
+    ],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

@@ -8,6 +8,7 @@ Camera frames with poses on each device, keyframe selection, and Scan server ses
 | Folder | Assembly | What |
 | --- | --- | --- |
 | `Runtime/Core` | `Companion.Capture` (no engine references) | Poses and their conventions, camera extrinsics and intrinsics, the keyframe schedule and gate, tracking epochs, the keyframe record, the Scan server contract, the per-device capture table |
+| `Runtime/Unity` | `Companion.Capture.Runtime` (Editor and Scan builds: `COMPANION_PRODUCT_SCAN \|\| UNITY_EDITOR`) | The frame sources, the Camera2 facts, the device pose, the Scan server client, the on-device recorder and `ScanCapture` |
 | `Tests/Editor` | `Companion.Capture.Tests` (EditMode, NUnit) | The tests of `Runtime/Core` |
 | `Tests~/DotNet` | (not imported by Unity) | Runs `Tests/Editor` with `dotnet`, outside Unity |
 
@@ -55,6 +56,55 @@ Camera frames with poses on each device, keyframe selection, and Scan server ses
 | `android` | ARCore CPU image | the AR camera's pose | ARCore's | yes |
 | `ios` | ARKit CPU image | the AR camera's pose | ARKit's | yes |
 | `macos` | none: the viewer | none | none | no |
+
+## The engine layer (`Runtime/Unity`)
+
+- **`ScanCapture`** runs one scan: Start (after the app's consent step) opens a Scan server session, each frame asks
+  `KeyframeGate` whether to take a keyframe, the frame source encodes it off the main thread, and `ScanServerClient`
+  uploads it (one in flight, the web client's retries and its 10 s pause after a failure). Stop finalizes; Withdraw
+  cancels the upload in flight and deletes the session's frames (`DELETE /sessions/:id`); leaving the app finalizes.
+  Where the device gives no frames, `LocalSessionRecorder` keeps pose-only records on the device instead. Its
+  `KeyframeCaptured` event hands each keyframe to the perception package. From the Aura scaffold's `AuraScanController`.
+- **Frame sources** (`IFrameSource`):
+  - `ArCpuImageFrameSource`: AR Foundation's CPU image, converted to RGBA at a 1280 px long edge, turned upright for a
+    phone's orientation, intrinsics from `ARCameraManager.TryGetIntrinsics`. It asks once for the camera
+    configuration closest above 1280 px, since ARCore's default CPU image can be 640 x 480.
+  - `WebCamFrameSource`: `WebCamTexture` (the Aura's camera 0), turned the right way, intrinsics from Camera2.
+  - `PlaceholderFrameSource`: generated frames, for the Editor and for checking the upload path.
+- **`Camera2Facts`** reads a camera's Camera2 characteristics over JNI (lens pose, calibration, focal lengths, sensor
+  sizes, and Meta's `com.meta.extra_metadata.*` keys), for the Quest's lens offset and the Aura's intrinsics.
+- **`DevicePose`** is the camera's pose in the XR Origin's world: the AR camera on a phone, the centre eye composed with
+  the lens offset on a headset. Tracked while ARCore or ARKit tracks, or while OpenXR reports the head's position and
+  rotation.
+- **`ScanServerClient`** takes its address from Companion Core's `ServiceEndpoints`, so a release build only sends to
+  https. A `POST /sessions` reply without a `sessionId` is refused: the Scan server's web front answers unknown routes
+  with its `index.html` and a 200.
+
+The Quest lens maths was checked against Meta's MR Utility Kit 209 (`PassthroughCameraAccess.MakeLensOffset` and
+`GetCameraPose`, read from another project's package cache): the same Z mirror, inverse and half turn about X, and the
+same head-then-lens composition. One difference stays: MRUK pairs each image with the head pose at the image's own
+timestamp, which Unity's Meta OpenXR CPU image path does not expose, so the scanner takes the head pose of the frame in
+which it reads the image. The lag is a few tens of milliseconds of head motion.
+
+## Device checks
+
+None of this has run on a device. Each check answers what the code cannot.
+
+1. **Quest 3, frames.** With "Camera Image Support" on, the log shows `[scan] CPU image WxH ...` (expect 1280 x 960 or
+   1280 x 1280) and `[scan] passthrough camera: camera 50 ...` with a lens pose. Without it, Start reports "no CPU image
+   yet". A keyframe JPEG must be upright and the colours right (Meta notes a one-time RGB swap after a fresh OS flash:
+   reboot).
+2. **Phones, orientation.** Scan in portrait and in landscape: every keyframe upright, and `fx`/`fy` swapped between
+   the two. A tablet whose camera is mounted another way needs its own `CpuImageRotationDegrees` entry.
+3. **Aura, camera 0.** The log shows `[scan] camera ... of N` and `[scan] frame WxH, rotation R, mirrored M`, and the
+   Camera2 facts line. If WebCamTexture lists no camera, the next step is a Camera2 plugin behind `IFrameSource`, as the
+   Aura probe reads it.
+4. **Pose sign, all headsets.** Walk toward a wall: `pose.position.z` in `keyframes.jsonl` decreases. Turn right 90°:
+   the forward (-Z) swings toward +X.
+5. **Lens offset, Quest.** A keyframe's pose should be about 5 cm forward of and below the head; `poseSource` is
+   `head+lens`. A wrong sign shows as a reconstruction that drifts with head rotation.
+6. **PICO 4 Pro.** Start keeps `poses.jsonl` under `scan-sessions/local-*/`; nothing is uploaded.
+7. **Withdraw.** The session's frames are deleted on the server (200), and a repeat returns 404.
 
 ## Running the tests
 

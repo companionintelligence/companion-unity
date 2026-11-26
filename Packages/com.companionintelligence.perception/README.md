@@ -7,7 +7,8 @@ across captures, and the scan extras v2 (a glTF `extras` block) with a v1 reader
 
 | Folder | Assembly | What |
 | --- | --- | --- |
-| `Runtime/Core` | `Companion.Perception` (no engine references) | `Geometry`, `Vocabulary`, `Tracking`, `Extras` (from companion-scan-unity #34) and `Detection` (the `/detect` contract and the ray from a box into the room) |
+| `Runtime/Core` | `Companion.Perception` (no engine references) | `Geometry`, `Vocabulary`, `Tracking`, `Extras` (from companion-scan-unity #34), `Detection` (the `/detect` contract and the ray from a box into the room) and `Scene` (a session's extras document) |
+| `Runtime/Unity` | `Companion.Perception.Runtime` (Editor and Scan builds) | `DetectionClient`, `SceneProbe`, `PinView`, `DetectionPinner` |
 | `Tests/Editor` | `Companion.Perception.Tests` (EditMode, NUnit) | #34's 600 tests, and the detection tests |
 | `Tests~/DotNet` | (not imported by Unity) | Runs `Tests/Editor` with `dotnet`, outside Unity |
 | `Documentation~` | | `CONTRACT.md` and `scan-extras.v2.schema.json`, from #34 |
@@ -45,6 +46,20 @@ tag of the vocabulary.
 looks down +Z with +Y up, and v runs down the image), with the frame's pinhole rescaled if the service decoded the image
 at another size. Where the ray meets the room is the engine's job (an AR raycast, or a collider); `ToDetection3D` then
 gives the `Detection3D` that `TrackTable.Update` takes.
+
+## The engine layer (`Runtime/Unity`)
+
+`DetectionPinner` takes the keyframes a `ScanCapture` sends, one detection request at a time and at most one every 2 s.
+Each box becomes a ray from the camera's pose through its centre; `SceneProbe` finds where the ray meets the room (AR
+Foundation's raycast against planes, feature points and depth; then physics colliders, which the Scan app's plane
+prefab gives each plane; then the floor: the XR Origin's height on a headset, or the lowest horizontal plane on a
+phone), and hits further than 8 m are dropped. The `TrackTable` fuses the hits, and each track is a `PinView`: a label
+that faces the viewer, dimmed while its track is lost. When a session is finalized, `SceneDocument` writes its frames,
+objects and planes as scan extras v2 to `scan-sessions/<session>/extras.json` on the device. The Scan server has no
+route for it, so it is not uploaded.
+
+`SceneDocument.Plane` maps AR Foundation's plane classifications to tags and Meta labels through the same vocabulary as
+the detections (a floor is `floor` and `FLOOR`, a seat `chair` and `OTHER`).
 
 ## Running the tests
 

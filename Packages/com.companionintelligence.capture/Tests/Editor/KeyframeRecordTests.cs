@@ -153,6 +153,18 @@ namespace Companion.Capture.Tests
             Assert.AreEqual("a \"quoted\"\\\n name", root["device"]);
         }
 
+        [Test]
+        public void APoseOnlyRecord_HasNoIntrinsicsAndSaysThereIsNoImage()
+        {
+            var context = new KeyframeContext { ScaleMode = KeyframeContext.NativeMetric, Device = "pico4pro", PoseSource = PoseSource.Head, HasPoseSource = true };
+            var root = Parse(KeyframeRecord.ToPoseJson(4, 10.5, 1700000000000, 1, Pose, context));
+            CollectionAssert.AreEquivalent(new[] { "index", "timestamp", "capturedAt", "epoch", "pose", "image", "scaleMode", "device", "poseSource" }, root.Keys);
+            Assert.IsNull(root["image"]);
+            Assert.AreEqual(4.0, Num(root, "index"));
+            Assert.AreEqual(-2.0, Num(Obj(Obj(root, "pose"), "position"), "z"), 1e-6);
+            Assert.AreEqual("head", root["poseSource"]);
+        }
+
         [TestCase(PoseSource.Camera, "camera")]
         [TestCase(PoseSource.HeadAndLens, "head+lens")]
         [TestCase(PoseSource.Head, "head")]

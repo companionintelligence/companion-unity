@@ -1,0 +1,20 @@
+{
+    "name": "Companion.Apps.Scan.Editor",
+    "rootNamespace": "Companion.Apps.Scan.Editor",
+    "references": [
+        "Companion.Apps.Scan",
+        "Companion.Core",
+        "Companion.Core.XR"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": false,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

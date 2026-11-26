@@ -49,6 +49,21 @@ namespace Companion.Capture
         public static string ToJson(int index, double timestampMs, double capturedAtMs, int epoch,
                                     PoseF pose, FrameIntrinsics intrinsics, KeyframeContext context)
         {
+            return Write(index, timestampMs, capturedAtMs, epoch, pose, intrinsics, true, context);
+        }
+
+        /// A pose-only record, for a device that gives no camera frames (PICO 4 Pro): the keyframe record's index,
+        /// timestamps, epoch and pose, with `"image": null` and no intrinsics, so a later tool can tell it from a keyframe.
+        /// These are kept on the device (LocalSessionRecorder): the server's keyframe route needs an image.
+        public static string ToPoseJson(int index, double timestampMs, double capturedAtMs, int epoch, PoseF pose,
+                                        KeyframeContext context)
+        {
+            return Write(index, timestampMs, capturedAtMs, epoch, pose, default, false, context);
+        }
+
+        private static string Write(int index, double timestampMs, double capturedAtMs, int epoch, PoseF pose,
+                                    FrameIntrinsics intrinsics, bool hasImage, KeyframeContext context)
+        {
             var sb = new StringBuilder(448);
             sb.Append('{');
             sb.Append("\"index\":").Append(Int(index));
@@ -63,25 +78,32 @@ namespace Companion.Capture
               .Append(",\"z\":").Append(Num(pose.Qz))
               .Append(",\"w\":").Append(Num(pose.Qw))
               .Append("}}");
-            sb.Append(",\"intrinsics\":{\"fovYDeg\":").Append(Num(intrinsics.FovYDeg))
-              .Append(",\"aspect\":").Append(Num(intrinsics.Aspect))
-              .Append(",\"width\":").Append(Int(intrinsics.Width))
-              .Append(",\"height\":").Append(Int(intrinsics.Height))
-              .Append(",\"sourceWidth\":").Append(Int(intrinsics.SourceWidth))
-              .Append(",\"sourceHeight\":").Append(Int(intrinsics.SourceHeight));
-            if (intrinsics.HasPinhole)
+            if (hasImage)
             {
-                sb.Append(",\"fx\":").Append(Num(intrinsics.Fx))
-                  .Append(",\"fy\":").Append(Num(intrinsics.Fy))
-                  .Append(",\"cx\":").Append(Num(intrinsics.Cx))
-                  .Append(",\"cy\":").Append(Num(intrinsics.Cy));
+                sb.Append(",\"intrinsics\":{\"fovYDeg\":").Append(Num(intrinsics.FovYDeg))
+                  .Append(",\"aspect\":").Append(Num(intrinsics.Aspect))
+                  .Append(",\"width\":").Append(Int(intrinsics.Width))
+                  .Append(",\"height\":").Append(Int(intrinsics.Height))
+                  .Append(",\"sourceWidth\":").Append(Int(intrinsics.SourceWidth))
+                  .Append(",\"sourceHeight\":").Append(Int(intrinsics.SourceHeight));
+                if (intrinsics.HasPinhole)
+                {
+                    sb.Append(",\"fx\":").Append(Num(intrinsics.Fx))
+                      .Append(",\"fy\":").Append(Num(intrinsics.Fy))
+                      .Append(",\"cx\":").Append(Num(intrinsics.Cx))
+                      .Append(",\"cy\":").Append(Num(intrinsics.Cy));
+                }
+                if (context.WriteIntrinsicsSource)
+                {
+                    sb.Append(",\"source\":");
+                    JsonText.AppendString(sb, IntrinsicsSourceName(intrinsics.Source));
+                }
+                sb.Append('}');
             }
-            if (context.WriteIntrinsicsSource)
+            else
             {
-                sb.Append(",\"source\":");
-                JsonText.AppendString(sb, IntrinsicsSourceName(intrinsics.Source));
+                sb.Append(",\"image\":null");
             }
-            sb.Append('}');
             if (!string.IsNullOrEmpty(context.ScaleMode))
             {
                 sb.Append(",\"scaleMode\":");

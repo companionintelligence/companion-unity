@@ -93,11 +93,13 @@ namespace Companion.Avatar.EditorTools
             var player = avatarObject.AddComponent<SpeechPlayer>();
             player.Configure(voice);
             var lipSync = avatarObject.AddComponent<AvatarLipSync>();
-            lipSync.Configure(source, avatar.Face);
 #if COMPANION_ULIPSYNC
+            // The profile goes on before Configure, which adds the uLipSync component and hands it the profile, so the
+            // scene saves it there too and uLipSync sizes its buffers for it when it is enabled.
             if (!AvatarLipSyncProfile.Apply(lipSync, AvatarLipSyncProfile.Load()))
                 Debug.LogWarning("[AvatarSceneBuilder] The avatar has no uLipSync profile (" + AvatarLipSyncProfile.ProfilePath + ").");
 #endif
+            lipSync.Configure(source, avatar.Face);
             var gaze = avatarObject.AddComponent<GazeController>();
             gaze.SetRig(avatarObject.transform, avatar.Head);
             var blink = avatarObject.AddComponent<BlinkController>();

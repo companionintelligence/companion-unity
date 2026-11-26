@@ -88,6 +88,14 @@ namespace Companion.Avatar.Tests
                 var profile = Field(lipSync, "profile");
                 Assert.IsNotNull(profile, "phoneme lip sync has uLipSync's female sample profile");
                 Assert.AreEqual(AvatarLipSyncProfile.ProfilePath, AssetDatabase.GetAssetPath(profile));
+
+                // uLipSync itself reads the speech's AudioSource, so it sits next to it, with the same profile saved.
+                var phonemes = Single<uLipSync.uLipSync>(scene);
+                Assert.AreSame(player.gameObject, phonemes.gameObject);
+                Assert.AreSame(profile, phonemes.profile, "uLipSync has the profile when it is enabled");
+                var shapes = Single<uLipSync.uLipSyncBlendShape>(scene);
+                Assert.AreSame(face, shapes.skinnedMeshRenderer);
+                Assert.AreEqual(Visemes.PhonemeMap.Count, shapes.blendShapes.Count, "every phoneme drives a viseme");
 #endif
             }
             finally

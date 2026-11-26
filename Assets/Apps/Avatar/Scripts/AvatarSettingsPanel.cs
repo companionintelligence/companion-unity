@@ -13,9 +13,10 @@ namespace Companion.Avatar
 {
     /// <summary>
     /// The avatar's settings, on the core package's world-space UI, so it draws on every headset and on the Aura's glasses
-    /// (the old panel was uGUI driven by thumbsticks; the scanner found IMGUI does not draw on the glasses at all). Every
-    /// row comes from <see cref="AiSettingsModel"/>: the LLM server and model (the server's own list, read when the panel
-    /// opens), the reply check, speech, the cloud opt-in, report a reply, the AI line, and Reset. Rays, hands, touch and
+    /// (the old panel was uGUI driven by thumbsticks; the scanner found IMGUI does not draw on the glasses at all). The
+    /// first row chooses the avatar (the CI Companion model or the Green Orb, <see cref="AvatarStylePreference"/>); every
+    /// other row comes from <see cref="AiSettingsModel"/>: the LLM server and model (the server's own list, read when the
+    /// panel opens), the reply check, speech, the cloud opt-in, report a reply, the AI line, and Reset. Rays, hands, touch and
     /// the mouse press its buttons. An address is typed in a field that opens the system keyboard where there is one.
     /// </summary>
     public sealed class AvatarSettingsPanel : MonoBehaviour
@@ -92,7 +93,8 @@ namespace Companion.Avatar
             var rig = CompanionRig.Instance;
             var traits = rig != null ? rig.Traits : BuildIdentity.Traits;
             var viewer = rig != null && rig.Camera != null ? rig.Camera : Camera.main;
-            _panel = WorldPanel.Create("Settings", new Vector2(1000f, 1180f), traits.Display, viewer);
+            // Eleven rows of 92: the avatar row and the ten AiSettingsModel lists, above the editor and Close.
+            _panel = WorldPanel.Create("Settings", new Vector2(1000f, 1290f), traits.Display, viewer);
             _panel.transform.SetParent(transform, false);
             _panel.distance = traits.IsHeadset ? 1.0f : 0.75f;
             _panel.follow = false;
@@ -135,23 +137,47 @@ namespace Companion.Avatar
             if (_rows == null || Model == null) return;
             for (int i = _rows.childCount - 1; i >= 0; i--) Destroy(_rows.GetChild(i).gameObject);
 
+            AddAvatarRow(0);
             var rows = Model.BuildRows();
-            for (int i = 0; i < rows.Count; i++) AddRow(rows[i], i);
+            for (int i = 0; i < rows.Count; i++) AddRow(rows[i], i + 1);
         }
 
-        private void AddRow(SettingRow row, int index)
+        /// <summary>A row's line: its label and value on top, its detail under them, its buttons on the right.</summary>
+        private Transform AddLine(string lineName, int index, string label, string detail, bool warning)
         {
             var theme = _panel.Theme;
-            var line = new GameObject(row.Id.ToString(), typeof(RectTransform));
+            var line = new GameObject(lineName, typeof(RectTransform));
             line.transform.SetParent(_rows, false);
             var rect = (RectTransform)line.transform;
             WorldUi.Stretch(rect, new Vector2(0, 1), new Vector2(1, 1), new Vector2(0, -(index + 1) * RowHeight), new Vector2(0, -index * RowHeight));
 
-            var label = WorldUi.AddText(line.transform, "Label", row.Label + (string.IsNullOrEmpty(row.Value) ? "" : ":  " + row.Value), 24,
-                row.IsWarning ? theme.Accent : theme.Title, TextAnchor.UpperLeft, FontStyle.Bold);
-            WorldUi.Stretch(label.rectTransform, new Vector2(0, 0.5f), new Vector2(0.7f, 1), Vector2.zero, Vector2.zero);
-            var detail = WorldUi.AddText(line.transform, "Detail", row.Detail, 18, theme.Body, TextAnchor.UpperLeft, FontStyle.Normal);
-            WorldUi.Stretch(detail.rectTransform, new Vector2(0, 0), new Vector2(0.7f, 0.52f), Vector2.zero, Vector2.zero);
+            var title = WorldUi.AddText(line.transform, "Label", label, 24, warning ? theme.Accent : theme.Title, TextAnchor.UpperLeft, FontStyle.Bold);
+            WorldUi.Stretch(title.rectTransform, new Vector2(0, 0.5f), new Vector2(0.7f, 1), Vector2.zero, Vector2.zero);
+            var body = WorldUi.AddText(line.transform, "Detail", detail, 18, theme.Body, TextAnchor.UpperLeft, FontStyle.Normal);
+            WorldUi.Stretch(body.rectTransform, new Vector2(0, 0), new Vector2(0.7f, 0.52f), Vector2.zero, Vector2.zero);
+            return line.transform;
+        }
+
+        /// <summary>The avatar: the CI Companion model or the Green Orb. The app follows the choice at once.</summary>
+        private void AddAvatarRow(int index)
+        {
+            var style = AvatarStylePreference.Current;
+            var line = AddLine("AvatarStyle", index, "Avatar:  " + AvatarStyles.Label(style), AvatarStyles.Detail(style), false);
+            AddButton(line, "<", 0.74f, 0.86f, () => ChangeAvatar(-1));
+            AddButton(line, ">", 0.88f, 1f, () => ChangeAvatar(1));
+        }
+
+        private void ChangeAvatar(int step)
+        {
+            AvatarStylePreference.Current = AvatarStyles.Cycle(AvatarStylePreference.Current, step);
+            _notice.text = "The avatar is now " + AvatarStyles.Label(AvatarStylePreference.Current) + ".";
+            Refresh();
+        }
+
+        private void AddRow(SettingRow row, int index)
+        {
+            var line = AddLine(row.Id.ToString(), index, row.Label + (string.IsNullOrEmpty(row.Value) ? "" : ":  " + row.Value), row.Detail,
+                row.IsWarning).gameObject;
 
             switch (row.Kind)
             {
@@ -186,6 +212,7 @@ namespace Companion.Avatar
             if (changed == SettingId.LlmModel && languageModel != null) languageModel.Reconnect(); // load the new model at its context size
             if (changed == SettingId.ResetAll)
             {
+                AvatarStylePreference.Current = AvatarStyle.Model; // Reset removes every change made here, the avatar too
                 languageModel?.Reconnect();
                 ListServerModels();
             }

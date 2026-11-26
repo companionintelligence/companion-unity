@@ -34,6 +34,8 @@ namespace Companion.Avatar
         [SerializeField] private AvatarLipSync lipSync;
         [SerializeField] private GazeController gaze;
         [SerializeField] private BlinkController blink;
+        [Tooltip("The Green Orb, shown in place of the model when it is chosen in Settings.")]
+        [SerializeField] private OrbAvatar orb;
         [Tooltip("Metres in front of the user the avatar stands.")]
         [SerializeField] private float avatarDistance = 1.6f;
 
@@ -92,6 +94,7 @@ namespace Companion.Avatar
             AiReplies.Recorded += OnReply;
             AiReplies.HideRequested += OnReply;
             if (conversation != null) conversation.Changed += RefreshStatus;
+            AvatarStylePreference.Changed += ApplyAvatarStyle;
         }
 
         private void OnDisable()
@@ -103,6 +106,7 @@ namespace Companion.Avatar
             AiReplies.Recorded -= OnReply;
             AiReplies.HideRequested -= OnReply;
             if (conversation != null) conversation.Changed -= RefreshStatus;
+            AvatarStylePreference.Changed -= ApplyAvatarStyle;
         }
 
         private void OnDestroy()
@@ -115,6 +119,10 @@ namespace Companion.Avatar
         {
             WorldUi.EnsureEventSystem();
             BindAvatar();
+            // -companionAvatar orb (or model) chooses the avatar from the command line, as Settings would.
+            string style = CommandLineValue("-companionAvatar");
+            if (!string.IsNullOrWhiteSpace(style)) AvatarStylePreference.Current = AvatarStyles.Parse(style);
+            ApplyAvatarStyle(AvatarStylePreference.Current);
             BuildMainPanel();
 
             // The AI notice comes first, whatever the server settings are.
@@ -167,6 +175,32 @@ namespace Companion.Avatar
             if (lipSync != null && player != null) lipSync.Configure(player.Source, avatar.Face);
             if (blink != null) blink.Configure(avatar.Face);
             if (gaze != null) gaze.SetRig(avatar.AvatarRoot != null ? avatar.AvatarRoot : avatar.transform, avatar.Head);
+        }
+
+        /// <summary>
+        /// Shows the chosen avatar: the model with its lip sync, gaze and blinks, or the Green Orb in its place. Speech keeps
+        /// playing either way, from the Avatar object's AudioSource, which the orb reads.
+        /// </summary>
+        private void ApplyAvatarStyle(AvatarStyle style)
+        {
+            bool useOrb = style == AvatarStyle.GreenOrb && orb != null;
+            if (avatar != null && avatar.AvatarRoot != null) avatar.AvatarRoot.gameObject.SetActive(!useOrb);
+            if (lipSync != null) lipSync.enabled = !useOrb;
+            if (gaze != null) gaze.enabled = !useOrb;
+            if (blink != null) blink.enabled = !useOrb;
+            if (orb == null) return;
+            orb.Mood = OrbMoodNow;
+            orb.gameObject.SetActive(useOrb);
+        }
+
+        /// <summary>What the orb shows: listening while the user talks, speaking while the reply plays, thinking in between.</summary>
+        private OrbMood OrbMoodNow()
+        {
+            if (conversation == null) return OrbMood.Idle;
+            if (conversation.IsListening) return OrbMood.Listening;
+            if (conversation.IsSpeaking) return OrbMood.Speaking;
+            if (conversation.IsTranscribing || conversation.State != ConversationState.Idle) return OrbMood.Thinking;
+            return OrbMood.Idle;
         }
 
         /// <summary>Stands the avatar on the floor in front of the user, facing them, once the camera has a pose.</summary>

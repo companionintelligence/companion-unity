@@ -106,6 +106,69 @@ namespace Companion.Avatar.Tests
         }
 
         [Test]
+        public void TheOrb_ReadsTheSpeechAndStaysOffUntilChosen()
+        {
+            var scene = EditorSceneManager.OpenScene(AvatarSceneBuilder.ScenePath, OpenSceneMode.Additive);
+            try
+            {
+                var app = Single<AvatarApp>(scene);
+                var orb = Single<OrbAvatar>(scene);
+                var player = Single<SpeechPlayer>(scene);
+                Assert.AreSame(orb, Field(app, "orb"));
+                Assert.AreSame(player.GetComponent<AudioSource>(), Field(orb, "voice"), "the orb reads the speech's own AudioSource");
+                Assert.AreEqual(AvatarSceneBuilder.OrbShaderPath, AssetDatabase.GetAssetPath(Field(orb, "shader")),
+                    "the scene holds the shader, so the build carries it");
+                Assert.IsFalse(orb.gameObject.activeSelf, "the model shows until Settings chooses the orb");
+                Assert.AreSame(player.transform, orb.transform.parent, "the orb moves with the avatar");
+                Assert.AreEqual(OrbAvatar.DefaultHeight, orb.transform.localPosition.y, 1e-4);
+            }
+            finally
+            {
+                EditorSceneManager.CloseScene(scene, true);
+            }
+        }
+
+        [Test]
+        public void TheOrbShader_Compiles()
+        {
+            var shader = AssetDatabase.LoadAssetAtPath<Shader>(AvatarSceneBuilder.OrbShaderPath);
+            Assert.IsNotNull(shader, AvatarSceneBuilder.OrbShaderPath);
+            Assert.IsFalse(ShaderUtil.ShaderHasError(shader), string.Join("\n", ShaderUtil.GetShaderMessages(shader).Select(m => m.message)));
+            Assert.IsTrue(shader.isSupported);
+        }
+
+        [Test]
+        public void TheOrb_BuildsItsPartsAndAnswersTheVoice()
+        {
+            var shader = AssetDatabase.LoadAssetAtPath<Shader>(AvatarSceneBuilder.OrbShaderPath);
+            var host = new GameObject("Orb under test");
+            try
+            {
+                var orb = host.AddComponent<OrbAvatar>();
+                orb.Configure(shader, null);
+                orb.EnsureBuilt();
+                Assert.IsTrue(orb.IsBuilt);
+                CollectionAssert.AreEquivalent(new[] { "Halo", "Ball", "Rings", "Motes" },
+                    host.GetComponentsInChildren<MeshRenderer>(true).Select(r => r.name).ToArray());
+
+                for (int i = 0; i < 120; i++) orb.Tick(new OrbInput { Status = OrbMood.Idle }, 1f / 60f);
+                float restGlow = orb.Frame.Glow;
+                Assert.AreEqual(0, orb.Frame.RingCount);
+                var ball = host.transform.Find("Float/Ball");
+                float restSize = ball.localScale.x;
+
+                for (int i = 0; i < 30; i++) orb.Tick(new OrbInput { Status = OrbMood.Speaking, Speaking = true, Energy = 0.8f }, 1f / 60f);
+                Assert.Greater(orb.Frame.Glow, restGlow);
+                Assert.Greater(orb.Frame.RingCount, 0, "a voice sends a ring out");
+                Assert.Greater(ball.localScale.x, restSize, "the ball swells with the voice");
+            }
+            finally
+            {
+                Object.DestroyImmediate(host);
+            }
+        }
+
+        [Test]
         public void TheApp_BuildsOnlyIntoTheAvatarPlayer()
         {
             // The app uses the ai package's Unity and avatar assemblies. Only Companion Avatar's player carries those (they

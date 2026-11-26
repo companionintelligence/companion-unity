@@ -10,7 +10,8 @@ folder holds only what the Avatar app uses: its scene, app UI and config. The in
 | `build-scenes.txt` | The scenes the builder ships (the first is the start scene). |
 | `Config/` | `AvatarLlm` (Ollama at `https://beta-red.capybara-ulmer.ts.net:11443`, llava:7b, `num_ctx` 4096, reply check `granite3-guardian:2b`), `AvatarVoice` (Speaches at `https://beta-red.capybara-ulmer.ts.net:18000`, self-hosted), `AvatarAi` (both, the model names offered before the server's list is read, the report address). |
 | `Scripts/AvatarApp.cs` | Start-up: the transport policy, the first-run AI notice, the avatar placed in front of the user, push-to-talk, the main panel. |
-| `Scripts/AvatarSettingsPanel.cs` | The settings, on core's world-space UI, from `AiSettingsModel`. |
+| `Scripts/AvatarSettingsPanel.cs` | The settings, on core's world-space UI: the avatar row (`AvatarStylePreference`), then the rows of `AiSettingsModel`. |
+| `Editor/OrbPreviewCapture.cs` | Renders the Green Orb at rest, listening, thinking and speaking to PNG files (Companion > Avatar > Capture orb preview). |
 | `Tests/Editor` | The scene's wiring and the config's presets. |
 
 Rebuild the scene and the config assets:
@@ -25,6 +26,11 @@ Build for a device with the core builder, for example `tools/build.sh avatar que
 
 - **Talk:** hold either controller's grip on a headset, hold the panel's "Hold to talk" button (a hand's pinch, a tap
   on a phone), or hold Space on a desktop. Release to send. A phone and a desktop also take a typed question.
+- **Avatar:** Settings' first row switches between the CI Companion model and the **Green Orb**, a floating ball of light
+  in CI phthalo that glows and sends rings out as it speaks, the same orb as companion-avatar's web app. The choice is
+  kept in PlayerPrefs (`orb:green` or `model`), Reset puts the model back, and `-companionAvatar orb` chooses the orb
+  from the command line. The orb reads the speech's AudioSource, so its voice and the model's lip sync are the same
+  signal.
 - **Settings:** the panel's Settings button, the left controller's menu button, or F1. It opens by itself while the LLM
   or speech server is not usable. The addresses typed there are PlayerPrefs overrides, and Reset removes them.
 - **First launch:** the AI notice comes first, whatever the server settings are, and Understood closes it for good.

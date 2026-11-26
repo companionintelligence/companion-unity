@@ -1,0 +1,52 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Runs the ai package's engine-free NUnit tests outside Unity:
+
+      dotnet run (with project Packages/com.companionintelligence.ai/Tests~/DotNet), optionally with a name filter
+
+    It compiles the package's own sources and tests, not copies, and references the NUnit that ships inside the Unity
+    editor (com.unity.ext.nunit, NUnit 3.5), so it needs no NuGet download and the tests compile against the same
+    NUnit as Unity's Test Runner. The folder ends in "~", so Unity does not import it. Set UNITY_EDITOR_APP to use
+    another editor, e.g. /Applications/Unity/Hub/Editor/6000.6.10f1/Unity.app.
+  -->
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <LangVersion>9.0</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <RootNamespace>Companion.AI.Harness</RootNamespace>
+    <AssemblyName>Companion.AI.Harness</AssemblyName>
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+    <NoWarn>$(NoWarn);CS1591;NU1701</NoWarn>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <UnityEditorApp Condition="'$(UNITY_EDITOR_APP)' != ''">$(UNITY_EDITOR_APP)</UnityEditorApp>
+    <UnityEditorApp Condition="'$(UnityEditorApp)' == '' And Exists('/Applications/Unity/Hub/Editor/6000.6.10f1/Unity.app')">/Applications/Unity/Hub/Editor/6000.6.10f1/Unity.app</UnityEditorApp>
+    <UnityEditorApp Condition="'$(UnityEditorApp)' == ''">/Applications/Unity/Hub/Editor/6000.6.9f1/Unity.app</UnityEditorApp>
+    <UnityNUnit>$(UnityEditorApp)/Contents/Resources/PackageManager/BuiltInPackages/com.unity.ext.nunit/net472/unity-custom/nunit.framework.dll</UnityNUnit>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+    <Compile Include="Live.cs" />
+    <Compile Include="../../Runtime/Shared/**/*.cs" Link="Shared/%(RecursiveDir)%(Filename)%(Extension)" />
+    <Compile Include="../../Runtime/AI/**/*.cs" Link="AI/%(RecursiveDir)%(Filename)%(Extension)" />
+    <Compile Include="../../Tests/Editor/**/*.cs" Link="Tests/%(RecursiveDir)%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Reference Include="nunit.framework">
+      <HintPath>$(UnityNUnit)</HintPath>
+    </Reference>
+  </ItemGroup>
+
+  <Target Name="CheckUnityNUnit" BeforeTargets="ResolveAssemblyReferences">
+    <Error Condition="!Exists('$(UnityNUnit)')" Text="Unity's NUnit was not found at $(UnityNUnit). Set UNITY_EDITOR_APP to an installed Unity.app." />
+  </Target>
+
+</Project>

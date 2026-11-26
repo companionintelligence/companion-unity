@@ -294,9 +294,51 @@ namespace Companion.AI.Tests
         [Test]
         public void ATransportThatThrows_GivesAFailedReply()
         {
-            var reply = AiHttp.SendAsync(new ThrowingTransport(), AiHttp.Get("https://a", 5), System.Threading.CancellationToken.None).Result;
+            HttpReply reply = null;
+            AiHttp.Send(new ThrowingTransport(), AiHttp.Get("https://a", 5), System.Threading.CancellationToken.None, r => reply = r);
+            Assert.IsNotNull(reply, "at once");
             Assert.IsFalse(reply.IsSuccess);
             StringAssert.Contains("InvalidOperationException", reply.Error);
+        }
+
+        /// <summary>
+        /// Unity's main thread has a SynchronizationContext, and core's transport completes its task there. The callback
+        /// must still run inline, on that thread: an await continuation would go to the thread pool (ConfigureAwait(false))
+        /// or wait for the next frame (plain await). The first EditMode run caught this on 2026-11-25.
+        /// </summary>
+        [Test]
+        public void TheCallback_RunsInlineOnTheCompletingThread_EvenUnderAContextLikeUnitysMainThread()
+        {
+            var previous = System.Threading.SynchronizationContext.Current;
+            var context = new HoldingContext();
+            System.Threading.SynchronizationContext.SetSynchronizationContext(context);
+            try
+            {
+                var transport = new FakeTransport();
+                HttpReply reply = null;
+                int thread = -1;
+                AiHttp.Send(transport, AiHttp.Get("https://a", 5), System.Threading.CancellationToken.None, r =>
+                {
+                    reply = r;
+                    thread = System.Threading.Thread.CurrentThread.ManagedThreadId;
+                });
+                Assert.IsNull(reply, "not before the answer");
+                transport.Respond(transport.Calls[0], 200, "{}");
+                Assert.IsNotNull(reply, "inline, as the task completed");
+                Assert.AreEqual(System.Threading.Thread.CurrentThread.ManagedThreadId, thread, "on the completing thread");
+                Assert.AreEqual(0, context.Posted, "nothing waited for the context");
+            }
+            finally
+            {
+                System.Threading.SynchronizationContext.SetSynchronizationContext(previous);
+            }
+        }
+
+        /// <summary>Holds what is posted to it and never runs it, as a frame that never comes.</summary>
+        private sealed class HoldingContext : System.Threading.SynchronizationContext
+        {
+            public int Posted;
+            public override void Post(System.Threading.SendOrPostCallback d, object state) => Posted++;
         }
 
         private sealed class ThrowingTransport : IHttpTransport

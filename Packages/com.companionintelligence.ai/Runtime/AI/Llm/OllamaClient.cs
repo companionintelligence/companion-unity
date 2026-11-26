@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Threading;
-using System.Threading.Tasks;
 using Companion.AI.Diagnostics;
 using Companion.AI.Net;
 using Companion.Core.Net;
@@ -80,17 +79,14 @@ namespace Companion.AI
                 OllamaProtocol.BuildGenerateJson(_settings, prompt, imagesBase64), _settings.requestTimeoutSeconds);
             var pending = new CancellationTokenSource();
             _pending = pending;
-            _ = AskAsync(call, model, pending, done);
+            AiHttp.Send(_transport, call, pending.Token, reply =>
+            {
+                if (ReferenceEquals(_pending, pending)) _pending = null;
+                Deliver(done, pending.IsCancellationRequested
+                    ? LlmReply.Failed("the request was cancelled.")
+                    : OllamaProtocol.ReadGenerateReply(model, reply));
+            });
             return true;
-        }
-
-        private async Task AskAsync(HttpCall call, string model, CancellationTokenSource pending, Action<LlmReply> done)
-        {
-            HttpReply reply = await AiHttp.SendAsync(_transport, call, pending.Token).ConfigureAwait(false);
-            if (ReferenceEquals(_pending, pending)) _pending = null;
-            bool cancelled = pending.IsCancellationRequested;
-            pending.Dispose();
-            Deliver(done, cancelled ? LlmReply.Failed("the request was cancelled.") : OllamaProtocol.ReadGenerateReply(model, reply));
         }
 
         /// <summary>Stops the question that is out, if any; its callback reports the cancellation.</summary>
@@ -115,21 +111,25 @@ namespace Companion.AI
                 done?.Invoke("the LLM server is not set up: " + problem);
                 return;
             }
-            _ = WarmUpAsync(baseUrl, done);
-        }
-
-        private async Task WarmUpAsync(string baseUrl, Action<string> done)
-        {
             string model = _settings.Model, safety = _settings.SafetyModel;
-            var language = AiHttp.SendAsync(_transport, AiHttp.PostJson(baseUrl + OllamaProtocol.GeneratePath,
-                OllamaProtocol.BuildLoadJson(model, _settings.ContextLength, false), WarmUpTimeoutSeconds), CancellationToken.None);
-            var check = AiHttp.SendAsync(_transport, AiHttp.PostJson(baseUrl + OllamaProtocol.ChatPath,
-                OllamaProtocol.BuildLoadJson(safety, _settings.SafetyContextLength, true), WarmUpTimeoutSeconds), CancellationToken.None);
+            var replies = new HttpReply[2];
+            int open = 2;
+            void Loaded(int index, HttpReply reply)
+            {
+                replies[index] = reply;
+                if (--open > 0) return;
+                var problems = new List<string>();
+                Note(model, replies[0], problems);
+                Note(safety, replies[1], problems);
+                Deliver(done, problems.Count == 0 ? null : string.Join(" ", problems));
+            }
 
-            var problems = new List<string>();
-            Note(model, await language.ConfigureAwait(false), problems);
-            Note(safety, await check.ConfigureAwait(false), problems);
-            Deliver(done, problems.Count == 0 ? null : string.Join(" ", problems));
+            AiHttp.Send(_transport, AiHttp.PostJson(baseUrl + OllamaProtocol.GeneratePath,
+                OllamaProtocol.BuildLoadJson(model, _settings.ContextLength, false), WarmUpTimeoutSeconds), CancellationToken.None,
+                reply => Loaded(0, reply));
+            AiHttp.Send(_transport, AiHttp.PostJson(baseUrl + OllamaProtocol.ChatPath,
+                OllamaProtocol.BuildLoadJson(safety, _settings.SafetyContextLength, true), WarmUpTimeoutSeconds), CancellationToken.None,
+                reply => Loaded(1, reply));
         }
 
         private static void Note(string model, HttpReply reply, List<string> problems)
@@ -149,23 +149,19 @@ namespace Companion.AI
                 done(new ModelListResult(null, problem));
                 return;
             }
-            _ = ListModelsAsync(baseUrl, done);
-        }
-
-        private async Task ListModelsAsync(string baseUrl, Action<ModelListResult> done)
-        {
             float timeout = Math.Min(15f, Math.Max(1f, _settings.requestTimeoutSeconds));
-            var reply = await AiHttp.SendAsync(_transport, AiHttp.Get(OllamaProtocol.TagsUrl(baseUrl), timeout), CancellationToken.None)
-                .ConfigureAwait(false);
-            if (!reply.IsSuccess)
+            AiHttp.Send(_transport, AiHttp.Get(OllamaProtocol.TagsUrl(baseUrl), timeout), CancellationToken.None, reply =>
             {
-                Deliver(done, new ModelListResult(null, AiHttp.Describe(reply)));
-                return;
-            }
-            var names = OllamaModelList.Parse(AiHttp.TextOf(reply));
-            Deliver(done, names != null
-                ? new ModelListResult(names, null)
-                : new ModelListResult(null, "the server did not answer with an Ollama model list"));
+                if (!reply.IsSuccess)
+                {
+                    Deliver(done, new ModelListResult(null, AiHttp.Describe(reply)));
+                    return;
+                }
+                var names = OllamaModelList.Parse(AiHttp.TextOf(reply));
+                Deliver(done, names != null
+                    ? new ModelListResult(names, null)
+                    : new ModelListResult(null, "the server did not answer with an Ollama model list"));
+            });
         }
 
         // A callback that throws must not vanish with its task: log it.

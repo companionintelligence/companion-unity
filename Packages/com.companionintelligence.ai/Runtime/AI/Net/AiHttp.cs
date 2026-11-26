@@ -10,10 +10,13 @@ namespace Companion.AI.Net
     /// <summary>
     /// The ai clients' use of the core package's HTTP seam (<see cref="IHttpTransport"/>, <see cref="HttpCall"/>,
     /// <see cref="HttpReply"/>): requests with a timeout in seconds, and the outcomes a user is told apart.
-    /// <para><b>Threading.</b> The clients await with <c>ConfigureAwait(false)</c>, so their callbacks run on the thread that
-    /// completes the transport's task. Core's <c>UnityHttpTransport</c> completes it on the main thread (UnityWebRequest's
-    /// <c>completed</c> event), and a test's fake completes it on the test's thread, so the same code runs unchanged in the
-    /// player, in Unity's Test Runner and in the .NET harness, without locks.</para>
+    /// <para><b>Threading.</b> <see cref="Send"/> runs its callback inline on the thread that completes the transport's
+    /// task (<c>ContinueWith</c>, <c>ExecuteSynchronously</c>, the default scheduler). Core's <c>UnityHttpTransport</c>
+    /// completes it on the main thread (UnityWebRequest's <c>completed</c> event), and a test's fake completes it on the
+    /// test's thread, so the same code runs unchanged in the player, in Unity's Test Runner and in the .NET harness, without
+    /// locks. Not <c>await</c>: on Unity's main thread an <c>await ... ConfigureAwait(false)</c> continuation is not inlined
+    /// (a SynchronizationContext is present) and goes to the thread pool, off the main thread; a plain <c>await</c> posts
+    /// it to the next frame, which a test cannot see. Found by the first EditMode run on 2026-11-25.</para>
     /// </summary>
     public static class AiHttp
     {
@@ -68,21 +71,51 @@ namespace Companion.AI.Net
             return string.IsNullOrWhiteSpace(reply.Error) ? "no answer" : reply.Error.Trim();
         }
 
-        /// <summary>Sends, and turns an exception from the transport into a failed reply, so a client always gets one.</summary>
-        public static async Task<HttpReply> SendAsync(IHttpTransport transport, HttpCall call, CancellationToken cancellation)
+        /// <summary>
+        /// Sends, and calls <paramref name="done"/> exactly once with the reply: inline on the thread that completes the
+        /// transport's task, or at once when the transport answered at once (a refused URL). An exception from the transport,
+        /// a cancelled or faulted task, or a null reply becomes a failed reply; an exception from <paramref name="done"/> is
+        /// logged, not lost with the task.
+        /// </summary>
+        public static void Send(IHttpTransport transport, HttpCall call, CancellationToken cancellation, Action<HttpReply> done)
         {
+            if (done == null) throw new ArgumentNullException(nameof(done));
+            Task<HttpReply> task;
             try
             {
-                return await transport.SendAsync(call, cancellation).ConfigureAwait(false) ?? HttpReply.Refused("No answer.");
-            }
-            catch (OperationCanceledException)
-            {
-                return HttpReply.Refused("Cancelled.");
+                task = transport.SendAsync(call, cancellation);
             }
             catch (Exception e)
             {
-                return HttpReply.Refused(e.GetType().Name + ": " + e.Message);
+                Deliver(done, HttpReply.Refused(e.GetType().Name + ": " + e.Message));
+                return;
             }
+            if (task == null)
+            {
+                Deliver(done, HttpReply.Refused("No answer."));
+                return;
+            }
+            if (task.IsCompleted)
+            {
+                Deliver(done, ReplyOf(task));
+                return;
+            }
+            task.ContinueWith(t => Deliver(done, ReplyOf(t)), CancellationToken.None,
+                TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        }
+
+        private static HttpReply ReplyOf(Task<HttpReply> task)
+        {
+            if (task.Status == TaskStatus.RanToCompletion) return task.Result ?? HttpReply.Refused("No answer.");
+            if (task.IsCanceled) return HttpReply.Refused("Cancelled.");
+            var error = task.Exception?.GetBaseException();
+            return HttpReply.Refused(error == null ? "The request failed." : error.GetType().Name + ": " + error.Message);
+        }
+
+        private static void Deliver(Action<HttpReply> done, HttpReply reply)
+        {
+            try { done(reply); }
+            catch (Exception e) { Companion.AI.Diagnostics.Log.Warning("[Http] A reply's callback failed: " + e); }
         }
     }
 

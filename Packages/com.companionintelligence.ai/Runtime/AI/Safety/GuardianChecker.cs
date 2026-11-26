@@ -1,6 +1,5 @@
 using System;
 using System.Threading;
-using System.Threading.Tasks;
 using Companion.AI.Diagnostics;
 using Companion.AI.Net;
 using Companion.Core.Net;
@@ -49,20 +48,20 @@ namespace Companion.AI
             for (int i = 0; i < risks.Count && !run.Finished; i++)
             {
                 string json = GraniteGuardian.BuildRequestJson(model, risks[i], question, reply, contextLength);
-                _ = AskAsync(run, i, risks[i], model, AiHttp.PostJson(url, json, timeout), timeout);
+                int index = i;
+                string risk = risks[i];
+                AiHttp.Send(_transport, AiHttp.PostJson(url, json, timeout), run.Token, answer =>
+                    run.Answer(index, Read(model, risk, answer, timeout)));
             }
         }
 
-        private async Task AskAsync(Run run, int index, string risk, string model, HttpCall call, float timeout)
-        {
-            var reply = await AiHttp.SendAsync(_transport, call, run.Token).ConfigureAwait(false);
-            run.Answer(index, AiHttp.TimedOut(reply)
+        private static ReplyCheckResult Read(string model, string risk, HttpReply reply, float timeout) =>
+            AiHttp.TimedOut(reply)
                 ? ReplyCheckResult.Unavailable(model + " did not answer within " +
                                                timeout.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) +
                                                " seconds; the LLM server may still be loading it.")
                 : GraniteGuardian.ReadAnswer(model, risk, reply.Status, AiHttp.TextOf(reply),
-                    reply.IsSuccess ? null : (string.IsNullOrWhiteSpace(reply.Error) ? AiHttp.Describe(reply) : reply.Error)));
-        }
+                    reply.IsSuccess ? null : (string.IsNullOrWhiteSpace(reply.Error) ? AiHttp.Describe(reply) : reply.Error));
 
         /// <summary>The requests of one check. Every answer arrives on the transport's (main) thread, so it needs no lock.</summary>
         private sealed class Run

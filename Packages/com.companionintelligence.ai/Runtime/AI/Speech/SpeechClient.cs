@@ -1,6 +1,5 @@
 using System;
 using System.Threading;
-using System.Threading.Tasks;
 using Companion.AI.Json;
 using Companion.AI.Net;
 using Companion.Core.Net;
@@ -86,13 +85,8 @@ namespace Companion.AI
                 .AddField("response_format", "json");
             var call = AiHttp.Post(url, form.ToBytes(), form.ContentType, _settings.requestTimeoutSeconds)
                 .WithBearer(_settings.ResolveApiKey());
-            _ = TranscribeAsync(call, done, cancellation);
-        }
-
-        private async Task TranscribeAsync(HttpCall call, Action<TranscriptionResult> done, CancellationToken cancellation)
-        {
-            var reply = await AiHttp.SendAsync(_transport, call, cancellation).ConfigureAwait(false);
-            Deliver(done, cancellation.IsCancellationRequested ? TranscriptionResult.Failed("cancelled") : ReadTranscription(reply));
+            AiHttp.Send(_transport, call, cancellation, reply =>
+                Deliver(done, cancellation.IsCancellationRequested ? TranscriptionResult.Failed("cancelled") : ReadTranscription(reply)));
         }
 
         /// <summary>
@@ -118,16 +112,13 @@ namespace Companion.AI
             string format = _settings.WantsWav ? "wav" : "mp3";
             var call = AiHttp.PostJson(url, BuildSpeechJson(_settings, text), _settings.requestTimeoutSeconds)
                 .WithBearer(_settings.ResolveApiKey());
-            _ = SynthesizeAsync(call, format, done, cancellation);
-        }
-
-        private async Task SynthesizeAsync(HttpCall call, string format, Action<SynthesisResult> done, CancellationToken cancellation)
-        {
-            var reply = await AiHttp.SendAsync(_transport, call, cancellation).ConfigureAwait(false);
-            if (cancellation.IsCancellationRequested) Deliver(done, SynthesisResult.Failed("cancelled"));
-            else if (!reply.IsSuccess) Deliver(done, SynthesisResult.Failed("text-to-speech failed (" + AiHttp.Describe(reply) + ")"));
-            else if (reply.Body == null || reply.Body.Length == 0) Deliver(done, SynthesisResult.Failed("the speech server sent no audio"));
-            else Deliver(done, SynthesisResult.Ok(reply.Body, format));
+            AiHttp.Send(_transport, call, cancellation, reply =>
+            {
+                if (cancellation.IsCancellationRequested) Deliver(done, SynthesisResult.Failed("cancelled"));
+                else if (!reply.IsSuccess) Deliver(done, SynthesisResult.Failed("text-to-speech failed (" + AiHttp.Describe(reply) + ")"));
+                else if (reply.Body == null || reply.Body.Length == 0) Deliver(done, SynthesisResult.Failed("the speech server sent no audio"));
+                else Deliver(done, SynthesisResult.Ok(reply.Body, format));
+            });
         }
 
         // A callback that throws must not vanish with its task: log it.

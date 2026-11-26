@@ -302,9 +302,11 @@ namespace Companion.AI.Tests
         {
             CollectionAssert.IsEmpty(Matching("AI", @"HttpClient|WebRequest|TcpClient|Socket\b|WebClient"));
             CollectionAssert.AreEquivalent(new[] { "Llm/OllamaClient.cs", "Safety/GuardianChecker.cs", "Speech/SpeechClient.cs" },
-                Matching("AI", @"AiHttp\.SendAsync\(_transport"), "every client sends through AiHttp, on core's IHttpTransport");
+                Matching("AI", @"AiHttp\.Send\(_transport"), "every client sends through AiHttp, on core's IHttpTransport");
             CollectionAssert.AreEquivalent(new[] { "Net/AiHttp.cs" }, Matching("AI", @"transport\.SendAsync\("),
                 "only AiHttp calls the transport itself, so every failure becomes a reply");
+            CollectionAssert.IsEmpty(Matching("AI", @"\bawait\b|\basync\s"),
+                "no await: on Unity's main thread its continuation leaves the main thread or waits a frame (see AiHttp)");
         }
 
         [Test]

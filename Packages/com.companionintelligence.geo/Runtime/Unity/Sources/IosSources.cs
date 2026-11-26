@@ -19,7 +19,7 @@ namespace Companion.Geo.Unity
         [DllImport("__Internal")] public static extern int CompanionGeo_GetLocation(double[] values);
         [DllImport("__Internal")] public static extern int CompanionGeo_GetHeading(double[] values);
         [DllImport("__Internal")] public static extern int CompanionGeo_GetMagneticField(double[] values);
-        public const bool Available = true;
+        public static readonly bool Available = true;
 #else
         public static void CompanionGeo_Start(int wantHeading, int wantMotion) { }
         public static void CompanionGeo_Stop() { }
@@ -28,7 +28,7 @@ namespace Companion.Geo.Unity
         public static int CompanionGeo_GetLocation(double[] values) => 0;
         public static int CompanionGeo_GetHeading(double[] values) => 0;
         public static int CompanionGeo_GetMagneticField(double[] values) => 0;
-        public const bool Available = false;
+        public static readonly bool Available = false;
 #endif
 
         private static int s_starts;

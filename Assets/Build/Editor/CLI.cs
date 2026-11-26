@@ -120,6 +120,7 @@ namespace Companion.Build
 
                 var scenes = profile.Scenes(ProjectRoot);
                 record.scenes = scenes;
+                record.missing = KnownGaps.For(profile, development, scenes).ToArray();
                 var absent = scenes.Where(s => !File.Exists(Path.Combine(ProjectRoot, s))).ToArray();
                 if (absent.Length > 0) throw new InvalidOperationException("Scenes not found: " + string.Join(", ", absent));
 
@@ -376,9 +377,12 @@ namespace Companion.Build
     /// <summary>What each build is known to lack, for the build record and the report.</summary>
     public static class KnownGaps
     {
-        public static IEnumerable<string> For(BuildProfile profile, bool development = false)
+        public static IEnumerable<string> For(BuildProfile profile, bool development = false, string[] scenes = null)
         {
-            yield return "Minimal scene only: the rig and an info panel. The product's own scenes come from its session.";
+            if (scenes == null || scenes.Length == 0 || scenes[0] == BuildMatrix.MinimalScenePath(profile.Product))
+                yield return "Minimal scene only: the rig and an info panel. The product's own scenes come from its session.";
+            else
+                yield return "Scenes from " + BuildMatrix.ProductSceneListPath(profile.Product) + ": " + string.Join(", ", scenes) + ".";
             yield return "Not run on a device.";
             switch (profile.Route)
             {

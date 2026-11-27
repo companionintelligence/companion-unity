@@ -38,6 +38,29 @@ SDK levels, graphics API and activity; per product: the app id `com.companionint
 | ios | ARKit | ARKit | Unity writes an Xcode project; `COMPANION_IOS_TEAM_ID` sets the signing team. |
 | macos | none | none | Mono desktop test build. |
 
+## What each product carries
+
+All three apps build from one project, so code, plug-ins, permissions and purpose strings that one product uses are
+kept out of the others' builds:
+
+- **Assemblies.** Product code carries `UNITY_EDITOR || COMPANION_PRODUCT_<X>` as its asmdef define constraint.
+  `ProductAssemblyFilter` leaves out of the other players a package assembly that only one product uses (today
+  uLipSync, the avatar's).
+- **Native plug-ins.** A plug-in that one product uses carries `COMPANION_PRODUCT_<X>` as a define constraint in its
+  import settings (its `.meta`), and is listed in `ProductPlugins.ProductOnly`. Unity's player build leaves out a
+  native plug-in whose define constraints the build's defines don't meet, and the builder passes the product define
+  through `extraScriptingDefines`, so nothing is toggled for a build. Today that is the geo package's
+  `Plugins/iOS/CompanionGeoLocation.mm` (Compass). `ProductPluginGuard` stops any build when a listed plug-in has lost
+  its constraint. Every iOS build checks its Xcode project too: the build fails when it names another product's
+  plug-in or lacks its own (`productPlugins` in the build record).
+- **Purpose strings and permissions.** iOS: the location text is Compass's only and the microphone text the avatar's
+  only (`UsageText`). Android: Compass's build hooks add the location permissions, and `ProductPermissionPatcher`
+  removes RECORD_AUDIO from Scan and Compass.
+
+`tools/check-isolation.py <out-dir>` reads the artifacts of a run and fails when a product carries another's
+plug-in, purpose string or permission. `tools/build-matrix.sh` runs it on the whole matrix and `tools/gate.sh` on the
+gate's build.
+
 ## Scenes
 
 A build uses the scenes its product lists in `Assets/Apps/<Product>/build-scenes.txt` (one path per line, the first is

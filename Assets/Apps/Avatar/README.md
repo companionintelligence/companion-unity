@@ -36,3 +36,28 @@ Build for a device with the core builder, for example `tools/build.sh avatar que
 - **First launch:** the AI notice comes first, whatever the server settings are, and Understood closes it for good.
 - Every reply passes the reply check before it is spoken. A withheld reply is replaced by a fixed line, and the
   settings panel's Reply safety check row says why when the check could not run.
+
+## Lip sync and headset readiness
+
+`AvatarLipSync` reads the same `AudioSource` that `SpeechPlayer` plays. In Avatar builds, uLipSync analyzes that playback
+and maps six outputs (A/I/U/E/O/S) onto six Oculus viseme shapes; the generated scene assigns the Avatar-specific
+uLipSync profile. This leaves most of the rig's 15 Oculus shapes unused, including the dedicated lip-closure shape. A
+missing profile warns and weakens phoneme detection. If uLipSync is excluded or no mapped shape is available, an
+audio-amplitude fallback can open a compatible `mouthOpen`, `jawOpen` or `viseme_aa` shape. This is playback-time lip
+sync: it follows returned speech audio and adds no separate server or speech-generation step.
+
+The comparison projects use different voice paths. [Unity-QuestConversationalAI](https://github.com/danieloquelis/Unity-QuestConversationalAI)
+integrates OpenAI Realtime and ElevenLabs in Unity; that voice stack is separate from Companion Avatar's Ollama and
+self-hosted TTS flow. The current [chat-avatar-ai](https://github.com/danieloquelis/chat-avatar-ai) reference runs
+wav2vec2 phoneme recognition on its server at 20 ms resolution and coarticulates a 15-viseme schedule; it is a richer
+timing path, but requires a server-side model and is not a drop-in replacement for this Unity playback component.
+
+Keep [Rhubarb Lip Sync WASM](https://github.com/danieloquelis/rhubarb-lip-sync-wasm) as a comparison experiment, not a
+production dependency. It analyzes complete clips synchronously, expects 16 kHz PCM, and the local review observed heap
+growth across reused calls and 1.5x cue timestamps when given 24 kHz audio. Those limits need to be resolved and profiled
+on headset hardware before considering it for live speech.
+
+The recorded builds were not installed on a physical headset, so mouth-to-audio timing is still unverified on device.
+Before release, listen and watch on a Quest and each supported Android XR headset with short phrases covering plosives
+(P/B/M), sibilants (S/F), open vowels and rounded vowels; confirm the mouth returns to rest after each reply. Compare the
+uLipSync path with the amplitude fallback and record the device, build and observations.

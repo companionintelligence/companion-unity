@@ -143,6 +143,8 @@ namespace Companion.Build
                     record.CheckXrOperator(location, development);
                     record.permissions = ApkContents.Permissions(location).ToArray();
                 }
+                if (profile.Target == BuildTarget.iOS && record.result == "Succeeded")
+                    record.CheckProductPlugins(location, profile.Product);
             }
             catch (Exception e)
             {
@@ -240,6 +242,8 @@ namespace Companion.Build
             public string xrOperator = string.Empty;
             /// <summary>Android builds: the permissions the APK asks for (aapt2 dump permissions).</summary>
             public string[] permissions = new string[0];
+            /// <summary>iOS builds: the product-only native plug-ins (<see cref="ProductPlugins"/>) the Xcode project names.</summary>
+            public string[] productPlugins = new string[0];
             public string finishedUtc;
 
             public BuildRecord(BuildProfile profile, bool isDevelopment)
@@ -269,6 +273,27 @@ namespace Companion.Build
                     result = "Failed";
                     errors = errors.Concat(new[] { "Release build carries Meta XR Operator (" + XrOperatorLayerName + "); it must only be in development builds." }).ToArray();
                 }
+            }
+
+            /// <summary>
+            /// Records which product-only native plug-ins the iOS build's Xcode project names, and fails the build when it
+            /// names another product's or lacks its own (<see cref="ProductPlugins.CheckXcodeProject"/>).
+            /// </summary>
+            public void CheckProductPlugins(string xcodeProjectDir, CompanionProduct buildProduct)
+            {
+                var pbxproj = Path.Combine(xcodeProjectDir, "Unity-iPhone.xcodeproj", "project.pbxproj");
+                if (!File.Exists(pbxproj))
+                {
+                    result = "Failed";
+                    errors = errors.Concat(new[] { "No Xcode project at " + pbxproj + " to check for product-only plug-ins." }).ToArray();
+                    return;
+                }
+                var text = File.ReadAllText(pbxproj);
+                productPlugins = ProductPlugins.NamedIn(text);
+                var problems = ProductPlugins.CheckXcodeProject(text, buildProduct);
+                if (problems.Count == 0) return;
+                result = "Failed";
+                errors = errors.Concat(problems).ToArray();
             }
 
             public void Read(BuildReport report, string location)

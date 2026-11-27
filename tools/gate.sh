@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
-# The local gate: EditMode tests, one target's build, and a check that the build left the tracked settings as they were.
+# The local gate: EditMode tests, one target's build, a check that the build left the tracked settings as they were,
+# and tools/check-isolation.py on that build (only its own product's plug-ins and permissions).
 #   tools/gate.sh                      # tests, then scan on quest3
 #   GATE_PRODUCT=compass GATE_DEVICE=android tools/gate.sh
+#   GATE_DEVICE=ios tools/gate.sh      # the iOS Xcode project: no Compass plug-in or location text in Scan
 #   GATE_BUILD=0 tools/gate.sh         # tests only
 # Run one heavy Unity, Gradle or Xcode job at a time on a shared machine.
 set -uo pipefail
@@ -43,6 +45,8 @@ if [ "${GATE_BUILD:-1}" != "0" ]; then
     echo "$after"
     status=1
   fi
+  echo "== Product isolation"
+  if ! python3 "$root/tools/check-isolation.py" "$out" "companion-$product-$device"; then status=1; fi
 fi
 
 [ "$status" -eq 0 ] && echo "gate: passed" || echo "gate: FAILED"

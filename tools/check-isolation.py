@@ -1,0 +1,148 @@
+#!/usr/bin/env python3
+"""Checks that each product's builds carry only that product's code and permissions.
+
+    tools/check-isolation.py <out-dir> [stem ...]
+
+Reads what a matrix or gate run left in <out-dir> (only the named stems, such as companion-scan-ios, when given):
+
+- iOS, the Xcode project Unity wrote (companion-<product>-ios/): only Compass's may name the geo plug-in
+  (CompanionGeoLocation) or link CoreLocation, only Compass's Info.plist may carry a location purpose string, and
+  Compass's must have all three. Only the avatar's may carry a microphone purpose string.
+- Android, the permissions in companion-<product>-<device>.build.json (aapt2, written by the builder): only Compass
+  asks for location, and Compass asks for fine and coarse location. Only the avatar may ask for RECORD_AUDIO.
+
+Prints one line per artifact, then a summary. Exits 1 when any artifact breaks a rule, and 0 otherwise, including when
+there was nothing to check (the summary says so).
+"""
+import glob
+import json
+import os
+import plistlib
+import re
+import sys
+
+GEO_PLUGIN = "CompanionGeoLocation"
+LOCATION_KEYS = ("NSLocationWhenInUseUsageDescription", "NSLocationAlwaysAndWhenInUseUsageDescription",
+                 "NSLocationAlwaysUsageDescription", "NSLocationUsageDescription")
+MICROPHONE_KEY = "NSMicrophoneUsageDescription"
+LOCATION_PERMISSIONS = ("android.permission.ACCESS_FINE_LOCATION", "android.permission.ACCESS_COARSE_LOCATION",
+                        "android.permission.ACCESS_BACKGROUND_LOCATION")
+COMPASS_PERMISSIONS = ("android.permission.ACCESS_FINE_LOCATION", "android.permission.ACCESS_COARSE_LOCATION")
+RECORD_AUDIO = "android.permission.RECORD_AUDIO"
+
+
+def check_ios(project_dir, product):
+    """Problems with one Xcode project, and what was seen."""
+    problems = []
+    pbxproj_path = os.path.join(project_dir, "Unity-iPhone.xcodeproj", "project.pbxproj")
+    plist_path = os.path.join(project_dir, "Info.plist")
+    if not os.path.isfile(pbxproj_path) or not os.path.isfile(plist_path):
+        return ["no Unity-iPhone.xcodeproj/project.pbxproj or Info.plist"], "unreadable"
+    with open(pbxproj_path, encoding="utf-8", errors="replace") as f:
+        pbxproj = f.read()
+    with open(plist_path, "rb") as f:
+        plist = plistlib.load(f)
+
+    geo_lines = sum(1 for line in pbxproj.splitlines() if GEO_PLUGIN in line)
+    geo_files = glob.glob(os.path.join(project_dir, "Libraries", "**", GEO_PLUGIN + "*"), recursive=True)
+    core_location = re.search(r"\bCoreLocation\.framework\b", pbxproj) is not None
+    location_keys = [k for k in LOCATION_KEYS if k in plist]
+    microphone = MICROPHONE_KEY in plist
+    compass = product == "compass"
+
+    if compass:
+        if geo_lines == 0:
+            problems.append("its project does not name %s" % GEO_PLUGIN)
+        if not geo_files:
+            problems.append("Libraries/ has no %s file" % GEO_PLUGIN)
+        if not core_location:
+            problems.append("CoreLocation.framework is not linked")
+        if "NSLocationWhenInUseUsageDescription" not in plist:
+            problems.append("Info.plist has no NSLocationWhenInUseUsageDescription")
+    else:
+        if geo_lines:
+            problems.append("project.pbxproj names %s on %d lines" % (GEO_PLUGIN, geo_lines))
+        if geo_files:
+            problems.append("Libraries/ holds %s" % ", ".join(os.path.relpath(p, project_dir) for p in geo_files))
+        if core_location:
+            problems.append("CoreLocation.framework is linked")
+        if location_keys:
+            problems.append("Info.plist carries %s" % ", ".join(location_keys))
+    if microphone and product != "avatar":
+        problems.append("Info.plist carries %s" % MICROPHONE_KEY)
+
+    seen = "%s %s, CoreLocation %s, location text %s, microphone text %s" % (
+        GEO_PLUGIN, "named on %d lines" % geo_lines if geo_lines else "absent",
+        "linked" if core_location else "absent",
+        ", ".join(location_keys) if location_keys else "none",
+        "yes" if microphone else "none")
+    return problems, seen
+
+
+def check_android(record):
+    """Problems with one Android build's permissions, and what was seen; None when the record has none to check."""
+    permissions = record.get("permissions") or []
+    if not permissions:
+        return None, "no permissions in the record (aapt2 not found?)"
+    product = record.get("product")
+    problems = []
+    location = [p for p in permissions if p in LOCATION_PERMISSIONS]
+    if product == "compass":
+        missing = [p for p in COMPASS_PERMISSIONS if p not in permissions]
+        if missing:
+            problems.append("does not ask for %s" % ", ".join(missing))
+    elif location:
+        problems.append("asks for %s" % ", ".join(location))
+    if RECORD_AUDIO in permissions and product != "avatar":
+        problems.append("asks for %s" % RECORD_AUDIO)
+    seen = "location %s, RECORD_AUDIO %s" % (", ".join(p.rsplit(".", 1)[-1] for p in location) or "none",
+                                             "yes" if RECORD_AUDIO in permissions else "no")
+    return problems, seen
+
+
+def main(argv):
+    if len(argv) < 2:
+        print("usage: tools/check-isolation.py <out-dir> [stem ...]", file=sys.stderr)
+        return 2
+    out = argv[1]
+    stems = set(argv[2:])
+    checked = failed = 0
+    skipped = []
+
+    for record_path in sorted(glob.glob(os.path.join(out, "companion-*-*.build.json"))):
+        stem = os.path.basename(record_path)[:-len(".build.json")]
+        if stems and stem not in stems:
+            continue
+        with open(record_path) as f:
+            record = json.load(f)
+        if record.get("result") != "Succeeded":
+            skipped.append("%s (%s)" % (stem, record.get("result")))
+            continue
+        product, device = record.get("product"), record.get("device")
+        if device == "ios":
+            problems, seen = check_ios(os.path.join(out, stem), product)
+        elif record.get("buildTarget") == "Android":
+            problems, seen = check_android(record)
+            if problems is None:
+                skipped.append("%s (%s)" % (stem, seen))
+                continue
+        else:
+            continue
+        checked += 1
+        if problems:
+            failed += 1
+            print("FAIL %s: %s" % (stem, "; ".join(problems)))
+        else:
+            print("ok   %s: %s" % (stem, seen))
+
+    for line in skipped:
+        print("skip %s" % line)
+    if checked == 0:
+        print("isolation: nothing to check in %s" % out)
+        return 0
+    print("isolation: %d checked, %d failed" % (checked, failed))
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

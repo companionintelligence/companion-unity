@@ -24,10 +24,14 @@ namespace Companion.Build
             }
         }
 
+        /// <summary>
+        /// Compass's only. Location code reaches only Compass's players: the geo package's location sources
+        /// (Companion.Geo.Unity) and its iOS plug-in carry the Compass product define as a constraint (see
+        /// ProductPlugins), and no product uses Unity's own location service (UNITY_USES_LOCATION is 0 in every Xcode
+        /// project). So Scan and Avatar carry no location purpose string.
+        /// </summary>
         public static string Location(CompanionProduct product) =>
-            product == CompanionProduct.Compass
-                ? "Companion Compass uses your location to place your places and memories around you."
-                : DeviceCatalog.ProductName(product) + " uses your location only when you ask it to place something nearby.";
+            product == CompanionProduct.Compass ? "Companion Compass uses your location to place your places and memories around you." : string.Empty;
 
         /// <summary>
         /// The avatar's only. The other apps leave the microphone out of their players (see ProductAssemblyFilter), so

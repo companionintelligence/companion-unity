@@ -17,33 +17,25 @@ namespace Companion.Apps.Compass.Editor
     /// <list type="bullet">
     /// <item>Android: the location permissions, and the location and compass features marked not required, so the app
     /// installs on headsets that have neither (Android XR refuses an app that requires GPS);</item>
-    /// <item>iOS: the location usage string, and the geo package's CoreLocation plug-in (Scan and Avatar neither link it
-    /// nor need the string);</item>
+    /// <item>iOS: CoreLocation and CoreMotion, and the location usage string if the builder has not set one (Scan and
+    /// Avatar neither link them nor need the string).</item>
     /// </list>
     /// A build is Compass's when its application id is Compass's (the builder sets one per product).
+    /// <para>The geo package's iOS plug-in, <c>Plugins/iOS/CompanionGeoLocation.mm</c>, is not added here: its import
+    /// settings carry the define constraint <c>COMPANION_PRODUCT_COMPASS</c>, so Unity puts it only into builds with
+    /// Compass's product define (core's <c>Companion.Build.ProductPlugins</c> lists it and checks every iOS build). An
+    /// include-in-build delegate registered from <c>EditorApplication.delayCall</c> used to do this, and the Scan and
+    /// Avatar iOS projects built from 220983f still compiled the plug-in: nothing makes the delayed call run before a
+    /// batch-mode build, and Unity's iOS build picks native plug-ins by platform and define constraints.</para>
     /// </summary>
     public sealed class CompassBuildHooks : IPreprocessBuildWithReport, IPostGenerateGradleAndroidProject, IPostprocessBuildWithReport
     {
         public const string ApplicationId = "com.companionintelligence.compass.unity";
-        public const string IosPluginPath = "Packages/com.companionintelligence.geo/Plugins/iOS/CompanionGeoLocation.mm";
 
         public const string LocationUsage =
             "Companion Compass uses your location to put labels on the places and memories around you. It is not sent anywhere but the services that answer what is near you.";
 
         public int callbackOrder => 50;
-
-        [InitializeOnLoadMethod]
-        private static void RegisterPluginFilter()
-        {
-            // Unity asks this for every build; the plug-in goes only into Compass's iOS builds.
-            EditorApplication.delayCall += () =>
-            {
-                if (AssetImporter.GetAtPath(IosPluginPath) is PluginImporter importer)
-                {
-                    importer.SetIncludeInBuildDelegate(_ => IsCompassBuild(BuildTarget.iOS));
-                }
-            };
-        }
 
         public static bool IsCompassBuild(BuildTarget target)
         {
@@ -59,7 +51,7 @@ namespace Companion.Apps.Compass.Editor
             switch (report.summary.platform)
             {
                 case BuildTarget.Android: what = "adding the location permissions and the optional location and compass features"; break;
-                case BuildTarget.iOS: what = "adding CoreLocation, CoreMotion and the geo plug-in, and the location usage string if missing"; break;
+                case BuildTarget.iOS: what = "linking CoreLocation and CoreMotion, and adding the location usage string if missing (the geo plug-in comes in by its define constraint)"; break;
                 default: what = "nothing to add on this platform"; break;
             }
             Debug.Log("[Compass] Compass build for " + report.summary.platform + ": " + what + ".");

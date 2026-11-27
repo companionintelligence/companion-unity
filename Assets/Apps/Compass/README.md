@@ -10,7 +10,7 @@ This folder holds only what the Compass app uses; the geodesy, placement and pla
 | `build-scenes.txt` | The builder's scene list |
 | `Settings/` | `CompassSettings` (sources, radius, simulated position) and the app's `ServiceEndpoints` (CI-Server address) |
 | `Scripts/` | `CompassApp` (per-device sources and the screens), `PlaceLabel`, `CompassUi`, `LaunchOptions` |
-| `Editor/` | Build hooks (Android location permissions and optional features, iOS usage string and plug-in) and the scene maker |
+| `Editor/` | Build hooks (Android location permissions and optional features; iOS CoreLocation, CoreMotion and usage string) and the scene maker. The geo package's iOS plug-in comes in by its own `COMPANION_PRODUCT_COMPASS` define constraint |
 | `Tests/Editor/` | Edit-mode tests for the build hooks and the launch options |
 
 ## Per device

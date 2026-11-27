@@ -402,3 +402,98 @@ namespace Companion.Build.Tests
         }
     }
 }
+
+namespace Companion.Build.Tests
+{
+    public class ProductPluginTests
+    {
+        const string GeoPlugin = "Packages/com.companionintelligence.geo/Plugins/iOS/CompanionGeoLocation.mm";
+
+        static ProductPlugin Geo => ProductPlugins.ProductOnly.Single(p => p.Path == GeoPlugin);
+
+        [Test]
+        public void TheGeoPlugin_IsCompassOnly_OnIos()
+        {
+            Assert.AreEqual(CompanionProduct.Compass, Geo.Product);
+            Assert.AreEqual(BuildTarget.iOS, Geo.Platform);
+            CollectionAssert.AreEqual(new[] { "COMPANION_PRODUCT_COMPASS" }, Geo.Constraints);
+            Assert.AreEqual("CompanionGeoLocation.mm", Geo.FileName);
+        }
+
+        [Test]
+        public void EveryProductOnlyPlugin_CarriesItsProductsDefineConstraint()
+        {
+            CollectionAssert.IsEmpty(ProductPlugins.ImportProblems(), "the import settings in the plug-ins' .meta files");
+
+            var importer = (PluginImporter)AssetImporter.GetAtPath(GeoPlugin);
+            Assert.IsTrue(importer.isNativePlugin);
+            Assert.IsTrue(importer.GetCompatibleWithPlatform(BuildTarget.iOS));
+            CollectionAssert.AreEqual(new[] { "COMPANION_PRODUCT_COMPASS" }, importer.DefineConstraints);
+        }
+
+        [Test]
+        public void OnlyCompassBuilds_MeetTheGeoPluginsConstraints()
+        {
+            var constraints = ((PluginImporter)AssetImporter.GetAtPath(GeoPlugin)).DefineConstraints;
+            foreach (var profile in BuildMatrix.All())
+            {
+                Assert.AreEqual(profile.Product == CompanionProduct.Compass, ProductPlugins.Meets(profile.Defines, constraints),
+                                profile.Id + " with " + string.Join(" ", profile.Defines));
+            }
+        }
+
+        [Test]
+        public void Meets_ReadsConstraintsAsUnityDoes()
+        {
+            var compassIos = new[] { "COMPANION_PRODUCT_COMPASS", "COMPANION_DEVICE_IOS" };
+            Assert.IsTrue(ProductPlugins.Meets(compassIos, new string[0]), "no constraints");
+            Assert.IsTrue(ProductPlugins.Meets(compassIos, new[] { "COMPANION_PRODUCT_COMPASS" }));
+            Assert.IsFalse(ProductPlugins.Meets(new[] { "COMPANION_PRODUCT_SCAN", "COMPANION_DEVICE_IOS" }, new[] { "COMPANION_PRODUCT_COMPASS" }));
+            Assert.IsTrue(ProductPlugins.Meets(compassIos, new[] { "UNITY_EDITOR || COMPANION_PRODUCT_COMPASS" }), "|| is or");
+            Assert.IsFalse(ProductPlugins.Meets(compassIos, new[] { "COMPANION_PRODUCT_COMPASS", "COMPANION_DEVICE_AURA" }), "every constraint must hold");
+            Assert.IsFalse(ProductPlugins.Meets(compassIos, new[] { "!COMPANION_DEVICE_IOS" }), "! is not");
+            Assert.IsTrue(ProductPlugins.Meets(compassIos, new[] { "!COMPANION_DEVICE_AURA" }));
+        }
+
+        [Test]
+        public void Problem_SaysWhatIsWrongWithTheImportSettings()
+        {
+            Assert.IsNull(ProductPlugins.Problem(Geo, true, true, true, new[] { "COMPANION_PRODUCT_COMPASS" }));
+            StringAssert.Contains("other products' builds would get it", ProductPlugins.Problem(Geo, true, true, true, new string[0]));
+            StringAssert.Contains("other products' builds would get it",
+                                  ProductPlugins.Problem(Geo, true, true, true, new[] { "UNITY_EDITOR || COMPANION_PRODUCT_COMPASS" }));
+            StringAssert.Contains("not enabled for iOS", ProductPlugins.Problem(Geo, true, true, false, new[] { "COMPANION_PRODUCT_COMPASS" }));
+            StringAssert.Contains("not a plug-in", ProductPlugins.Problem(Geo, false, false, false, null));
+        }
+
+        const string WithGeo =
+            "6C2251639E86A3BD78FFE210 /* CompanionGeoLocation.mm in Sources */ = {isa = PBXBuildFile; fileRef = 90E7A0BE0F8000EC471D5D5D /* CompanionGeoLocation.mm */; };";
+        const string WithoutGeo =
+            "5D7F19380E184069C583310F /* CoreMotion.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 8AD878CBF57B80A1B6B7961A /* CoreMotion.framework */; };";
+
+        [TestCase(CompanionProduct.Scan)]
+        [TestCase(CompanionProduct.Avatar)]
+        public void TheXcodeProjectCheck_FailsAnotherProductThatCompilesTheGeoPlugin(CompanionProduct product)
+        {
+            StringAssert.Contains("names CompanionGeoLocation.mm", ProductPlugins.CheckXcodeProject(WithGeo, product).Single());
+            CollectionAssert.AreEqual(new[] { "CompanionGeoLocation.mm" }, ProductPlugins.NamedIn(WithGeo));
+            CollectionAssert.IsEmpty(ProductPlugins.CheckXcodeProject(WithoutGeo, product));
+        }
+
+        [Test]
+        public void TheXcodeProjectCheck_FailsCompassWithoutItsPlugin()
+        {
+            CollectionAssert.IsEmpty(ProductPlugins.CheckXcodeProject(WithGeo, CompanionProduct.Compass));
+            StringAssert.Contains("lacks its own plug-in", ProductPlugins.CheckXcodeProject(WithoutGeo, CompanionProduct.Compass).Single());
+            CollectionAssert.IsEmpty(ProductPlugins.NamedIn(WithoutGeo));
+        }
+
+        [Test]
+        public void OnlyCompassHasALocationText()
+        {
+            StringAssert.StartsWith("Companion Compass", UsageText.Location(CompanionProduct.Compass));
+            Assert.IsEmpty(UsageText.Location(CompanionProduct.Scan));
+            Assert.IsEmpty(UsageText.Location(CompanionProduct.Avatar));
+        }
+    }
+}

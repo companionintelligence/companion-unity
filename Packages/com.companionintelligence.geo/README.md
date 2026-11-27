@@ -39,8 +39,12 @@ position. Heights are real only with a trusted vertical fix; otherwise a place w
 `Companion.Geo.Unity` compiles into the Editor and into builds that define `COMPANION_PRODUCT_COMPASS` only (its
 define constraint). Its Android location code and its iOS plug-in would otherwise put location code, and Unity's
 location permissions, into Scan's and Avatar's builds. An app that wants it adds its own product define to the
-constraint. Compass's build hooks (`Assets/Apps/Compass/Editor`) add the Android permissions and features, the iOS
-usage string, and include the iOS plug-in in Compass builds only. `Companion.Geo` itself has no constraint.
+constraint. The iOS plug-in, `Plugins/iOS/CompanionGeoLocation.mm`, carries the define constraint
+`COMPANION_PRODUCT_COMPASS` in its import settings (its `.meta`), so Unity compiles it into Compass's iOS builds only;
+core's builder lists it in `ProductPlugins` and fails an iOS build whose Xcode project breaks that. An app that wants
+the plug-in needs its product define in both constraints. Compass's build hooks (`Assets/Apps/Compass/Editor`) add the
+Android permissions and features, CoreLocation and CoreMotion, and the iOS usage string. `Companion.Geo` itself has
+no constraint.
 
 ## Tests
 

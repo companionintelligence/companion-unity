@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Builds every product on every device, one at a time, then writes matrix.md and matrix.json:
+# Builds every product on every device, one at a time, then writes matrix.md and matrix.json and runs
+# tools/check-isolation.py on the results (exit 1 when a product carries another's plug-in or permission):
 #   tools/build-matrix.sh <out-dir>
 # PRODUCTS and DEVICES narrow the run, e.g. DEVICES="quest3 android" tools/build-matrix.sh Builds/matrix.
 # Before each build it waits until no other session's Unity, xcodebuild or Gradle job runs (WAIT_FOR_OTHERS=0 skips
@@ -54,3 +55,8 @@ for product in $products; do
 done
 
 python3 "$root/tools/matrix-summary.py" "$out"
+status=$?
+# Each product carries only its own plug-ins, purpose strings and permissions (Compass's location, the avatar's
+# microphone). A build that breaks this fails the matrix run.
+python3 "$root/tools/check-isolation.py" "$out" || status=1
+exit $status

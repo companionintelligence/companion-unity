@@ -24,9 +24,8 @@ namespace Companion.AI.Avatar
 #pragma warning restore CS0414
 
 #if COMPANION_ULIPSYNC
-        [Tooltip("uLipSync profile (the package's sample profile works); without one, phoneme detection is weak.")]
+        [Tooltip("uLipSync profile (the package's sample profile works). Without one, the mouth follows audio amplitude.")]
         [SerializeField] private uLipSync.Profile profile;
-        private uLipSync.uLipSync _lipSync;
 #endif
 
         [Header("Amplitude fallback")]
@@ -75,11 +74,30 @@ namespace Companion.AI.Avatar
         {
             // uLipSync reads the AudioSource on its own GameObject (OnAudioFilterRead).
             var host = audioSource.gameObject;
-            _lipSync = host.GetComponent<uLipSync.uLipSync>();
-            if (_lipSync == null) _lipSync = host.AddComponent<uLipSync.uLipSync>();
-            if (profile != null) _lipSync.profile = profile;
-            if (_lipSync.profile == null) Debug.LogWarning("[AvatarLipSync] No uLipSync profile; phoneme detection will be weak.");
+            var analyzer = host.GetComponent<uLipSync.uLipSync>();
+            var activeProfile = profile;
+            if (activeProfile == null && analyzer != null) activeProfile = analyzer.profile;
+            if (activeProfile == null)
+            {
+                Debug.LogWarning("[AvatarLipSync] No uLipSync profile. Using amplitude fallback.");
+                return false;
+            }
 
+            var mappedShapes = new System.Collections.Generic.List<uLipSync.uLipSyncBlendShape.BlendShapeInfo>();
+            foreach (var pair in Visemes.PhonemeMap)
+            {
+                int index = mesh.GetBlendShapeIndex(pair.Value);
+                if (index < 0 || !activeProfile.mfccs.Exists(data => data.name == pair.Key)) continue;
+                mappedShapes.Add(new uLipSync.uLipSyncBlendShape.BlendShapeInfo { phoneme = pair.Key, index = index, maxWeight = maxWeight });
+            }
+            if (mappedShapes.Count == 0)
+            {
+                Debug.LogWarning("[AvatarLipSync] No blend shapes match the uLipSync profile. Using amplitude fallback.");
+                return false;
+            }
+
+            if (analyzer == null) analyzer = host.AddComponent<uLipSync.uLipSync>();
+            analyzer.profile = activeProfile;
             var shapes = faceRenderer.GetComponent<uLipSync.uLipSyncBlendShape>();
             if (shapes == null) shapes = faceRenderer.gameObject.AddComponent<uLipSync.uLipSyncBlendShape>();
             shapes.skinnedMeshRenderer = faceRenderer;
@@ -87,15 +105,10 @@ namespace Companion.AI.Avatar
             shapes.usePhonemeBlend = blendVisemes;
             shapes.smoothness = smoothness;
             shapes.blendShapes.Clear();
-            foreach (var pair in Visemes.PhonemeMap)
-            {
-                int index = mesh.GetBlendShapeIndex(pair.Value);
-                if (index < 0) continue;
-                shapes.blendShapes.Add(new uLipSync.uLipSyncBlendShape.BlendShapeInfo { phoneme = pair.Key, index = index, maxWeight = maxWeight });
-            }
-            _lipSync.onLipSyncUpdate.RemoveListener(shapes.OnLipSyncUpdate);
-            _lipSync.onLipSyncUpdate.AddListener(shapes.OnLipSyncUpdate);
-            return shapes.blendShapes.Count > 0;
+            shapes.blendShapes.AddRange(mappedShapes);
+            analyzer.onLipSyncUpdate.RemoveListener(shapes.OnLipSyncUpdate);
+            analyzer.onLipSyncUpdate.AddListener(shapes.OnLipSyncUpdate);
+            return true;
         }
 #endif
 

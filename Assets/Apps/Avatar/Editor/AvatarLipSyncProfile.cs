@@ -42,7 +42,7 @@ namespace Companion.Avatar.EditorTools
             var profile = Load();
             if (profile == null)
             {
-                Debug.LogWarning("[AvatarLipSyncProfile] " + ProfilePath + " is missing; phoneme detection will be weak.");
+                Debug.LogWarning("[AvatarLipSyncProfile] " + ProfilePath + " is missing. The avatar will use amplitude fallback if it has no saved profile.");
                 return;
             }
             foreach (var root in scene.GetRootGameObjects())

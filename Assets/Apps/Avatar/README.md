@@ -39,12 +39,11 @@ Build for a device with the core builder, for example `tools/build.sh avatar que
 
 ## Lip sync and headset readiness
 
-`AvatarLipSync` reads the same `AudioSource` that `SpeechPlayer` plays. In Avatar builds, uLipSync analyzes that playback
-and maps six outputs (A/I/U/E/O/S) onto six Oculus viseme shapes; the generated scene assigns the Avatar-specific
-uLipSync profile. This leaves most of the rig's 15 Oculus shapes unused, including the dedicated lip-closure shape. A
-missing profile warns and weakens phoneme detection. If uLipSync is excluded or no mapped shape is available, an
-audio-amplitude fallback can open a compatible `mouthOpen`, `jawOpen` or `viseme_aa` shape. This is playback-time lip
-sync: it follows returned speech audio and adds no separate server or speech-generation step.
+`AvatarLipSync` reads the same `AudioSource` that `SpeechPlayer` plays. The scene uses the pinned uLipSync female sample
+profile, which emits A/I/U/E/O and a rest channel (`-`). Those five vowels drive five of the rig's 15 Oculus visemes.
+The code also maps S for profiles that emit it. If the package or profile is unavailable, or the profile and rig share
+no mapped shapes, the amplitude fallback can drive a compatible `mouthOpen`, `jawOpen` or `viseme_aa` shape. Both paths
+read the existing audio playback.
 
 The comparison projects use different voice paths. [Unity-QuestConversationalAI](https://github.com/danieloquelis/Unity-QuestConversationalAI)
 integrates OpenAI Realtime and ElevenLabs in Unity; that voice stack is separate from Companion Avatar's Ollama and
@@ -60,4 +59,5 @@ on headset hardware before considering it for live speech.
 The recorded builds were not installed on a physical headset, so mouth-to-audio timing is still unverified on device.
 Before release, listen and watch on a Quest and each supported Android XR headset with short phrases covering plosives
 (P/B/M), sibilants (S/F), open vowels and rounded vowels; confirm the mouth returns to rest after each reply. Compare the
-uLipSync path with the amplitude fallback and record the device, build and observations.
+uLipSync path with the amplitude fallback and record the device, build and observations. The
+[speech and animation roadmap](ROADMAP.md) records the alternative timing paths and MetaHuman track.

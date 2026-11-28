@@ -170,10 +170,15 @@ namespace Companion.AI.Tests.Unity
                 var source = root.AddComponent<AudioSource>();
                 var lipSync = root.AddComponent<AvatarLipSync>();
                 lipSync.Configure(source, rig.Face);
+                Assert.IsFalse(lipSync.UsesPhonemes, "without a profile, use amplitude even on a rig with visemes");
 #if COMPANION_ULIPSYNC
-                Assert.IsTrue(lipSync.UsesPhonemes, "uLipSync is installed, so the phonemes drive the visemes");
-#else
-                Assert.IsFalse(lipSync.UsesPhonemes, "without uLipSync, the amplitude fallback");
+                Assert.IsNull(root.GetComponent<uLipSync.uLipSync>(), "there is no analyzer to run without a profile");
+                var analyzer = root.AddComponent<uLipSync.uLipSync>();
+                analyzer.profile = AssetDatabase.LoadAssetAtPath<uLipSync.Profile>(
+                    "Packages/com.hecomi.ulipsync/Assets/Profiles/uLipSync-Profile-Sample-Female.asset");
+                Assert.IsNotNull(analyzer.profile);
+                lipSync.Configure(source, rig.Face);
+                Assert.IsTrue(lipSync.UsesPhonemes, "a saved profile on the AudioSource can drive the rig");
 #endif
                 root.AddComponent<BlinkController>().Configure(rig.Face);
                 root.AddComponent<GazeController>().SetRig(root.transform, rig.Head);

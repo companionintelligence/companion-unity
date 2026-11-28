@@ -96,7 +96,11 @@ namespace Companion.Avatar.Tests
                 Assert.AreSame(profile, phonemes.profile, "uLipSync has the profile when it is enabled");
                 var shapes = Single<uLipSync.uLipSyncBlendShape>(scene);
                 Assert.AreSame(face, shapes.skinnedMeshRenderer);
-                Assert.AreEqual(Visemes.PhonemeMap.Count, shapes.blendShapes.Count, "every phoneme drives a viseme");
+                lipSync.Configure(player.Source, face);
+                Assert.IsTrue(lipSync.UsesPhonemes);
+                CollectionAssert.AreEquivalent(new[] { "A", "I", "U", "E", "O" },
+                    shapes.blendShapes.Select(shape => shape.phoneme),
+                    "the pinned profile has five voiced channels and a rest channel");
 #endif
             }
             finally

@@ -96,6 +96,26 @@ namespace Companion.Core.Settings
             return instance;
         }
 
+        /// <summary>
+        /// A copy of this asset whose values are replaced by a build's addresses (<see cref="BuildOverrides"/>, keyed by
+        /// <see cref="CompanionService"/> name), so the order becomes PlayerPrefs, then the environment, then the build's
+        /// address, then the committed value. This asset is not changed. Unknown names are ignored.
+        /// </summary>
+        public ServiceEndpoints WithBuildValues(IReadOnlyDictionary<string, string> addresses)
+        {
+            var copy = Instantiate(this);
+            copy.name = name + " (with the build's addresses)";
+            if (addresses == null) return copy;
+            foreach (CompanionService service in (CompanionService[])Enum.GetValues(typeof(CompanionService)))
+            {
+                if (addresses.TryGetValue(service.ToString(), out string url) && !string.IsNullOrWhiteSpace(url))
+                {
+                    copy.SetAssetValue(service, url.Trim());
+                }
+            }
+            return copy;
+        }
+
         internal static string UpperSnake(string pascal)
         {
             var sb = new System.Text.StringBuilder(pascal.Length + 8);

@@ -3,14 +3,16 @@ using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using UnityEngine;
+using UnityEngine.XR;
 using UnityEngine.XR.ARFoundation;
 
 namespace Companion.Capture
 {
     /// Runs one room scan on any device. Start opens a Scan server session; while the device moves, a posed keyframe goes
-    /// up whenever it has moved or turned enough; Stop finalizes the session, and Withdraw deletes its frames on the
-    /// server. Where the device gives no camera frames (CaptureProfile.UploadsKeyframes is false), the poses are kept on
-    /// the device instead (LocalSessionRecorder).
+    /// up whenever it has moved or turned enough; Stop lets a Finisher upload the scan's GLB and sidecar, then finalizes
+    /// the session naming that GLB, and Withdraw deletes the session's frames (and the uploaded scan) on the server. Where
+    /// the device gives no camera frames (CaptureProfile.UploadsKeyframes is false), the poses are kept on the device
+    /// instead (LocalSessionRecorder).
     ///
     /// The session logic is the Aura scaffold's AuraScanController, with the per-frame rules in KeyframeGate and the UI
     /// left to the app (it calls StartScan, StopScan and WithdrawConsent, and reads Phase, Status and the gate's counts).
@@ -31,8 +33,18 @@ namespace Companion.Capture
         [Tooltip("The field of view written when a camera reports no intrinsics. Not measured.")]
         public float assumedFovYDegrees = 60f;
 
+        [Header("Camera path")]
+        [Tooltip("Seconds between two samples of the camera path the scan's GLB draws.")]
+        public float pathIntervalSeconds = 0.25f;
+
+        /// The most camera path samples kept: about 80 minutes at four a second.
+        public const int MaxPathSamples = 20000;
+
         private CaptureProfile _profile;
         private ScanServerClient _client;
+        /// The server the current or last session lives on. Stop finalizes and Withdraw deletes there, whatever the
+        /// settings point at by then: SetClient only changes where the next scan goes.
+        private ScanServerClient _sessionClient;
         private Transform _cameraTransform;
         private ARCameraManager _cameraManager;
         private IFrameSource _frames;
@@ -40,6 +52,7 @@ namespace Companion.Capture
         private KeyframeGate _gate;
         private LocalSessionRecorder _local;
         private KeyframeContext _context;
+        private LensFacts _lens;
         private Phase _phase = Phase.Idle;
         /// Bumped by Start and by Withdraw, so a coroutine that has been overtaken knows to stop.
         private int _run;
@@ -47,15 +60,26 @@ namespace Companion.Capture
         private bool _captureInFlight;
         private bool _uploadInFlight;
         private int _pendingEpoch;
+        private PoseF _pendingHead;
+        private string _pendingTracking;
         private string _sessionId;
         private string _lastSessionId;
+        private string _lastGlbFilename;
         private bool _lastWasLocal;
+        private readonly List<PoseF> _path = new List<PoseF>();
+        private float _nextPathSample;
+        private readonly List<XRInputSubsystem> _inputs = new List<XRInputSubsystem>();
+        private float _nextInputScan;
+        private volatile bool _originChanged;
 
         /// Called with each keyframe as it is taken, before it is uploaded: the frame, its index, and the session id.
         public event Action<CapturedFrame, int, string> KeyframeCaptured;
 
         /// Called when the phase or the status line changes.
         public event Action Changed;
+
+        /// Builds and uploads the scan before finalize (the perception package's DetectionPinner). Null: finalize sends `{}`.
+        public IScanFinisher Finisher { get; set; }
 
         public Phase CurrentPhase => _phase;
         public CaptureProfile Profile => _profile;
@@ -66,8 +90,16 @@ namespace Companion.Capture
         public string Status { get; private set; } = "";
         public string FramesStatus => _frames != null ? _frames.Name + ": " + _frames.Status : "no frames";
         public string ServerAddress => _client != null ? _client.Address : "no server";
+        public ScanServerClient Client => _client;
         public PoseSource RecordedPoseSource => _pose != null ? _pose.PoseSource : PoseSource.Head;
         public bool CanWithdraw => _phase == Phase.Opening || _phase == Phase.Recording || _phase == Phase.Finalizing || _lastSessionId != null;
+        /// The scan GLB the last session uploaded, until consent is withdrawn.
+        public string LastGlbFilename => _lastGlbFilename;
+        /// The camera's path through the current or last walk, Unity's convention: sampled every pathIntervalSeconds while
+        /// tracked, and at every keyframe.
+        public IReadOnlyList<PoseF> CameraPath => _path;
+        /// How many times the tracking origin moved during this walk (each starts a new epoch).
+        public int OriginChanges { get; private set; }
 
         /// Sets what the capture runs on. Call before StartScan; the app calls it once it has built the rig.
         public void Configure(CaptureProfile profile, ScanServerClient client, Transform cameraTransform, ARCameraManager cameraManager)
@@ -88,6 +120,16 @@ namespace Companion.Capture
             SetStatus(profile.Summary);
         }
 
+        /// Points the capture at another Scan server (the settings panel). Only while idle; the next scan uses it. A finished
+        /// scan that can still be withdrawn stays with the server it ran on: Withdraw deletes it there.
+        public bool SetClient(ScanServerClient client)
+        {
+            if (_phase != Phase.Idle || _setupInFlight) return false;
+            _client = client;
+            Changed?.Invoke();
+            return true;
+        }
+
         /// Starts a scan. Pressing Start is the person's yes: frames go to the server until Stop, Withdraw or the app pauses.
         public void StartScan()
         {
@@ -103,7 +145,8 @@ namespace Companion.Capture
             StartCoroutine(Open(_run));
         }
 
-        /// Ends the walk. The last upload gets up to UploadPolicy.DrainSeconds to land, then the session is finalized.
+        /// Ends the walk. The last upload gets up to UploadPolicy.DrainSeconds to land, the Finisher uploads the scan, then
+        /// the session is finalized.
         public void StopScan()
         {
             if (_phase != Phase.Recording) return;
@@ -115,22 +158,25 @@ namespace Companion.Capture
             StartCoroutine(Finalize(_run, _sessionId));
         }
 
-        /// Withdraws consent: nothing more is sent, the upload in flight is cancelled, and the session's frames are deleted
-        /// on the server (or the recording on the device).
+        /// Withdraws consent: nothing more is sent, the upload in flight is cancelled, and the session's frames, and the scan
+        /// it uploaded, are deleted on the server (or the recording on the device).
         public void WithdrawConsent()
         {
             if (_phase == Phase.Idle && _lastSessionId == null) return;
             _run++;
             string target = _sessionId ?? _lastSessionId;
             bool local = (_local != null && _sessionId != null) || _lastWasLocal;
+            string glb = _lastGlbFilename;
+            // The session's own server, not the one the settings name now: the server may have changed since Stop.
+            ScanServerClient client = _sessionClient ?? _client;
             _sessionId = null;
             _lastSessionId = target;
             _gate?.End();
-            _client?.CancelUploads();
+            client?.CancelUploads();
             ReleaseFrames();
             _phase = Phase.Withdrawing;
             Changed?.Invoke();
-            StartCoroutine(Delete(_run, target, local));
+            StartCoroutine(Delete(_run, target, local, glb, client));
         }
 
         private IEnumerator Open(int run)
@@ -143,6 +189,7 @@ namespace Companion.Capture
         private IEnumerator Setup(int run)
         {
             SetStatus("asking for permissions");
+            bool cameraBefore = RuntimePermissions.IsGranted(CaptureProfile.HorizonHeadsetCamera);
             List<string> refused = null;
             yield return RuntimePermissions.Request(_profile.Permissions, r => refused = r);
             if (run != _run) yield break;
@@ -150,6 +197,9 @@ namespace Companion.Capture
             {
                 Debug.LogWarning("[scan] refused: " + string.Join(", ", refused));
             }
+            // Meta's camera provider checks the headset camera permission once, when it starts, and the rig started it
+            // before anyone asked. Granted just now, it gives no frames until it starts again.
+            if (!cameraBefore && RuntimePermissions.IsGranted(CaptureProfile.HorizonHeadsetCamera)) RestartCamera();
 
             bool started = PrepareFrames(refused ?? new List<string>());
             bool uploads = _profile.UploadsKeyframes || placeholderFrames;
@@ -172,7 +222,7 @@ namespace Companion.Capture
                     SetStatus(error);
                     yield break;
                 }
-                BeginRecording(_local.SessionId);
+                BeginRecording(_local.SessionId, null);
                 SetStatus("recording poses on the device (no camera frames here): " + _local.Folder);
                 yield break;
             }
@@ -209,15 +259,33 @@ namespace Companion.Capture
                 SetStatus("could not open a session: " + result.Describe());
                 yield break;
             }
-            BeginRecording(sessionId);
+            BeginRecording(sessionId, client);
             SetStatus("recording: session " + sessionId);
         }
 
-        private void BeginRecording(string sessionId)
+        /// Stops and starts the AR camera manager so its provider checks its permission again. On Quest this takes the
+        /// passthrough layer down and up again, a flicker of a frame.
+        private void RestartCamera()
+        {
+            if (_cameraManager == null || !_cameraManager.enabled) return;
+            _cameraManager.enabled = false;
+            _cameraManager.enabled = true;
+            Debug.Log("[scan] restarted the camera after the headset camera permission was granted");
+        }
+
+        /// Starts recording session <paramref name="sessionId"/> on <paramref name="client"/>'s server (null for a session
+        /// kept on the device).
+        private void BeginRecording(string sessionId, ScanServerClient client)
         {
             _sessionId = sessionId;
+            _sessionClient = client;
             _lastSessionId = null;
+            _lastGlbFilename = null;
             _lastWasLocal = false;
+            _path.Clear();
+            _nextPathSample = 0f;
+            OriginChanges = 0;
+            _originChanged = false;
             _gate.Begin();
             _phase = Phase.Recording;
         }
@@ -231,6 +299,7 @@ namespace Companion.Capture
             ReleaseFrames();
             PoseF headFromCamera = PoseF.Identity;
             bool lensKnown = false;
+            _lens = null;
             FrameSourceKind kind = placeholderFrames ? FrameSourceKind.Placeholder : _profile.Frames;
             switch (kind)
             {
@@ -242,6 +311,7 @@ namespace Companion.Capture
                         if (left != null)
                         {
                             headFromCamera = left.HeadFromCamera(out lensKnown);
+                            _lens = Lens(left);
                             Debug.Log("[scan] passthrough camera: " + left.Describe());
                         }
                         else
@@ -263,6 +333,7 @@ namespace Companion.Capture
                     if (started && webcam.Facts != null && _profile.UsesLensPose)
                     {
                         headFromCamera = webcam.Facts.HeadFromCamera(out lensKnown);
+                        _lens = Lens(webcam.Facts);
                     }
                     break;
                 case FrameSourceKind.Placeholder:
@@ -279,13 +350,40 @@ namespace Companion.Capture
             return started;
         }
 
+        private static LensFacts Lens(Camera2Facts facts)
+        {
+            return new LensFacts
+            {
+                CameraId = facts.Id,
+                Translation = facts.LensPoseTranslation,
+                Rotation = facts.LensPoseRotation,
+                Reference = facts.LensPoseReference,
+                Calibration = facts.IntrinsicCalibration,
+                MetaSource = facts.MetaCameraSource,
+                MetaPosition = facts.MetaPosition,
+            };
+        }
+
         private void Update()
         {
             // Finished frames reach OnFrame from here, whatever the phase: one that lands after Stop is dropped there.
             _frames?.Pump();
+            WatchTrackingOrigin();
             if (_phase != Phase.Recording || _gate == null || _pose == null) return;
             float now = Time.realtimeSinceStartup;
-            if (!_pose.TryGetCameraPose(out PoseF pose, out bool tracked)) tracked = false;
+            if (_originChanged)
+            {
+                _originChanged = false;
+                OriginChanges++;
+                _gate.OriginChanged(now);
+                SetStatus("the tracking origin moved (recentred): keyframes from here are epoch " + _gate.Epoch);
+            }
+            if (!_pose.TryGetCameraPose(out PoseF pose, out PoseF head, out bool tracked)) tracked = false;
+            if (tracked && now >= _nextPathSample)
+            {
+                _nextPathSample = now + Mathf.Max(0.05f, pathIntervalSeconds);
+                AddPathSample(pose);
+            }
             GateDecision decision = _gate.Check(now, _uploadInFlight || _captureInFlight, tracked, pose);
             if (decision == GateDecision.LimitReached)
             {
@@ -301,6 +399,7 @@ namespace Companion.Capture
                 _local.Append(KeyframeRecord.ToPoseJson(index, Time.realtimeSinceStartupAsDouble * 1000.0,
                                                         DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), _gate.Epoch,
                                                         PoseConvention.ToRightHanded(pose), _context.WithPoseSource(_pose.PoseSource)));
+                AddPathSample(pose);
                 return;
             }
 
@@ -311,12 +410,20 @@ namespace Companion.Capture
             }
             string sessionId = _sessionId;
             _pendingEpoch = _gate.Epoch;
+            _pendingHead = head;
+            _pendingTracking = _pose.TrackingStateName();
             _captureInFlight = true;
             if (!_frames.TryBeginCapture(pose, _pose.PoseSource, (frame, error) => OnFrame(sessionId, frame, error)))
             {
                 _captureInFlight = false;
                 _gate.FrameUnavailable();
             }
+        }
+
+        private void AddPathSample(PoseF pose)
+        {
+            if (_path.Count >= MaxPathSamples || !PoseMath.IsUsable(pose)) return;
+            _path.Add(pose);
         }
 
         private void OnFrame(string sessionId, CapturedFrame frame, string error)
@@ -330,12 +437,27 @@ namespace Companion.Capture
                 return;
             }
             int index = _gate.TakeIndex();
+            AddPathSample(frame.CameraPose);
             string meta = KeyframeRecord.ToJson(index, frame.TimestampMs, frame.CapturedAtMs, _pendingEpoch,
                                                 PoseConvention.ToRightHanded(frame.CameraPose), frame.Intrinsics,
-                                                _context.WithPoseSource(frame.PoseSource));
+                                                FrameContext(frame));
             _uploadInFlight = true;
             StartCoroutine(Upload(sessionId, index, frame.Jpeg, meta));
             KeyframeCaptured?.Invoke(frame, index, sessionId);
+        }
+
+        /// The keyframe's own facts beside the session's: which camera, its timestamps, the head pose before the lens
+        /// offset, the lens, tracking, and the battery and heat.
+        private KeyframeContext FrameContext(CapturedFrame frame)
+        {
+            KeyframeContext context = _context.WithPoseSource(frame.PoseSource);
+            context.Camera = frame.Camera;
+            context.ImageTimestamp = frame.ImageTimestamp;
+            context.FrameTimestampNs = frame.FrameTimestampNs;
+            if (_profile.Pose == PoseSourceKind.XrHead && PoseMath.IsUsable(_pendingHead)) context.HeadPose = PoseConvention.ToRightHanded(_pendingHead);
+            context.Lens = _lens;
+            context.TrackingState = _pendingTracking;
+            return DeviceStatus.Apply(context);
         }
 
         private IEnumerator Upload(string sessionId, int index, byte[] jpeg, string meta)
@@ -376,18 +498,64 @@ namespace Companion.Capture
             while ((_uploadInFlight || _captureInFlight) && run == _run && Time.realtimeSinceStartup < deadline) yield return null;
             if (run != _run) yield break; // withdrawn meanwhile: the withdrawal deletes the session
 
-            if (_uploadInFlight) _client.CancelUploads();
+            // The server this session lives on, whatever the settings point at by the time the finisher is done.
+            ScanServerClient client = _sessionClient ?? _client;
+            if (_uploadInFlight) client.CancelUploads();
             _sessionId = null;
             ReleaseFrames();
+
+            var finish = new ScanFinish();
+            if (Finisher != null && client != null && client.IsUsable)
+            {
+                SetStatus("uploading the scan's model");
+                bool finished = false;
+                IEnumerator work = null;
+                try
+                {
+                    work = Finisher.Finish(sessionId, client, f =>
+                    {
+                        finish = f;
+                        finished = true;
+                    });
+                }
+                catch (Exception e)
+                {
+                    Debug.LogException(e);
+                }
+                if (work != null) yield return work;
+                if (run != _run)
+                {
+                    // Withdrawn while the finisher ran: the withdrawal could not name a scan that landed meanwhile.
+                    if (finished && !string.IsNullOrEmpty(finish.GlbFilename)) yield return DeleteLateScan(client, finish.GlbFilename);
+                    yield break;
+                }
+                if (!finished) finish = new ScanFinish { Status = "the scan's model was not uploaded" };
+                _lastGlbFilename = finish.GlbFilename;
+            }
+
             ApiResult result = default;
-            yield return _client.FinalizeSession(sessionId, r => result = r);
+            yield return client.FinalizeSession(sessionId, ScanServer.FinalizeJson(finish.GlbFilename, finish.DetectionCount, finish.PoseCount),
+                                                r => result = r);
             if (run != _run) yield break;
 
             _phase = Phase.Idle;
-            SetStatus(result.Ok ? "finalized: session " + sessionId + ", " + _gate.Sent + " keyframes sent" : "finalize failed: " + result.Describe());
+            string sent = "finalized: session " + sessionId + ", " + _gate.Sent + " keyframes sent";
+            if (!string.IsNullOrEmpty(finish.Status)) sent += "; " + finish.Status;
+            SetStatus(result.Ok ? sent : "finalize failed: " + result.Describe() + (string.IsNullOrEmpty(finish.Status) ? "" : "; " + finish.Status));
         }
 
-        private IEnumerator Delete(int run, string sessionId, bool local)
+        /// Deletes the scan a finisher uploaded after consent was withdrawn.
+        private IEnumerator DeleteLateScan(ScanServerClient client, string glbFilename)
+        {
+            ApiResult result = default;
+            yield return client.DeleteScan(glbFilename, r => result = r);
+            if (result.Ok || result.Status == 404) Debug.Log("[scan] the scan uploaded as consent was withdrawn is deleted on the server");
+            else SetStatus("the scan uploaded as consent was withdrawn was not deleted: " + result.Describe());
+        }
+
+        /// Deletes the withdrawn session's frames, and the scan it uploaded, on <paramref name="client"/>: the server the
+        /// session ran on.
+        private IEnumerator Delete(int run, string sessionId, bool local, string glbFilename, ScanServerClient client)
         {
             if (!string.IsNullOrEmpty(sessionId))
             {
@@ -406,21 +574,60 @@ namespace Companion.Capture
                         SetStatus("the recording could not be deleted: " + e.Message);
                     }
                 }
-                else if (_client != null)
+                else if (client != null)
                 {
+                    // The uploaded scan first: deleting it takes its sidecar and the sessions only it names.
+                    ApiResult scan = default;
+                    bool scanGone = true;
+                    if (!string.IsNullOrEmpty(glbFilename))
+                    {
+                        yield return client.DeleteScan(glbFilename, r => scan = r);
+                        scanGone = scan.Ok || scan.Status == 404;
+                    }
                     ApiResult result = default;
-                    yield return _client.DeleteSession(sessionId, r => result = r);
-                    SetStatus(result.Ok || result.Status == 404
-                        ? "consent withdrawn: the session's frames are deleted on the server"
-                        : "the server did not confirm the delete: " + result.Describe());
+                    yield return client.DeleteSession(sessionId, r => result = r);
+                    bool framesGone = result.Ok || result.Status == 404;
+                    if (framesGone && scanGone)
+                    {
+                        _lastGlbFilename = null;
+                        SetStatus(string.IsNullOrEmpty(glbFilename)
+                            ? "consent withdrawn: the session's frames are deleted on the server"
+                            : "consent withdrawn: the session's frames and the scan's model are deleted on the server");
+                    }
+                    else
+                    {
+                        SetStatus("the server did not confirm the delete: " + (!scanGone ? "scan " + scan.Describe() : "frames " + result.Describe()));
+                    }
                 }
             }
             if (run != _run) yield break;
 
             _lastSessionId = null;
             _lastWasLocal = false;
+            _sessionClient = null;
             _phase = Phase.Idle;
             Changed?.Invoke();
+        }
+
+        /// Recentring moves the tracking origin, and with it the frame the poses are in: the input subsystems say so.
+        /// They are looked up now and then (they exist once XR has started), and the event only sets a flag that Update reads.
+        private void WatchTrackingOrigin()
+        {
+            if (Time.realtimeSinceStartup < _nextInputScan) return;
+            _nextInputScan = Time.realtimeSinceStartup + 2f;
+            var found = new List<XRInputSubsystem>();
+            SubsystemManager.GetSubsystems(found);
+            foreach (XRInputSubsystem input in found)
+            {
+                if (_inputs.Contains(input)) continue;
+                input.trackingOriginUpdated += OnTrackingOriginUpdated;
+                _inputs.Add(input);
+            }
+        }
+
+        private void OnTrackingOriginUpdated(XRInputSubsystem input)
+        {
+            _originChanged = true;
         }
 
         private void OnApplicationPause(bool paused)
@@ -433,6 +640,15 @@ namespace Companion.Capture
         {
             ReleaseFrames();
             _local?.Dispose();
+        }
+
+        private void OnDestroy()
+        {
+            foreach (XRInputSubsystem input in _inputs)
+            {
+                if (input != null) input.trackingOriginUpdated -= OnTrackingOriginUpdated;
+            }
+            _inputs.Clear();
         }
 
         private void ReleaseFrames()

@@ -1,0 +1,26 @@
+{
+    "name": "Companion.Capture.Quest",
+    "rootNamespace": "Companion.Capture",
+    "references": [
+        "Companion.Capture",
+        "Companion.Capture.Runtime",
+        "Unity.XR.MetaOpenXR",
+        "Unity.XR.OpenXR",
+        "Unity.XR.ARSubsystems"
+    ],
+    "includePlatforms": [
+        "Android",
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": false,
+    "defineConstraints": [
+        "COMPANION_PRODUCT_SCAN || UNITY_EDITOR",
+        "COMPANION_DEVICE_QUEST3 || UNITY_EDITOR"
+    ],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

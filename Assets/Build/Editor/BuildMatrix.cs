@@ -38,6 +38,16 @@ namespace Companion.Build
         /// <summary>The environment variable that picks the PICO route: <c>khronos</c> (default) or <c>integration</c>.</summary>
         public const string PicoRouteVariable = "COMPANION_PICO_ROUTE";
 
+        /// <summary>
+        /// XR Hands' joint subsystem (<c>HandTracking.featureId2</c>). Its old id, <c>…input.handtracking</c>, is the OpenXR
+        /// package's Microsoft Hand Interaction profile since OpenXR 1.19, so a list that named it got no hand joints, no
+        /// Meta hand aim and no HAND_TRACKING permission.
+        /// </summary>
+        public const string HandTrackingSubsystemFeature = "com.unity.openxr.feature.input.handtrackingsubsystem";
+
+        /// <summary>The OpenXR package's Microsoft Hand Interaction profile: what <c>…input.handtracking</c> names in OpenXR 1.19.</summary>
+        public const string MicrosoftHandInteractionFeature = "com.unity.openxr.feature.input.handtracking";
+
         static readonly string[] QuestFeatures =
         {
             "com.unity.openxr.feature.metaquest",
@@ -47,7 +57,7 @@ namespace Companion.Build
             "com.unity.openxr.feature.input.oculustouch",
             "com.unity.openxr.feature.input.metaquestplus",
             "com.unity.openxr.feature.input.handinteraction",
-            "com.unity.openxr.feature.input.handtracking",
+            HandTrackingSubsystemFeature,
             "com.unity.openxr.feature.input.metahandtrackingaim",
         };
 
@@ -68,11 +78,14 @@ namespace Companion.Build
         public const string MetaXrFeature = "com.meta.openxr.feature.metaxr";
 
         public const string MetaCameraFeature = "com.unity.openxr.feature.arfoundation-meta-camera";
+        public const string MetaPlaneFeature = "com.unity.openxr.feature.arfoundation-meta-plane";
 
         /// <summary>
         /// What one product adds on one device. The scanner needs scene data and pins: planes and raycasts on Quest and
-        /// on the Aura, and the Quest's CPU camera images (Meta OpenXR then adds the headset camera permissions). The
-        /// other apps leave them off, so their builds don't ask for scene or camera permissions they don't use.
+        /// on the Aura, and the Quest's CPU camera images (Meta OpenXR then adds the headset camera permissions). On Quest
+        /// it also reads all of Space Setup (its bounding boxes and room mesh), keeps environment depth available, reads
+        /// the display's refresh rates, and hears the runtime's performance notifications. The other apps leave these off,
+        /// so their builds don't ask for scene or camera permissions they don't use.
         /// </summary>
         public static IEnumerable<string> ProductFeatures(CompanionProduct product, CompanionDevice device)
         {
@@ -80,8 +93,13 @@ namespace Companion.Build
             switch (device)
             {
                 case CompanionDevice.Quest3:
-                    yield return "com.unity.openxr.feature.arfoundation-meta-plane";
+                    yield return MetaPlaneFeature;
                     yield return "com.unity.openxr.feature.arfoundation-meta-raycast";
+                    yield return "com.unity.openxr.feature.arfoundation-meta-bounding-boxes";
+                    yield return "com.unity.openxr.feature.arfoundation-meta-mesh";
+                    yield return "com.unity.openxr.feature.arfoundation-meta-occlusion";
+                    yield return "com.unity.openxr.feature.meta-display-utilities";
+                    yield return "com.unity.openxr.feature.extension.performance_settings";
                     break;
                 case CompanionDevice.XrealAura:
                     // Adds SCENE_UNDERSTANDING_COARSE, which the app requests at run time. Never Android XR: Faces.
@@ -93,10 +111,14 @@ namespace Companion.Build
 
         public static IEnumerable<FeatureSetting> ProductFeatureSettings(CompanionProduct product, CompanionDevice device)
         {
+            if (product != CompanionProduct.Scan || device != CompanionDevice.Quest3) yield break;
             // CPU images from the Quest's passthrough camera: without this the camera subsystem reports
             // SupportNotRequested and the scanner gets poses only. Needs minimum API 32, which the Quest profile sets.
-            if (product == CompanionProduct.Scan && device == CompanionDevice.Quest3)
-                yield return new FeatureSetting(MetaCameraFeature, "cameraImageSupportEnabled", true);
+            yield return new FeatureSetting(MetaCameraFeature, "cameraImageSupportEnabled", true);
+            // Space Setup's own planes (XR_FB_scene): walls, floor, ceiling, door and window frames, table tops and couch
+            // seats. The room-mesh provider gives finer walls but no furniture or openings, which the schematic map needs.
+            // Named here, so a change of the package's default cannot change what a scan records.
+            yield return FeatureSetting.Enum(MetaPlaneFeature, "m_PlaneProviderType", "XrFbScene");
         }
 
         static readonly string[] KhronosFeatures =

@@ -45,6 +45,10 @@ namespace Companion.Capture
         public IntrinsicsSource Intrinsics { get; }
         /// Android runtime permissions to request before the camera starts (none on iOS: the system asks on first use).
         public string[] Permissions { get; }
+        /// Android runtime permissions the room's scene model needs, asked for when the app starts, before the scene
+        /// managers run: Meta's providers check theirs once, when they start (Quest: USE_SCENE for planes, boxes, the
+        /// room mesh, depth and environment raycasts).
+        public string[] ScenePermissions { get; private set; } = new string[0];
         /// True when frames go to the Scan server's session routes. False where there are no frames: the server's
         /// keyframe route needs an image, so poses and scene data are kept on the device.
         public bool UploadsKeyframes { get; }
@@ -69,6 +73,9 @@ namespace Companion.Capture
         public const string AndroidCamera = "android.permission.CAMERA";
         /// Meta Horizon OS's permission for the passthrough cameras (the Passthrough Camera API, Horizon OS v74 or later).
         public const string HorizonHeadsetCamera = "horizonos.permission.HEADSET_CAMERA";
+        /// Meta's permission for Space Setup data: planes, bounding boxes, the room mesh, depth and environment raycasts
+        /// (Meta OpenXR adds it to the manifest with those features; the app must still ask for it).
+        public const string MetaUseScene = "com.oculus.permission.USE_SCENE";
         /// Android XR's scene-understanding permission, for planes. (The Aura probe also asked for
         /// android.permission.HEAD_TRACKING, which ARCore for Jetpack XR needs for its device pose; OpenXR's head pose,
         /// which this app reads, needs no permission.)
@@ -82,7 +89,10 @@ namespace Companion.Capture
                 case "quest3":
                     return new CaptureProfile("quest3", FrameSourceKind.ArCpuImage, PoseSourceKind.XrHead, true,
                         PoseSource.HeadAndLens, IntrinsicsSource.Runtime, new[] { HorizonHeadsetCamera, AndroidCamera }, true,
-                        "Quest 3: the left passthrough camera through Meta OpenXR's CPU image, the head pose with the lens offset from Camera2");
+                        "Quest 3: the left passthrough camera through Meta OpenXR's CPU image, the head pose with the lens offset from Camera2")
+                    {
+                        ScenePermissions = new[] { MetaUseScene },
+                    };
                 case "pico4pro":
                     return new CaptureProfile("pico4pro", FrameSourceKind.None, PoseSourceKind.XrHead, false,
                         PoseSource.Head, IntrinsicsSource.None, new string[0], false,

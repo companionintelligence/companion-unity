@@ -26,6 +26,8 @@ namespace Companion.Capture
         private double _lastImageTimestamp = double.NaN;
         private float _nextWarning;
         private bool _reportedFirst;
+        private bool _listening;
+        private long? _lastFrameTimestampNs;
 
         public ArCpuImageFrameSource(ARCameraManager camera, bool phone, int jpegQuality = FrameSize.JpegQuality,
                                      int maxLongEdgePx = FrameSize.MaxLongEdgePx)
@@ -52,9 +54,21 @@ namespace Companion.Capture
                 return false;
             }
             if (!_camera.enabled) _camera.enabled = true;
+            if (!_listening)
+            {
+                _camera.frameReceived += OnCameraFrame;
+                _listening = true;
+            }
             _started = true;
             Status = "waiting for the first camera image";
             return true;
+        }
+
+        /// The frame events carry the runtime's frame timestamp, which the CPU image call does not: the latest one is
+        /// recorded with the next keyframe.
+        private void OnCameraFrame(ARCameraFrameEventArgs args)
+        {
+            if (args.timestampNs.HasValue) _lastFrameTimestampNs = args.timestampNs.Value;
         }
 
         public bool TryBeginCapture(PoseF cameraPose, PoseSource poseSource, Action<CapturedFrame, string> done)
@@ -85,10 +99,13 @@ namespace Companion.Capture
             int height;
             int sourceWidth;
             int sourceHeight;
+            double imageTimestamp;
+            long? frameTimestampNs = _lastFrameTimestampNs;
             try
             {
                 if (image.timestamp == _lastImageTimestamp) return false; // the same frame as last time
                 _lastImageTimestamp = image.timestamp;
+                imageTimestamp = image.timestamp;
                 if (!image.FormatSupported(TextureFormat.RGBA32))
                 {
                     Status = "the CPU image (" + image.format + ") cannot be converted to RGBA32";
@@ -146,7 +163,13 @@ namespace Companion.Capture
                     ? FrameIntrinsics.FromPinhole(pinhole.Value, uprightSourceWidth, uprightSourceHeight, IntrinsicsSource.Runtime)
                     : FrameIntrinsics.FromFieldOfView(60f, w, h, uprightSourceWidth, uprightSourceHeight);
                 Status = "frames " + w + "x" + h + (pinhole.HasValue ? "" : " (no intrinsics: 60° assumed)");
-                done(new CapturedFrame(jpeg, intrinsics, pinhole, cameraPose, poseSource, timestampMs, capturedAt), null);
+                done(new CapturedFrame(jpeg, intrinsics, pinhole, cameraPose, poseSource, timestampMs, capturedAt)
+                {
+                    ImageTimestamp = imageTimestamp,
+                    FrameTimestampNs = frameTimestampNs,
+                    // Meta OpenXR's CPU image is the left passthrough camera; a phone's is its one camera.
+                    Camera = _phone ? null : "left",
+                }, null);
             });
             return queued;
         }
@@ -224,6 +247,8 @@ namespace Companion.Capture
         public void Dispose()
         {
             _started = false;
+            if (_listening && _camera != null) _camera.frameReceived -= OnCameraFrame;
+            _listening = false;
         }
     }
 }

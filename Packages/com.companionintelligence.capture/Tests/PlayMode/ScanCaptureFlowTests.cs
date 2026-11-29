@@ -108,6 +108,186 @@ namespace Companion.Capture.Tests.PlayMode
             Assert.AreEqual(0, _capture.Gate.Failed);
         }
 
+        /// A finisher that uploads a tiny GLB with a sidecar, as DetectionPinner uploads a scan.
+        private sealed class UploadingFinisher : IScanFinisher
+        {
+            public string SessionSeen;
+
+            public IEnumerator Finish(string sessionId, ScanServerClient client, Action<ScanFinish> done)
+            {
+                SessionSeen = sessionId;
+                var glb = new byte[] { 0x67, 0x6C, 0x54, 0x46, 2, 0, 0, 0, 12, 0, 0, 0 };
+                ApiResult result = default;
+                string stored = null;
+                yield return client.UploadScan(glb, "quest-scan-test.glb", "{\"sessionId\":\"" + sessionId + "\",\"detectionCount\":2}",
+                                               (r, f) =>
+                                               {
+                                                   result = r;
+                                                   stored = f;
+                                               });
+                done(new ScanFinish
+                {
+                    GlbFilename = result.Ok ? stored : null,
+                    DetectionCount = 2,
+                    PoseCount = 7,
+                    Status = result.Ok ? "uploaded " + stored : "not uploaded: " + result.Describe(),
+                });
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator AFinishedScan_IsUploaded_ThenFinalizedNamingIt()
+        {
+            var finisher = new UploadingFinisher();
+            _capture.Finisher = finisher;
+            _capture.StartScan();
+            yield return Until(() => _capture.CurrentPhase == ScanCapture.Phase.Recording, 10f, "the session to open");
+            string session = _capture.SessionId;
+            yield return Walk(2);
+            _capture.StopScan();
+            yield return Until(() => _capture.CurrentPhase == ScanCapture.Phase.Idle, 20f, "the scan to upload and finalize");
+
+            Assert.AreEqual(session, finisher.SessionSeen);
+            MockScanServer.Upload upload = _server.Uploads.Single();
+            Assert.AreEqual("quest-scan-test.glb", upload.FileName, "the multipart file name");
+            Assert.AreEqual("model/gltf-binary", upload.FileType);
+            Assert.AreEqual(12, upload.Bytes.Length);
+            Assert.IsTrue(JsonText.TryParse(upload.Metadata, out object metadata, out string error), error);
+            Assert.AreEqual(session, ((Dictionary<string, object>)metadata)["sessionId"], "the sidecar names the session");
+
+            Assert.AreEqual(1, _server.FinalizeBodies.Length);
+            Assert.IsTrue(JsonText.TryParse(_server.FinalizeBodies[0], out object body, out error), error);
+            var finalize = (Dictionary<string, object>)body;
+            Assert.AreEqual(upload.StoredName, finalize["glbFilename"], "finalize names the stored GLB");
+            Assert.AreEqual(2.0, finalize["detectionCount"]);
+            Assert.AreEqual(7.0, finalize["poseCount"]);
+            Assert.AreEqual(upload.StoredName, _capture.LastGlbFilename);
+            StringAssert.Contains("uploaded", _capture.Status);
+            Assert.GreaterOrEqual(_capture.CameraPath.Count, 2, "the walk's path was sampled");
+
+            _capture.WithdrawConsent();
+            yield return Until(() => _capture.CurrentPhase == ScanCapture.Phase.Idle, 10f, "the withdrawal");
+            CollectionAssert.AreEqual(new[] { upload.StoredName }, _server.DeletedScans, "withdrawing deletes the uploaded scan");
+            CollectionAssert.AreEqual(new[] { session }, _server.Deleted, "and the session's frames");
+            StringAssert.Contains("model are deleted", _capture.Status);
+            Assert.IsNull(_capture.LastGlbFilename);
+        }
+
+        private static ScanServerClient ClientFor(MockScanServer server)
+        {
+            ServiceEndpoints endpoints = ServiceEndpoints.CreateEmpty();
+            endpoints.SetAssetValue(CompanionService.ScanServer, server.BaseUrl);
+            endpoints.devCleartextHosts.Add("127.0.0.1");
+            return new ScanServerClient(endpoints.Resolve(CompanionService.ScanServer), "");
+        }
+
+        /// Settings can point the app at another server once a scan is finalized, while that scan can still be withdrawn.
+        /// The withdrawal must delete where the scan is, not ask the new server (which answers 404, and 404 counts as gone).
+        [UnityTest]
+        public IEnumerator WithdrawingAfterTheServerChanged_DeletesOnTheServerTheScanRanOn()
+        {
+            var finisher = new UploadingFinisher();
+            _capture.Finisher = finisher;
+            _capture.StartScan();
+            yield return Until(() => _capture.CurrentPhase == ScanCapture.Phase.Recording, 10f, "the session to open");
+            string session = _capture.SessionId;
+            yield return Walk(2);
+            _capture.StopScan();
+            yield return Until(() => _capture.CurrentPhase == ScanCapture.Phase.Idle, 20f, "the scan to upload and finalize");
+            MockScanServer.Upload upload = _server.Uploads.Single();
+
+            var other = new MockScanServer();
+            try
+            {
+                Assert.IsTrue(_capture.SetClient(ClientFor(other)), "the server can change once the scan is finalized");
+                Assert.IsTrue(_capture.CanWithdraw, "and the finished scan can still be withdrawn");
+                StringAssert.Contains(other.BaseUrl, _capture.ServerAddress, "the next scan goes to the new server");
+
+                _capture.WithdrawConsent();
+                yield return Until(() => _capture.CurrentPhase == ScanCapture.Phase.Idle, 10f, "the withdrawal");
+                CollectionAssert.AreEqual(new[] { upload.StoredName }, _server.DeletedScans, "the scan is deleted where it was uploaded");
+                CollectionAssert.AreEqual(new[] { session }, _server.Deleted, "and so are the session's frames");
+                Assert.IsEmpty(other.DeletedScans, "nothing is asked of the new server");
+                Assert.IsEmpty(other.Deleted);
+                StringAssert.Contains("model are deleted", _capture.Status);
+                Assert.IsFalse(_capture.CanWithdraw);
+
+                // The next scan runs, and is withdrawn, on the new server.
+                _capture.Finisher = null;
+                _capture.StartScan();
+                yield return Until(() => _capture.CurrentPhase == ScanCapture.Phase.Recording, 10f, "the next session to open");
+                string next = _capture.SessionId;
+                CollectionAssert.AreEqual(new[] { next }, other.Sessions);
+                _capture.WithdrawConsent();
+                yield return Until(() => _capture.CurrentPhase == ScanCapture.Phase.Idle, 10f, "the second withdrawal");
+                CollectionAssert.AreEqual(new[] { next }, other.Deleted, "a session is withdrawn on its own server");
+            }
+            finally
+            {
+                other.Dispose();
+            }
+        }
+
+        /// Uploads as UploadingFinisher does, then holds its answer until the test lets it go: the scan is on the server
+        /// when consent is withdrawn, and the capture does not know its name yet.
+        private sealed class HeldFinisher : IScanFinisher
+        {
+            public bool Uploaded;
+            public bool Release;
+
+            public IEnumerator Finish(string sessionId, ScanServerClient client, Action<ScanFinish> done)
+            {
+                ApiResult result = default;
+                string stored = null;
+                yield return client.UploadScan(new byte[] { 0x67, 0x6C, 0x54, 0x46, 2, 0, 0, 0, 12, 0, 0, 0 }, "quest-scan-held.glb", "{}",
+                                               (r, f) =>
+                                               {
+                                                   result = r;
+                                                   stored = f;
+                                               });
+                Uploaded = true;
+                while (!Release) yield return null;
+                done(new ScanFinish { GlbFilename = result.Ok ? stored : null, DetectionCount = 0, PoseCount = 1 });
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator AScanUploadedAsConsentIsWithdrawn_IsDeletedToo()
+        {
+            var finisher = new HeldFinisher();
+            _capture.Finisher = finisher;
+            _capture.StartScan();
+            yield return Until(() => _capture.CurrentPhase == ScanCapture.Phase.Recording, 10f, "the session to open");
+            string session = _capture.SessionId;
+            yield return Walk(1);
+            _capture.StopScan();
+            yield return Until(() => finisher.Uploaded, 20f, "the scan's upload");
+            Assert.AreEqual(1, _server.Uploads.Length);
+
+            _capture.WithdrawConsent();
+            yield return Until(() => _capture.CurrentPhase == ScanCapture.Phase.Idle, 10f, "the withdrawal");
+            CollectionAssert.AreEqual(new[] { session }, _server.Deleted, "the session's frames go at once");
+            Assert.IsEmpty(_server.DeletedScans, "the withdrawal could not name the scan yet");
+
+            finisher.Release = true;
+            yield return Until(() => _server.DeletedScans.Length == 1, 10f, "the late scan's deletion");
+            Assert.AreEqual(_server.Uploads[0].StoredName, _server.DeletedScans[0]);
+            Assert.IsEmpty(_server.Finalized, "a withdrawn session is not finalized");
+            Assert.IsNull(_capture.LastGlbFilename);
+        }
+
+        [UnityTest]
+        public IEnumerator WithoutAFinisher_FinalizeSendsTheEmptyBody()
+        {
+            _capture.StartScan();
+            yield return Until(() => _capture.CurrentPhase == ScanCapture.Phase.Recording, 10f, "the session to open");
+            yield return Walk(1);
+            _capture.StopScan();
+            yield return Until(() => _capture.CurrentPhase == ScanCapture.Phase.Idle, 10f, "the session to finalize");
+            CollectionAssert.AreEqual(new[] { "{}" }, _server.FinalizeBodies);
+            Assert.IsEmpty(_server.Uploads);
+        }
+
         [UnityTest]
         public IEnumerator Withdrawing_DeletesTheSessionsFrames()
         {

@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using Companion.Core.Devices;
@@ -132,6 +133,121 @@ namespace Companion.Build.Tests
             Assert.IsFalse(CLI.TryParse(args, out _, out _, out _, out _, out var usage));
             StringAssert.Contains("Usage", usage);
         }
+
+        [Test]
+        public void TheScanServer_ComesFromTheArgument_ElseTheEnvironment()
+        {
+            var args = new[] { "-product", "scan", "-scanServerUrl", " https://scan.example.test:5173 " };
+            Assert.IsTrue(CLI.TryParseOverrides(args, _ => "https://other.example.test", false, out var overrides, out var error), error);
+            Assert.AreEqual("https://scan.example.test:5173", overrides["ScanServer"], "the argument wins, trimmed");
+
+            Assert.IsTrue(CLI.TryParseOverrides(new string[0], name => name == CLI.ScanServerUrlVariable ? "https://env.example.test" : null, false,
+                                                out overrides, out error), error);
+            Assert.AreEqual("https://env.example.test", overrides["ScanServer"]);
+
+            Assert.IsTrue(CLI.TryParseOverrides(new string[0], _ => null, false, out overrides, out error));
+            Assert.IsEmpty(overrides, "no address: the committed asset applies");
+        }
+
+        [TestCase("ftp://scan.example.test", false, "scheme")]
+        [TestCase("scan.example.test:5173", false, "")]
+        [TestCase("http://scan.example.test:8000", false, "plain http")]
+        public void ABadAddress_StopsTheBuild(string url, bool development, string why)
+        {
+            Assert.IsFalse(CLI.TryParseOverrides(new[] { "-scanServerUrl", url }, _ => null, development, out _, out var error));
+            StringAssert.Contains(CLI.ScanServerUrlArgument, error);
+            StringAssert.Contains(why, error);
+        }
+
+        [Test]
+        public void PlainHttp_IsForDevelopmentBuildsOnly()
+        {
+            Assert.IsTrue(CLI.TryParseOverrides(new[] { "-scanServerUrl", "http://scan.example.test:8000" }, _ => null, true, out var overrides, out _));
+            Assert.AreEqual("http://scan.example.test:8000", overrides["ScanServer"]);
+        }
+    }
+
+    public class BuildOverridesTests
+    {
+        [Test]
+        public void TheWriter_PutsAFileTheAppCanRead_IntoTheGradleAssets()
+        {
+            var folder = Path.Combine(Path.GetTempPath(), "companion-assets-" + System.Guid.NewGuid().ToString("N"));
+            try
+            {
+                string file = BuildOverridesWriter.Write(folder, new Dictionary<string, string> { ["ScanServer"] = "https://scan.example.test:5173" });
+                Assert.AreEqual(Companion.Core.Settings.BuildOverrides.FileName, Path.GetFileName(file));
+                Assert.IsTrue(Companion.Core.Settings.BuildOverrides.TryParse(File.ReadAllText(file), out var addresses, out var error), error);
+                Assert.AreEqual("https://scan.example.test:5173", addresses["ScanServer"]);
+
+                // Unity keeps the Gradle project: the next build without addresses must not ship this one's.
+                Assert.IsTrue(BuildOverridesWriter.RemoveStale(folder));
+                Assert.IsFalse(File.Exists(file));
+                Assert.IsFalse(BuildOverridesWriter.RemoveStale(folder), "nothing left to remove");
+            }
+            finally
+            {
+                if (Directory.Exists(folder)) Directory.Delete(folder, true);
+            }
+        }
+
+        [TestCase(true, true, "Succeeded")]
+        [TestCase(true, false, "Failed")]
+        [TestCase(false, false, "Succeeded")]
+        [TestCase(false, true, "Failed")]
+        public void TheRecord_FailsAnApkWhoseAddressesAreNotTheOnesItWasGiven(bool given, bool inApk, string result)
+        {
+            var path = Path.Combine(Path.GetTempPath(), "companion-apk-" + System.Guid.NewGuid().ToString("N") + ".apk");
+            try
+            {
+                using (var stream = File.Create(path))
+                using (var zip = new System.IO.Compression.ZipArchive(stream, System.IO.Compression.ZipArchiveMode.Create))
+                {
+                    zip.CreateEntry("classes.dex");
+                    if (inApk) zip.CreateEntry("assets/" + Companion.Core.Settings.BuildOverrides.FileName);
+                }
+                var record = new CLI.BuildRecord(BuildMatrix.Create(CompanionProduct.Scan, CompanionDevice.Quest3, XrRoute.KhronosOpenXR), false)
+                {
+                    result = "Succeeded",
+                };
+                record.CheckOverrides(path, given);
+                Assert.AreEqual(inApk, record.overridesInApk);
+                // Given addresses but none in the APK: the build would fall back to the committed server. None given but
+                // some in the APK: an earlier build's file would decide where frames go.
+                Assert.AreEqual(result, record.result);
+                Assert.AreEqual(result == "Failed" ? 1 : 0, record.errors.Length);
+            }
+            finally
+            {
+                if (File.Exists(path)) File.Delete(path);
+            }
+        }
+
+        [Test]
+        public void TheDescription_LeavesTheHostOut()
+        {
+            Assert.AreEqual("https, port 5173", Companion.Core.Settings.BuildOverrides.DescribeWithoutHost("https://scan.example.test:5173"));
+            Assert.AreEqual("https, port 443", Companion.Core.Settings.BuildOverrides.DescribeWithoutHost("https://scan.example.test"));
+        }
+
+        [Test]
+        public void QuestScanBuilds_DeclareTheSystemKeyboardOnce()
+        {
+            var path = Path.Combine(Path.GetTempPath(), "companion-keyboard-manifest-" + System.Guid.NewGuid().ToString("N") + ".xml");
+            File.WriteAllText(path, "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\">\n  <application />\n</manifest>\n");
+            try
+            {
+                Assert.IsTrue(QuestKeyboardManifestPatcher.Patch(path));
+                string text = File.ReadAllText(path);
+                StringAssert.Contains(QuestKeyboardManifestPatcher.OverlayKeyboard, text);
+                StringAssert.Contains("android:required=\"false\"", text);
+                Assert.IsFalse(QuestKeyboardManifestPatcher.Patch(path), "a second patch changes nothing");
+            }
+            finally
+            {
+                File.Delete(path);
+            }
+        }
     }
 
     public class VendorPackageTests
@@ -236,6 +352,14 @@ namespace Companion.Build.Tests
         }
 
         [Test]
+        public void Aapt2_IsAnExeOnWindows()
+        {
+            // Without the .exe the record listed no permissions on a Windows build machine.
+            Assert.AreEqual("aapt2.exe", ApkContents.Aapt2FileName(true));
+            Assert.AreEqual("aapt2", ApkContents.Aapt2FileName(false));
+        }
+
+        [Test]
         public void QuestManifest_DeclaresTheExperimentalFeatureOnce()
         {
             var path = Path.Combine(Path.GetTempPath(), "companion-quest-manifest-" + System.Guid.NewGuid().ToString("N") + ".xml");
@@ -265,10 +389,62 @@ namespace Companion.Build.Tests
             var scan = BuildMatrix.Create(CompanionProduct.Scan, CompanionDevice.Quest3, XrRoute.KhronosOpenXR);
             CollectionAssert.Contains(scan.Features, "com.unity.openxr.feature.arfoundation-meta-plane");
             CollectionAssert.Contains(scan.Features, "com.unity.openxr.feature.arfoundation-meta-raycast");
-            var setting = scan.FeatureSettings.Single();
-            Assert.AreEqual(BuildMatrix.MetaCameraFeature, setting.FeatureId);
+            var setting = scan.FeatureSettings.Single(s => s.FeatureId == BuildMatrix.MetaCameraFeature);
             Assert.AreEqual("cameraImageSupportEnabled", setting.Member);
             Assert.IsTrue(setting.Value);
+            Assert.IsFalse(setting.IsEnum);
+        }
+
+        [Test]
+        public void ScanOnQuest_ReadsAllOfSpaceSetup_AndTheHeadsetsState()
+        {
+            var scan = BuildMatrix.Create(CompanionProduct.Scan, CompanionDevice.Quest3, XrRoute.KhronosOpenXR);
+            foreach (var id in new[]
+                     {
+                         "com.unity.openxr.feature.arfoundation-meta-bounding-boxes",
+                         "com.unity.openxr.feature.arfoundation-meta-mesh",
+                         "com.unity.openxr.feature.arfoundation-meta-occlusion",
+                         "com.unity.openxr.feature.meta-display-utilities",
+                         "com.unity.openxr.feature.extension.performance_settings",
+                     })
+            {
+                CollectionAssert.Contains(scan.Features, id);
+            }
+            Assert.AreEqual(scan.Features.Count, scan.Features.Distinct().Count(), "each feature once");
+            CollectionAssert.DoesNotContain(scan.Features, "com.unity.openxr.feature.arfoundation-meta-anchor", "no anchors: they add IMPORT_EXPORT_IOT_MAP_DATA");
+        }
+
+        [Test]
+        public void ScanOnQuest_NamesSpaceSetupsPlaneProvider()
+        {
+            var scan = BuildMatrix.Create(CompanionProduct.Scan, CompanionDevice.Quest3, XrRoute.KhronosOpenXR);
+            var provider = scan.FeatureSettings.Single(s => s.Member == "m_PlaneProviderType");
+            Assert.AreEqual(BuildMatrix.MetaPlaneFeature, provider.FeatureId);
+            Assert.IsTrue(provider.IsEnum);
+            Assert.AreEqual("XrFbScene", provider.EnumValue);
+            StringAssert.EndsWith("m_PlaneProviderType = XrFbScene", provider.ToString());
+            Assert.AreEqual(2, scan.FeatureSettings.Count);
+        }
+
+        [Test]
+        public void TheEnumValue_IsNamedFromItsType_AndAWrongNameIsRefused()
+        {
+            Assert.AreEqual(UnityEngine.XR.OpenXR.Features.Meta.PlaneProviderType.XrFbScene,
+                            XrConfigurator.EnumValue(typeof(UnityEngine.XR.OpenXR.Features.Meta.PlaneProviderType), "XrFbScene"));
+            var e = Assert.Throws<System.InvalidOperationException>(() =>
+                XrConfigurator.EnumValue(typeof(UnityEngine.XR.OpenXR.Features.Meta.PlaneProviderType), "Nope"));
+            StringAssert.Contains("XrMetaSpatialEntityRoomMesh", e.Message, "the choices are named");
+            Assert.Throws<System.ArgumentException>(() => FeatureSetting.Enum("x", "m", ""));
+        }
+
+        [Test]
+        public void TheQuestsHands_AreXrHandsJointSubsystem_NotMicrosoftsProfile()
+        {
+            var quest = BuildMatrix.Create(CompanionProduct.Avatar, CompanionDevice.Quest3, XrRoute.KhronosOpenXR);
+            CollectionAssert.Contains(quest.Features, BuildMatrix.HandTrackingSubsystemFeature);
+            CollectionAssert.DoesNotContain(quest.Features, BuildMatrix.MicrosoftHandInteractionFeature,
+                                            "in OpenXR 1.19 that id is the Microsoft Hand Interaction profile");
+            Assert.AreEqual(UnityEngine.XR.Hands.OpenXR.HandTracking.featureId2, BuildMatrix.HandTrackingSubsystemFeature);
         }
 
         [Test]

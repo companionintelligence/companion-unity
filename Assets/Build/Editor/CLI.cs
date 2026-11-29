@@ -33,6 +33,12 @@ namespace Companion.Build
         /// <summary>Meta XR Operator's OpenXR API layer, as its manifest is named inside an APK.</summary>
         public const string XrOperatorLayerName = "XrApiLayer_METAX_operator";
 
+        /// <summary>The Scan server a test build should use: <c>-scanServerUrl https://host:port</c>.</summary>
+        public const string ScanServerUrlArgument = "-scanServerUrl";
+
+        /// <summary>The same, from the builder's environment, for a wrapper script that passes no extra argument.</summary>
+        public const string ScanServerUrlVariable = "COMPANION_BUILD_SCAN_SERVER_URL";
+
         /// <summary>Entry point for <c>-executeMethod Companion.Build.CLI.Build</c>.</summary>
         public static void Build() => Exit(Run(Environment.GetCommandLineArgs()));
 
@@ -68,8 +74,19 @@ namespace Companion.Build
                 return ExitUsage;
             }
 
+            if (!TryParseOverrides(args, Environment.GetEnvironmentVariable, development, out var overrides, out var overrideError))
+            {
+                Debug.LogError("[Companion.Build] " + overrideError);
+                return ExitUsage;
+            }
+
             var profile = BuildMatrix.Get(product, device, development);
             Debug.Log("[Companion.Build] Building " + profile + " into " + outDir + (development ? " (development)" : ""));
+            foreach (var pair in overrides)
+                Debug.Log("[Companion.Build] This build's " + pair.Key + ": " + Companion.Core.Settings.BuildOverrides.DescribeWithoutHost(pair.Value) +
+                          " (written into the player's streaming assets)");
+            if (overrides.Count > 0 && profile.Target != BuildTarget.Android)
+                Debug.LogWarning("[Companion.Build] The build's addresses are written for Android builds only; this " + profile.Target + " build keeps the committed ones.");
 
             if (!VendorPackages.IsReady(profile, out var add, out var remove))
             {
@@ -102,12 +119,14 @@ namespace Companion.Build
 
             ProjectSetup.EnsureAssets(overwrite: false);
             var record = new BuildRecord(profile, development);
+            record.overrides = overrides.Select(p => p.Key + ": " + Companion.Core.Settings.BuildOverrides.DescribeWithoutHost(p.Value)).ToArray();
             var snapshot = SettingsSnapshot.Take();
             var clock = Stopwatch.StartNew();
             try
             {
                 BuildContext.Current = profile;
                 BuildContext.Development = development;
+                BuildContext.Overrides = overrides;
                 PlayerConfigurator.Apply(profile, development);
                 record.xrSetup = XrConfigurator.Apply(profile);
                 if (profile.UsesOpenXR)
@@ -142,6 +161,7 @@ namespace Companion.Build
                 {
                     record.CheckXrOperator(location, development);
                     record.permissions = ApkContents.Permissions(location).ToArray();
+                    record.CheckOverrides(location, overrides.Count > 0);
                 }
                 if (profile.Target == BuildTarget.iOS && record.result == "Succeeded")
                     record.CheckProductPlugins(location, profile.Product);
@@ -156,6 +176,7 @@ namespace Companion.Build
             {
                 BuildContext.Current = null;
                 BuildContext.Development = false;
+                BuildContext.Overrides = new Dictionary<string, string>();
                 try { snapshot.Restore(); }
                 catch (Exception e) { Debug.LogWarning("[Companion.Build] Restoring the settings failed: " + e.Message); }
                 VendorPackages.RestoreIfChanged();
@@ -185,6 +206,34 @@ namespace Companion.Build
             if (!DeviceCatalog.TryParseDevice(deviceArg, out device)) { usage = "Unknown -device '" + deviceArg + "'. " + usage; return false; }
             if (string.IsNullOrWhiteSpace(outDir)) { usage = "Missing -out <dir>. " + usage; return false; }
             outDir = Path.GetFullPath(outDir);
+            return true;
+        }
+
+        /// <summary>
+        /// The build's server addresses: <c>-scanServerUrl</c>, else <see cref="ScanServerUrlVariable"/>. False, with the
+        /// reason, for an address that is not an absolute http(s) URL, or plain http in a release build (which would
+        /// refuse it at run time anyway). No address gives an empty set: the committed asset applies.
+        /// </summary>
+        internal static bool TryParseOverrides(string[] args, Func<string, string> environment, bool development,
+                                               out Dictionary<string, string> overrides, out string error)
+        {
+            overrides = new Dictionary<string, string>(StringComparer.Ordinal);
+            error = null;
+            string url = Value(args ?? new string[0], ScanServerUrlArgument);
+            if (string.IsNullOrWhiteSpace(url) && environment != null) url = environment(ScanServerUrlVariable);
+            if (string.IsNullOrWhiteSpace(url)) return true;
+            url = url.Trim();
+            if (!Companion.Core.Settings.BuildOverrides.IsUsableUrl(url, out string why))
+            {
+                error = ScanServerUrlArgument + ": " + why + ".";
+                return false;
+            }
+            if (!development && url.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
+            {
+                error = ScanServerUrlArgument + ": a release build never sends plain http; give an https address or build with -development.";
+                return false;
+            }
+            overrides["ScanServer"] = url;
             return true;
         }
 
@@ -244,6 +293,10 @@ namespace Companion.Build
             public string[] permissions = new string[0];
             /// <summary>iOS builds: the product-only native plug-ins (<see cref="ProductPlugins"/>) the Xcode project names.</summary>
             public string[] productPlugins = new string[0];
+            /// <summary>The build's own addresses, without their hosts ("ScanServer: https, port 5173").</summary>
+            public string[] overrides = new string[0];
+            /// <summary>Android builds: whether the APK carries build addresses in its streaming assets.</summary>
+            public bool overridesInApk;
             public string finishedUtc;
 
             public BuildRecord(BuildProfile profile, bool isDevelopment)
@@ -273,6 +326,25 @@ namespace Companion.Build
                     result = "Failed";
                     errors = errors.Concat(new[] { "Release build carries Meta XR Operator (" + XrOperatorLayerName + "); it must only be in development builds." }).ToArray();
                 }
+            }
+
+            /// <summary>
+            /// Records whether the APK carries build addresses, and fails the build when that is not what it was given: a
+            /// test build that silently fell back to the committed server, or a build carrying an earlier build's
+            /// addresses, would send a room's frames somewhere nobody meant.
+            /// </summary>
+            public void CheckOverrides(string apkPath, bool expected)
+            {
+                string entry = "assets/" + Companion.Core.Settings.BuildOverrides.FileName;
+                overridesInApk = ApkContents.HasEntryContaining(apkPath, entry);
+                if (overridesInApk == expected) return;
+                result = "Failed";
+                errors = errors.Concat(new[]
+                {
+                    expected
+                        ? "The build was given its addresses but the APK has no " + entry + "."
+                        : "The APK carries " + entry + " but the build was given no addresses (an earlier build's file?).",
+                }).ToArray();
             }
 
             /// <summary>
@@ -385,11 +457,16 @@ namespace Companion.Build
             if (string.IsNullOrEmpty(sdk)) return null;
             var tools = Path.Combine(sdk, "build-tools");
             if (!Directory.Exists(tools)) return null;
+            string name = Aapt2FileName(Application.platform == RuntimePlatform.WindowsEditor);
             return Directory.GetDirectories(tools)
                 .OrderByDescending(d => d, StringComparer.Ordinal)
-                .Select(d => Path.Combine(d, "aapt2"))
+                .Select(d => Path.Combine(d, name))
                 .FirstOrDefault(File.Exists);
         }
+
+        /// <summary>aapt2's file name in the SDK's build tools: <c>aapt2.exe</c> on Windows, so the record lists the
+        /// permissions there too.</summary>
+        internal static string Aapt2FileName(bool windows) => windows ? "aapt2.exe" : "aapt2";
 
         public static bool HasEntryContaining(string apkPath, string text)
         {
@@ -415,6 +492,12 @@ namespace Companion.Build
                     yield return development
                         ? "Meta XR Core SDK 209 is in this development build for XR Operator only; MRUK and the platform SDK are not."
                         : "No Meta XR SDK and no XR Operator (release build); MRUK and the platform SDK are not included.";
+                    if (profile.Product == CompanionProduct.Scan)
+                    {
+                        yield return "Scan: Space Setup data (planes, volumes, room mesh) needs USE_SCENE, asked at start; empty until Space Setup is done.";
+                        yield return "Scan: environment depth is enabled but not read back per keyframe; the right passthrough camera is not captured.";
+                        yield return "Scan: detections carry no thumbnail (thumbnailDataUrl null); the editor renders the selection instead.";
+                    }
                     break;
                 case XrRoute.KhronosOpenXR:
                     yield return "No passthrough: generic OpenXR has no PICO camera provider. PICO's SDK or a blend-mode feature is needed.";

@@ -30,7 +30,47 @@ namespace Companion.Capture
         /// Whether to write intrinsics.source.
         public bool WriteIntrinsicsSource;
 
+        // The fields below describe one frame, so the capture sets them on its copy of the context for each keyframe.
+        // Each is left out while unset.
+
+        /// Which camera took the frame: `left` or `right` (Quest's passthrough cameras).
+        public string Camera;
+        /// The camera image's own timestamp, in seconds on the runtime's clock (XRCpuImage.timestamp).
+        public double? ImageTimestamp;
+        /// The camera frame's timestamp in nanoseconds (ARCameraFrameEventArgs.timestampNs), the latest before the image was read.
+        public long? FrameTimestampNs;
+        /// The head pose the camera pose was made from, before the lens offset, in the server's convention.
+        public PoseF? HeadPose;
+        /// The camera's lens facts from Camera2.
+        public LensFacts Lens;
+        /// `tracking`, `limited` or `none` for the head (or the AR camera).
+        public string TrackingState;
+        /// Battery charge 0..1, and its state (`charging`, `discharging`, `full`, `not-charging`).
+        public double? BatteryLevel;
+        public string BatteryStatus;
+        /// Android's thermal status (PowerManager: 0 none to 6 shutdown) and headroom (1 means throttling soon).
+        public int? ThermalStatus;
+        public double? ThermalHeadroom;
+
         public const string NativeMetric = "native-metric";
+    }
+
+    /// The facts Camera2 reports about the lens that took a frame, as a keyframe record carries them (`lens`): its pose
+    /// on the device (LENS_POSE_*), its calibration (LENS_INTRINSIC_CALIBRATION) and Meta's vendor keys.
+    public sealed class LensFacts
+    {
+        public string CameraId;
+        /// LENS_POSE_TRANSLATION, metres.
+        public float[] Translation;
+        /// LENS_POSE_ROTATION, (x, y, z, w).
+        public float[] Rotation;
+        /// LENS_POSE_REFERENCE.
+        public int? Reference;
+        /// LENS_INTRINSIC_CALIBRATION: fx, fy, cx, cy, s in pixels of the sensor's active array.
+        public float[] Calibration;
+        /// Meta's com.meta.extra_metadata.camera_source and .position.
+        public int? MetaSource;
+        public int? MetaPosition;
     }
 
     /// Builds the `meta` field of POST /sessions/:id/keyframes, in the shape the web scanner sends
@@ -119,8 +159,120 @@ namespace Companion.Capture
                 sb.Append(",\"poseSource\":");
                 JsonText.AppendString(sb, PoseSourceName(context.PoseSource));
             }
+            WriteFrameFacts(sb, context);
             sb.Append('}');
             return sb.ToString();
+        }
+
+        /// The per-frame fields of the context: the camera, its timestamps, the head pose, the lens, tracking and the
+        /// device's battery and heat. Each is written only when set.
+        private static void WriteFrameFacts(StringBuilder sb, KeyframeContext context)
+        {
+            if (!string.IsNullOrEmpty(context.Camera))
+            {
+                sb.Append(",\"camera\":");
+                JsonText.AppendString(sb, context.Camera);
+            }
+            if (context.ImageTimestamp.HasValue && IsFinite(context.ImageTimestamp.Value))
+            {
+                sb.Append(",\"imageTimestamp\":").Append(Num(context.ImageTimestamp.Value));
+            }
+            if (context.FrameTimestampNs.HasValue)
+            {
+                sb.Append(",\"frameTimestampNs\":").Append(context.FrameTimestampNs.Value.ToString(CultureInfo.InvariantCulture));
+            }
+            if (context.HeadPose.HasValue)
+            {
+                PoseF head = context.HeadPose.Value;
+                sb.Append(",\"headPose\":{\"position\":{\"x\":").Append(Num(head.X))
+                  .Append(",\"y\":").Append(Num(head.Y))
+                  .Append(",\"z\":").Append(Num(head.Z))
+                  .Append("},\"rotation\":{\"x\":").Append(Num(head.Qx))
+                  .Append(",\"y\":").Append(Num(head.Qy))
+                  .Append(",\"z\":").Append(Num(head.Qz))
+                  .Append(",\"w\":").Append(Num(head.Qw))
+                  .Append("}}");
+            }
+            if (context.Lens != null)
+            {
+                LensFacts lens = context.Lens;
+                sb.Append(",\"lens\":{");
+                bool first = true;
+                if (!string.IsNullOrEmpty(lens.CameraId))
+                {
+                    sb.Append("\"cameraId\":");
+                    JsonText.AppendString(sb, lens.CameraId);
+                    first = false;
+                }
+                AppendFloats(sb, "translation", lens.Translation, ref first);
+                AppendFloats(sb, "rotation", lens.Rotation, ref first);
+                AppendInt(sb, "reference", lens.Reference, ref first);
+                AppendFloats(sb, "calibration", lens.Calibration, ref first);
+                AppendInt(sb, "metaSource", lens.MetaSource, ref first);
+                AppendInt(sb, "metaPosition", lens.MetaPosition, ref first);
+                sb.Append('}');
+            }
+            if (!string.IsNullOrEmpty(context.TrackingState))
+            {
+                sb.Append(",\"trackingState\":");
+                JsonText.AppendString(sb, context.TrackingState);
+            }
+            if ((context.BatteryLevel.HasValue && IsFinite(context.BatteryLevel.Value)) || !string.IsNullOrEmpty(context.BatteryStatus))
+            {
+                sb.Append(",\"battery\":{");
+                bool first = true;
+                if (context.BatteryLevel.HasValue && IsFinite(context.BatteryLevel.Value))
+                {
+                    sb.Append("\"level\":").Append(Num(context.BatteryLevel.Value));
+                    first = false;
+                }
+                if (!string.IsNullOrEmpty(context.BatteryStatus))
+                {
+                    if (!first) sb.Append(',');
+                    sb.Append("\"status\":");
+                    JsonText.AppendString(sb, context.BatteryStatus);
+                }
+                sb.Append('}');
+            }
+            if (context.ThermalStatus.HasValue || (context.ThermalHeadroom.HasValue && IsFinite(context.ThermalHeadroom.Value)))
+            {
+                sb.Append(",\"thermal\":{");
+                bool first = true;
+                AppendInt(sb, "status", context.ThermalStatus, ref first);
+                if (context.ThermalHeadroom.HasValue && IsFinite(context.ThermalHeadroom.Value))
+                {
+                    if (!first) sb.Append(',');
+                    sb.Append("\"headroom\":").Append(Num(context.ThermalHeadroom.Value));
+                }
+                sb.Append('}');
+            }
+        }
+
+        private static void AppendFloats(StringBuilder sb, string name, float[] values, ref bool first)
+        {
+            if (values == null || values.Length == 0) return;
+            if (!first) sb.Append(',');
+            first = false;
+            sb.Append('"').Append(name).Append("\":[");
+            for (int i = 0; i < values.Length; i++)
+            {
+                if (i > 0) sb.Append(',');
+                sb.Append(Num(values[i]));
+            }
+            sb.Append(']');
+        }
+
+        private static void AppendInt(StringBuilder sb, string name, int? value, ref bool first)
+        {
+            if (!value.HasValue) return;
+            if (!first) sb.Append(',');
+            first = false;
+            sb.Append('"').Append(name).Append("\":").Append(Int(value.Value));
+        }
+
+        private static bool IsFinite(double value)
+        {
+            return !double.IsNaN(value) && !double.IsInfinity(value);
         }
 
         /// The name a record uses for a pose source.

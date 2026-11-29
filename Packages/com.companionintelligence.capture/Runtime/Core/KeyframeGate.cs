@@ -92,6 +92,14 @@ namespace Companion.Capture
             return _schedule.ShouldCapture(now, pose) ? GateDecision.Capture : GateDecision.NotDue;
         }
 
+        /// The tracking origin moved (a recentre): the epoch moves on and distances from the last keyframe no longer count,
+        /// as after a tracking loss.
+        public void OriginChanged(float now)
+        {
+            _epochs.OriginChanged(now);
+            _schedule.Reset();
+        }
+
         /// Hands out the index for the frame Check let through. Call once per Capture decision, after the frame was taken.
         public int TakeIndex()
         {

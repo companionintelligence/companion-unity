@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Xml.Linq;
@@ -17,6 +18,87 @@ namespace Companion.Build
 
         /// <summary>True while <see cref="CLI"/> makes a development build.</summary>
         public static bool Development { get; internal set; }
+
+        /// <summary>
+        /// The server addresses this build was asked to use, by service name (<c>-scanServerUrl</c>): written into the
+        /// player's streaming assets as <see cref="Companion.Core.Settings.BuildOverrides.FileName"/>. Empty for none.
+        /// </summary>
+        public static IReadOnlyDictionary<string, string> Overrides { get; internal set; } = new Dictionary<string, string>();
+    }
+
+    /// <summary>
+    /// Writes the build's addresses (<see cref="BuildContext.Overrides"/>) into the Android Gradle project's assets, where
+    /// the player's streaming assets go, so a test build points at the test server while every committed asset stays as
+    /// it is. The app reads the file at start (<c>BuildOverridesFile</c>), after the in-app setting. Unity keeps the
+    /// Gradle project between builds, so a build given no addresses removes the file an earlier build wrote.
+    /// </summary>
+    public sealed class BuildOverridesWriter : IPostGenerateGradleAndroidProject
+    {
+        public int callbackOrder => 1200;
+
+        public void OnPostGenerateGradleAndroidProject(string path)
+        {
+            string assets = Path.Combine(path, "src", "main", "assets");
+            IReadOnlyDictionary<string, string> addresses = BuildContext.Current != null ? BuildContext.Overrides : null;
+            if (addresses == null || addresses.Count == 0)
+            {
+                if (RemoveStale(assets)) Debug.Log("[Companion.Build] Removed an earlier build's " + Companion.Core.Settings.BuildOverrides.FileName + " from " + assets);
+                return;
+            }
+            string written = Write(assets, addresses);
+            Debug.Log("[Companion.Build] Wrote the build's addresses (" + string.Join(", ", addresses.Keys) + ") to " + written);
+        }
+
+        /// <summary>Writes the file into <paramref name="assetsFolder"/> and returns its path.</summary>
+        internal static string Write(string assetsFolder, IEnumerable<KeyValuePair<string, string>> addresses)
+        {
+            Directory.CreateDirectory(assetsFolder);
+            string file = Path.Combine(assetsFolder, Companion.Core.Settings.BuildOverrides.FileName);
+            File.WriteAllText(file, Companion.Core.Settings.BuildOverrides.ToJson(addresses));
+            return file;
+        }
+
+        /// <summary>Deletes the file from <paramref name="assetsFolder"/>; true when there was one.</summary>
+        internal static bool RemoveStale(string assetsFolder)
+        {
+            string file = Path.Combine(assetsFolder, Companion.Core.Settings.BuildOverrides.FileName);
+            if (!File.Exists(file)) return false;
+            File.Delete(file);
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// Quest Scan builds declare Horizon OS's system keyboard (<c>oculus.software.overlay_keyboard</c>, not required), so
+    /// TouchScreenKeyboard can show it for the server's address and a tag's name.
+    /// </summary>
+    public sealed class QuestKeyboardManifestPatcher : IPostGenerateGradleAndroidProject
+    {
+        const string Android = "http://schemas.android.com/apk/res/android";
+        public const string OverlayKeyboard = "oculus.software.overlay_keyboard";
+
+        public int callbackOrder => 1000;
+
+        public void OnPostGenerateGradleAndroidProject(string path)
+        {
+            var profile = BuildContext.Current;
+            if (profile == null || profile.Device != CompanionDevice.Quest3 || profile.Product != CompanionProduct.Scan) return;
+            var manifestPath = Path.Combine(path, "src", "main", "AndroidManifest.xml");
+            if (File.Exists(manifestPath)) Patch(manifestPath);
+        }
+
+        internal static bool Patch(string manifestPath)
+        {
+            XNamespace android = Android;
+            var doc = XDocument.Load(manifestPath);
+            var root = doc.Root;
+            if (root == null) return false;
+            if (root.Elements("uses-feature").Any(e => (string)e.Attribute(android + "name") == OverlayKeyboard)) return false;
+            root.Add(new XElement("uses-feature", new XAttribute(android + "name", OverlayKeyboard), new XAttribute(android + "required", "false")));
+            doc.Save(manifestPath);
+            Debug.Log("[Companion.Build] Declared " + OverlayKeyboard + " in " + manifestPath);
+            return true;
+        }
     }
 
     /// <summary>

@@ -168,7 +168,8 @@ namespace Companion.Build
             {
                 var feature = settings.GetFeatures().FirstOrDefault(f => f != null && FeatureAttribute(f)?.FeatureId == setting.FeatureId);
                 if (feature == null) throw new InvalidOperationException("OpenXR feature " + setting.FeatureId + " is not installed for " + group + ".");
-                SetBool(feature, setting.Member, setting.Value);
+                if (setting.IsEnum) SetEnum(feature, setting.Member, setting.EnumValue);
+                else SetBool(feature, setting.Member, setting.Value);
                 log.Append(setting).Append("; ");
             }
             EditorUtility.SetDirty(settings);
@@ -199,6 +200,40 @@ namespace Companion.Build
                 field.SetValue(feature, value);
             }
             EditorUtility.SetDirty(feature);
+        }
+
+        /// <summary>
+        /// Sets an enum property (or field) of a feature to the value named <paramref name="valueName"/> of its enum type,
+        /// by reflection, as <see cref="SetBool"/> does. A private serialized field is written directly, which a public
+        /// setter that refuses changes while OpenXR runs (Meta's planeProviderType) would block.
+        /// </summary>
+        static void SetEnum(OpenXRFeature feature, string member, string valueName)
+        {
+            const BindingFlags flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
+            Type type = feature.GetType();
+            FieldInfo field = null;
+            for (Type t = type; t != null && field == null; t = t.BaseType) field = t.GetField(member, flags);
+            if (field != null && field.FieldType.IsEnum)
+            {
+                field.SetValue(feature, EnumValue(field.FieldType, valueName, feature, member));
+            }
+            else
+            {
+                var property = type.GetProperty(member, flags);
+                if (property == null || !property.CanWrite || !property.PropertyType.IsEnum)
+                    throw new InvalidOperationException(type.Name + " has no enum " + member + ".");
+                property.SetValue(feature, EnumValue(property.PropertyType, valueName, feature, member));
+            }
+            EditorUtility.SetDirty(feature);
+        }
+
+        /// <summary>The value of <paramref name="enumType"/> named <paramref name="valueName"/>; throws, naming the choices, for an unknown name.</summary>
+        internal static object EnumValue(Type enumType, string valueName, UnityEngine.Object owner = null, string member = null)
+        {
+            if (!Enum.GetNames(enumType).Contains(valueName))
+                throw new InvalidOperationException((owner != null ? owner.GetType().Name + "." + member + ": " : "") + valueName + " is not a " +
+                                                    enumType.Name + " (one of " + string.Join(", ", Enum.GetNames(enumType)) + ").");
+            return Enum.Parse(enumType, valueName);
         }
 
         static OpenXRFeatureAttribute FeatureAttribute(OpenXRFeature feature) =>

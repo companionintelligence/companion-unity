@@ -5,6 +5,8 @@
         "Companion.Build",
         "Companion.Core",
         "Companion.Core.Shared",
+        "Unity.XR.MetaOpenXR",
+        "Unity.XR.Hands",
         "UnityEngine.TestRunner",
         "UnityEditor.TestRunner"
     ],

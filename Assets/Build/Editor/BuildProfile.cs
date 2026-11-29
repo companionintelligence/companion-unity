@@ -42,21 +42,41 @@ namespace Companion.Build
         public override string ToString() => Name + " (" + Source + ")";
     }
 
-    /// <summary>A bool setting on an OpenXR feature, such as Meta's Camera (Passthrough) "Camera Image Support".</summary>
+    /// <summary>
+    /// A setting on an OpenXR feature: a bool, such as Meta's Camera (Passthrough) "Camera Image Support", or an enum by
+    /// the name of its value, such as Meta's Planes "Plane Provider Type" (<see cref="Enum"/>).
+    /// </summary>
     public readonly struct FeatureSetting
     {
         public string FeatureId { get; }
         public string Member { get; }
+        /// <summary>A bool setting's value (false for an enum setting).</summary>
         public bool Value { get; }
+        /// <summary>An enum setting's value, by name; null for a bool setting.</summary>
+        public string EnumValue { get; }
+        public bool IsEnum => EnumValue != null;
 
         public FeatureSetting(string featureId, string member, bool value)
+            : this(featureId, member, value, null)
+        {
+        }
+
+        private FeatureSetting(string featureId, string member, bool value, string enumValue)
         {
             FeatureId = featureId;
             Member = member;
             Value = value;
+            EnumValue = enumValue;
         }
 
-        public override string ToString() => FeatureId + "." + Member + " = " + Value;
+        /// <summary>An enum setting: the member is set to the value of its enum type named <paramref name="valueName"/>.</summary>
+        public static FeatureSetting Enum(string featureId, string member, string valueName)
+        {
+            if (string.IsNullOrEmpty(valueName)) throw new ArgumentException("an enum setting needs a value name", nameof(valueName));
+            return new FeatureSetting(featureId, member, false, valueName);
+        }
+
+        public override string ToString() => FeatureId + "." + Member + " = " + (IsEnum ? EnumValue : Value.ToString());
     }
 
     /// <summary>Everything one of the 18 builds needs: target, XR route, loader, features, scenes, ids and icon.</summary>

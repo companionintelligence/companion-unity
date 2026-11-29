@@ -42,6 +42,11 @@ SDK levels, graphics API and activity; per product: the app id `com.companionint
 Since OpenXR 1.19 the old id `com.unity.openxr.feature.input.handtracking` is the OpenXR package's Microsoft Hand
 Interaction profile, so the list got no hand joints, no Meta hand aim and no HAND_TRACKING permission. The Aura and
 Khronos (PICO) lists still name the old id; their devices are not part of the 0.2.2 test and need their own check.
+Quest development builds also carry the Meta XR Core SDK (for XR Operator), whose own manifest step
+(`OVRGradleGeneration`, callback order 99999) removes the hand-tracking permission and feature, and the overlay
+keyboard, unless the SDK's project config asks for them: a development build installed on 2026-11-26 had no hands for
+that reason. `QuestHandTrackingManifestPatcher`, `QuestKeyboardManifestPatcher` and `QuestOperatorManifestPatcher` run
+after it (order 100000) and put them back.
 
 **Scan on Quest** adds, beyond planes and raycasts: Space Setup's bounding boxes and room mesh, environment depth
 (occlusion), display utilities and `XR_EXT_performance_settings`. Feature settings are bools or enums

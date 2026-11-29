@@ -117,6 +117,17 @@ namespace Companion.Core.Tests
         }
 
         [Test]
+        public void EventSystem_ReadsTapsAsPresses()
+        {
+            // XRI's built-in fallback takes "pressed" only from a mouse; the pointer actions make a tap a press.
+            var module = WorldUi.EnsureEventSystem().GetComponent<XRUIInputModule>();
+            Assert.IsNotNull(module.pointAction);
+            Assert.IsNotNull(module.leftClickAction);
+            StringAssert.Contains("<Pointer>/press", module.leftClickAction.action.bindings[0].path);
+            StringAssert.Contains("<Pointer>/position", module.pointAction.action.bindings[0].path);
+        }
+
+        [Test]
         public void WorldPanel_IsAWorldSpaceCanvasThatRaysTouchAndMouseReach()
         {
             var camera = new GameObject("Camera", typeof(Camera)).GetComponent<Camera>();

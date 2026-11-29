@@ -82,5 +82,49 @@ namespace Companion.Core.XR
             action.AddBinding("<XRController>" + hand + "/pointerActivateValue");
             return action;
         }
+
+        /// <summary>Names of the actions in a <see cref="HandMap"/>.</summary>
+        public static class HandAction
+        {
+            public const string AimPosition = "Aim Position";
+            public const string AimRotation = "Aim Rotation";
+            public const string AimTrackingState = "Aim Tracking State";
+            public const string Select = "Select";
+            public const string SelectValue = "Select Value";
+            public const string UiPress = "UI Press";
+            public const string UiPressValue = "UI Press Value";
+        }
+
+        /// <summary>
+        /// One hand's actions (aim pose, tracking state, select and UI press, with the bindings above) in one map, so
+        /// <see cref="HandDeviceSelector"/> can hold them all on the same device. With the bindings alone, each action
+        /// resolves separately: when a controller and a hand both exist for one hand, the position can come from one and
+        /// the rotation from the other, and the ray points nowhere useful.
+        /// </summary>
+        public static InputActionMap HandMap(bool left)
+        {
+            string hand = HandUsage(left);
+            var map = new InputActionMap((left ? "Left" : "Right") + " Hand");
+            Add(map, HandAction.AimPosition, InputActionType.Value, "Vector3", "<XRController>" + hand + "/pointerPosition");
+            Add(map, HandAction.AimRotation, InputActionType.Value, "Quaternion", "<XRController>" + hand + "/pointerRotation");
+            Add(map, HandAction.AimTrackingState, InputActionType.Value, "Integer", "<XRController>" + hand + "/trackingState");
+            foreach (string name in new[] { HandAction.Select, HandAction.UiPress })
+            {
+                Add(map, name, InputActionType.Button, null,
+                    "<XRController>" + hand + "/triggerPressed", "<XRController>" + hand + "/select", "<XRController>" + hand + "/pointerActivated");
+            }
+            foreach (string name in new[] { HandAction.SelectValue, HandAction.UiPressValue })
+            {
+                Add(map, name, InputActionType.Value, "Axis",
+                    "<XRController>" + hand + "/trigger", "<XRController>" + hand + "/pointerActivateValue");
+            }
+            return map;
+        }
+
+        private static void Add(InputActionMap map, string name, InputActionType type, string controlType, params string[] bindings)
+        {
+            InputAction action = map.AddAction(name, type, expectedControlLayout: controlType);
+            foreach (string binding in bindings) action.AddBinding(binding);
+        }
     }
 }

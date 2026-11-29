@@ -360,6 +360,35 @@ namespace Companion.Build.Tests
         }
 
         [Test]
+        public void QuestManifest_KeepsHandTracking_AfterTheMetaSdkRemovedIt()
+        {
+            var path = Path.Combine(Path.GetTempPath(), "companion-quest-hands-" + System.Guid.NewGuid().ToString("N") + ".xml");
+            File.WriteAllText(path, "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\">\n  <application />\n</manifest>\n");
+            try
+            {
+                Assert.IsTrue(QuestHandTrackingManifestPatcher.Patch(path));
+                string text = File.ReadAllText(path);
+                StringAssert.Contains("com.oculus.permission.HAND_TRACKING", text);
+                StringAssert.Contains("oculus.software.handtracking", text);
+                StringAssert.Contains("android:required=\"false\"", text);
+                Assert.IsFalse(QuestHandTrackingManifestPatcher.Patch(path), "a second patch changes nothing");
+            }
+            finally
+            {
+                File.Delete(path);
+            }
+        }
+
+        [Test]
+        public void QuestManifestPatchers_RunAfterTheMetaSdksManifestStep()
+        {
+            // OVRGradleGeneration (Meta XR Core SDK, development builds) patches the manifest at callback order 99999.
+            Assert.Greater(new QuestHandTrackingManifestPatcher().callbackOrder, 99999);
+            Assert.Greater(new QuestKeyboardManifestPatcher().callbackOrder, 99999);
+            Assert.Greater(new QuestOperatorManifestPatcher().callbackOrder, 99999);
+        }
+
+        [Test]
         public void QuestManifest_DeclaresTheExperimentalFeatureOnce()
         {
             var path = Path.Combine(Path.GetTempPath(), "companion-quest-manifest-" + System.Guid.NewGuid().ToString("N") + ".xml");

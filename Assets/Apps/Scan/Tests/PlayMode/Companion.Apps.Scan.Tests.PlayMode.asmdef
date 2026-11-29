@@ -1,0 +1,33 @@
+{
+    "name": "Companion.Apps.Scan.Tests.PlayMode",
+    "rootNamespace": "Companion.Apps.Scan.Tests.PlayMode",
+    "references": [
+        "Companion.Apps.Scan",
+        "Companion.Core",
+        "Companion.Core.Shared",
+        "Companion.Core.UI",
+        "Companion.Core.XR",
+        "Companion.Core.Tests.PlayMode",
+        "UnityEngine.UI",
+        "Unity.InputSystem",
+        "Unity.InputSystem.TestFramework",
+        "Unity.XR.Interaction.Toolkit",
+        "Unity.XR.OpenXR",
+        "UnityEngine.TestRunner",
+        "UnityEditor.TestRunner"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": true,
+    "precompiledReferences": [
+        "nunit.framework.dll"
+    ],
+    "autoReferenced": false,
+    "defineConstraints": [
+        "UNITY_INCLUDE_TESTS",
+        "COMPANION_PRODUCT_SCAN || UNITY_EDITOR"
+    ],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

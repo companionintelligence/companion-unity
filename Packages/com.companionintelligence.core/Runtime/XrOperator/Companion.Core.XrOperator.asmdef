@@ -1,0 +1,29 @@
+{
+    "name": "Companion.Core.XrOperator",
+    "rootNamespace": "Companion.Core.XrOperator",
+    "references": [
+        "Companion.Core.Shared",
+        "Companion.Core.XR",
+        "Oculus.VR",
+        "UnityEngine.UI",
+        "Unity.XR.CoreUtils",
+        "Unity.XR.Interaction.Toolkit"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": false,
+    "defineConstraints": [
+        "COMPANION_META_XR_SDK"
+    ],
+    "versionDefines": [
+        {
+            "name": "com.meta.xr.sdk.core",
+            "expression": "207.0.0",
+            "define": "COMPANION_META_XR_SDK"
+        }
+    ],
+    "noEngineReferences": false
+}

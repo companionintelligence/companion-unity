@@ -39,6 +39,12 @@ namespace Companion.Core.XR
 
         public static CompanionRig Instance { get; private set; }
 
+        /// <summary>
+        /// Tests only: the device Awake builds the rig for, in place of the build's own (the Editor builds the desktop
+        /// rig). Play-mode tests set it to build a Quest rig in the same order the headset does. Null in apps.
+        /// </summary>
+        internal static DeviceTraits? TraitsOverrideForTests;
+
         public DeviceTraits Traits { get; private set; }
         public XROrigin Origin { get; private set; }
         public Camera Camera { get; private set; }
@@ -49,6 +55,8 @@ namespace Companion.Core.XR
         public XRRayInteractor RightRay { get; private set; }
         /// <summary>Phones only: the 3DoF fallback for a phone without AR tracking.</summary>
         public PhoneTrackingFallback Fallback { get; private set; }
+        /// <summary>Headsets only: the input log (<c>[xr-input]</c> lines) that device tests read.</summary>
+        public XrInputDiagnostics Diagnostics { get; private set; }
         public bool IsBuilt { get; private set; }
 
         private void Awake()
@@ -60,7 +68,7 @@ namespace Companion.Core.XR
                 return;
             }
             Instance = this;
-            Build(BuildIdentity.Traits);
+            Build(TraitsOverrideForTests ?? BuildIdentity.Traits);
         }
 
         private void OnDestroy()
@@ -79,6 +87,8 @@ namespace Companion.Core.XR
             else BuildXr(traits);
 
             WorldUi.EnsureEventSystem();
+            // Headsets log their input path ([xr-input] lines), so a device log shows where a press is lost.
+            if (traits.IsHeadset && LeftRay != null) Diagnostics = gameObject.AddComponent<XrInputDiagnostics>();
             IsBuilt = true;
             Debug.Log("[CompanionRig] Built the " + traits.DisplayName + " rig (" + traits.Stack + ", " + traits.Display + ").");
         }
@@ -164,17 +174,20 @@ namespace Companion.Core.XR
             handGo.SetActive(false);
             handGo.transform.SetParent(parent, false);
 
+            // All of this hand's actions live in one map, which the selector holds on one tracked device at a time.
+            InputActionMap actions = RigInput.HandMap(left);
             var pose = handGo.AddComponent<TrackedPoseDriver>();
-            pose.positionInput = new InputActionProperty(RigInput.AimPosition(left));
-            pose.rotationInput = new InputActionProperty(RigInput.AimRotation(left));
-            pose.trackingStateInput = new InputActionProperty(RigInput.AimTrackingState(left));
+            pose.positionInput = new InputActionProperty(actions[RigInput.HandAction.AimPosition]);
+            pose.rotationInput = new InputActionProperty(actions[RigInput.HandAction.AimRotation]);
+            pose.trackingStateInput = new InputActionProperty(actions[RigInput.HandAction.AimTrackingState]);
 
             var ray = handGo.AddComponent<XRRayInteractor>();
             ray.interactionManager = manager;
             ray.enableUIInteraction = true;
             ray.maxRaycastDistance = 20f;
-            UseActions(ray.selectInput, RigInput.Select(left), RigInput.SelectValue(left));
-            UseActions(ray.uiPressInput, RigInput.Select(left), RigInput.SelectValue(left));
+            UseActions(ray.selectInput, actions[RigInput.HandAction.Select], actions[RigInput.HandAction.SelectValue]);
+            UseActions(ray.uiPressInput, actions[RigInput.HandAction.UiPress], actions[RigInput.HandAction.UiPressValue]);
+            handGo.AddComponent<HandDeviceSelector>().Init(actions, left);
             ray.activateInput.inputSourceMode = XRInputButtonReader.InputSourceMode.Unused;
             ray.uiScrollInput.inputSourceMode = XRInputValueReader.InputSourceMode.Unused;
 

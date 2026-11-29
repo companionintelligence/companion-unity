@@ -77,7 +77,9 @@ namespace Companion.Build
         const string Android = "http://schemas.android.com/apk/res/android";
         public const string OverlayKeyboard = "oculus.software.overlay_keyboard";
 
-        public int callbackOrder => 1000;
+        // After the Meta XR Core SDK's manifest step (OVRGradleGeneration, 99999) in development builds: that step removes
+        // the keyboard feature unless the SDK's own project config asks for it.
+        public int callbackOrder => QuestHandTrackingManifestPatcher.AfterMetaSdk;
 
         public void OnPostGenerateGradleAndroidProject(string path)
         {
@@ -181,7 +183,7 @@ namespace Companion.Build
         const string Android = "http://schemas.android.com/apk/res/android";
         public const string ExperimentalFeature = "com.oculus.experimental.enabled";
 
-        public int callbackOrder => 1000;
+        public int callbackOrder => QuestHandTrackingManifestPatcher.AfterMetaSdk;
 
         public void OnPostGenerateGradleAndroidProject(string path)
         {
@@ -202,6 +204,56 @@ namespace Companion.Build
                                   new XAttribute(android + "required", "false")));
             doc.Save(manifestPath);
             Debug.Log("[Companion.Build] Declared " + ExperimentalFeature + " for XR Operator in " + manifestPath);
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// Keeps hand tracking in Quest manifests. Release builds get <c>com.oculus.permission.HAND_TRACKING</c> and the
+    /// <c>oculus.software.handtracking</c> feature from XR Hands' OpenXR features. Development builds also carry the Meta
+    /// XR Core SDK (for XR Operator), whose manifest step runs last (OVRGradleGeneration, order 99999) and removes both
+    /// unless its own project config says "controllers and hands": the headset then offers the app no hands at all. This
+    /// runs after that step and puts them back (the feature not required, as the release build has it).
+    /// </summary>
+    public sealed class QuestHandTrackingManifestPatcher : IPostGenerateGradleAndroidProject
+    {
+        const string Android = "http://schemas.android.com/apk/res/android";
+        public const string HandTrackingPermission = "com.oculus.permission.HAND_TRACKING";
+        public const string HandTrackingFeature = "oculus.software.handtracking";
+        /// <summary>After the Meta XR Core SDK's own manifest step (99999).</summary>
+        public const int AfterMetaSdk = 100000;
+
+        public int callbackOrder => AfterMetaSdk;
+
+        public void OnPostGenerateGradleAndroidProject(string path)
+        {
+            var profile = BuildContext.Current;
+            if (profile == null || profile.Device != CompanionDevice.Quest3) return;
+            var manifestPath = Path.Combine(path, "src", "main", "AndroidManifest.xml");
+            if (File.Exists(manifestPath)) Patch(manifestPath);
+        }
+
+        internal static bool Patch(string manifestPath)
+        {
+            XNamespace android = Android;
+            var doc = XDocument.Load(manifestPath);
+            var root = doc.Root;
+            if (root == null) return false;
+            bool changed = false;
+            if (!root.Elements("uses-permission").Any(e => (string)e.Attribute(android + "name") == HandTrackingPermission))
+            {
+                root.Add(new XElement("uses-permission", new XAttribute(android + "name", HandTrackingPermission)));
+                changed = true;
+            }
+            if (!root.Elements("uses-feature").Any(e => (string)e.Attribute(android + "name") == HandTrackingFeature))
+            {
+                root.Add(new XElement("uses-feature", new XAttribute(android + "name", HandTrackingFeature),
+                                      new XAttribute(android + "required", "false")));
+                changed = true;
+            }
+            if (!changed) return false;
+            doc.Save(manifestPath);
+            Debug.Log("[Companion.Build] Declared hand tracking (" + HandTrackingPermission + ", " + HandTrackingFeature + ") in " + manifestPath);
             return true;
         }
     }

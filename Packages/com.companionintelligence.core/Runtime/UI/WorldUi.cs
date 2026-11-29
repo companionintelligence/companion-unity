@@ -1,5 +1,6 @@
 using UnityEngine;
 using UnityEngine.EventSystems;
+using UnityEngine.InputSystem;
 using UnityEngine.UI;
 using UnityEngine.XR.Interaction.Toolkit.UI;
 
@@ -53,7 +54,36 @@ namespace Companion.Core.UI
             module.enableXRInput = true;
             module.enableMouseInput = true;
             module.enableTouchInput = true;
+            UsePointerActions(module);
             return system;
+        }
+
+        private static InputActionAsset s_pointerActions;
+
+        /// <summary>
+        /// Gives the module pointer actions that read a touch or a mouse button alike (<c>&lt;Pointer&gt;/position</c> and
+        /// <c>&lt;Pointer&gt;/press</c>). Left on its built-in fallback actions, XR Interaction Toolkit 3.7's module reads a
+        /// touchscreen's position but takes "pressed" only from a mouse, so a phone's taps reach no button. The module
+        /// picks its mode in OnEnable, so it is switched off and on again around the change; registered rays stay.
+        /// </summary>
+        public static void UsePointerActions(XRUIInputModule module)
+        {
+            if (module == null || (module.pointAction != null && module.leftClickAction != null)) return;
+            if (s_pointerActions == null)
+            {
+                s_pointerActions = ScriptableObject.CreateInstance<InputActionAsset>();
+                s_pointerActions.name = "Companion UI pointer";
+                var map = s_pointerActions.AddActionMap("UI");
+                map.AddAction("Point", InputActionType.PassThrough, "<Pointer>/position", expectedControlLayout: "Vector2");
+                map.AddAction("Click", InputActionType.PassThrough, "<Pointer>/press", expectedControlLayout: "Button");
+                map.AddAction("Scroll Wheel", InputActionType.PassThrough, "<Mouse>/scroll", expectedControlLayout: "Vector2");
+            }
+            bool wasEnabled = module.enabled;
+            module.enabled = false;
+            module.pointAction = InputActionReference.Create(s_pointerActions.FindAction("UI/Point", true));
+            module.leftClickAction = InputActionReference.Create(s_pointerActions.FindAction("UI/Click", true));
+            module.scrollWheelAction = InputActionReference.Create(s_pointerActions.FindAction("UI/Scroll Wheel", true));
+            module.enabled = wasEnabled;
         }
 
         /// <summary>

@@ -1,5 +1,9 @@
 using System.Collections;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text;
 using Companion.Core.Devices;
+using Companion.Core.UI;
 using Companion.Core.XR;
 using NUnit.Framework;
 using UnityEngine;
@@ -10,63 +14,314 @@ using UnityEngine.UI;
 namespace Companion.Apps.Scan.Tests.PlayMode
 {
     /// <summary>
-    /// The scan app's own scene, started as on an Android phone or tablet (ARCore rig, camera feed behind a world-space
-    /// panel), driven by a simulated touchscreen: a tap reaches the panel through the XR UI input module's touch input
-    /// and the canvas's graphic raycaster. Only panel buttons are pressed (Settings, Back), so nothing is sent anywhere.
+    /// The scan app's own scene, started as on an Android phone or tablet (ARCore rig, camera feed behind the scene), driven
+    /// by a simulated touchscreen: a tap reaches the screen panel through the XR UI input module's touch input and the
+    /// canvas's graphic raycaster. On the Editor's own screen the panel is an overlay, as on a device. For portrait and
+    /// landscape the rig's camera draws a 6.4 inch phone's screen (1080 by 2400 pixels at 420 dpi, 411 by 914 dp) into a
+    /// texture, held either way (ScreenTestSurface). No scan starts (a test shows the recording state without one), and
+    /// the tapped buttons that would do more than change the page count their taps instead, so nothing is sent anywhere.
     /// </summary>
     public class ScanPanelPhoneTouchTests : InputTestFixture
     {
         private Touchscreen _touch;
+        private ScreenTestSurface _surface;
+        private readonly List<Object> _made = new List<Object>();
 
         public override void TearDown()
         {
             ScanTestScene.Unload();
+            WorldUi.ScreenForTests = null;
+            _surface?.Release();
+            _surface = null;
+            foreach (Object made in _made)
+            {
+                if (made != null) Object.Destroy(made);
+            }
+            _made.Clear();
             base.TearDown();
+        }
+
+        /// Loads the scene as on a phone: on the Editor's own screen (no <paramref name="portrait"/>), or on a phone's
+        /// screen held upright or sideways, with an optional safe area (pixels from the lower left).
+        private IEnumerator LoadPhone(bool? portrait, Rect safeArea = default)
+        {
+            _touch = InputSystem.AddDevice<Touchscreen>();
+            if (portrait.HasValue)
+            {
+                _surface = ScreenTestSurface.Phone(portrait.Value, safeArea);
+                WorldUi.ScreenForTests = _surface;
+            }
+            yield return ScanTestScene.Load(CompanionDevice.AndroidPhone);
+            Assert.IsNull(CompanionRig.Instance.RightRay, "phones have no rays; touch drives the panel");
+            yield return ScanTestScene.WaitForButton("Settings");
+            // The canvases lay out at the end of a frame.
+            yield return null;
+        }
+
+        private IEnumerator Tap(Button button, string what)
+        {
+            Assert.IsNotNull(button, what + " is not on the screen");
+            var rect = (RectTransform)button.transform;
+            Rect screen = ScanTestScene.ScreenOf(rect.GetComponentInParent<Canvas>());
+            Vector2 point = ScanTestScene.ScreenPoint(rect);
+            Assert.IsTrue(screen.Contains(point), what + " is off the screen at " + point + " in " + screen);
+            BeginTouch(1, point, screen: _touch);
+            for (int i = 0; i < 2; i++) yield return null;
+            EndTouch(1, point, screen: _touch);
+            for (int i = 0; i < 2; i++) yield return null;
         }
 
         private IEnumerator Tap(string name)
         {
-            Button button = ScanTestScene.FindButton(name);
-            Assert.IsNotNull(button, name + " is not on the panel");
-            Camera camera = CompanionRig.Instance.Camera;
-            Vector2 screen = RectTransformUtility.WorldToScreenPoint(camera, button.transform.position);
-            Assert.IsTrue(camera.pixelRect.Contains(screen), name + " is off screen at " + screen + " in " + camera.pixelRect);
-            BeginTouch(1, screen, screen: _touch);
-            for (int i = 0; i < 2; i++) yield return null;
-            EndTouch(1, screen, screen: _touch);
-            for (int i = 0; i < 2; i++) yield return null;
+            yield return Tap(ScanTestScene.FindButton(name), name);
         }
+
+        /// A tag in the book, so the tag page has an object to show (a person's tags are added while a scan records).
+        private static string AddTag(ScanApp app)
+        {
+            app.Pinner.Book.Recording = true;
+            string key = app.Pinner.AddManualTag("chair", CompanionRig.Instance.Head.position + new Vector3(0.3f, -0.2f, 1.2f), Vector3.up);
+            Assert.IsNotNull(key, "the tag book took the tag");
+            return key;
+        }
+
+        /// Every root canvas in the scene: what could lie over the camera view.
+        private static Canvas[] RootCanvases() =>
+            Object.FindObjectsByType<Canvas>().Where(c => c.isRootCanvas && c.isActiveAndEnabled).ToArray();
 
         [UnityTest]
         public IEnumerator Tap_OpensSettings_AndComesBack()
         {
-            _touch = InputSystem.AddDevice<Touchscreen>();
-            yield return ScanTestScene.Load(CompanionDevice.AndroidPhone);
-            Assert.IsNull(CompanionRig.Instance.RightRay, "phones have no rays; touch drives the panel");
-            yield return ScanTestScene.WaitForButton("Settings");
+            yield return LoadPhone(null);
+            ScanApp app = ScanTestScene.App();
+            Assert.AreEqual(RenderMode.ScreenSpaceOverlay, app.Panel.Canvas.renderMode, "on a device's own screen the panel is an overlay");
+            Assert.IsTrue(app.Dock.Visible);
+            Assert.IsFalse(app.Panel.CardVisible, "the main page is the dock alone");
 
             yield return Tap("Settings");
             Assert.IsNotNull(ScanTestScene.FindButton("Back"), "a tap on Settings did not open it");
+            Assert.IsTrue(app.Panel.CardVisible, "an open page fills the screen");
+            Assert.IsFalse(app.Dock.Visible);
             yield return Tap("Back");
-            Assert.IsNotNull(ScanTestScene.FindButton("Start"), "a tap on Back did not return to the main panel");
+            Assert.IsNotNull(ScanTestScene.FindButton("Start"), "a tap on Back did not return to the main page");
+            Assert.IsFalse(app.Panel.CardVisible, "and the page is gone again");
+            Assert.IsTrue(app.Dock.Visible);
         }
 
         [UnityTest]
-        public IEnumerator ThePhonePanel_StaysInFront_ShowsTheScansState_AndTapsClick()
+        public IEnumerator ThePhone_ShowsTheScansStateSmall_OnTheScreen_AndTapsClick()
         {
-            _touch = InputSystem.AddDevice<Touchscreen>();
-            yield return ScanTestScene.Load(CompanionDevice.AndroidPhone);
-            yield return ScanTestScene.WaitForButton("Settings");
+            yield return LoadPhone(null);
             ScanApp app = ScanTestScene.App();
-            Assert.IsNull(app.Anchor, "a phone has no hands to hold the panel: it stays in front");
+            Assert.IsNull(app.Anchor, "a phone has no hands to hold a panel");
+            Assert.IsTrue(app.Panel.OnScreen, "a phone's panel is on its screen, not in the room");
+            Assert.IsNotNull(app.Dock);
             Assert.IsNotNull(app.Status);
             Assert.AreEqual("READY", app.Status.Badge);
             Assert.AreEqual("none yet", app.Status.Value(ScanStatusView.Frames));
+            Assert.AreEqual("READY", app.Dock.ChipBadge, "the chip shows the badge");
+            StringAssert.StartsWith("Server ", app.Dock.ChipLine, "and before a scan the server's state");
+            Assert.IsFalse(app.Dock.MessageShown, "the capture's start-up summary is not shown as a message");
             Assert.IsNull(CompanionRig.Instance.Haptics, "no motors to pulse on a phone");
+
             int played = CompanionRig.Instance.Sounds.Played;
             yield return Tap("Settings");
             Assert.IsNotNull(ScanTestScene.FindButton("Back"));
             Assert.Greater(CompanionRig.Instance.Sounds.Played, played, "a tap plays the click");
+            Assert.IsNotNull(ScanTestScene.FindButton("Withdraw"), "the phone's Withdraw is on the Settings page");
+            yield return Tap("Back");
+
+            yield return Tap(app.Dock.Chip, "the state chip");
+            Assert.AreEqual("Status", app.Page, "a tap on the chip opens the status page");
+            Assert.AreEqual("Scan status", app.Panel.Title.text);
+            Assert.IsTrue(app.Panel.CardVisible);
+            yield return Tap("Back");
+            Assert.AreEqual("Main", app.Page);
+        }
+
+        [UnityTest]
+        public IEnumerator EveryButton_HasAnIcon_AndALabel_OnThePhoneToo()
+        {
+            yield return LoadPhone(true);
+            ScanApp app = ScanTestScene.App();
+            foreach (KeyValuePair<string, IReadOnlyList<Button>> page in app.ButtonsByPage())
+            {
+                foreach (Button button in page.Value)
+                {
+                    if (button == app.Dock.Chip) continue;
+                    var icon = button.GetComponent<IconButton>();
+                    Assert.IsNotNull(icon, page.Key + "/" + button.name + " is not an icon button");
+                    Assert.AreNotEqual(UiIcon.None, icon.IconId, page.Key + "/" + button.name + " has no icon");
+                    Assert.IsNotEmpty(icon.Label.text, page.Key + "/" + button.name + " has no label");
+                    Assert.AreEqual(page.Key == "Main", icon.Stacked, page.Key + "/" + button.name + ": the bar's buttons have their icons above their labels");
+                }
+            }
+            Assert.AreEqual(ButtonTone.Primary, ScanTestScene.FindButton("Start").GetComponent<IconButton>().Tone);
+        }
+
+        [UnityTest]
+        public IEnumerator EveryButtonOnEveryPage_IsTapped_InPortrait() => TapEveryButtonOnEveryPage(true);
+
+        [UnityTest]
+        public IEnumerator EveryButtonOnEveryPage_IsTapped_InLandscape() => TapEveryButtonOnEveryPage(false);
+
+        private IEnumerator TapEveryButtonOnEveryPage(bool portrait)
+        {
+            yield return LoadPhone(portrait);
+            ScanApp app = ScanTestScene.App();
+            Camera camera = CompanionRig.Instance.Camera;
+            Assert.AreEqual(RenderMode.ScreenSpaceCamera, app.Panel.Canvas.renderMode, "the test draws a phone's screen into a texture");
+            Assert.AreEqual(portrait, camera.pixelHeight > camera.pixelWidth, "the phone is held " + (portrait ? "upright" : "sideways"));
+            string tag = AddTag(app);
+            // The app stops refreshing (its own updates and the capture's events), so each page stays as shown while its
+            // buttons are tapped one by one.
+            app.enabled = false;
+            app.FrozenForTests = true;
+
+            float dp = app.Panel.ScreenArea.PixelsPerDp;
+            Rect screen = ScanTestScene.ScreenOf(app.Panel.Canvas);
+            var pressed = new List<string>();
+            var report = new StringBuilder();
+            foreach (KeyValuePair<string, IReadOnlyList<Button>> page in app.ButtonsByPage())
+            {
+                if (page.Key == "Tag") app.ShowTagForTests(tag);
+                else app.ShowForTests(page.Key);
+                yield return null;
+                Assert.AreEqual(page.Key, app.Page, "the " + page.Key + " page opened");
+                Assert.AreEqual(page.Key != "Main", app.Panel.CardVisible, page.Key + ": only the main page leaves the camera view open");
+                foreach (Button button in page.Value)
+                {
+                    // Start and Stop share a place: show only the one under test. A button that cannot be pressed now
+                    // is made pressable.
+                    foreach (Button other in page.Value) other.gameObject.SetActive(other == button || (other.name != "Start" && other.name != "Stop"));
+                    button.gameObject.SetActive(true);
+                    button.interactable = true;
+                    int clicks = 0;
+                    button.onClick.RemoveAllListeners();
+                    button.onClick.AddListener(() => clicks++);
+                    yield return null;
+
+                    string what = page.Key + "/" + button.name;
+                    Rect r = ScanTestScene.ScreenRect((RectTransform)button.transform);
+                    // The hit area in dp: the rect, grown by a negative raycast padding (the chip's; canvas units, so dp).
+                    Vector4 pad = button.targetGraphic != null ? button.targetGraphic.raycastPadding : Vector4.zero;
+                    float width = r.width / dp - pad.x - pad.z, height = r.height / dp - pad.y - pad.w;
+                    Assert.IsTrue(screen.Contains(r.min) && screen.Contains(r.max - Vector2.one * 0.01f), what + " is not wholly on the screen: " + r + " in " + screen);
+                    Assert.GreaterOrEqual(Mathf.Min(width, height), 44f - 0.01f, what + " is smaller than a fingertip's 44 dp: " + width + " by " + height + " dp");
+                    yield return Tap(button, what);
+                    Assert.AreEqual(1, clicks, what + " was not pressed by a tap at " + ScanTestScene.ScreenPoint((RectTransform)button.transform) + " (" + r + ")");
+                    pressed.Add(what);
+                    var icon = button.GetComponent<IconButton>();
+                    report.AppendLine(what + " | " + (icon != null ? "\"" + icon.Label.text + "\"" : "state chip") + " | " +
+                                      width.ToString("0") + " x " + height.ToString("0") + " dp");
+                }
+            }
+            TestContext.WriteLine((portrait ? "Portrait" : "Landscape") + " (" + screen.width + "x" + screen.height + " px, " + dp + " px/dp): page/button | label | hit area\n" + report);
+            Assert.AreEqual(app.ButtonsByPage().Values.Sum(b => b.Count), pressed.Count, "every button was tapped");
+            CollectionAssert.IsSubsetOf(new[] { "Main/Start", "Main/Stop", "Main/AddTag", "Main/Detect", "Main/Settings", "Main/StatusChip",
+                                                "Status/Back", "Consent/Allow", "Consent/Decline", "Settings/Back", "Settings/EditServer",
+                                                "Settings/ResetServer", "Settings/Backend", "Settings/Withdraw", "Tag/Done", "Tag/Keyboard",
+                                                "Tag/Confirm", "Tag/Delete", "Tag/Label window", "Placing/Cancel" }, pressed);
+        }
+
+        [UnityTest]
+        public IEnumerator WhileAScanRecords_TheCameraViewStaysMostlyClear_InPortrait() => RecordingLeavesTheViewClear(true);
+
+        [UnityTest]
+        public IEnumerator WhileAScanRecords_TheCameraViewStaysMostlyClear_InLandscape() => RecordingLeavesTheViewClear(false);
+
+        private IEnumerator RecordingLeavesTheViewClear(bool portrait)
+        {
+            yield return LoadPhone(portrait);
+            ScanApp app = ScanTestScene.App();
+            Camera camera = CompanionRig.Instance.Camera;
+            Rect screen = ScanTestScene.ScreenOf(app.Panel.Canvas);
+
+            // The panel as while a scan records (none is opened: nothing is sent).
+            app.SetPhaseForTests("Recording");
+            yield return null;
+            Assert.IsNotNull(ScanTestScene.FindButton("Stop"), "Stop shows while a scan records");
+            Assert.IsNull(ScanTestScene.FindButton("Start"));
+            StringAssert.StartsWith("● REC", app.Dock.ChipBadge, "the chip says the scan records");
+            Assert.IsFalse(app.Panel.CardVisible, "no page lies over the view while recording");
+            ScanTestScene.Coverage recording = ScanTestScene.Measure(screen, RootCanvases());
+
+            // At its fullest: a message under the chip as well (Add tag found no surface, say).
+            app.NoticeForTests("nothing there to tag: point at a surface within 4 m");
+            yield return null;
+            Assert.IsTrue(app.Dock.MessageShown, "a new message shows under the chip");
+            ScanTestScene.Coverage withMessage = ScanTestScene.Measure(screen, RootCanvases());
+
+            // What phones showed before: the wide world card, 900 by 780 mm, placed 80 cm in front as it was.
+            WorldPanel wide = WorldPanel.Create("Wide panel, as before", ScanApp.WidePanelSize, DisplayKind.Screen, camera, PanelStyle.Wide);
+            _made.Add(wide.gameObject);
+            wide.distance = 0.8f;
+            wide.PlaceInFront();
+            yield return null;
+            ScanTestScene.Coverage before = ScanTestScene.Measure(screen, wide.Canvas);
+            wide.gameObject.SetActive(false);
+
+            // An open page fills the screen, and only while it is open.
+            app.ShowForTests("Settings");
+            yield return null;
+            ScanTestScene.Coverage page = ScanTestScene.Measure(screen, app.Panel.Canvas);
+
+            TestContext.WriteLine("{0} ({1}x{2} px): while recording the UI covers {3:P1} of the camera view ({4:P1} with a message), " +
+                                  "the middle {5:P0}; the wide card covered {6:P1}; an open page covers {7:P1}.\nRecording: {8}\nWith a message: {9}",
+                                  portrait ? "Portrait" : "Landscape", screen.width, screen.height, recording.Screen, withMessage.Screen,
+                                  withMessage.Middle, before.Screen, page.Screen, recording.Parts, withMessage.Parts);
+            Assert.Less(recording.Screen, 0.15f, "while a scan records the dock covers little of the camera view: " + recording.Parts);
+            Assert.Less(withMessage.Screen, 0.20f, "even with a message: " + withMessage.Parts);
+            Assert.AreEqual(0f, recording.Middle, "the middle of the view is clear");
+            Assert.AreEqual(0f, withMessage.Middle, "the middle of the view is clear with a message too: " + withMessage.Parts);
+            Assert.Greater(before.Screen, 2f * recording.Screen, "the wide card covered far more of the view (the measure's own check)");
+            Assert.Greater(page.Screen, 0.8f, "an open page fills the screen");
+        }
+
+        [UnityTest]
+        public IEnumerator TheDock_KeepsToTheSafeArea()
+        {
+            // A phone with a 32 dp camera cutout at the top and a 24 dp gesture bar at the bottom.
+            float dp = ScreenTestSurface.PhonePixelsPerDp;
+            var safe = new Rect(0f, 24f * dp, ScreenTestSurface.PhoneShortSide, ScreenTestSurface.PhoneLongSide - 56f * dp);
+            yield return LoadPhone(true, safe);
+            ScanApp app = ScanTestScene.App();
+            Rect bar = ScanTestScene.ScreenRect(app.Dock.Bar);
+            Rect chip = ScanTestScene.ScreenRect((RectTransform)app.Dock.Chip.transform);
+            Assert.AreEqual(safe.yMin + ScanPhoneDock.Margin * dp, bar.yMin, 1f, "the bar sits just above the gesture bar");
+            Assert.AreEqual(safe.center.x, bar.center.x, 1f, "centred");
+            Assert.AreEqual(safe.yMax - ScanPhoneDock.Margin * dp, chip.yMax, 1f, "the chip sits just below the cutout");
+            yield return Tap("Settings");
+            Rect card = ScanTestScene.ScreenRect(app.Panel.Card);
+            Assert.GreaterOrEqual(card.yMin, safe.yMin, "an open page keeps out of the gesture bar");
+            Assert.LessOrEqual(card.yMax, safe.yMax, "and the cutout");
+        }
+
+        [UnityTest]
+        public IEnumerator TheDock_FollowsTheScreen_WhenThePhoneTurns()
+        {
+            yield return LoadPhone(true);
+            ScanApp app = ScanTestScene.App();
+            float dp = app.Panel.ScreenArea.PixelsPerDp;
+            float upright = ScanTestScene.ScreenRect(app.Dock.Bar).width / dp;
+
+            // The phone turns sideways: its camera's screen is landscape now.
+            Camera camera = CompanionRig.Instance.Camera;
+            var sideways = new RenderTexture(ScreenTestSurface.PhoneLongSide, ScreenTestSurface.PhoneShortSide, 24) { name = "Screen for tests, turned" };
+            _made.Add(sideways);
+            camera.targetTexture = sideways;
+            yield return null;
+            yield return null;
+            Assert.IsFalse(app.Panel.ScreenArea.Portrait);
+            Rect screen = ScanTestScene.ScreenOf(app.Panel.Canvas);
+            Rect bar = ScanTestScene.ScreenRect(app.Dock.Bar);
+            Assert.AreEqual(ScanPhoneDock.Margin * dp, bar.yMin - screen.yMin, 1f, "the bar stays on the lower edge");
+            Assert.AreEqual(screen.center.x, bar.center.x, 1f, "centred");
+            Assert.Greater(bar.width / dp, upright, "and grows to its full width (" + upright.ToString("0") + " dp upright)");
+            yield return Tap("Settings");
+            Assert.IsNotNull(ScanTestScene.FindButton("Back"), "taps still land after the turn");
+            Rect card = ScanTestScene.ScreenRect(app.Panel.Card);
+            Assert.AreEqual(PanelStyle.Screen.MaxWidth, card.width / dp, 1f, "the page is as wide as it reads well");
         }
     }
 }

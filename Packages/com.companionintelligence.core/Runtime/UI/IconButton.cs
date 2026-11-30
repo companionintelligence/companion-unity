@@ -29,6 +29,8 @@ namespace Companion.Core.UI
         public ButtonTone Tone { get; private set; }
         /// <summary>True between a press and its release on this button.</summary>
         public bool Pressed { get; private set; }
+        /// <summary>True: the icon above the label, both centred (a phone's bar of narrow buttons); false: side by side.</summary>
+        public bool Stacked { get; private set; }
 
         private CanvasGroup _group;
         private float _iconSize;
@@ -72,6 +74,14 @@ namespace Companion.Core.UI
             Layout();
         }
 
+        /// <summary>Puts the icon above the label (<paramref name="stacked"/>) or beside it.</summary>
+        public void SetStacked(bool stacked)
+        {
+            if (Stacked == stacked) return;
+            Stacked = stacked;
+            Layout();
+        }
+
         /// <summary>Centres the icon and the label as a group: the label as wide as its text, never wider than the button allows.</summary>
         public void Layout()
         {
@@ -90,6 +100,11 @@ namespace Companion.Core.UI
                     WorldUi.Stretch(Label.rectTransform, Vector2.zero, Vector2.one, new Vector2(_padding * 0.5f, 0f), new Vector2(-_padding * 0.5f, 0f));
                     Label.alignment = TextAnchor.MiddleCenter;
                 }
+                return;
+            }
+            if (Stacked)
+            {
+                LayoutStacked(width, height, hasLabel);
                 return;
             }
             float icon = Mathf.Min(_iconSize, height - _padding);
@@ -117,6 +132,45 @@ namespace Companion.Core.UI
                 PlaceLeftMiddle(Label.rectTransform, left + icon + gap, Mathf.Max(labelWidth, 0.01f), height);
                 Label.alignment = TextAnchor.MiddleLeft;
             }
+        }
+
+        /// <summary>
+        /// The icon above a one-line label, the two centred as a group: the label as wide as the button allows, a size
+        /// smaller (down to three quarters) when its text is too long, and the icon smaller when the button is short.
+        /// </summary>
+        private void LayoutStacked(float width, float height, bool hasLabel)
+        {
+            float room = Mathf.Max(1f, width - _padding);
+            float line = 0f, gap = 0f;
+            if (hasLabel)
+            {
+                if (_fontSize <= 0) _fontSize = Label.fontSize;
+                Label.resizeTextForBestFit = false;
+                Label.fontSize = _fontSize;
+                float preferred = PreferredLabelWidth();
+                if (preferred > room && preferred > 0f)
+                    Label.fontSize = Mathf.Max(Mathf.CeilToInt(_fontSize * 0.75f), Mathf.FloorToInt(_fontSize * room / preferred));
+                Label.horizontalOverflow = PreferredLabelWidth() <= room ? HorizontalWrapMode.Overflow : HorizontalWrapMode.Wrap;
+                line = Label.fontSize * 1.3f;
+                gap = Mathf.Max(1f, _fontSize * 0.25f);
+            }
+            float icon = Mathf.Max(1f, Mathf.Min(_iconSize, height - _padding - line - gap));
+            float bottom = (height - (icon + gap + line)) * 0.5f;
+            PlaceBottomCentre(Icon.rectTransform, width * 0.5f, bottom + line + gap, icon, icon);
+            if (Label != null)
+            {
+                PlaceBottomCentre(Label.rectTransform, width * 0.5f, bottom, room, Mathf.Max(line, 0.01f));
+                Label.alignment = TextAnchor.MiddleCenter;
+            }
+        }
+
+        private static void PlaceBottomCentre(RectTransform rect, float centre, float bottom, float width, float height)
+        {
+            rect.anchorMin = Vector2.zero;
+            rect.anchorMax = Vector2.zero;
+            rect.pivot = new Vector2(0.5f, 0f);
+            rect.sizeDelta = new Vector2(width, height);
+            rect.anchoredPosition = new Vector2(centre, bottom);
         }
 
         /// <summary>The label's width in canvas units, measured at a fine pixel scale (glyph advances are rounded to whole

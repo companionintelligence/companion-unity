@@ -67,5 +67,101 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             Assert.IsNotNull(app, "the scene has a ScanApp");
             return app;
         }
+
+        /// The camera a canvas is seen through for screen positions: none for an overlay (its world space is the screen's).
+        private static Camera EventCamera(Canvas canvas)
+        {
+            Canvas root = canvas.rootCanvas;
+            return root.renderMode == RenderMode.ScreenSpaceOverlay ? null : root.worldCamera;
+        }
+
+        /// The screen a canvas is drawn on, in pixels: a camera's (its target texture's), or the game view's.
+        public static Rect ScreenOf(Canvas canvas)
+        {
+            Camera camera = EventCamera(canvas);
+            return camera != null ? camera.pixelRect : new Rect(0f, 0f, Screen.width, Screen.height);
+        }
+
+        /// Where a UI element is on its screen, in pixels from the lower left.
+        public static Rect ScreenRect(RectTransform rect)
+        {
+            Camera camera = EventCamera(rect.GetComponentInParent<Canvas>());
+            var corners = new Vector3[4];
+            rect.GetWorldCorners(corners);
+            Vector2 min = new Vector2(float.MaxValue, float.MaxValue), max = new Vector2(float.MinValue, float.MinValue);
+            foreach (Vector3 corner in corners)
+            {
+                Vector2 p = RectTransformUtility.WorldToScreenPoint(camera, corner);
+                min = Vector2.Min(min, p);
+                max = Vector2.Max(max, p);
+            }
+            return Rect.MinMaxRect(min.x, min.y, max.x, max.y);
+        }
+
+        /// The centre of a UI element on its screen: where a finger taps it.
+        public static Vector2 ScreenPoint(RectTransform rect) => ScreenRect(rect).center;
+
+        /// How much of a screen the visible UI covers.
+        public struct Coverage
+        {
+            /// The share of the whole screen under some visible part of the UI.
+            public float Screen;
+            /// The share of the screen's middle (<see cref="MiddleX"/> across, <see cref="MiddleY"/> up) that is covered.
+            public float Middle;
+            public string Parts;
+        }
+
+        public static readonly Vector2 MiddleX = new Vector2(0.2f, 0.8f);
+        public static readonly Vector2 MiddleY = new Vector2(0.25f, 0.75f);
+
+        /// <summary>
+        /// Measures what the visible parts of the given canvases cover on <paramref name="screen"/>, on a grid of 8 pixel
+        /// cells: every active, enabled graphic that draws something (an image with some opacity, a text with some text),
+        /// its whole rect, so a label counts as wide as its box.
+        /// </summary>
+        public static Coverage Measure(Rect screen, params Canvas[] canvases)
+        {
+            const float cell = 8f;
+            int columns = Mathf.CeilToInt(screen.width / cell), rows = Mathf.CeilToInt(screen.height / cell);
+            var covered = new bool[columns, rows];
+            var parts = new System.Text.StringBuilder();
+            foreach (Canvas canvas in canvases)
+            {
+                foreach (Graphic graphic in canvas.GetComponentsInChildren<Graphic>(false))
+                {
+                    if (!graphic.enabled || !graphic.gameObject.activeInHierarchy) continue;
+                    if (graphic is Text text && string.IsNullOrEmpty(text.text)) continue;
+                    if (graphic.color.a <= 0.02f || graphic.canvasRenderer.GetInheritedAlpha() <= 0.02f) continue;
+                    Rect r = ScreenRect(graphic.rectTransform);
+                    int x0 = Mathf.Max(0, Mathf.FloorToInt((r.xMin - screen.xMin) / cell)), x1 = Mathf.Min(columns - 1, Mathf.CeilToInt((r.xMax - screen.xMin) / cell) - 1);
+                    int y0 = Mathf.Max(0, Mathf.FloorToInt((r.yMin - screen.yMin) / cell)), y1 = Mathf.Min(rows - 1, Mathf.CeilToInt((r.yMax - screen.yMin) / cell) - 1);
+                    if (x1 < x0 || y1 < y0) continue;
+                    // The log names the outermost visible pieces (a bar, a chip, a card), not every label inside them.
+                    Transform parent = graphic.transform.parent;
+                    if (parent == null || parent.GetComponent<Graphic>() == null)
+                        parts.Append(graphic.name).Append(' ').Append(Mathf.RoundToInt(r.width)).Append('x').Append(Mathf.RoundToInt(r.height)).Append("; ");
+                    for (int x = x0; x <= x1; x++)
+                    for (int y = y0; y <= y1; y++)
+                        covered[x, y] = true;
+                }
+            }
+            int all = 0, middle = 0, middleCells = 0;
+            for (int x = 0; x < columns; x++)
+            for (int y = 0; y < rows; y++)
+            {
+                float u = (x + 0.5f) / columns, v = (y + 0.5f) / rows;
+                bool inMiddle = u >= MiddleX.x && u <= MiddleX.y && v >= MiddleY.x && v <= MiddleY.y;
+                if (inMiddle) middleCells++;
+                if (!covered[x, y]) continue;
+                all++;
+                if (inMiddle) middle++;
+            }
+            return new Coverage
+            {
+                Screen = (float)all / (columns * rows),
+                Middle = middleCells > 0 ? (float)middle / middleCells : 0f,
+                Parts = parts.ToString(),
+            };
+        }
     }
 }

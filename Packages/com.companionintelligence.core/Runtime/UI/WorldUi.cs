@@ -9,7 +9,9 @@ namespace Companion.Core.UI
     /// <summary>
     /// World-space uGUI for every device. Panels are canvases in the world, drawn by the XR camera, so they show
     /// on headsets and on see-through glasses. Screen-space overlays and IMGUI never reach a headset's eye buffers
-    /// (the Aura scaffold's IMGUI HUD probably did not draw on the glasses), so this kit has neither.
+    /// (the Aura scaffold's IMGUI HUD probably did not draw on the glasses), so headsets get world canvases only. The
+    /// one exception is a phone or tablet: a flat screen, where a world card in front of the camera would hide the very
+    /// view being scanned, so its apps may dock their controls to the screen (<see cref="CreateScreenCanvas"/>).
     /// <para>Input: XR Interaction Toolkit's <see cref="XRUIInputModule"/> takes controller and hand rays (through
     /// <see cref="TrackedDeviceGraphicRaycaster"/>) as well as touch and the mouse (through
     /// <see cref="GraphicRaycaster"/>), so one panel works on a headset, a phone and a desktop.</para>
@@ -119,6 +121,46 @@ namespace Companion.Core.UI
             var rect = (RectTransform)go.transform;
             rect.sizeDelta = sizeMm;
             rect.localScale = Vector3.one * MetresPerUnit;
+            return canvas;
+        }
+
+        /// <summary>The sorting order of screen canvases: above every world canvas in the raycasts' order.</summary>
+        public const int ScreenSortingOrder = 100;
+
+        /// <summary>Tests only: while set, screen canvases draw into its texture through their camera (see <see cref="ScreenTestSurface"/>).</summary>
+        internal static ScreenTestSurface ScreenForTests;
+
+        /// <summary>
+        /// Makes a canvas over the whole screen of a phone or tablet, measured in dp, with a safe area kept fitted to the
+        /// screen as it turns (<see cref="ScreenArea"/>). It is a screen-space overlay: drawn after the camera image and
+        /// the scene, so no plane, pin or room mesh can hide it, and at the screen's own resolution rather than the
+        /// camera's render scale. Taps and the mouse reach it through its <see cref="GraphicRaycaster"/>; it has no tracked
+        /// device raycaster, since a flat screen has no rays. Never for a headset, whose eye buffers an overlay does not
+        /// reach. <paramref name="camera"/> is the scene's camera: tests draw the canvas through it into a phone-sized
+        /// texture (<see cref="ScreenForTests"/>).
+        /// </summary>
+        public static Canvas CreateScreenCanvas(string name, Camera camera)
+        {
+            var go = new GameObject(name, typeof(RectTransform));
+            var canvas = go.AddComponent<Canvas>();
+            ScreenTestSurface test = ScreenForTests;
+            if (test != null && camera != null)
+            {
+                camera.targetTexture = test.Texture;
+                canvas.renderMode = RenderMode.ScreenSpaceCamera;
+                canvas.worldCamera = camera;
+                canvas.planeDistance = Mathf.Max(0.1f, camera.nearClipPlane * 2f);
+            }
+            else
+            {
+                canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+                test = null;
+            }
+            canvas.sortingOrder = ScreenSortingOrder;
+            var scaler = go.AddComponent<CanvasScaler>();
+            scaler.uiScaleMode = CanvasScaler.ScaleMode.ConstantPixelSize;
+            go.AddComponent<GraphicRaycaster>();
+            go.AddComponent<ScreenArea>().Init(canvas, scaler, test);
             return canvas;
         }
 

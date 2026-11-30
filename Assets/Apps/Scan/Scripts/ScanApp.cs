@@ -35,7 +35,11 @@ namespace Companion.Apps.Scan
     /// On headsets the panel hovers above a hand (HandPanelAnchor), not in front of the person: a controller's grip shows
     /// it above that hand, hides it, or moves it over; with tracked hands, the palm-up pinch. Its main page is the scan's
     /// state at a glance (ScanStatusView: the server's health, keyframes, tagging, the room, the upload), and the scan's
-    /// main events sound and pulse the controllers (ScanFeedback). Phones and the desktop keep the panel in front.
+    /// main events sound and pulse the controllers (ScanFeedback). The desktop keeps the panel in front.
+    ///
+    /// On phones and tablets the camera view is what is being scanned, so the panel is on the screen, not in the world
+    /// (BuildPhonePanel): the main actions in a bar along the screen's lower edge, the scan's state in a small chip at the
+    /// top (ScanPhoneDock), and the other pages full size only while they are open.
     public sealed class ScanApp : MonoBehaviour
     {
         [Tooltip("The Scan server and detection addresses (Companion Core settings: PlayerPrefs, then env, then the build's address, then this asset).")]
@@ -55,7 +59,8 @@ namespace Companion.Apps.Scan
         /// The hand panel, in millimetres: about 31 by 27 degrees at 55 cm, where it is read now that it sits 10 cm beyond
         /// the hand (it was 260 by 215 at 45 cm: the same angular size, grown with the distance).
         public static readonly Vector2 HandPanelSize = new Vector2(300f, 260f);
-        /// The phone and desktop panel, in millimetres, read from about 80 cm.
+        /// The desktop panel, in millimetres, read from about 80 cm. Phones had it too, until it was seen to cover most of
+        /// the camera view (about 58 by 52 degrees at 80 cm; in portrait wider than the view): they dock to the screen now.
         public static readonly Vector2 WidePanelSize = new Vector2(900f, 780f);
 
         /// Seconds between health checks of the Scan server: often while nothing else talks to it, rarely while a scan's
@@ -87,8 +92,12 @@ namespace Companion.Apps.Scan
                 Corner = corner;
             }
 
-            /// The phone panel's: 60 mm buttons read from 80 cm.
+            /// The desktop panel's: 60 mm buttons read from 80 cm.
             public static Layout Wide => new Layout(60f, 52f, 12f, 26, 36f, 12f);
+            /// The pages on a phone's screen, in dp: 52 dp buttons (Android and Material ask for at least 48 dp targets),
+            /// 44 dp quick labels, 8 dp between them, and Material's button sizes, 13 sp labels and 18 dp icons, so the tag
+            /// page's four columns (83 dp each on a phone held upright) keep "Confirm" and "window" on one line.
+            public static Layout Phone => new Layout(52f, 44f, 8f, 13, 18f, 12f);
             /// The hand panel's, read from about 55 cm and touched with a fingertip: 30 mm buttons (3.1 degrees; Meta asks
             /// for at least 2.5 to 3 degrees and 22 mm for hands), 26 mm quick labels, 12 mm between targets (Meta's
             /// minimum spacing for hand tracking), 9 mm labels and 13 mm icons (Meta's 24 dp icon at that distance).
@@ -115,7 +124,8 @@ namespace Companion.Apps.Scan
         private const string TagRule = "Tags are added and changed while a scan records; Space Setup objects at any time.";
         private const string NotRecording = "not changed: a scan's tags are fixed at Stop, which uploads them. Start a scan to tag again.";
 
-        private enum Mode { Main, Consent, Settings, Tag, Placing }
+        /// The panel's pages. Status is the phone's: the full status rows, opened from the dock's chip.
+        private enum Mode { Main, Consent, Settings, Tag, Placing, Status }
 
         private CompanionRig _rig;
         private DeviceTraits _traits;
@@ -132,6 +142,7 @@ namespace Companion.Apps.Scan
         private ARMeshManager _meshes;
         private WorldPanel _panel;
         private HandPanelAnchor _anchor;
+        private ScanPhoneDock _dock;
         private ScanStatusView _status;
         private ScanFeedback _feedback;
         private readonly ScanServerHealth _health = new ScanServerHealth();
@@ -170,8 +181,18 @@ namespace Companion.Apps.Scan
         public ScanStatusView Status => _status;
         public ScanServerHealth Health => _health;
         public ScanFeedback Feedback => _feedback;
+        /// The phone's screen dock (null on headsets and the desktop): tests read it.
+        internal ScanPhoneDock Dock => _dock;
 
         private bool PosesOnly => _profile != null && _capture != null && !_profile.UploadsKeyframes && !_capture.placeholderFrames;
+
+        /// The scan's phase as the panel shows it: the capture's, or the one a test set (<see cref="SetPhaseForTests"/>).
+        private ScanCapture.Phase Phase => _phaseForTests ?? _capture.CurrentPhase;
+        private ScanCapture.Phase? _phaseForTests;
+
+        /// Phones and tablets: a flat screen, no hand rays, AR through AR Foundation. Their panel is on the screen.
+        internal static bool UsesScreenLayout(bool hasRays, DeviceTraits traits) =>
+            !hasRays && !traits.IsHeadset && traits.Display == DisplayKind.Screen && traits.UsesArFoundation;
 
         private IEnumerator Start()
         {
@@ -314,9 +335,15 @@ namespace Companion.Apps.Scan
         /// <item>Tag: Done, Type, Confirm, Delete; above them the quick labels, three rows of four.</item>
         /// <item>Placing: Cancel.</item>
         /// </list>
+        /// Phones and tablets get the screen layout instead (<see cref="BuildPhonePanel"/>).
         private void BuildPanel()
         {
             bool handheld = _rig.LeftRay != null && _rig.RightRay != null;
+            if (UsesScreenLayout(_rig.LeftRay != null || _rig.RightRay != null, _traits))
+            {
+                BuildPhonePanel();
+                return;
+            }
             _layout = handheld ? Layout.Handheld : Layout.Wide;
             _panel = WorldPanel.Create("Companion Scan", handheld ? HandPanelSize : WidePanelSize, _traits.Display, _rig.Camera,
                                        handheld ? PanelStyle.Handheld : PanelStyle.Wide);
@@ -328,16 +355,68 @@ namespace Companion.Apps.Scan
             _start = Add(Mode.Main, "Start", "Start scan", UiIcon.Record, ButtonTone.Primary, theme, 0, 0, 3, OnStart);
             _stop = Add(Mode.Main, "Stop", "Stop scan", UiIcon.Stop, ButtonTone.Danger, theme, 0, 0, 3, () => _capture.StopScan());
             _addTag = Add(Mode.Main, "AddTag", "Add tag", UiIcon.TagAdd, ButtonTone.Normal, theme, 0, 1, 3, OnAddTag);
-            _detect = Add(Mode.Main, "Detect", "Detect: on", UiIcon.Detect, ButtonTone.Normal, theme, 0, 2, 3, () =>
-            {
-                _pinner.detect = !_pinner.detect;
-                Refresh();
-            });
+            _detect = Add(Mode.Main, "Detect", "Detect: on", UiIcon.Detect, ButtonTone.Normal, theme, 0, 2, 3, ToggleDetect);
             _spaceSetup = Add(Mode.Main, "SpaceSetup", "Space Setup", UiIcon.Room, ButtonTone.Normal, theme, 1, 0, 3, OnSpaceSetup);
             Add(Mode.Main, "Settings", "Settings", UiIcon.Settings, ButtonTone.Normal, theme, 1, 1, 3, () => Show(Mode.Settings));
             _withdraw = Add(Mode.Main, "Withdraw", "Withdraw", UiIcon.Withdraw, ButtonTone.Caution, theme, 1, 2, 3, OnWithdraw);
             _status = ScanStatusView.Create(_panel, ButtonsTop(Mode.Main));
 
+            AddConsentPage(theme);
+            Add(Mode.Settings, "Back", "Back", UiIcon.Back, ButtonTone.Normal, theme, 0, 0, 3, () => Show(Mode.Main));
+            Add(Mode.Settings, "EditServer", "Type address", UiIcon.Keyboard, ButtonTone.Normal, theme, 0, 1, 3, OnEditServer);
+            Add(Mode.Settings, "ResetServer", "Use build's", UiIcon.Reset, ButtonTone.Normal, theme, 0, 2, 3, () => SetServer(null));
+            Add(Mode.Settings, "Backend", "Tagging: /infer", UiIcon.Swap, ButtonTone.Normal, theme, 1, 0, 3, ToggleBackend, 3);
+            AddTagPage(theme);
+            Add(Mode.Placing, "Cancel", "Cancel", UiIcon.Close, ButtonTone.Normal, theme, 0, 0, 3, () => Show(Mode.Main));
+            Show(Mode.Main);
+        }
+
+        /// <summary>
+        /// The phone's and tablet's panel, on the screen (<see cref="WorldPanel.CreateOnScreen"/>, measured in dp): the wide
+        /// world card covered most of the camera view, which on a phone is the very view being scanned.
+        /// <list type="bullet">
+        /// <item>Main: the dock alone (<see cref="ScanPhoneDock"/>), over the camera view: the bar along the screen's lower
+        /// edge (Start or Stop, Add tag, Detect, Settings) and the state chip at the top, which opens the Status page.</item>
+        /// <item>Status: the status rows (as the headsets' main page shows them) and Back.</item>
+        /// <item>Consent, Tag and Placing: as on headsets. Settings: as on headsets, with Withdraw beside the tagging
+        /// service (Space Setup is Quest's).</item>
+        /// </list>
+        /// Every page but Main fills the screen's safe area, and only while it is open.
+        /// </summary>
+        private void BuildPhonePanel()
+        {
+            _layout = Layout.Phone;
+            _panel = WorldPanel.CreateOnScreen("Companion Scan", _traits.Display, _rig.Camera, PanelStyle.Screen);
+            _panel.transform.SetParent(transform, false);
+            _dock = ScanPhoneDock.Create(_panel);
+            UiTheme theme = _panel.Theme;
+
+            _start = AddToBar("Start", "Start scan", UiIcon.Record, ButtonTone.Primary, 0, OnStart);
+            _stop = AddToBar("Stop", "Stop scan", UiIcon.Stop, ButtonTone.Danger, 0, () => _capture.StopScan());
+            _addTag = AddToBar("AddTag", "Add tag", UiIcon.TagAdd, ButtonTone.Normal, 1, OnAddTag);
+            _detect = AddToBar("Detect", "Detect: on", UiIcon.Detect, ButtonTone.Normal, 2, ToggleDetect);
+            AddToBar("Settings", "Settings", UiIcon.Settings, ButtonTone.Normal, 3, () => Show(Mode.Settings));
+            _dock.Chip.onClick.AddListener(() => Show(Mode.Status));
+            Register(Mode.Main, _dock.Chip);
+
+            Add(Mode.Status, "Back", "Back", UiIcon.Back, ButtonTone.Normal, theme, 0, 0, 3, () => Show(Mode.Main));
+            _status = ScanStatusView.Create(_panel, ButtonsTop(Mode.Status));
+
+            AddConsentPage(theme);
+            Add(Mode.Settings, "Back", "Back", UiIcon.Back, ButtonTone.Normal, theme, 0, 0, 3, () => Show(Mode.Main));
+            Add(Mode.Settings, "EditServer", "Type address", UiIcon.Keyboard, ButtonTone.Normal, theme, 0, 1, 3, OnEditServer);
+            Add(Mode.Settings, "ResetServer", "Use build's", UiIcon.Reset, ButtonTone.Normal, theme, 0, 2, 3, () => SetServer(null));
+            Add(Mode.Settings, "Backend", "Tagging: /infer", UiIcon.Swap, ButtonTone.Normal, theme, 1, 0, 3, ToggleBackend, 2);
+            _withdraw = Add(Mode.Settings, "Withdraw", "Withdraw", UiIcon.Withdraw, ButtonTone.Caution, theme, 1, 2, 3, OnWithdraw);
+            AddTagPage(theme);
+            Add(Mode.Placing, "Cancel", "Cancel", UiIcon.Close, ButtonTone.Normal, theme, 0, 0, 3, () => Show(Mode.Main));
+            // The capture's start-up summary goes to the log; the dock's messages are what happens from here on.
+            _dock.Seed(_capture.Status);
+            Show(Mode.Main);
+        }
+
+        private void AddConsentPage(UiTheme theme)
+        {
             Add(Mode.Consent, "Allow", ScanConsent.Allow, UiIcon.Check, ButtonTone.Primary, theme, 0, 0, 2, () =>
             {
                 ScanConsent.Grant(_capture.ServerAddress);
@@ -345,16 +424,10 @@ namespace Companion.Apps.Scan
                 BeginScan();
             });
             Add(Mode.Consent, "Decline", ScanConsent.Decline, UiIcon.Close, ButtonTone.Normal, theme, 0, 1, 2, () => Show(Mode.Main));
+        }
 
-            Add(Mode.Settings, "Back", "Back", UiIcon.Back, ButtonTone.Normal, theme, 0, 0, 3, () => Show(Mode.Main));
-            Add(Mode.Settings, "EditServer", "Type address", UiIcon.Keyboard, ButtonTone.Normal, theme, 0, 1, 3, OnEditServer);
-            Add(Mode.Settings, "ResetServer", "Use build's", UiIcon.Reset, ButtonTone.Normal, theme, 0, 2, 3, () => SetServer(null));
-            Add(Mode.Settings, "Backend", "Tagging: /infer", UiIcon.Swap, ButtonTone.Normal, theme, 1, 0, 3, () =>
-            {
-                _pinner.backend = _pinner.backend == DetectionPinner.Backend.Infer ? DetectionPinner.Backend.Detect : DetectionPinner.Backend.Infer;
-                Refresh();
-            }, 3);
-
+        private void AddTagPage(UiTheme theme)
+        {
             Add(Mode.Tag, "Done", "Done", UiIcon.Back, ButtonTone.Normal, theme, 0, 0, 4, () => Show(Mode.Main));
             Add(Mode.Tag, "Keyboard", "Type", UiIcon.Keyboard, ButtonTone.Normal, theme, 0, 1, 4, OnTagKeyboard);
             Add(Mode.Tag, "Confirm", "Confirm", UiIcon.Confirm, ButtonTone.Normal, theme, 0, 2, 4, () =>
@@ -369,9 +442,33 @@ namespace Companion.Apps.Scan
                 string label = quick[i];
                 Add(Mode.Tag, "Label " + label, label, UiIcons.ForLabel(label), ButtonTone.Normal, theme, 3 - i / 4, i % 4, 4, () => OnQuickLabel(label));
             }
+        }
 
-            Add(Mode.Placing, "Cancel", "Cancel", UiIcon.Close, ButtonTone.Normal, theme, 0, 0, 3, () => Show(Mode.Main));
-            Show(Mode.Main);
+        private void ToggleDetect()
+        {
+            _pinner.detect = !_pinner.detect;
+            Refresh();
+        }
+
+        private void ToggleBackend()
+        {
+            _pinner.backend = _pinner.backend == DetectionPinner.Backend.Infer ? DetectionPinner.Backend.Detect : DetectionPinner.Backend.Infer;
+            Refresh();
+        }
+
+        /// A button in column <paramref name="column"/> of the phone's bar, on the main page.
+        private Button AddToBar(string name, string text, UiIcon icon, ButtonTone tone, int column, UnityEngine.Events.UnityAction onClick)
+        {
+            Button button = _dock.AddButton(name, text, icon, tone, column);
+            button.onClick.AddListener(onClick);
+            Register(Mode.Main, button);
+            return button;
+        }
+
+        private void Register(Mode mode, Button button)
+        {
+            if (!_buttons.TryGetValue(mode, out List<Button> list)) _buttons[mode] = list = new List<Button>();
+            list.Add(button);
         }
 
         /// A button in row <paramref name="row"/> (0 at the bottom) of its page's grid, in column <paramref name="column"/> of
@@ -392,8 +489,7 @@ namespace Companion.Apps.Scan
                             new Vector2(from * gap, bottom), new Vector2(to * gap - gap, bottom + height));
             button.GetComponent<IconButton>().Layout();
             button.onClick.AddListener(onClick);
-            if (!_buttons.TryGetValue(mode, out List<Button> list)) _buttons[mode] = list = new List<Button>();
-            list.Add(button);
+            Register(mode, button);
             return button;
         }
 
@@ -423,15 +519,34 @@ namespace Companion.Apps.Scan
             {
                 foreach (Button button in pair.Value) button.gameObject.SetActive(pair.Key == mode);
             }
-            WorldUi.Stretch(_panel.Body.rectTransform, Vector2.zero, Vector2.one, new Vector2(0, ButtonsTop(mode)), Vector2.zero);
-            // The main page shows the status rows; the others their own text. The long consent text is a size smaller.
-            if (_status != null) _status.SetVisible(mode == Mode.Main);
-            _panel.Body.gameObject.SetActive(mode != Mode.Main);
+            // The phone's main page has no card: its buttons are in the dock.
+            if (_dock == null || mode != Mode.Main)
+                WorldUi.Stretch(_panel.Body.rectTransform, Vector2.zero, Vector2.one, new Vector2(0, ButtonsTop(mode)), Vector2.zero);
+            // The status rows show on the main page (the phone's Status page); the others show their own text. The long
+            // consent text is a size smaller.
+            bool rows = StatusRowsShown;
+            if (_status != null) _status.SetVisible(rows);
+            _panel.Body.gameObject.SetActive(!rows);
             int body = _panel.Style.BodySize;
             _panel.Body.fontSize = mode == Mode.Consent || mode == Mode.Tag ? Mathf.Max(1, body - 1) : body;
+            if (_dock != null)
+            {
+                // A phone shows its main page as the dock alone, over the camera view; every other page fills the screen,
+                // and only while it is open.
+                bool page = mode != Mode.Main;
+                _panel.SetCardVisible(page);
+                _dock.SetVisible(!page);
+                // A short landscape screen: a long page's text gets a little smaller rather than lose its last lines.
+                _panel.Body.resizeTextForBestFit = true;
+                _panel.Body.resizeTextMaxSize = _panel.Body.fontSize;
+                _panel.Body.resizeTextMinSize = Mathf.Max(1, _panel.Body.fontSize - 3);
+            }
             _panel.SetTitleIcon(TitleIcon(mode));
             if (refresh) Refresh();
         }
+
+        /// The status rows show on headsets' main page, and on the phone's Status page (its main page is the dock).
+        private bool StatusRowsShown => _dock != null ? _mode == Mode.Status : _mode == Mode.Main;
 
         private UiIcon TitleIcon(Mode mode)
         {
@@ -456,6 +571,21 @@ namespace Companion.Apps.Scan
         {
             _tagKey = key;
             Show(Mode.Tag, false);
+        }
+
+        /// Tests only: the panel shows the scan in this phase (by name; null for the capture's own) without starting one,
+        /// so nothing is sent anywhere.
+        internal void SetPhaseForTests(string phase)
+        {
+            _phaseForTests = string.IsNullOrEmpty(phase) ? (ScanCapture.Phase?)null : (ScanCapture.Phase)Enum.Parse(typeof(ScanCapture.Phase), phase);
+            Refresh();
+        }
+
+        /// Tests only: a notice, as the app's own actions leave one.
+        internal void NoticeForTests(string text)
+        {
+            _notice = text ?? "";
+            Refresh();
         }
 
         /// The panel's pages, by name, and the buttons on each (tests and agent tools list them).
@@ -554,7 +684,7 @@ namespace Companion.Apps.Scan
             else _panel.PlaceInFront();
         }
 
-        private bool Recording => _capture.CurrentPhase == ScanCapture.Phase.Recording;
+        private bool Recording => Phase == ScanCapture.Phase.Recording;
 
         /// Why a change to a tag was not made: most often the scan stopped (the keyboard was open, or the app paused).
         private string NotChanged(string key)
@@ -758,8 +888,10 @@ namespace Companion.Apps.Scan
         {
             UpdateKeyboard();
             if (_mode == Mode.Placing) UpdatePlacing();
-            if (_status != null && _mode == Mode.Main && _panel.ContentVisible) _status.Animate(Time.unscaledTime);
-            if (_panel == null || Time.unscaledTime < _nextRefresh) return;
+            float now = Time.unscaledTime;
+            if (_status != null && StatusRowsShown && _panel.ContentVisible) _status.Animate(now);
+            if (_dock != null) _dock.Tick(now);
+            if (_panel == null || now < _nextRefresh) return;
             Refresh();
         }
 
@@ -801,6 +933,10 @@ namespace Companion.Apps.Scan
                     _panel.Body.text = "Point a ray at the object and pull the trigger (or pinch).\n" +
                                        "The tag goes where the ray meets the room; then choose what it is.";
                     break;
+                case Mode.Status:
+                    RefreshMain();
+                    _panel.Title.text = "Scan status";
+                    break;
                 default:
                     RefreshMain();
                     break;
@@ -814,7 +950,7 @@ namespace Companion.Apps.Scan
         private void Observe()
         {
             float now = Time.unscaledTime;
-            ScanCapture.Phase phase = _capture.CurrentPhase;
+            ScanCapture.Phase phase = Phase;
             KeyframeGate gate = _capture.Gate;
             int sent = gate != null ? gate.Sent : 0;
             int failed = gate != null ? gate.Failed : 0;
@@ -844,7 +980,7 @@ namespace Companion.Apps.Scan
         private void RefreshMain()
         {
             bool posesOnly = PosesOnly;
-            ScanCapture.Phase phase = _capture.CurrentPhase;
+            ScanCapture.Phase phase = Phase;
             bool recording = phase == ScanCapture.Phase.Recording;
             // Start and Stop share one place: Stop while recording; otherwise Start, which says what is going on.
             _start.gameObject.SetActive(!recording);
@@ -857,8 +993,11 @@ namespace Companion.Apps.Scan
             SetLabel(_detect, "Detect: " + (_pinner.detect ? "on" : "off"));
             // A tag placed while no scan records would be dropped at the next Start, unseen by any upload.
             _addTag.interactable = _pinner.Probe != null && recording;
-            _spaceSetup.gameObject.SetActive(XrPlatform.Extras != null);
-            _spaceSetup.interactable = XrPlatform.Extras != null && XrPlatform.Extras.CanRequestSceneCapture && phase == ScanCapture.Phase.Idle;
+            if (_spaceSetup != null)
+            {
+                _spaceSetup.gameObject.SetActive(XrPlatform.Extras != null);
+                _spaceSetup.interactable = XrPlatform.Extras != null && XrPlatform.Extras.CanRequestSceneCapture && phase == ScanCapture.Phase.Idle;
+            }
 
             _panel.Title.text = "Companion Scan";
             _panel.Body.text = "";
@@ -869,6 +1008,38 @@ namespace Companion.Apps.Scan
             RefreshRoomRow();
             RefreshUploadRow(posesOnly, phase);
             _status.SetNotice(NoticeText(posesOnly, phase));
+            RefreshDock(phase, posesOnly);
+        }
+
+        /// The phone's dock: the chip shows the badge and the one row that matters now (the keyframes while a scan opens or
+        /// records, the upload while it saves, else the last scan's upload or the server), and the latest message (the
+        /// app's notice, else the capture's) shows for a few seconds when it changes.
+        private void RefreshDock(ScanCapture.Phase phase, bool posesOnly)
+        {
+            if (_dock == null) return;
+            int row;
+            string prefix = "";
+            switch (phase)
+            {
+                case ScanCapture.Phase.Preparing:
+                case ScanCapture.Phase.Opening:
+                case ScanCapture.Phase.Recording:
+                    row = ScanStatusView.Frames;
+                    break;
+                case ScanCapture.Phase.Finalizing:
+                    row = ScanStatusView.Upload;
+                    break;
+                default:
+                    bool lastScan = !posesOnly && (_capture.LastFinalizeFailed || _pinner.Export != DetectionPinner.ExportStep.None);
+                    row = lastScan ? ScanStatusView.Upload : ScanStatusView.Server;
+                    if (row == ScanStatusView.Server && !posesOnly) prefix = "Server ";
+                    break;
+            }
+            string line = prefix + _status.Value(row);
+            int objects = _pinner.Book.Listed().Count();
+            if (phase == ScanCapture.Phase.Recording && objects > 0) line += " · " + objects + (objects == 1 ? " object" : " objects");
+            _dock.SetState(_status.Badge, _status.BadgeTone, line, _status.Tone(row));
+            _dock.ShowMessage(!string.IsNullOrEmpty(_notice) ? _notice : _capture.Status, Time.unscaledTime);
         }
 
         private static string StartLabel(ScanCapture.Phase phase)
@@ -1110,6 +1281,8 @@ namespace Companion.Apps.Scan
             if (!string.IsNullOrEmpty(_notice)) sb.AppendLine(_notice);
             SetLabel(_buttons[Mode.Settings].First(b => b.name == "Backend"),
                      "Tagging: " + (_pinner.backend == DetectionPinner.Backend.Infer ? "/infer (vision model)" : "/detect (Grounding DINO)"));
+            // The phone's Withdraw is on this page.
+            _withdraw.interactable = _capture.CanWithdraw;
             _panel.Body.text = sb.ToString();
         }
 

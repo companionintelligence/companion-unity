@@ -51,6 +51,9 @@ namespace Companion.Capture
         /// Android's thermal status (PowerManager: 0 none to 6 shutdown) and headroom (1 means throttling soon).
         public int? ThermalStatus;
         public double? ThermalHeadroom;
+        /// The depth map sent with the keyframe, described as the server's contract asks (`depth`). Null when the frame
+        /// goes without one, which leaves the record exactly as before.
+        public KeyframeDepthRecord Depth;
 
         public const string NativeMetric = "native-metric";
     }
@@ -246,6 +249,44 @@ namespace Companion.Capture
                 }
                 sb.Append('}');
             }
+            if (context.Depth != null) WriteDepth(sb, context.Depth);
+        }
+
+        /// The `depth` field: the record of the depth map sent with the keyframe, in the server's contract
+        /// (Companion-Scan docs/pipelines/keyframe-depth.md). Units and kind are fixed: millimetres along the view's axis.
+        private static void WriteDepth(StringBuilder sb, KeyframeDepthRecord depth)
+        {
+            PinholeIntrinsics k = depth.Intrinsics;
+            PoseF pose = depth.Pose;
+            sb.Append(",\"depth\":{\"width\":").Append(Int(k.Width))
+              .Append(",\"height\":").Append(Int(k.Height))
+              .Append(",\"units\":\"mm\",\"kind\":\"z\"")
+              .Append(",\"pose\":{\"position\":{\"x\":").Append(Num(pose.X))
+              .Append(",\"y\":").Append(Num(pose.Y))
+              .Append(",\"z\":").Append(Num(pose.Z))
+              .Append("},\"rotation\":{\"x\":").Append(Num(pose.Qx))
+              .Append(",\"y\":").Append(Num(pose.Qy))
+              .Append(",\"z\":").Append(Num(pose.Qz))
+              .Append(",\"w\":").Append(Num(pose.Qw))
+              .Append("}},\"intrinsics\":{\"fx\":").Append(Num(k.Fx))
+              .Append(",\"fy\":").Append(Num(k.Fy))
+              .Append(",\"cx\":").Append(Num(k.Cx))
+              .Append(",\"cy\":").Append(Num(k.Cy))
+              .Append("},\"source\":");
+            JsonText.AppendString(sb, string.IsNullOrEmpty(depth.Source) ? KeyframeDepthRecord.MetaEnvironmentDepth : depth.Source);
+            if (depth.TimestampNs.HasValue && depth.TimestampNs.Value >= 0)
+            {
+                sb.Append(",\"timestampNs\":").Append(depth.TimestampNs.Value.ToString(CultureInfo.InvariantCulture));
+            }
+            if (depth.NearM.HasValue && IsFinite(depth.NearM.Value) && depth.NearM.Value > 0)
+            {
+                sb.Append(",\"nearM\":").Append(Num(depth.NearM.Value));
+            }
+            if (depth.FarM.HasValue && IsFinite(depth.FarM.Value) && depth.FarM.Value > 0)
+            {
+                sb.Append(",\"farM\":").Append(Num(depth.FarM.Value));
+            }
+            sb.Append('}');
         }
 
         private static void AppendFloats(StringBuilder sb, string name, float[] values, ref bool first)

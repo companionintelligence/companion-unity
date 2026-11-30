@@ -48,6 +48,9 @@ namespace Companion.Capture
         private Transform _cameraTransform;
         private ARCameraManager _cameraManager;
         private IFrameSource _frames;
+        /// The headset's environment depth, read once per keyframe while a scan records (profile.EnvironmentDepth); null
+        /// where there is none.
+        private EnvironmentDepthCapture _depth;
         private DevicePose _pose;
         private KeyframeGate _gate;
         private LocalSessionRecorder _local;
@@ -120,6 +123,10 @@ namespace Companion.Capture
                 WriteIntrinsicsSource = true,
             };
             _gate = new KeyframeGate(new KeyframeSchedule(minIntervalSeconds, float.PositiveInfinity, minMoveMetres, minTurnDegrees));
+            _depth?.Dispose();
+            _depth = profile.EnvironmentDepth && cameraTransform != null
+                ? EnvironmentDepthCapture.Create(cameraTransform.GetComponent<Camera>())
+                : null;
             SetStatus(profile.Summary);
         }
 
@@ -155,6 +162,7 @@ namespace Companion.Capture
             if (_phase != Phase.Recording) return;
             _phase = Phase.Finalizing;
             _gate.End();
+            _depth?.SetActive(false);
             _lastSessionId = _sessionId;
             _lastWasLocal = _local != null;
             Changed?.Invoke();
@@ -175,6 +183,7 @@ namespace Companion.Capture
             _sessionId = null;
             _lastSessionId = target;
             _gate?.End();
+            _depth?.SetActive(false);
             client?.CancelUploads();
             ReleaseFrames();
             _phase = Phase.Withdrawing;
@@ -291,6 +300,7 @@ namespace Companion.Capture
             OriginChanges = 0;
             _originChanged = false;
             _gate.Begin();
+            _depth?.SetActive(client != null);
             _phase = Phase.Recording;
         }
 
@@ -442,12 +452,35 @@ namespace Companion.Capture
             }
             int index = _gate.TakeIndex();
             AddPathSample(frame.CameraPose);
-            string meta = KeyframeRecord.ToJson(index, frame.TimestampMs, frame.CapturedAtMs, _pendingEpoch,
-                                                PoseConvention.ToRightHanded(frame.CameraPose), frame.Intrinsics,
-                                                FrameContext(frame));
+            KeyframeContext context = FrameContext(frame);
+            int epoch = _pendingEpoch;
             _uploadInFlight = true;
-            StartCoroutine(Upload(sessionId, index, frame.Jpeg, meta));
+            StartCoroutine(_depth != null && _depth.HasFrame
+                ? UploadWithDepth(sessionId, index, frame, epoch, context)
+                : Upload(sessionId, index, frame.Jpeg, Meta(index, frame, epoch, context)));
             KeyframeCaptured?.Invoke(frame, index, sessionId);
+        }
+
+        private static string Meta(int index, CapturedFrame frame, int epoch, KeyframeContext context)
+        {
+            return KeyframeRecord.ToJson(index, frame.TimestampMs, frame.CapturedAtMs, epoch,
+                                         PoseConvention.ToRightHanded(frame.CameraPose), frame.Intrinsics, context);
+        }
+
+        /// Reads the depth map of the moment (a frame or two later than the image, at its own pose, which the record
+        /// says), then uploads the keyframe with it. A capture that gives no depth sends the keyframe as before.
+        private IEnumerator UploadWithDepth(string sessionId, int index, CapturedFrame frame, int epoch, KeyframeContext context)
+        {
+            byte[] png = null;
+            KeyframeDepthRecord record = null;
+            yield return _depth.Capture((p, r) =>
+            {
+                png = p;
+                record = r;
+            });
+            if (record != null && png != null) context.Depth = record;
+            else if (_depth.Problem != null) Debug.LogWarning("[scan] keyframe " + index + " goes without depth: " + _depth.Problem);
+            yield return Upload(sessionId, index, frame.Jpeg, Meta(index, frame, epoch, context), context.Depth != null ? png : null);
         }
 
         /// The keyframe's own facts beside the session's: which camera, its timestamps, the head pose before the lens
@@ -464,10 +497,10 @@ namespace Companion.Capture
             return DeviceStatus.Apply(context);
         }
 
-        private IEnumerator Upload(string sessionId, int index, byte[] jpeg, string meta)
+        private IEnumerator Upload(string sessionId, int index, byte[] jpeg, string meta, byte[] depthPng = null)
         {
             ApiResult result = default;
-            yield return _client.UploadKeyframe(sessionId, index, jpeg, meta, r => result = r);
+            yield return _client.UploadKeyframe(sessionId, index, jpeg, meta, r => result = r, depthPng);
             _uploadInFlight = false;
             if (sessionId != _sessionId) yield break; // stopped or withdrawn while this was in flight
 
@@ -645,10 +678,13 @@ namespace Companion.Capture
         {
             ReleaseFrames();
             _local?.Dispose();
+            _depth?.SetActive(false);
         }
 
         private void OnDestroy()
         {
+            _depth?.Dispose();
+            _depth = null;
             foreach (XRInputSubsystem input in _inputs)
             {
                 if (input != null) input.trackingOriginUpdated -= OnTrackingOriginUpdated;

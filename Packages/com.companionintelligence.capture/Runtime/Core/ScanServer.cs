@@ -7,7 +7,7 @@ namespace Companion.Capture
     /// | Call | Body | Reply |
     /// |---|---|---|
     /// | `POST /sessions` | none | `201` with the session record, whose `sessionId` the client keeps |
-    /// | `POST /sessions/:id/keyframes` | multipart `image` (JPEG file) and `meta` (JSON text) | `{ ok, index }` |
+    /// | `POST /sessions/:id/keyframes` | multipart `image` (JPEG file) and `meta` (JSON text), and on a Quest the `depth` file (16-bit PNG) that `meta.depth` describes | `{ ok, index }`, plus `depth` or `depthDropped` |
     /// | `POST /sessions/:id/finalize` | JSON `{}` | the session record, with `finalizedAt` and `keyframeCount` |
     /// | `DELETE /sessions/:id` | none | removes that session's frames; `404` once gone |
     /// | `GET /sessions` | none | every session record (the macOS viewer's list) |
@@ -114,6 +114,13 @@ namespace Companion.Capture
         public static string UploadFileName(int index)
         {
             return "kf-" + index.ToString(System.Globalization.CultureInfo.InvariantCulture) + ".jpg";
+        }
+
+        /// The multipart file name of keyframe `index`'s depth map. The server names the file it keeps itself
+        /// (`kf-NNNNN.sensor-depth.png`); this one only says what the part is.
+        public static string DepthUploadFileName(int index)
+        {
+            return "kf-" + index.ToString(System.Globalization.CultureInfo.InvariantCulture) + ".depth.png";
         }
 
         /// True when a session id can name the session's folder on the device as it is: no separator, no "." or "..",

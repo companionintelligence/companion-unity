@@ -210,6 +210,21 @@ namespace Companion.Capture.Tests
         {
             string json = KeyframeRecord.ToJson(4, 10.0, 1700000000000, 0, new PoseF(0, 1.6f, 0, 0, 0, 0, 1), Frame, new KeyframeContext());
             Assert.IsFalse(Parse(json).ContainsKey("depth"));
+            Assert.IsFalse(Parse(json).ContainsKey("depthMissing"));
+        }
+
+        [Test]
+        public void ARecordThatShouldHaveDepth_SaysWhyItHasNone()
+        {
+            var context = new KeyframeContext { DepthMissing = "no occlusion frame received (occlusion subsystem not running)" };
+            var root = Parse(KeyframeRecord.ToJson(4, 10.0, 1700000000000, 0, new PoseF(0, 1.6f, 0, 0, 0, 0, 1), Frame, context));
+            Assert.AreEqual("no occlusion frame received (occlusion subsystem not running)", root["depthMissing"]);
+            Assert.IsFalse(root.ContainsKey("depth"));
+
+            context.Depth = new KeyframeDepthRecord { Intrinsics = DepthMath.FromFov(4, 4, -0.5, 0.5, 0.5, -0.5) };
+            root = Parse(KeyframeRecord.ToJson(4, 10.0, 1700000000000, 0, new PoseF(0, 1.6f, 0, 0, 0, 0, 1), Frame, context));
+            Assert.IsTrue(root.ContainsKey("depth"));
+            Assert.IsFalse(root.ContainsKey("depthMissing"), "a frame with its depth map gives no reason for missing one");
         }
 
         [Test]

@@ -54,6 +54,9 @@ namespace Companion.Capture
         /// The depth map sent with the keyframe, described as the server's contract asks (`depth`). Null when the frame
         /// goes without one, which leaves the record exactly as before.
         public KeyframeDepthRecord Depth;
+        /// On a device that measures depth, why this keyframe goes without a depth map (`depthMissing`), so a scan says
+        /// so without a device log. Null leaves it out.
+        public string DepthMissing;
 
         public const string NativeMetric = "native-metric";
     }
@@ -250,6 +253,11 @@ namespace Companion.Capture
                 sb.Append('}');
             }
             if (context.Depth != null) WriteDepth(sb, context.Depth);
+            else if (!string.IsNullOrEmpty(context.DepthMissing))
+            {
+                sb.Append(",\"depthMissing\":");
+                JsonText.AppendString(sb, context.DepthMissing);
+            }
         }
 
         /// The `depth` field: the record of the depth map sent with the keyframe, in the server's contract

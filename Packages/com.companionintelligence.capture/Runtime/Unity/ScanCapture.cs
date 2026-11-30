@@ -455,7 +455,12 @@ namespace Companion.Capture
             KeyframeContext context = FrameContext(frame);
             int epoch = _pendingEpoch;
             _uploadInFlight = true;
-            StartCoroutine(_depth != null && _depth.HasFrame
+            bool withDepth = _depth != null && _depth.HasFrame;
+            if (!withDepth && _profile.EnvironmentDepth)
+            {
+                context.DepthMissing = _depth == null ? "no depth reader: " + EnvironmentDepthCapture.WhyNotCreated : _depth.WhyNoFrame;
+            }
+            StartCoroutine(withDepth
                 ? UploadWithDepth(sessionId, index, frame, epoch, context)
                 : Upload(sessionId, index, frame.Jpeg, Meta(index, frame, epoch, context)));
             KeyframeCaptured?.Invoke(frame, index, sessionId);
@@ -479,7 +484,11 @@ namespace Companion.Capture
                 record = r;
             });
             if (record != null && png != null) context.Depth = record;
-            else if (_depth.Problem != null) Debug.LogWarning("[scan] keyframe " + index + " goes without depth: " + _depth.Problem);
+            else
+            {
+                context.DepthMissing = _depth.Problem ?? "the depth capture gave nothing";
+                Debug.LogWarning("[scan] keyframe " + index + " goes without depth: " + context.DepthMissing);
+            }
             yield return Upload(sessionId, index, frame.Jpeg, Meta(index, frame, epoch, context), context.Depth != null ? png : null);
         }
 

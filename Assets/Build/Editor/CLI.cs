@@ -499,7 +499,7 @@ namespace Companion.Build
                     if (profile.Product == CompanionProduct.Scan)
                     {
                         yield return "Scan: Space Setup data (planes, volumes, room mesh) needs USE_SCENE, asked at start; empty until Space Setup is done.";
-                        yield return "Scan: environment depth is enabled but not read back per keyframe; the right passthrough camera is not captured.";
+                        yield return "Scan: each keyframe carries the left eye's environment depth (hands removed), not yet checked on a device; the right passthrough camera is not captured.";
                         yield return "Scan: detections carry no thumbnail (thumbnailDataUrl null); the editor renders the selection instead.";
                     }
                     break;

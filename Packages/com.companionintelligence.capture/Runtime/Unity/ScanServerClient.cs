@@ -298,6 +298,22 @@ namespace Companion.Capture
             }
         }
 
+        /// GET /health: whether the server answers, and its vision model's state. Sends no token: the route is open.
+        public IEnumerator CheckHealth(Action<ApiResult> done)
+        {
+            if (!TryUrl(ScanServer.HealthPath, out string url, out ApiResult refused))
+            {
+                done(refused);
+                yield break;
+            }
+            using (UnityWebRequest request = UnityWebRequest.Get(url))
+            {
+                request.timeout = UploadPolicy.ControlTimeoutSeconds;
+                yield return request.SendWebRequest();
+                done(ApiResult.From(request));
+            }
+        }
+
         /// Aborts the upload in flight, and stops any upload from retrying. Used when consent is withdrawn.
         public void CancelUploads()
         {

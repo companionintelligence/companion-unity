@@ -129,6 +129,17 @@ namespace Companion.Build
             "com.unity.openxr.feature.input.handtracking",
         };
 
+        /// <summary>
+        /// The Quest 3's eye buffers: render scale 1.25 with 4x MSAA. Scale 1.0 is the runtime's default 1680x1760 per eye,
+        /// below the display's own 2064x2208 (Meta: about 1.23 matches it), so 1.25 gives 2100x2200, about 56% more pixels
+        /// than 1.0. Before this every Quest build ran at the URP mobile asset's 0.8 (1344x1408: 0.64 of the default's
+        /// pixels, and under the Store's 85% floor, VRC.Quest.Performance.4) with no MSAA, so text, rays and pins looked soft
+        /// and jagged. MSAA is cheap on the Quest's tiled GPU: the samples stay on chip and, with Meta Quest Support's
+        /// Optimize Buffer Discards, need no memory. The scanner draws little (passthrough is the compositor's), so its
+        /// GPU time stays well inside the 13.9 ms of a 72 Hz frame.
+        /// </summary>
+        public static readonly RenderQuality QuestRender = new RenderQuality(1.25f, 4);
+
         /// <summary>The PICO route this run uses.</summary>
         public static XrRoute PicoRoute
         {
@@ -155,7 +166,7 @@ namespace Companion.Build
                         development
                             ? "Meta Quest feature group: session and passthrough, Touch controllers and hands. Development: Meta XR Core SDK 209 with XR Operator."
                             : "Meta Quest feature group: session and passthrough, Touch controllers and hands. No Meta SDK, so no XR Operator.",
-                        ProductFeatureSettings(product, device));
+                        ProductFeatureSettings(product, device), QuestRender);
                 case CompanionDevice.Pico4Pro:
                     if (picoRoute == XrRoute.PicoIntegration)
                         return new BuildProfile(product, device, XrRoute.PicoIntegration, new[] { PicoLoader }, null, null,

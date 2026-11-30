@@ -21,6 +21,8 @@ namespace Companion.Core.XrOperator
     /// <item><c>Companion_Buttons</c>: every active button with its label, whether it can be pressed, and where it is in
     /// OpenXR space, with a right- and left-hand controller pose that aims at it, ready for
     /// <c>openxr_set_controller_pose</c>.</item>
+    /// <item><c>Companion_Panel</c>: the hand panel's state (shown, hand, placement, held) and the eye buffers' render
+    /// settings; with <c>toggle</c>, does what that hand's grip does.</item>
     /// </list>
     /// Tools are registered once, from Start, as Meta's API asks.
     /// </summary>
@@ -55,7 +57,53 @@ namespace Companion.Core.XrOperator
                 "same space) that points the hand's ray at it. Pass those poses to openxr_set_controller_pose, then press the trigger.",
                 null,
                 _ => Buttons());
-            Debug.Log(XrInputDiagnostics.Tag + " XR Operator tools registered: Meta's Unity scene tools, Companion_InputState, Companion_Buttons");
+            _ = MetaXROperatorExternalTool.RegisterAgenticTool(
+                "Companion_Panel",
+                "The hand panel: whether it is shown, which hand holds it, where it is (on_hand, in_front, parked: its hand is not " +
+                "tracked, hidden), whether a ray holds it still, how often it was toggled, and the eye buffers' render settings. " +
+                "Pass toggle=left or toggle=right to do what that hand's grip does (show it there, hide it, or move it over).",
+                new[]
+                {
+                    new AgenticToolParameter
+                    {
+                        Name = "toggle",
+                        Description = "Optional: left or right, to toggle the panel as that hand's grip would.",
+                        ParamType = XrAgenticExternalToolParameterTypeMETAX1.String,
+                        IsRequired = false,
+                    },
+                },
+                Panel);
+            Debug.Log(XrInputDiagnostics.Tag + " XR Operator tools registered: Meta's Unity scene tools, Companion_InputState, Companion_Buttons, Companion_Panel");
+        }
+
+        private static string Panel(string parameters)
+        {
+            HandPanelAnchor anchor = HandPanelAnchor.Active;
+            if (anchor == null) return "Error: no hand panel in the scene (phones and desktops keep the panel in front).";
+            string args = parameters ?? "";
+            if (args.Contains("\"left\"")) anchor.Toggle(PanelHand.Left);
+            else if (args.Contains("\"right\"")) anchor.Toggle(PanelHand.Right);
+            var json = new StringBuilder("{");
+            json.Append("\"shown\":").Append(anchor.Shown ? "true" : "false")
+                .Append(",\"hand\":").Append(Quote(anchor.Hand.ToString().ToLowerInvariant()))
+                .Append(",\"state\":").Append(Quote(StateName(anchor.State)))
+                .Append(",\"visible\":").Append(anchor.Visible ? "true" : "false")
+                .Append(",\"held\":").Append(anchor.Held ? "true" : "false")
+                .Append(",\"toggles\":").Append(anchor.Toggles)
+                .Append(",\"render\":").Append(Quote(XrInputDiagnostics.RenderSummary()))
+                .Append('}');
+            return json.ToString();
+        }
+
+        private static string StateName(HandPanelAnchor.Placement state)
+        {
+            switch (state)
+            {
+                case HandPanelAnchor.Placement.OnHand: return "on_hand";
+                case HandPanelAnchor.Placement.InFront: return "in_front";
+                case HandPanelAnchor.Placement.Parked: return "parked";
+                default: return "hidden";
+            }
         }
 
         private static string InputState()

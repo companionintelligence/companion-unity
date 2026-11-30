@@ -17,6 +17,8 @@ namespace Companion.Apps.Scan.Tests.PlayMode
         /// <summary>Loads Scan.unity with the rig built for <paramref name="device"/>, through the rig's own Awake.</summary>
         public static IEnumerator Load(CompanionDevice device)
         {
+            // No /health requests to the committed server's address from a test run.
+            ScanApp.HealthChecksOffForTests = true;
             CompanionRig.TraitsOverrideForTests = DeviceCatalog.Traits(device);
             try
             {
@@ -56,6 +58,14 @@ namespace Companion.Apps.Scan.Tests.PlayMode
         {
             var go = GameObject.Find(name);
             return go != null ? go.GetComponent<Button>() : null;
+        }
+
+        /// The scene's scan app, once its panel is built.
+        public static ScanApp App()
+        {
+            var app = Object.FindAnyObjectByType<ScanApp>();
+            Assert.IsNotNull(app, "the scene has a ScanApp");
+            return app;
         }
     }
 }

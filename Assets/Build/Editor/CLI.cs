@@ -129,6 +129,8 @@ namespace Companion.Build
                 BuildContext.Overrides = overrides;
                 PlayerConfigurator.Apply(profile, development);
                 record.xrSetup = XrConfigurator.Apply(profile);
+                record.render = RenderConfigurator.Apply(profile);
+                Debug.Log("[Companion.Build] " + record.render);
                 if (profile.UsesOpenXR)
                 {
                     record.validation = XrConfigurator.ValidationIssues(profile.Group, applyAutomaticFixes: true, out int errors).ToArray();
@@ -286,6 +288,8 @@ namespace Companion.Build
             public string[] errors = new string[0];
             public string[] validation = new string[0];
             public string xrSetup;
+            /// <summary>The eye buffers' render scale and MSAA the build set (RenderConfigurator), or the asset's own.</summary>
+            public string render;
             public string[] missing = new string[0];
             /// <summary>Android builds: "bundled" or "absent", for Meta XR Operator's OpenXR API layer.</summary>
             public string xrOperator = string.Empty;

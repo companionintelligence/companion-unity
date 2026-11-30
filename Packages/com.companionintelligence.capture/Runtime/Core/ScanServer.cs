@@ -31,6 +31,11 @@ namespace Companion.Capture
 
         public const string SessionsPath = "/sessions";
         public const string UploadScanPath = "/upload-scan";
+        /// <summary>
+        /// `GET /health`: `{ status, model, modelReady, mode, engineLoadState, uptimeMs, … }`. Open on every install (never
+        /// behind the sign-in guard) and cheap, so the app reads it to show whether the server is reachable.
+        /// </summary>
+        public const string HealthPath = "/health";
 
         /// The path that deletes one uploaded scan (`DELETE /scans/:filename`).
         public static string ScanPath(string filename)

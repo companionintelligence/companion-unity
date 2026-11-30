@@ -92,6 +92,35 @@ namespace Companion.Perception
         public string Status { get; private set; } = "";
         /// <summary>What the last finished scan's upload did, for the status panel.</summary>
         public string ExportStatus { get; private set; } = "";
+
+        /// <summary>Where the last scan's model is on its way to the server.</summary>
+        public enum ExportStep
+        {
+            /// <summary>Nothing to send yet: no scan has stopped since the last start.</summary>
+            None,
+            /// <summary>Waiting for the vision model's last reply, so what it finds is in the scan.</summary>
+            Waiting,
+            /// <summary>Building the GLB and its sidecar.</summary>
+            Building,
+            /// <summary>Sending them to the server (<c>POST /upload-scan</c>).</summary>
+            Uploading,
+            /// <summary>The server stored it (<see cref="UploadedFile"/>).</summary>
+            Uploaded,
+            /// <summary>It could not be built or sent (<see cref="ExportStatus"/> says why).</summary>
+            Failed,
+        }
+
+        /// <summary>The last scan's export step, for the status panel and its sounds.</summary>
+        public ExportStep Export { get; private set; } = ExportStep.None;
+
+        /// <summary>The name the server stored the last scan under, once uploaded; null otherwise.</summary>
+        public string UploadedFile { get; private set; }
+
+        /// <summary>True while a tagging request (the vision model, or detection) is out.</summary>
+        public bool InFlight => _inFlight;
+
+        /// <summary>Tagging requests that failed in this session.</summary>
+        public int Failures { get; private set; }
         /// <summary>The last extras document written, for the status panel.</summary>
         public string LastExtrasPath { get; private set; }
 
@@ -218,6 +247,7 @@ namespace Companion.Perception
             _inFlight = true;
             _nextAllowed = Time.realtimeSinceStartup + Mathf.Max(0.2f, minSecondsBetween);
             StartCoroutine(backend == Backend.Infer ? RunInfer(frame, index, sessionId) : RunDetect(frame, index, sessionId));
+            Changed?.Invoke();
         }
 
         /// <summary>One sighting: where its ray met the room, and what the detector said about it.</summary>
@@ -260,6 +290,7 @@ namespace Companion.Perception
             if (!TakesReplyFor(sessionId)) yield break;
             if (reply == null)
             {
+                Failures++;
                 Status = "vision model: " + error;
                 // A model that is loading answers soon; a request the server refuses would fail the same way again.
                 _nextAllowed = Time.realtimeSinceStartup + (retryable ? 5f : 30f);
@@ -296,6 +327,7 @@ namespace Companion.Perception
             if (!TakesReplyFor(sessionId)) yield break;
             if (reply == null)
             {
+                Failures++;
                 Status = "detection: " + error;
                 if (!retryable) _nextAllowed = Time.realtimeSinceStartup + 30f; // a bad request repeats: back off
                 Changed?.Invoke();
@@ -509,6 +541,8 @@ namespace Companion.Perception
                 if (!string.IsNullOrEmpty(withdrawn)) DeleteSessionFolder(withdrawn);
                 _sessionId = null;
                 ExportStatus = "";
+                Export = ExportStep.None;
+                UploadedFile = null;
             }
             _lastPhase = phase;
         }
@@ -525,7 +559,10 @@ namespace Companion.Perception
             Requests = 0;
             Boxes = 0;
             Placed = 0;
+            Failures = 0;
             ExportStatus = "";
+            Export = ExportStep.None;
+            UploadedFile = null;
             Changed?.Invoke();
         }
 
@@ -540,17 +577,21 @@ namespace Companion.Perception
             if (_inFlight)
             {
                 ExportStatus = "waiting for the vision model's last reply before building the scan";
+                Export = ExportStep.Waiting;
                 Changed?.Invoke();
                 yield return InferService.WaitForReply(() => _inFlight && StillFinishing(), () => Time.realtimeSinceStartupAsDouble,
                                                        InferService.TimeoutSeconds);
                 if (!StillFinishing())
                 {
+                    Export = ExportStep.None;
                     done(new ScanFinish());
                     yield break;
                 }
                 ExportStatus = "";
             }
             _finishedSession = sessionId;
+            Export = ExportStep.Building;
+            Changed?.Invoke();
 
             ScanExportResult export = null;
             string fileName = null;
@@ -599,10 +640,15 @@ namespace Companion.Perception
             if (problem != null)
             {
                 ExportStatus = problem;
+                Export = ExportStep.Failed;
+                Changed?.Invoke();
                 done(new ScanFinish { Status = problem });
                 yield break;
             }
 
+            Export = ExportStep.Uploading;
+            ExportStatus = "uploading the scan's model (" + (export.Glb.Length / 1024) + " KB)";
+            Changed?.Invoke();
             ApiResult result = default;
             string stored = null;
             yield return client.UploadScan(export.Glb, fileName, sidecar, (r, f) =>
@@ -620,6 +666,8 @@ namespace Companion.Perception
                     : "the scan's model was not uploaded: " + result.Describe() + (keepLocalCopy ? " (a copy is on the device)" : ""),
             };
             ExportStatus = finish.Status;
+            Export = result.Ok ? ExportStep.Uploaded : ExportStep.Failed;
+            UploadedFile = result.Ok ? stored : null;
             Changed?.Invoke();
             done(finish);
         }

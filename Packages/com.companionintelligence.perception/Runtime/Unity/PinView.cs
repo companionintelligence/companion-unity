@@ -16,6 +16,9 @@ namespace Companion.Perception
         /// <summary>The label card, in millimetres (WorldUi: 1 canvas unit is 1 mm).</summary>
         public static readonly Vector2 SizeMm = new Vector2(220f, 64f);
 
+        /// <summary>The distance, in metres, a pin's label is drawn for (its text density, see WorldUi.PixelsPerMm).</summary>
+        public const float LabelDistance = 1.2f;
+
         private Transform _viewer;
         private Text _label;
         private Text _facts;
@@ -40,7 +43,8 @@ namespace Companion.Perception
             pin._viewer = viewer != null ? viewer.transform : null;
             pin._theme = theme;
 
-            Canvas canvas = WorldUi.CreateCanvas("Label", SizeMm, viewer, root.transform);
+            // Pins are read from one to three metres: text drawn at that density stays crisp instead of shimmering.
+            Canvas canvas = WorldUi.CreateCanvas("Label", SizeMm, viewer, root.transform, WorldUi.PixelsPerMm(LabelDistance));
             // The card floats a little above the point, so the point itself stays visible.
             canvas.transform.localPosition = new Vector3(0f, 0.07f, 0f);
             pin._frame = WorldUi.AddImage(canvas.transform, "Frame", theme.Accent);

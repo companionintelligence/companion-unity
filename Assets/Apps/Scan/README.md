@@ -6,7 +6,9 @@ its addresses and its UI. The capture and the detection are in `com.companionint
 
 | Path | What |
 | --- | --- |
-| `Scripts/ScanApp.cs` | The app: reads the build's server address, asks for the room's scene permission, then adds the scene managers to the rig (planes and raycasts; on Quest also Space Setup's bounding boxes and room mesh), the capture (`ScanCapture`), tagging and pins (`DetectionPinner`), the scene recorder, and a world-space panel (Start scan, Stop, Withdraw, Detect, Add tag here, Space Setup, Settings) |
+| `Scripts/ScanApp.cs` | The app: reads the build's server address, asks for the room's scene permission, then adds the scene managers to the rig (planes and raycasts; on Quest also Space Setup's bounding boxes and room mesh), the capture (`ScanCapture`), tagging and pins (`DetectionPinner`), the scene recorder, and a world-space panel (Start scan or Stop scan, Add tag here, Detect, Space Setup, Settings, Withdraw): above a hand on headsets, in front on phones |
+| `Scripts/ScanStatusView.cs` | The panel's main page: a state badge (READY, CONNECTING, REC 01:23, SAVING, SAVED, NOT FINALIZED, OFFLINE) and a row with a status light for the server, keyframes, tagging, the room and the scan's upload |
+| `Scripts/ScanFeedback.cs` | The scan's cues (`ScanCues`: started, stopped, keyframe sent or failed, objects found, uploaded, finalize failed, server lost or back) as sounds and controller pulses |
 | `Scripts/ScanConsent.cs` | The yes to sending camera frames and the room's layout, asked before the first scan and kept per server, in the web client's words (`src/capture/keyframe-consent.ts`). Version 2 of the words covers Space Setup's layout, the device details and depth |
 | `Scripts/SessionViewer.cs` | The macOS build: the Scan server's sessions and four keyframes of the selected one |
 | `Editor/ScanSceneBuilder.cs` | Writes `Scenes/Scan.unity`, `Settings/ScanEndpoints.asset` and `build-scenes.txt` (menu Companion > Scan, or `-executeMethod Companion.Apps.Scan.Editor.ScanSceneBuilder.Build`) |
@@ -41,6 +43,33 @@ committed file changes, a release build still refuses plain http, and the build 
 system keyboard (Quest builds declare `oculus.software.overlay_keyboard`) and stores the address as the PlayerPrefs
 override, "Use the build's" clears it. Tagging goes to the Scan server's vision model (`POST /infer`, as the web
 scanner) by default; Settings can switch to the Grounding DINO service (`POST /detect`).
+
+## The panel on Quest 3
+
+The panel hovers above the left hand (26 by 21.5 cm, 7 mm text, read from about 45 cm) instead of floating in front, so
+it never stands in the way while the person walks the room. Core's `HandPanelAnchor` places it:
+
+| Input | Does |
+| --- | --- |
+| A controller's grip (the "hand trigger" on the inside of the handle) | Shows the panel above that hand; on the same hand again, hides it; from the other hand, takes it over |
+| The left controller's menu button | The same as the left grip |
+| Tracked hands: palm up towards the face, then pinch | Meta's in-app menu gesture, on the non-dominant hand: shows or hides the panel there |
+| The trigger, or a pinch, with the other hand's ray | Presses a button; the panel holds still while a ray is on it |
+
+When its hand is not tracked the panel waits out of sight and comes back with it. Selecting a pin shows the panel
+again if it was hidden. Every press clicks and pulses the pressing controller; showing and hiding have their own sounds.
+
+The main page shows the scan's state at a glance: the badge, then the server (`GET /health` every 10 s while idle, 30 s
+while recording, and at once after the address changes; while recording the keyframe uploads speak for the
+connection), keyframes sent and failed, tagging (asking the vision model, objects found, the last reply), the room
+(planes, volumes, meshes) and the scan's upload (building the glTF, uploading, uploaded as which file, or why not).
+The scan's main events sound and vibrate: a rising chime and a pulse in both hands at start, a soft tick and a faint
+pulse per keyframe that lands, a bell when tagging finds new objects, a falling chime at stop, an arpeggio when the
+model is uploaded, and a low double tone with two firm pulses for a failure (a keyframe upload, the upload, the
+session's finalize, or the server going away).
+
+The builder renders Quest builds at render scale 1.25 with 4x MSAA (Companion.Build's `BuildMatrix.QuestRender`, set on
+the URP asset for the build only): before this the URP mobile asset's 0.8 and no MSAA made everything look soft.
 
 ## What a scan does on Quest 3
 

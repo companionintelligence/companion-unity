@@ -95,6 +95,9 @@ namespace Companion.Capture
         public bool CanWithdraw => _phase == Phase.Opening || _phase == Phase.Recording || _phase == Phase.Finalizing || _lastSessionId != null;
         /// The scan GLB the last session uploaded, until consent is withdrawn.
         public string LastGlbFilename => _lastGlbFilename;
+        /// True when the last scan's finalize did not reach the server: its keyframes (and model) are there, but the
+        /// session is not marked finished and does not name its model. False after one that did, and while a scan records.
+        public bool LastFinalizeFailed { get; private set; }
         /// The camera's path through the current or last walk, Unity's convention: sampled every pathIntervalSeconds while
         /// tracked, and at every keyframe.
         public IReadOnlyList<PoseF> CameraPath => _path;
@@ -282,6 +285,7 @@ namespace Companion.Capture
             _lastSessionId = null;
             _lastGlbFilename = null;
             _lastWasLocal = false;
+            LastFinalizeFailed = false;
             _path.Clear();
             _nextPathSample = 0f;
             OriginChanges = 0;
@@ -539,6 +543,7 @@ namespace Companion.Capture
             if (run != _run) yield break;
 
             _phase = Phase.Idle;
+            LastFinalizeFailed = !result.Ok;
             string sent = "finalized: session " + sessionId + ", " + _gate.Sent + " keyframes sent";
             if (!string.IsNullOrEmpty(finish.Status)) sent += "; " + finish.Status;
             SetStatus(result.Ok ? sent : "finalize failed: " + result.Describe() + (string.IsNullOrEmpty(finish.Status) ? "" : "; " + finish.Status));

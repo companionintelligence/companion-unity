@@ -50,5 +50,23 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             yield return Tap("Back");
             Assert.IsNotNull(ScanTestScene.FindButton("Start"), "a tap on Back did not return to the main panel");
         }
+
+        [UnityTest]
+        public IEnumerator ThePhonePanel_StaysInFront_ShowsTheScansState_AndTapsClick()
+        {
+            _touch = InputSystem.AddDevice<Touchscreen>();
+            yield return ScanTestScene.Load(CompanionDevice.AndroidPhone);
+            yield return ScanTestScene.WaitForButton("Settings");
+            ScanApp app = ScanTestScene.App();
+            Assert.IsNull(app.Anchor, "a phone has no hands to hold the panel: it stays in front");
+            Assert.IsNotNull(app.Status);
+            Assert.AreEqual("READY", app.Status.Badge);
+            Assert.AreEqual("none yet", app.Status.Value(ScanStatusView.Frames));
+            Assert.IsNull(CompanionRig.Instance.Haptics, "no motors to pulse on a phone");
+            int played = CompanionRig.Instance.Sounds.Played;
+            yield return Tap("Settings");
+            Assert.IsNotNull(ScanTestScene.FindButton("Back"));
+            Assert.Greater(CompanionRig.Instance.Sounds.Played, played, "a tap plays the click");
+        }
     }
 }

@@ -22,6 +22,12 @@ namespace Companion.Core.XR
         /// <summary>The device the hand's actions follow, or null while none is tracked.</summary>
         public InputDevice Current { get; private set; }
 
+        /// <summary>The hand's actions, held on <see cref="Current"/>.</summary>
+        public InputActionMap Map => _map;
+
+        /// <summary>True while the hand follows a device that reports itself tracked.</summary>
+        public bool IsCurrentTracked => Current != null && Current.added && IsTracked(Current);
+
         public void Init(InputActionMap map, bool left)
         {
             _map = map;

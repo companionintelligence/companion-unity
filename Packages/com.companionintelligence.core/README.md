@@ -9,9 +9,9 @@ world-space UI kit. Owned by the core session (see the repo README).
 | --- | --- | --- |
 | `Companion.Core.Shared` | `Runtime/Shared/` | Engine-free (`noEngineReferences`), so a plain .NET harness can compile it: `ConfigOverrides`, `ISettingsStore`, `MemorySettingsStore`, `CompanionSetting`; `EndpointUrl`, `EndpointCheck`, `CleartextPolicy`; the HTTP seam `IHttpTransport`, `HttpCall`, `HttpReply`; `Pkce`, `SignInReturn`, `ShellSignIn`; `DeviceCatalog`. |
 | `Companion.Core` | `Runtime/` | The engine side: `PlayerPrefsSettingsStore`, `ServiceEndpoints`, `HttpsRequests`, `UnityHttpTransport`, `BuildIdentity`, and `CoreRuntime`, which at start makes PlayerPrefs the settings store and `Debug.isDebugBuild` the development flag. |
-| `Companion.Core.UI` | `Runtime/UI/` | World-space uGUI: `WorldUi`, `WorldPanel`, `UiTheme`. |
-| `Companion.Core.XR` | `Runtime/XR/` | `CompanionRig`, `RigInput`, `HandDeviceSelector`, `XrInputDiagnostics`, `PhoneTrackingFallback`, `DesktopLook`, `XrRuntimeInfo`, `ProductInfoPanel`. |
-| `Companion.Core.XrOperator` | `Runtime/XrOperator/` | Quest development builds only (compiles when the Meta XR Core SDK is installed): Meta XR Operator's Unity scene tools plus `Companion_InputState` and `Companion_Buttons`, for agents and `tools/quest/quest-ui-test.ps1`. |
+| `Companion.Core.UI` | `Runtime/UI/` | World-space uGUI: `WorldUi`, `WorldPanel` (with `PanelStyle.Wide` and `.Handheld`), `UiTheme`, `UiSounds`. |
+| `Companion.Core.XR` | `Runtime/XR/` | `CompanionRig`, `RigInput`, `HandDeviceSelector`, `HandPanelAnchor`, `RigHaptics`, `UiFeedback`, `XrInputDiagnostics`, `PhoneTrackingFallback`, `DesktopLook`, `XrRuntimeInfo`, `ProductInfoPanel`. |
+| `Companion.Core.XrOperator` | `Runtime/XrOperator/` | Quest development builds only (compiles when the Meta XR Core SDK is installed): Meta XR Operator's Unity scene tools plus `Companion_InputState`, `Companion_Buttons` and `Companion_Panel`, for agents and `tools/quest/quest-ui-test.ps1`. |
 | `Companion.Core.Tests.Editor` | `Tests/Editor/` | EditMode tests. |
 | `Companion.Core.Tests.PlayMode` | `Tests/PlayMode/` | PlayMode tests that press world-panel buttons through the Quest rig with the OpenXR devices a Quest 3 build gets (`QuestInputDriver`). |
 
@@ -45,6 +45,32 @@ controller present together gave a ray one device's position and the other's rot
 removed, focus changes, each ray's device, tracking, aim and what it is over, every UI click, and warnings when the
 UI wiring is wrong. `tools/quest/README.md` describes the device tests that read them.
 
+The same map carries each hand's grip pose (the rig's `LeftGrip` and `RightGrip` transforms), its grip and menu buttons
+and its vibration motor. `RigHaptics` pulses one hand's controller through Unity OpenXR's haptic action, on the device
+that hand follows (tracked hands have no motor, so a pulse for one is skipped). `UiSounds` plays short synthesized
+interface sounds (no audio assets) from the camera; `UiFeedback` gives every UI press a click and a pulse in the
+pressing hand, and a faint tick when a ray moves onto a control that can be pressed. After the first three seconds
+`XrInputDiagnostics` also writes a `render:` line: the eye buffers' size, scale and MSAA, and the refresh rate.
+
+### Hand panels
+
+`HandPanelAnchor.Attach(panel, rig, PanelHand.Left)` holds a `WorldPanel` above a hand instead of in front of the
+person, who could not walk around a panel that always floated in their way:
+
+- **Controllers:** the grip (the "hand trigger" the middle finger squeezes on the inside of the handle) shows the panel
+  above that hand, hides it when it is already there, and takes it over from the other hand. The left menu button does
+  what the left grip does. The trigger stays for pressing.
+- **Tracked hands:** Meta's in-app menu gesture, the palm turned up then an index pinch, on the non-dominant hand (it
+  reaches apps as the menu-pressed bit of XR Hands' Meta Aim Hand flags; the other hand's is Meta's own menu). A fist
+  is not used, because hands close by accident while walking a room.
+- It follows its hand smoothly, faces the eyes and never rolls; it holds still while a ray is on it (Meta's hands
+  guidance warns that a menu moving with the wrist while the other hand aims at it gets missed presses), unless its
+  hand moves more than 20 cm. When its hand is not tracked it waits out of sight, so it never hangs in the room; a panel
+  shown before any hand is tracked starts in front, once.
+
+`PanelStyle.Handheld` measures such a panel for reading at 35 to 60 cm: 7 mm body text (about 0.9° at 45 cm), 9 mm
+titles, and text drawn at `WorldUi.PixelsPerMm(0.45)` pixels per millimetre.
+
 ## Settings
 
 Every setting resolves in this order: a PlayerPrefs override, then an environment variable, then the value on the
@@ -63,7 +89,10 @@ The builder sets Player Settings > Allow downloads over HTTP to "Not allowed" fo
 
 ## World-space UI
 
-`WorldPanel.Create(title, sizeMm, display, camera)` makes a titled card in the world that follows the viewer lazily.
+`WorldPanel.Create(title, sizeMm, display, camera)` makes a titled card in the world that follows the viewer lazily
+(on headsets, apps hold it above a hand instead: see Hand panels). Its text density depends on how far away it is
+read (`WorldUi.PixelsPerMm`): Unity's dynamic font atlas has no mipmaps, so text drawn far denser than the eye buffer
+shows it, as the old fixed 4 pixels per millimetre did on a 1.2 m panel, shimmers and looks jagged.
 Canvases are world space with both a `TrackedDeviceGraphicRaycaster` (controller and hand rays) and a
 `GraphicRaycaster` (touch and mouse). `WorldUi.EnsureEventSystem` gives the XR UI input module pointer actions
 (`<Pointer>/position`, `<Pointer>/press`): on its built-in fallback actions, XR Interaction Toolkit 3.7 reads a

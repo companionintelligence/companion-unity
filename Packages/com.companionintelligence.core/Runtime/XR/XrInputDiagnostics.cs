@@ -84,6 +84,8 @@ namespace Companion.Core.XR
             {
                 _wiringChecked = true;
                 CheckWiring();
+                // By now the render pipeline has set the eye buffers' scale and MSAA for its first frames.
+                Debug.Log(Tag + " render: " + RenderSummary());
             }
 
             string state = DescribeState();
@@ -131,11 +133,48 @@ namespace Companion.Core.XR
             if (_rig.RightRay != null) yield return _rig.RightRay;
         }
 
+        /// <summary>
+        /// The eye buffers as the XR display has them now: size per eye, the render scale (the URP asset's, which URP gives
+        /// the display every frame), MSAA and the refresh rate. The build sets the scale and MSAA (Companion.Build).
+        /// </summary>
+        public static string RenderSummary()
+        {
+            var text = new StringBuilder();
+            text.Append("eye texture ").Append(UnityEngine.XR.XRSettings.eyeTextureWidth).Append('x').Append(UnityEngine.XR.XRSettings.eyeTextureHeight)
+                .Append(", scale ").Append(UnityEngine.XR.XRSettings.eyeTextureResolutionScale.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture))
+                .Append(", MSAA ").Append(Mathf.Max(1, QualitySettings.antiAliasing)).Append('x');
+            var displays = new List<UnityEngine.XR.XRDisplaySubsystem>();
+            SubsystemManager.GetSubsystems(displays);
+            foreach (UnityEngine.XR.XRDisplaySubsystem display in displays)
+            {
+                if (!display.running) continue;
+                try
+                {
+                    text.Append(", display scale ").Append(display.scaleOfAllRenderTargets.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture));
+                    if (display.GetRenderPassCount() > 0)
+                    {
+                        display.GetRenderPass(0, out UnityEngine.XR.XRDisplaySubsystem.XRRenderPass pass);
+                        text.Append(", render target ").Append(pass.renderTargetDesc.width).Append('x').Append(pass.renderTargetDesc.height)
+                            .Append(" x").Append(pass.renderTargetDesc.msaaSamples);
+                    }
+                }
+                catch (System.Exception e)
+                {
+                    text.Append(" (display details unavailable: ").Append(e.GetType().Name).Append(')');
+                }
+                if (display.TryGetDisplayRefreshRate(out float rate) && rate > 0f) text.Append(", ").Append(Mathf.RoundToInt(rate)).Append(" Hz");
+                break;
+            }
+            return text.ToString();
+        }
+
         /// <summary>One line: focus, then per hand the device driving it, tracking, aim, what the ray is over, select.</summary>
         public string DescribeState()
         {
             _text.Clear();
             _text.Append("state: focused=").Append(Application.isFocused ? "yes" : "no");
+            if (HandPanelAnchor.Active != null) _text.Append(' ').Append(HandPanelAnchor.Active.Describe());
+            if (_rig != null && _rig.Haptics != null) _text.Append(" haptics=").Append(_rig.Haptics.Sent);
             foreach (XRRayInteractor ray in Rays())
             {
                 _text.Append(" | ").Append(ray.name).Append(": ");

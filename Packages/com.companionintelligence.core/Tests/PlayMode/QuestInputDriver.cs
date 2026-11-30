@@ -40,6 +40,13 @@ namespace Companion.Core.Tests.PlayMode
             public ButtonControl IsTracked;
             public ButtonControl Select;
             public AxisControl SelectValue;
+            /// <summary>The grip pose (devicePosition / deviceRotation), which a hand panel hovers above.</summary>
+            public Vector3Control GripPosition;
+            public QuaternionControl GripRotation;
+            /// <summary>The grip button; null for a tracked hand, which has none.</summary>
+            public ButtonControl Grip;
+            /// <summary>The menu button; null for a tracked hand.</summary>
+            public ButtonControl Menu;
         }
 
         private readonly InputTestFixture _input;
@@ -61,6 +68,8 @@ namespace Companion.Core.Tests.PlayMode
             InputSystem.RegisterLayout<OculusTouchControllerProfile.OculusTouchController>();
             InputSystem.RegisterLayout<MetaQuestTouchPlusControllerProfile.QuestTouchPlusController>();
             InputSystem.RegisterLayout<HandInteractionProfile.HandInteraction>();
+            // XR Hands' Meta Aim Hand: its flags carry the palm-up pinch (the in-app menu gesture).
+            InputSystem.RegisterLayout<UnityEngine.XR.Hands.MetaAimHand>();
         }
 
         /// <summary>Builds the Quest rig through its own Awake, as the headset does when the scene loads.</summary>
@@ -97,6 +106,8 @@ namespace Companion.Core.Tests.PlayMode
                 Position = device.pointerPosition, Rotation = device.pointerRotation,
                 TrackingState = device.trackingState, IsTracked = device.isTracked,
                 Select = device.triggerPressed, SelectValue = device.trigger,
+                GripPosition = device.devicePosition, GripRotation = device.deviceRotation,
+                Grip = device.gripPressed, Menu = device.menu,
             };
         }
 
@@ -110,6 +121,8 @@ namespace Companion.Core.Tests.PlayMode
                 Position = device.pointerPosition, Rotation = device.pointerRotation,
                 TrackingState = device.trackingState, IsTracked = device.isTracked,
                 Select = device.triggerPressed, SelectValue = device.trigger,
+                GripPosition = device.devicePosition, GripRotation = device.deviceRotation,
+                Grip = device.gripPressed, Menu = device.menu,
             };
         }
 
@@ -124,7 +137,66 @@ namespace Companion.Core.Tests.PlayMode
                 Position = device.pointerPosition, Rotation = device.pointerRotation,
                 TrackingState = device.trackingState, IsTracked = device.isTracked,
                 Select = device.pointerActivated, SelectValue = device.pointerActivateValue,
+                GripPosition = device.devicePosition, GripRotation = device.deviceRotation,
             };
+        }
+
+        /// <summary>XR Hands' Meta Aim Hand for one hand, whose flags carry the palm-up pinch.</summary>
+        public InputDevice AddMetaAimHand(bool right)
+        {
+            var device = InputSystem.AddDevice<UnityEngine.XR.Hands.MetaAimHand>();
+            Use(device, right);
+            return device;
+        }
+
+        /// <summary>The palm-up pinch: the menu-pressed flag on, a few frames, then off.</summary>
+        public IEnumerator MenuGesture(InputDevice metaAimHand)
+        {
+            var flags = (IntegerControl)metaAimHand["aimFlags"];
+            _input.Set(flags, RigInput.MetaAimMenuPressed | 2);
+            for (int i = 0; i < 3; i++) yield return null;
+            _input.Set(flags, 2);
+            for (int i = 0; i < 3; i++) yield return null;
+        }
+
+        /// <summary>
+        /// Holds the hand's grip pose at <paramref name="worldPosition"/>, tracked (poses are in tracking space). The aim
+        /// pose points ahead from just in front of it, away from any panel above.
+        /// </summary>
+        public IEnumerator HoldGripAt(Hand hand, Vector3 worldPosition, CompanionRig rig = null)
+        {
+            rig = rig != null ? rig : CompanionRig.Instance;
+            Transform space = rig != null && rig.Origin != null && rig.Origin.CameraFloorOffsetObject != null
+                ? rig.Origin.CameraFloorOffsetObject.transform
+                : null;
+            Vector3 grip = space != null ? space.InverseTransformPoint(worldPosition) : worldPosition;
+            _input.Press(hand.IsTracked);
+            _input.Set(hand.TrackingState, TrackedPositionAndRotation);
+            _input.Set(hand.GripPosition, grip);
+            _input.Set(hand.GripRotation, Quaternion.identity);
+            _input.Set(hand.Position, grip + new Vector3(0f, -0.02f, 0.06f));
+            _input.Set(hand.Rotation, Quaternion.Euler(30f, 0f, 0f));
+            for (int i = 0; i < 3; i++) yield return null;
+        }
+
+        /// <summary>Squeezes and lets go of the grip button.</summary>
+        public IEnumerator SqueezeGrip(Hand hand)
+        {
+            if (hand.Grip == null) throw new InvalidOperationException(hand.Kind + " has no grip button");
+            _input.Press(hand.Grip);
+            for (int i = 0; i < 3; i++) yield return null;
+            _input.Release(hand.Grip);
+            for (int i = 0; i < 3; i++) yield return null;
+        }
+
+        /// <summary>Presses and lets go of the menu button.</summary>
+        public IEnumerator PressMenu(Hand hand)
+        {
+            if (hand.Menu == null) throw new InvalidOperationException(hand.Kind + " has no menu button");
+            _input.Press(hand.Menu);
+            for (int i = 0; i < 3; i++) yield return null;
+            _input.Release(hand.Menu);
+            for (int i = 0; i < 3; i++) yield return null;
         }
 
         private static void Use(InputDevice device, bool right) =>

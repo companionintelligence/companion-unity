@@ -14,6 +14,8 @@ On headsets `CompanionRig` adds `XrInputDiagnostics`, which writes `[xr-input]` 
 | `right hand follows <layout>` | `HandDeviceSelector` moved that hand's ray to this tracked device (or to "any device" when none is tracked). |
 | `state: focused=yes \| Right Hand: QuestTouchPlusController (pose from …) tracking=3 at … aim … over Start select=up` | Each hand's device, pose source, tracking (3 = position and rotation), ray pose, the UI element under the ray, select. Written when it changes, and every 5 s for the first 90 s. |
 | `click <path> by <ray>` | A UI click, with the element's path and the hand that made it. |
+| `panel shown on the left hand` / `panel hidden by the right hand` | A grip, the left menu button or the palm-up pinch showed, moved or hid the hand panel. The state line also names where the panel is (`panel onhand (left)`, `infront`, `parked`, `hidden`, `held` while a ray is on it) and how many pulses were sent (`haptics=`). |
+| `render: eye texture 2100x2200, scale 1.25, MSAA 4x, display scale 1.25, render target … 72 Hz` | The eye buffers about 3 s after start: what the build's render scale and MSAA came to on the headset. |
 | `wiring: …` (warning) | The UI is wired wrong: not exactly one EventSystem, no XR UI module, or a ray the module does not know. |
 | `focus lost` | The session lost focus; an unfocused XR session gets no hand or controller input. |
 
@@ -46,7 +48,7 @@ one wearing the headset; each press showed up as an `[xr-input] click` line.
 | Mode | What it does | Needs |
 | --- | --- | --- |
 | `observe` | Launches the app and records the `[xr-input]` trace while a person presses buttons with controllers and hands; reports devices, tracking, whether the ray was ever over the panel, and the clicks. | Any build |
-| `drive` | Presses buttons with no one wearing the headset: `Companion_Buttons` gives each button's OpenXR position and an aiming pose, `openxr_set_controller_pose` and `openxr_set_controller_input` move the controller and pull the trigger, and the `[xr-input] click` lines confirm the press. | A development build (Meta XR Core SDK with the XR Operator layer) and `-SetupDevice` |
+| `drive` | Presses buttons with no one wearing the headset. First the hand panel: the other hand's controller is held in front of the head (its grip pose), `Companion_Panel` must report the panel on that hand, and two squeezes of its grip (XR Operator's `Grip` input, or the tool's `toggle` when XR Operator does not take that component) must hide it and show it again; the eye buffers' render scale must be at least 1.2. Then `Companion_Buttons` gives each button's OpenXR position and an aiming pose, `openxr_set_controller_pose` and `openxr_set_controller_input` move the controller and pull the trigger, and the `[xr-input] click` lines confirm the press. | A development build (Meta XR Core SDK with the XR Operator layer) and `-SetupDevice` |
 | `record` / `replay` | Tapedeck records a person's OpenXR input (head, controllers, hands) into a `.vrs` file, then replays it into a fresh launch and checks the same clicks happen. | An APK with the Tapedeck layer: `metavr tapedeck bundle-apk --in <apk> --out <apk>` |
 
 ```
@@ -71,6 +73,7 @@ uninstalling first deletes the app's data on the headset.
 `Companion.Core.XrOperator` compiles only when the Meta XR Core SDK is installed, which only a Quest development build
 does. It registers Meta's Unity scene tools (`unity_find_canvases`, `unity_find_interactables`, `unity_get_world_pose`,
 `convert_unity_position_to_openxr` and the rest), which the SDK otherwise registers from `OVRManager` (this rig has
-none), plus `Companion_InputState` (the `[xr-input]` state line) and `Companion_Buttons` (each button's label, whether it
-can be pressed, its OpenXR position and an aiming pose for each hand). List what a running build offers with
+none), plus `Companion_InputState` (the `[xr-input]` state line), `Companion_Buttons` (each button's label, whether it
+can be pressed, its OpenXR position and an aiming pose for each hand) and `Companion_Panel` (the hand panel: shown,
+hand, placement, held, toggles, and the render settings; `{"toggle":"left"}` does what the left grip does). List what a running build offers with
 `metavr xroperator detect`, and call one with `metavr xroperator call <tool> --args '<json>'`.

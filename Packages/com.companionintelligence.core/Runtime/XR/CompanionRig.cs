@@ -53,11 +53,39 @@ namespace Companion.Core.XR
         public ARCameraManager CameraManager { get; private set; }
         public XRRayInteractor LeftRay { get; private set; }
         public XRRayInteractor RightRay { get; private set; }
+        /// <summary>Headsets only: each hand's grip pose (a controller's handle, a hand's palm), which hand panels hover above.</summary>
+        public Transform LeftGrip { get; private set; }
+        public Transform RightGrip { get; private set; }
         /// <summary>Phones only: the 3DoF fallback for a phone without AR tracking.</summary>
         public PhoneTrackingFallback Fallback { get; private set; }
         /// <summary>Headsets only: the input log (<c>[xr-input]</c> lines) that device tests read.</summary>
         public XrInputDiagnostics Diagnostics { get; private set; }
+        /// <summary>Headsets only: controller vibration, per hand.</summary>
+        public RigHaptics Haptics { get; private set; }
+        /// <summary>The interface sounds, on the camera (which has the audio listener).</summary>
+        public UiSounds Sounds { get; private set; }
+        /// <summary>Click, hover and panel sounds and pulses.</summary>
+        public UiFeedback Feedback { get; private set; }
         public bool IsBuilt { get; private set; }
+
+        private HandDeviceSelector _leftSelector;
+        private HandDeviceSelector _rightSelector;
+
+        /// <summary>The device choice and actions of one hand (headsets), or null.</summary>
+        public HandDeviceSelector Selector(bool left) => left ? _leftSelector : _rightSelector;
+
+        /// <summary>One hand's grip pose (headsets), or null.</summary>
+        public Transform Grip(bool left) => left ? LeftGrip : RightGrip;
+
+        /// <summary>One hand's ray (headsets), or null.</summary>
+        public XRRayInteractor Ray(bool left) => left ? LeftRay : RightRay;
+
+        /// <summary>True while that hand follows a tracked controller or tracked hand.</summary>
+        public bool IsHandTracked(bool left)
+        {
+            HandDeviceSelector selector = Selector(left);
+            return selector != null && selector.IsCurrentTracked;
+        }
 
         private void Awake()
         {
@@ -87,8 +115,16 @@ namespace Companion.Core.XR
             else BuildXr(traits);
 
             WorldUi.EnsureEventSystem();
-            // Headsets log their input path ([xr-input] lines), so a device log shows where a press is lost.
-            if (traits.IsHeadset && LeftRay != null) Diagnostics = gameObject.AddComponent<XrInputDiagnostics>();
+            if (Camera != null) Sounds = UiSounds.Ensure(Camera.gameObject);
+            if (traits.IsHeadset && LeftRay != null)
+            {
+                Haptics = gameObject.AddComponent<RigHaptics>();
+                Haptics.Init(_leftSelector, _rightSelector);
+                // Headsets log their input path ([xr-input] lines), so a device log shows where a press is lost.
+                Diagnostics = gameObject.AddComponent<XrInputDiagnostics>();
+            }
+            Feedback = gameObject.AddComponent<UiFeedback>();
+            Feedback.Init(this);
             IsBuilt = true;
             Debug.Log("[CompanionRig] Built the " + traits.DisplayName + " rig (" + traits.Stack + ", " + traits.Display + ").");
         }
@@ -161,14 +197,16 @@ namespace Companion.Core.XR
 
                 var manager = new GameObject("XR Interaction Manager").AddComponent<XRInteractionManager>();
                 manager.transform.SetParent(transform, false);
-                LeftRay = BuildHand(offsetGo.transform, true, manager);
-                RightRay = BuildHand(offsetGo.transform, false, manager);
+                LeftRay = BuildHand(offsetGo.transform, true, manager, out Transform leftGrip, out _leftSelector);
+                RightRay = BuildHand(offsetGo.transform, false, manager, out Transform rightGrip, out _rightSelector);
+                LeftGrip = leftGrip;
+                RightGrip = rightGrip;
             }
 
             originGo.SetActive(true);
         }
 
-        private XRRayInteractor BuildHand(Transform parent, bool left, XRInteractionManager manager)
+        private XRRayInteractor BuildHand(Transform parent, bool left, XRInteractionManager manager, out Transform grip, out HandDeviceSelector selector)
         {
             var handGo = new GameObject(left ? "Left Hand" : "Right Hand");
             handGo.SetActive(false);
@@ -181,13 +219,23 @@ namespace Companion.Core.XR
             pose.rotationInput = new InputActionProperty(actions[RigInput.HandAction.AimRotation]);
             pose.trackingStateInput = new InputActionProperty(actions[RigInput.HandAction.AimTrackingState]);
 
+            // The grip pose, from the same device: what a hand panel hovers above.
+            var gripGo = new GameObject(left ? "Left Grip" : "Right Grip");
+            gripGo.transform.SetParent(parent, false);
+            var gripPose = gripGo.AddComponent<TrackedPoseDriver>();
+            gripPose.positionInput = new InputActionProperty(actions[RigInput.HandAction.GripPosition]);
+            gripPose.rotationInput = new InputActionProperty(actions[RigInput.HandAction.GripRotation]);
+            gripPose.trackingStateInput = new InputActionProperty(actions[RigInput.HandAction.AimTrackingState]);
+            grip = gripGo.transform;
+
             var ray = handGo.AddComponent<XRRayInteractor>();
             ray.interactionManager = manager;
             ray.enableUIInteraction = true;
             ray.maxRaycastDistance = 20f;
             UseActions(ray.selectInput, actions[RigInput.HandAction.Select], actions[RigInput.HandAction.SelectValue]);
             UseActions(ray.uiPressInput, actions[RigInput.HandAction.UiPress], actions[RigInput.HandAction.UiPressValue]);
-            handGo.AddComponent<HandDeviceSelector>().Init(actions, left);
+            selector = handGo.AddComponent<HandDeviceSelector>();
+            selector.Init(actions, left);
             ray.activateInput.inputSourceMode = XRInputButtonReader.InputSourceMode.Unused;
             ray.uiScrollInput.inputSourceMode = XRInputValueReader.InputSourceMode.Unused;
 

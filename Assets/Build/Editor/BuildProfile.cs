@@ -79,6 +79,24 @@ namespace Companion.Build
         public override string ToString() => FeatureId + "." + Member + " = " + (IsEnum ? EnumValue : Value.ToString());
     }
 
+    /// <summary>The eye buffers a headset build renders: the render scale (1.0 is the runtime's default size) and MSAA samples.</summary>
+    public readonly struct RenderQuality
+    {
+        public float RenderScale { get; }
+        public int MsaaSamples { get; }
+
+        public RenderQuality(float renderScale, int msaaSamples)
+        {
+            if (renderScale < 0.1f || renderScale > 2f) throw new ArgumentOutOfRangeException(nameof(renderScale), "URP takes 0.1 to 2");
+            if (msaaSamples != 1 && msaaSamples != 2 && msaaSamples != 4 && msaaSamples != 8)
+                throw new ArgumentOutOfRangeException(nameof(msaaSamples), "1, 2, 4 or 8");
+            RenderScale = renderScale;
+            MsaaSamples = msaaSamples;
+        }
+
+        public override string ToString() => "scale " + RenderScale.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) + ", MSAA " + MsaaSamples + "x";
+    }
+
     /// <summary>Everything one of the 18 builds needs: target, XR route, loader, features, scenes, ids and icon.</summary>
     public sealed class BuildProfile
     {
@@ -91,11 +109,14 @@ namespace Companion.Build
         public IReadOnlyList<VendorPackage> Packages { get; }
         public IReadOnlyList<FeatureSetting> FeatureSettings { get; }
         public string Notes { get; }
+        /// <summary>The eye buffers this build sets on the URP asset for the build (RenderConfigurator), or null for the asset's own.</summary>
+        public RenderQuality? Render { get; }
 
         public BuildProfile(CompanionProduct product, CompanionDevice device, XrRoute route, IEnumerable<string> loaders,
                             IEnumerable<string> featureSets, IEnumerable<string> features, IEnumerable<VendorPackage> packages,
-                            string notes, IEnumerable<FeatureSetting> featureSettings = null)
+                            string notes, IEnumerable<FeatureSetting> featureSettings = null, RenderQuality? render = null)
         {
+            Render = render;
             Product = product;
             Device = device;
             Route = route;

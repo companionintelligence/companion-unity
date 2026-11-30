@@ -31,6 +31,11 @@ namespace Companion.Apps.Scan
     /// list or the system keyboard, confirm or delete it; "Add tag here" places one where a controller ray points). A
     /// scan's own tags change only while it records, since Stop uploads them; Space Setup objects at any time. On macOS it
     /// shows the session viewer instead: the desktop build has no camera to scan with.
+    ///
+    /// On headsets the panel hovers above a hand (HandPanelAnchor), not in front of the person: a controller's grip shows
+    /// it above that hand, hides it, or moves it over; with tracked hands, the palm-up pinch. Its main page is the scan's
+    /// state at a glance (ScanStatusView: the server's health, keyframes, tagging, the room, the upload), and the scan's
+    /// main events sound and pulse the controllers (ScanFeedback). Phones and the desktop keep the panel in front.
     public sealed class ScanApp : MonoBehaviour
     {
         [Tooltip("The Scan server and detection addresses (Companion Core settings: PlayerPrefs, then env, then the build's address, then this asset).")]
@@ -46,7 +51,41 @@ namespace Companion.Apps.Scan
         private const string ScanTokenEnv = "COMPANION_SCAN_SERVER_TOKEN";
         private const string DetectTokenKey = "Companion.Token.Detection";
         private const string DetectTokenEnv = "COMPANION_DETECTION_TOKEN";
-        private const float RowHeight = 68f;
+
+        /// The hand panel, in millimetres: about 32 by 27 degrees at 45 cm, the distance a hand is held at to read it.
+        public static readonly Vector2 HandPanelSize = new Vector2(260f, 215f);
+        /// The phone and desktop panel, in millimetres, read from about 80 cm.
+        public static readonly Vector2 WidePanelSize = new Vector2(900f, 780f);
+
+        /// Seconds between health checks of the Scan server: often while nothing else talks to it, rarely while a scan's
+        /// keyframes show the connection anyway.
+        private const float HealthEveryIdle = 10f;
+        private const float HealthEveryRecording = 30f;
+
+        /// Tests only: no /health requests, so a test run sends nothing to the committed server's address.
+        internal static bool HealthChecksOffForTests;
+
+        /// The button rows: their pitch, a button's height, the gap between buttons, and the label size (canvas units).
+        private readonly struct Layout
+        {
+            public readonly float Row;
+            public readonly float Button;
+            public readonly float Gap;
+            public readonly int Font;
+
+            public Layout(float row, float button, float gap, int font)
+            {
+                Row = row;
+                Button = button;
+                Gap = gap;
+                Font = font;
+            }
+
+            /// The phone panel's: 60 mm buttons read from 80 cm.
+            public static Layout Wide => new Layout(68f, 60f, 4f, 26);
+            /// The hand panel's: 22.5 mm buttons, about 2.9 degrees at 45 cm (Meta: at least 2.5 to 3 for hands and rays).
+            public static Layout Handheld => new Layout(25f, 22.5f, 1.5f, 7);
+        }
 
         // The rule for a person's tags (TagBook.Recording): the scan's own tags are uploaded at Stop and dropped at the next
         // Start, so they are added and changed only while it records; Space Setup objects stay from scan to scan.
@@ -69,6 +108,18 @@ namespace Companion.Apps.Scan
         private ARBoundingBoxManager _boxes;
         private ARMeshManager _meshes;
         private WorldPanel _panel;
+        private HandPanelAnchor _anchor;
+        private ScanStatusView _status;
+        private ScanFeedback _feedback;
+        private readonly ScanServerHealth _health = new ScanServerHealth();
+        private bool _checkHealthNow;
+        private Layout _layout = Layout.Wide;
+        private float _recordingSince = -1f;
+        private int _seenSent;
+        private int _seenFailed;
+        private float _lastUploadOk = -1f;
+        private float _lastUploadFailed = -1f;
+        private ScanCapture.Phase _seenPhase = ScanCapture.Phase.Idle;
         private readonly Dictionary<Mode, List<Button>> _buttons = new Dictionary<Mode, List<Button>>();
         private Button _start;
         private Button _stop;
@@ -90,6 +141,14 @@ namespace Companion.Apps.Scan
 
         public ScanCapture Capture => _capture;
         public DetectionPinner Pinner => _pinner;
+        /// The panel, its hand anchor (headsets only), its status view, the server's health and the cue player: tests read them.
+        public WorldPanel Panel => _panel;
+        public HandPanelAnchor Anchor => _anchor;
+        public ScanStatusView Status => _status;
+        public ScanServerHealth Health => _health;
+        public ScanFeedback Feedback => _feedback;
+
+        private bool PosesOnly => _profile != null && _capture != null && !_profile.UploadsKeyframes && !_capture.placeholderFrames;
 
         private IEnumerator Start()
         {
@@ -145,8 +204,10 @@ namespace Companion.Apps.Scan
             _pinner.Changed += RefreshSoon;
 
             BuildPanel();
+            _feedback = new ScanFeedback(_rig, this);
             _capture.Changed += Refresh;
             Refresh();
+            StartCoroutine(WatchServerHealth());
 
             // The room's scene model needs its permission before its managers start: Meta's providers check it once.
             if (_profile.ScenePermissions.Length > 0)
@@ -219,24 +280,33 @@ namespace Companion.Apps.Scan
 
         // ── The panel ────────────────────────────────────────────────────────────────────────────────────────────────
 
+        /// The panel: above a hand on headsets with hand rays (small, millimetre text, read from about 45 cm), in front on
+        /// phones and the desktop (the original wide panel). Main page, bottom row: Start or Stop (the same place), Add tag,
+        /// Detect; above it Space Setup, Settings, Withdraw. Meta's hands guidance puts the controls used most in the
+        /// lower half.
         private void BuildPanel()
         {
-            _panel = WorldPanel.Create("Companion Scan", new Vector2(900f, 780f), _traits.Display, _rig.Camera);
+            bool handheld = _rig.LeftRay != null && _rig.RightRay != null;
+            _layout = handheld ? Layout.Handheld : Layout.Wide;
+            _panel = WorldPanel.Create("Companion Scan", handheld ? HandPanelSize : WidePanelSize, _traits.Display, _rig.Camera,
+                                       handheld ? PanelStyle.Handheld : PanelStyle.Wide);
             _panel.transform.SetParent(transform, false);
             _panel.distance = _traits.IsHeadset ? 1.2f : 0.8f;
+            if (handheld) _anchor = HandPanelAnchor.Attach(_panel, _rig, PanelHand.Left, shown: true);
             UiTheme theme = _panel.Theme;
 
-            _start = Add(Mode.Main, "Start", "Start scan", theme, 0, 0, 4, OnStart);
-            _stop = Add(Mode.Main, "Stop", "Stop", theme, 0, 1, 4, () => _capture.StopScan());
-            _withdraw = Add(Mode.Main, "Withdraw", "Withdraw", theme, 0, 2, 4, OnWithdraw);
+            _start = Add(Mode.Main, "Start", "Start scan", theme, 0, 0, 4, OnStart, 2);
+            _stop = Add(Mode.Main, "Stop", "Stop scan", theme, 0, 0, 4, () => _capture.StopScan(), 2);
+            _addTag = Add(Mode.Main, "AddTag", "Add tag here", theme, 0, 2, 4, OnAddTag);
             _detect = Add(Mode.Main, "Detect", "Detect: on", theme, 0, 3, 4, () =>
             {
                 _pinner.detect = !_pinner.detect;
                 Refresh();
             });
-            _addTag = Add(Mode.Main, "AddTag", "Add tag here", theme, 1, 0, 3, OnAddTag);
-            _spaceSetup = Add(Mode.Main, "SpaceSetup", "Space Setup", theme, 1, 1, 3, OnSpaceSetup);
-            Add(Mode.Main, "Settings", "Settings", theme, 1, 2, 3, () => Show(Mode.Settings));
+            _spaceSetup = Add(Mode.Main, "SpaceSetup", "Space Setup", theme, 1, 0, 3, OnSpaceSetup);
+            Add(Mode.Main, "Settings", "Settings", theme, 1, 1, 3, () => Show(Mode.Settings));
+            _withdraw = Add(Mode.Main, "Withdraw", "Withdraw", theme, 1, 2, 3, OnWithdraw);
+            _status = ScanStatusView.Create(_panel, ButtonsTop(RowsFor(Mode.Main)));
 
             Add(Mode.Consent, "Allow", ScanConsent.Allow, theme, 0, 0, 2, () =>
             {
@@ -274,17 +344,26 @@ namespace Companion.Apps.Scan
             Show(Mode.Main);
         }
 
-        private Button Add(Mode mode, string name, string text, UiTheme theme, int row, int slot, int slots, UnityEngine.Events.UnityAction onClick)
+        /// A button in row <paramref name="row"/> (0 at the bottom) of <paramref name="slots"/> equal slots, starting at
+        /// <paramref name="slot"/> and <paramref name="span"/> slots wide.
+        private Button Add(Mode mode, string name, string text, UiTheme theme, int row, int slot, int slots, UnityEngine.Events.UnityAction onClick,
+                           int span = 1)
         {
-            Button button = WorldUi.AddButton(_panel.Content, name, text, theme, 26);
+            Button button = WorldUi.AddButton(_panel.Content, name, text, theme, _layout.Font);
             float width = 1f / slots;
-            WorldUi.Stretch((RectTransform)button.transform, new Vector2(slot * width, 0), new Vector2((slot + 1) * width, 0),
-                            new Vector2(4, row * RowHeight), new Vector2(-4, row * RowHeight + 60));
+            float gap = _layout.Gap;
+            WorldUi.Stretch((RectTransform)button.transform, new Vector2(slot * width, 0), new Vector2((slot + span) * width, 0),
+                            new Vector2(gap, row * _layout.Row), new Vector2(-gap, row * _layout.Row + _layout.Button));
             button.onClick.AddListener(onClick);
             if (!_buttons.TryGetValue(mode, out List<Button> list)) _buttons[mode] = list = new List<Button>();
             list.Add(button);
             return button;
         }
+
+        private static int RowsFor(Mode mode) => mode == Mode.Main ? 2 : mode == Mode.Tag ? 4 : mode == Mode.Settings ? 2 : 1;
+
+        /// Where the text above <paramref name="rows"/> button rows starts, in canvas units above the content's lower edge.
+        private float ButtonsTop(int rows) => rows * _layout.Row + _layout.Gap * 4f;
 
         private void Show(Mode mode)
         {
@@ -294,8 +373,12 @@ namespace Companion.Apps.Scan
             {
                 foreach (Button button in pair.Value) button.gameObject.SetActive(pair.Key == mode);
             }
-            int rows = mode == Mode.Main ? 2 : mode == Mode.Tag ? 4 : mode == Mode.Settings ? 2 : 1;
-            WorldUi.Stretch(_panel.Body.rectTransform, Vector2.zero, Vector2.one, new Vector2(0, rows * RowHeight + 12), Vector2.zero);
+            WorldUi.Stretch(_panel.Body.rectTransform, Vector2.zero, Vector2.one, new Vector2(0, ButtonsTop(RowsFor(mode))), Vector2.zero);
+            // The main page shows the status rows; the others their own text. The long consent text is a size smaller.
+            if (_status != null) _status.SetVisible(mode == Mode.Main);
+            _panel.Body.gameObject.SetActive(mode != Mode.Main);
+            int body = _panel.Style.BodySize;
+            _panel.Body.fontSize = mode == Mode.Consent || mode == Mode.Tag ? Mathf.Max(1, body - 1) : body;
             Refresh();
         }
 
@@ -356,6 +439,7 @@ namespace Companion.Apps.Scan
         private void OnApplicationPause(bool paused)
         {
             if (paused || _profile == null) return;
+            _checkHealthNow = true;
             bool granted = _sceneRequested && !_sceneGranted && _profile.ScenePermissions.All(RuntimePermissions.IsGranted);
             if (!granted && !_sceneCaptureRequested) return;
             if (granted)
@@ -378,7 +462,9 @@ namespace Companion.Apps.Scan
             _confirmDelete = false;
             _notice = "";
             Show(Mode.Tag);
-            _panel.PlaceInFront();
+            // The hand panel shows itself where it is (a hidden one comes back on its hand); the phone's comes in front.
+            if (_anchor != null) _anchor.Reveal();
+            else _panel.PlaceInFront();
         }
 
         private bool Recording => _capture.CurrentPhase == ScanCapture.Phase.Recording;
@@ -521,7 +607,28 @@ namespace Companion.Apps.Scan
             _capture.SetClient(client);
             _pinner.SetInferClient(new InferClient(client));
             _notice = string.IsNullOrWhiteSpace(url) ? "using the build's address" : "the Scan server is set";
+            _checkHealthNow = true;
             Refresh();
+        }
+
+        // ── The Scan server's health ─────────────────────────────────────────────────────────────────────────────────
+
+        /// Reads the server's /health now and then, and at once after the address changed or the app came back, so the
+        /// panel says whether scans can go anywhere before one is started.
+        private IEnumerator WatchServerHealth()
+        {
+            while (true)
+            {
+                if (!PosesOnly && _capture != null && !HealthChecksOffForTests)
+                {
+                    yield return _health.Check(_capture.Client);
+                    RefreshSoon();
+                }
+                float wait = _capture != null && _capture.CurrentPhase == ScanCapture.Phase.Recording ? HealthEveryRecording : HealthEveryIdle;
+                float until = Time.unscaledTime + wait;
+                while (Time.unscaledTime < until && !_checkHealthNow) yield return null;
+                _checkHealthNow = false;
+            }
         }
 
         // ── The system keyboard ──────────────────────────────────────────────────────────────────────────────────────
@@ -564,6 +671,7 @@ namespace Companion.Apps.Scan
         {
             UpdateKeyboard();
             if (_mode == Mode.Placing) UpdatePlacing();
+            if (_status != null && _mode == Mode.Main && _panel.ContentVisible) _status.Animate(Time.unscaledTime);
             if (_panel == null || Time.unscaledTime < _nextRefresh) return;
             Refresh();
         }
@@ -579,6 +687,7 @@ namespace Companion.Apps.Scan
         {
             if (_panel == null || _capture == null) return;
             _nextRefresh = Time.unscaledTime + 0.5f;
+            Observe();
             switch (_mode)
             {
                 case Mode.Consent:
@@ -599,7 +708,7 @@ namespace Companion.Apps.Scan
                         break;
                     }
                     _panel.Title.text = "Add a tag";
-                    _panel.Body.text = "Point a controller (or your hand) at the object and pull the trigger (pinch).\n" +
+                    _panel.Body.text = "Point a ray at the object and pull the trigger (or pinch).\n" +
                                        "The tag goes where the ray meets the room; then choose what it is.";
                     break;
                 default:
@@ -608,41 +717,269 @@ namespace Companion.Apps.Scan
             }
         }
 
+        // ── The main page: the scan's state at a glance ──────────────────────────────────────────────────────────────
+
+        /// Notes what changed since the last refresh (the phase, keyframes sent and failed) for the status rows, and plays
+        /// the cues it makes (ScanFeedback): a sound, and a pulse on the controllers.
+        private void Observe()
+        {
+            float now = Time.unscaledTime;
+            ScanCapture.Phase phase = _capture.CurrentPhase;
+            KeyframeGate gate = _capture.Gate;
+            int sent = gate != null ? gate.Sent : 0;
+            int failed = gate != null ? gate.Failed : 0;
+            if (phase == ScanCapture.Phase.Recording && _seenPhase != ScanCapture.Phase.Recording)
+            {
+                _recordingSince = now;
+                _lastUploadOk = _lastUploadFailed = -1f;
+            }
+            if (sent > _seenSent) _lastUploadOk = now;
+            if (failed > _seenFailed) _lastUploadFailed = now;
+            _seenPhase = phase;
+            _seenSent = sent;
+            _seenFailed = failed;
+            _feedback?.Observe(new ScanSnapshot
+            {
+                Phase = phase,
+                Sent = sent,
+                Failed = failed,
+                Objects = _pinner.Book.Listed().Count(),
+                TaggingFailures = _pinner.Failures,
+                Export = _pinner.Export,
+                FinalizeFailed = _capture.LastFinalizeFailed,
+                ServerReachable = PosesOnly || _health.Current == ScanServerHealth.State.Unknown ? (bool?)null : _health.IsReachable,
+            });
+        }
+
         private void RefreshMain()
         {
-            bool posesOnly = _profile != null && !_profile.UploadsKeyframes && !_capture.placeholderFrames;
+            bool posesOnly = PosesOnly;
             ScanCapture.Phase phase = _capture.CurrentPhase;
+            bool recording = phase == ScanCapture.Phase.Recording;
+            // Start and Stop share one place: Stop while recording; otherwise Start, which says what is going on.
+            _start.gameObject.SetActive(!recording);
+            _stop.gameObject.SetActive(recording);
             _start.interactable = phase == ScanCapture.Phase.Idle;
-            _stop.interactable = phase == ScanCapture.Phase.Recording;
+            SetLabel(_start, StartLabel(phase));
+            _stop.interactable = recording;
             _withdraw.interactable = _capture.CanWithdraw;
             _detect.gameObject.SetActive(!posesOnly);
             SetLabel(_detect, "Detect: " + (_pinner.detect ? "on" : "off"));
             // A tag placed while no scan records would be dropped at the next Start, unseen by any upload.
-            _addTag.interactable = _pinner.Probe != null && phase == ScanCapture.Phase.Recording;
+            _addTag.interactable = _pinner.Probe != null && recording;
             _spaceSetup.gameObject.SetActive(XrPlatform.Extras != null);
             _spaceSetup.interactable = XrPlatform.Extras != null && XrPlatform.Extras.CanRequestSceneCapture && phase == ScanCapture.Phase.Idle;
 
-            var sb = new StringBuilder();
             _panel.Title.text = "Companion Scan";
-            sb.AppendLine(_traits.DisplayName + ": " + phase);
-            sb.AppendLine(posesOnly ? "Kept on the device (no camera frames here)" : "Server: " + _capture.ServerAddress);
-            KeyframeGate gate = _capture.Gate;
-            if (gate != null)
+            _panel.Body.text = "";
+            RefreshBadge(phase, posesOnly);
+            RefreshServerRow(posesOnly, recording);
+            RefreshFramesRow(posesOnly, phase);
+            RefreshTaggingRow(posesOnly, recording);
+            RefreshRoomRow();
+            RefreshUploadRow(posesOnly, phase);
+            _status.SetNotice(NoticeText(posesOnly, phase));
+        }
+
+        private static string StartLabel(ScanCapture.Phase phase)
+        {
+            switch (phase)
             {
-                sb.Append(posesOnly ? "poses " : "sent ").Append(posesOnly ? gate.NextIndex : gate.Sent)
-                  .Append("   failed ").Append(gate.Failed).Append("   next ").Append(gate.NextIndex)
-                  .Append("   epoch ").Append(gate.Epoch).AppendLine();
+                case ScanCapture.Phase.Preparing:
+                case ScanCapture.Phase.Opening: return "Connecting…";
+                case ScanCapture.Phase.Finalizing: return "Saving…";
+                case ScanCapture.Phase.Withdrawing: return "Withdrawing…";
+                default: return "Start scan";
             }
-            if (_capture.SessionId != null) sb.AppendLine("Session: " + _capture.SessionId);
-            if (!posesOnly) sb.AppendLine(_capture.FramesStatus + "; pose: " + KeyframeRecord.PoseSourceName(_capture.RecordedPoseSource));
-            if (!posesOnly) sb.AppendLine("Tagging (" + (_pinner.backend == DetectionPinner.Backend.Infer ? "vision model" : "detection") + "): " + _pinner.Status);
-            sb.AppendLine("Objects " + _pinner.Book.Listed().Count() + "   room: " + SceneLine());
-            if (!posesOnly && phase != ScanCapture.Phase.Recording) sb.AppendLine(TagRule);
-            if (_sceneRequested && !_sceneGranted) sb.AppendLine("Room layout: not allowed");
-            if (!string.IsNullOrEmpty(_pinner.ExportStatus)) sb.AppendLine(_pinner.ExportStatus);
-            if (!string.IsNullOrEmpty(_capture.Status)) sb.AppendLine(_capture.Status);
+        }
+
+        private void RefreshBadge(ScanCapture.Phase phase, bool posesOnly)
+        {
+            switch (phase)
+            {
+                case ScanCapture.Phase.Preparing:
+                case ScanCapture.Phase.Opening:
+                    _status.SetBadge("CONNECTING", StatusTone.Busy);
+                    return;
+                case ScanCapture.Phase.Recording:
+                    _status.SetBadge("● REC " + Clock(Time.unscaledTime - _recordingSince), StatusTone.Live);
+                    return;
+                case ScanCapture.Phase.Finalizing:
+                    _status.SetBadge("SAVING", StatusTone.Busy);
+                    return;
+                case ScanCapture.Phase.Withdrawing:
+                    _status.SetBadge("WITHDRAWING", StatusTone.Busy);
+                    return;
+            }
+            if (posesOnly) _status.SetBadge("READY", StatusTone.Idle);
+            else if (_health.Current == ScanServerHealth.State.Unreachable || _health.Current == ScanServerHealth.State.Refused ||
+                     _health.Current == ScanServerHealth.State.NotConfigured) _status.SetBadge("OFFLINE", StatusTone.Bad);
+            else if (_capture.LastFinalizeFailed) _status.SetBadge("NOT FINALIZED", StatusTone.Bad);
+            else if (_pinner.Export == DetectionPinner.ExportStep.Uploaded) _status.SetBadge("SAVED", StatusTone.Ok);
+            else if (_pinner.Export == DetectionPinner.ExportStep.Failed) _status.SetBadge("NOT SAVED", StatusTone.Bad);
+            else _status.SetBadge("READY", _health.IsReachable ? StatusTone.Ok : StatusTone.Idle);
+        }
+
+        private void RefreshServerRow(bool posesOnly, bool recording)
+        {
+            if (posesOnly)
+            {
+                _status.SetRow(ScanStatusView.Server, "not used: this headset keeps its poses on the device", StatusTone.Idle);
+                return;
+            }
+            // While recording, the keyframe uploads are the freshest word on the connection.
+            if (recording && _lastUploadFailed > _lastUploadOk && _lastUploadFailed > 0f)
+            {
+                _status.SetRow(ScanStatusView.Server, "uploads failing: " + _capture.Status, StatusTone.Bad);
+                return;
+            }
+            if (recording && _lastUploadOk > 0f)
+            {
+                _status.SetRow(ScanStatusView.Server, "connected: keyframes landing" + (_health.IsReachable ? " · " + _health.Describe() : ""), StatusTone.Ok);
+                return;
+            }
+            switch (_health.Current)
+            {
+                case ScanServerHealth.State.Reachable:
+                    bool modelReady = _health.Engine.Length == 0 || _health.Engine == "ready";
+                    _status.SetRow(ScanStatusView.Server, _health.Describe(), modelReady ? StatusTone.Ok : StatusTone.Busy);
+                    break;
+                case ScanServerHealth.State.Unknown:
+                    _status.SetRow(ScanStatusView.Server, _health.InFlight ? "checking…" : "not checked yet", StatusTone.Busy);
+                    break;
+                default:
+                    _status.SetRow(ScanStatusView.Server, _health.Describe(), StatusTone.Bad);
+                    break;
+            }
+        }
+
+        private void RefreshFramesRow(bool posesOnly, ScanCapture.Phase phase)
+        {
+            KeyframeGate gate = _capture.Gate;
+            int sent = gate != null ? gate.Sent : 0, failed = gate != null ? gate.Failed : 0, poses = gate != null ? gate.NextIndex : 0;
+            if (posesOnly)
+            {
+                _status.SetRow(ScanStatusView.Frames, poses + " poses" + (phase == ScanCapture.Phase.Recording ? " recorded" : ""),
+                               phase == ScanCapture.Phase.Recording ? StatusTone.Live : StatusTone.Idle);
+                return;
+            }
+            string counts = sent + " sent" + (failed > 0 ? " · " + failed + " failed" : "");
+            switch (phase)
+            {
+                case ScanCapture.Phase.Recording:
+                    bool failing = _lastUploadFailed > _lastUploadOk;
+                    string frames = _capture.Frames != null ? "" : " · no camera frames";
+                    _status.SetRow(ScanStatusView.Frames, counts + (sent == 0 && failed == 0 ? " · walk slowly, look around" : "") + frames,
+                                   failing || _capture.Frames == null ? StatusTone.Bad : sent > 0 ? StatusTone.Live : StatusTone.Busy);
+                    break;
+                case ScanCapture.Phase.Finalizing:
+                    _status.SetRow(ScanStatusView.Frames, counts + " · finishing the last upload", StatusTone.Busy);
+                    break;
+                case ScanCapture.Phase.Preparing:
+                case ScanCapture.Phase.Opening:
+                    _status.SetRow(ScanStatusView.Frames, "opening a session…", StatusTone.Busy);
+                    break;
+                default:
+                    _status.SetRow(ScanStatusView.Frames, gate != null && (sent > 0 || failed > 0) ? counts + " in the last scan" : "none yet",
+                                   StatusTone.Idle);
+                    break;
+            }
+        }
+
+        private void RefreshTaggingRow(bool posesOnly, bool recording)
+        {
+            int objects = _pinner.Book.Listed().Count();
+            string count = objects + (objects == 1 ? " object" : " objects");
+            if (posesOnly)
+            {
+                _status.SetRow(ScanStatusView.Tagging, "not on this device · " + count, StatusTone.Idle);
+                return;
+            }
+            if (!_pinner.detect)
+            {
+                _status.SetRow(ScanStatusView.Tagging, "off · " + count, StatusTone.Idle);
+                return;
+            }
+            if (!_pinner.BackendUsable)
+            {
+                _status.SetRow(ScanStatusView.Tagging, "cannot tag: " + _pinner.Status, StatusTone.Bad);
+                return;
+            }
+            string backend = _pinner.backend == DetectionPinner.Backend.Infer ? "the vision model" : "detection";
+            if (_pinner.InFlight)
+            {
+                _status.SetRow(ScanStatusView.Tagging, count + " · asking " + backend + "…", StatusTone.Busy);
+                return;
+            }
+            string last = _pinner.Requests > 0 ? " · last: " + _pinner.Status : recording ? " · waiting for a keyframe" : "";
+            bool failedLast = _pinner.Failures > 0 && _pinner.Status.StartsWith(_pinner.backend == DetectionPinner.Backend.Infer ? "vision model:" : "detection:", StringComparison.Ordinal);
+            _status.SetRow(ScanStatusView.Tagging, count + last, failedLast ? StatusTone.Bad : objects > 0 ? StatusTone.Ok : StatusTone.Idle);
+        }
+
+        private void RefreshRoomRow()
+        {
+            if (_sceneRequested && !_sceneGranted)
+            {
+                _status.SetRow(ScanStatusView.Room, "not allowed: allow spatial data for Companion Scan in the headset's settings", StatusTone.Bad);
+                return;
+            }
+            bool any = _scene != null && (_scene.PlaneCount > 0 || _scene.VolumeCount > 0 || _scene.MeshCount > 0);
+            _status.SetRow(ScanStatusView.Room, SceneLine(), any ? StatusTone.Ok : StatusTone.Idle);
+        }
+
+        private void RefreshUploadRow(bool posesOnly, ScanCapture.Phase phase)
+        {
+            if (posesOnly)
+            {
+                _status.SetRow(ScanStatusView.Upload, "kept on the headset", StatusTone.Idle);
+                return;
+            }
+            if (_capture.LastFinalizeFailed && phase == ScanCapture.Phase.Idle)
+            {
+                // The keyframes (and the model, if it went) are on the server, but the session does not name them.
+                _status.SetRow(ScanStatusView.Upload, (_pinner.Export == DetectionPinner.ExportStep.Uploaded ? "uploaded " + _pinner.UploadedFile + ", but " : "") +
+                                                      "the session was not finalized: " + _capture.Status, StatusTone.Bad);
+                return;
+            }
+            switch (_pinner.Export)
+            {
+                case DetectionPinner.ExportStep.Waiting:
+                    _status.SetRow(ScanStatusView.Upload, "waiting for the last tags…", StatusTone.Busy);
+                    return;
+                case DetectionPinner.ExportStep.Building:
+                    _status.SetRow(ScanStatusView.Upload, "building the 3D model (glTF)…", StatusTone.Busy);
+                    return;
+                case DetectionPinner.ExportStep.Uploading:
+                    _status.SetRow(ScanStatusView.Upload, _pinner.ExportStatus + "…", StatusTone.Busy);
+                    return;
+                case DetectionPinner.ExportStep.Uploaded:
+                    _status.SetRow(ScanStatusView.Upload, phase == ScanCapture.Phase.Finalizing
+                                       ? "uploaded · finalizing the session…"
+                                       : "uploaded: " + _pinner.UploadedFile + " · open it in the server's /editor", phase == ScanCapture.Phase.Finalizing ? StatusTone.Busy : StatusTone.Ok);
+                    return;
+                case DetectionPinner.ExportStep.Failed:
+                    _status.SetRow(ScanStatusView.Upload, _pinner.ExportStatus, StatusTone.Bad);
+                    return;
+            }
+            _status.SetRow(ScanStatusView.Upload, phase == ScanCapture.Phase.Recording ? "built and uploaded when you stop" : "nothing sent yet", StatusTone.Idle);
+        }
+
+        /// The latest message under the rows: the app's own notice, else the capture's, then the rules that apply now.
+        private string NoticeText(bool posesOnly, ScanCapture.Phase phase)
+        {
+            var sb = new StringBuilder();
             if (!string.IsNullOrEmpty(_notice)) sb.AppendLine(_notice);
-            _panel.Body.text = sb.ToString();
+            else if (!string.IsNullOrEmpty(_capture.Status)) sb.AppendLine(_capture.Status);
+            if (!posesOnly && phase != ScanCapture.Phase.Recording) sb.AppendLine(TagRule);
+            if (_anchor != null && _anchor.Toggles == 0)
+                sb.AppendLine("Squeeze a grip to move this panel to that hand, again to hide it. Hands: palm up, then pinch.");
+            return sb.ToString().TrimEnd();
+        }
+
+        private static string Clock(float seconds)
+        {
+            int s = Mathf.Max(0, Mathf.FloorToInt(seconds));
+            return (s / 60).ToString("00", System.Globalization.CultureInfo.InvariantCulture) + ":" + (s % 60).ToString("00", System.Globalization.CultureInfo.InvariantCulture);
         }
 
         private string SceneLine()
@@ -676,6 +1013,7 @@ namespace Companion.Apps.Scan
             string source = check.Source == ConfigOverrides.SourceAsset && _serverFromBuild ? "this build" : check.Source == ConfigOverrides.SourcePlayerPrefs ? "typed in this app" : check.Source;
             sb.AppendLine("Scan server: " + _capture.ServerAddress);
             sb.AppendLine("From: " + source);
+            sb.AppendLine("Connection: " + _health.Describe());
             if (!check.IsUsable) sb.AppendLine(check.ToString());
             if (_buildProblem != null) sb.AppendLine(_buildProblem);
             sb.AppendLine("Tagging: " + _pinner.BackendAddress + (_pinner.BackendUsable ? "" : " (not usable)"));

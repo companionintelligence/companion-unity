@@ -10,10 +10,13 @@
 
   observe  Launch the app, then record the [xr-input] trace while a person presses buttons with the controllers and hands.
            Works with any build. Use it to see where a press is lost: no device, not tracked, ray not over the panel, no click.
-  drive    Press the panel's buttons with no one wearing the headset, through Meta XR Operator: Companion_Buttons gives each
-           button's position and an aiming pose, openxr_set_controller_pose and openxr_set_controller_input move the
-           controller and pull the trigger, and the [xr-input] click lines confirm the press. Needs a development build
-           (it carries Meta XR Core SDK and the XR Operator layer) and -SetupDevice once per headset boot.
+  drive    Press the panel's buttons with no one wearing the headset, through Meta XR Operator. First the hand panel: the
+           other hand's controller is held in front of the head (its grip pose), the panel must hover above it
+           (Companion_Panel), and two squeezes of that grip must hide it and show it again; the eye buffers' render scale
+           is checked too. Then Companion_Buttons gives each button's position and an aiming pose,
+           openxr_set_controller_pose and openxr_set_controller_input move the -Hand controller and pull the trigger, and
+           the [xr-input] click lines confirm the press. Needs a development build (it carries Meta XR Core SDK and the XR
+           Operator layer) and -SetupDevice once per headset boot.
   record   Tapedeck: record the person's OpenXR input (head, controllers, hands) while they press buttons, into a .vrs file.
   replay   Tapedeck: replay a recording into a fresh launch and check the same clicks happen. record and replay need an APK
            with the Tapedeck layer (metavr tapedeck bundle-apk); it is re-signed, so it cannot install over a copy signed
@@ -37,6 +40,8 @@ param(
   [int]$Seconds = 60,
   [string[]]$Press = @('Settings', 'Back'),
   [ValidateSet('right', 'left')][string]$Hand = 'right',
+  # XR Operator's name for the grip ("hand trigger") in openxr_set_controller_input; without it the app's tool toggles.
+  [string]$GripComponent = 'Grip',
   [string]$Recording = '',
   [switch]$GrantPermissions,
   [switch]$SetupDevice,
@@ -191,6 +196,8 @@ switch ($Mode) {
     $lines = Get-XrInputLines
     $lines | Set-Content (Join-Path $Out 'xr-input.log')
     $clicks = @($lines | Where-Object { $_ -match '\] click ' })
+    $panelMoves = @($lines | Where-Object { $_ -match '\] panel (shown|hidden)' })
+    if ($panelMoves) { Write-Step ("hand panel: " + (($panelMoves | ForEach-Object { ($_ -split '\] panel ')[1] }) -join ' / ')) }
     $devicesSeen = @($lines | Where-Object { $_ -match 'device (added|present|removed|disconnected|reconnected)' })
     $follows = @($lines | Where-Object { $_ -match 'hand follows' })
     $over = @($lines | Where-Object { $_ -match 'over (?!-)' })
@@ -216,6 +223,50 @@ switch ($Mode) {
     function Invoke-TriggerPull {
       $json = @{ hand = $Hand; component = 'Trigger'; value = 1.0; auto_release = $true; hold_duration = 0.3 } | ConvertTo-Json -Compress
       Invoke-Metavr xroperator call openxr_set_controller_input --args $json
+    }
+    # The hand panel's state (Companion_Panel); with -toggle, do what that hand's grip does.
+    function Get-Panel([string]$toggle = '') {
+      $panelArgs = if ($toggle) { @{ toggle = $toggle } | ConvertTo-Json -Compress } else { '{}' }
+      ConvertFrom-ToolResult (Invoke-Metavr xroperator call Companion_Panel --args $panelArgs).Text
+    }
+    # One squeeze of a grip: through XR Operator's controller input when it takes the component, else the app's own tool.
+    $script:gripByInput = $tools -match [regex]::Escape($GripComponent)
+    function Invoke-GripSqueeze([string]$squeezeHand) {
+      if ($script:gripByInput) {
+        $json = @{ hand = $squeezeHand; component = $GripComponent; value = 1.0; auto_release = $true; hold_duration = 0.3 } | ConvertTo-Json -Compress
+        $r = Invoke-Metavr xroperator call openxr_set_controller_input --args $json
+        if ($r.Exit -eq 0 -and $r.Text -notmatch '"isError":\s*true') { return "XR Operator $GripComponent input" }
+        $script:gripByInput = $false
+      }
+      [void](Get-Panel $squeezeHand)
+      return 'Companion_Panel toggle'
+    }
+
+    # The hand panel: hold the other hand's controller at chest height in front of the head (its grip pose), so the
+    # panel hovers above it; then squeeze that grip twice (hide, show) and read the panel's state after each.
+    $panelHand = if ($Hand -eq 'right') { 'left' } else { 'right' }
+    $first = Get-Buttons
+    if ($first -and $first.head) {
+      $side = if ($panelHand -eq 'left') { -0.15 } else { 0.15 }
+      # OpenXR space: -Z is forward.
+      $gripAt = @(($first.head[0] + $side), ($first.head[1] - 0.45), ($first.head[2] - 0.40))
+      $pose = @{ hand = $panelHand; pose_type = 'grip'; base_space = 'stage'; position = $gripAt; orientation = @(0, 0, 0, 1) } | ConvertTo-Json -Compress
+      [void](Invoke-Metavr xroperator call openxr_set_controller_pose --args $pose)
+      Start-Sleep -Milliseconds 900
+    }
+    $panel = Get-Panel
+    if ($panel -and ($panel.state -ne 'on_hand' -or $panel.hand -ne $panelHand)) { [void](Invoke-GripSqueeze $panelHand); Start-Sleep -Milliseconds 700; $panel = Get-Panel }
+    if ($panel) {
+      Add-Result 'panel-on-hand' ($panel.state -eq 'on_hand' -and $panel.hand -eq $panelHand) ("state {0} on the {1} hand" -f $panel.state, $panel.hand)
+      $scale = if ($panel.render -match 'display scale ([0-9.]+)') { [double]$Matches[1] } else { 0 }
+      Add-Result 'render-scale' ($scale -ge 1.2) $panel.render
+      $how = Invoke-GripSqueeze $panelHand; Start-Sleep -Milliseconds 700; $hidden = Get-Panel
+      $how2 = Invoke-GripSqueeze $panelHand; Start-Sleep -Milliseconds 700; $shown = Get-Panel
+      Add-Result 'grip-toggle' ((-not $hidden.shown) -and $shown.shown -and $shown.state -eq 'on_hand') ("by {0}: hidden={1}, then shown={2} ({3})" -f $how, (-not $hidden.shown), $shown.shown, $shown.state)
+      Save-Screenshot 'panel-on-hand'
+    }
+    else {
+      Add-Result 'panel-on-hand' $false 'Companion_Panel did not answer: a build without the hand panel?'
     }
 
     Save-Screenshot 'before'

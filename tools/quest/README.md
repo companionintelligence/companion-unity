@@ -13,7 +13,8 @@ On headsets `CompanionRig` adds `XrInputDiagnostics`, which writes `[xr-input]` 
 | `device added: <layout> [RightHand] …` | A device Unity OpenXR created: `OculusTouchController`, `QuestTouchPlusController`, `HandInteraction`. |
 | `right hand follows <layout>` | `HandDeviceSelector` moved that hand's ray to this tracked device (or to "any device" when none is tracked). |
 | `state: focused=yes \| Right Hand: QuestTouchPlusController (pose from …) tracking=3 at … aim … over Start select=up` | Each hand's device, pose source, tracking (3 = position and rotation), ray pose, the UI element under the ray, select. Written when it changes, and every 5 s for the first 90 s. |
-| `click <path> by <ray>` | A UI click, with the element's path and the hand that made it. |
+| `click <path> by <ray>` | A UI click, with the element's path and what made it: `Right Hand` (that hand's ray) or `Right Poke` (its touch). |
+| `… ; poke controller at x,y,z touching UI outline=off tip=on` | Each hand's touch point in the state line: what it follows (`handjoint`, `handprofile`, `controller`, or `off`, also `(holds the panel)`), `touching UI` or `pressing` while it is on a panel, and whether the hand's outline (`outline=on`) or its controller's touch point (`tip=on`) is drawn. |
 | `panel shown on the left hand` / `panel hidden by the right hand` | A grip, the left menu button or the palm-up pinch showed, moved or hid the hand panel. The state line also names where the panel is (`panel onhand (left)`, `infront`, `parked`, `hidden`, `held` while a ray is on it) and how many pulses were sent (`haptics=`). |
 | `render: eye texture 2100x2200, scale 1.25, MSAA 4x, display scale 1.25, render target … 72 Hz` | The eye buffers about 3 s after start: what the build's render scale and MSAA came to on the headset. |
 | `wiring: …` (warning) | The UI is wired wrong: not exactly one EventSystem, no XR UI module, or a ray the module does not know. |
@@ -54,8 +55,17 @@ one wearing the headset; each press showed up as an `[xr-input] click` line.
 ```
 pwsh tools/quest/quest-ui-test.ps1 -Mode observe -Seconds 60
 pwsh tools/quest/quest-ui-test.ps1 -Mode drive -Apk <dev apk> -SetupDevice -Press Settings,Back
+pwsh tools/quest/quest-ui-test.ps1 -Mode drive -NoLaunch -Touch -Press Settings,Back
+pwsh tools/quest/quest-ui-test.ps1 -Mode drive -NoLaunch -Both -PageShots -Press Settings,Back,Start,Not now
 pwsh tools/quest/quest-ui-test.ps1 -UndoSetup
 ```
+
+**Touch.** With `-Touch` (or `-Both`, ray first, then touch), `drive` presses each button by touching it: `Companion_Buttons`
+gives each button a `pokeRight`/`pokeLeft` path (the controller's aim pose with its tip 5 cm in front of the button's
+face, and 1 cm through it), and the runner moves the simulated controller along it in six steps and back, as a
+fingertip would. The click line must say `by Right Poke`. After the presses it saves `Companion_Hands` (each hand:
+tracked, outline or tip drawn, what its touch point follows, touching or pressing) to `hands.json`. XR Operator drives
+controllers here; a real hand's touch and its outline need someone wearing the headset (`observe`).
 
 Device changes are opt-in. `-SetupDevice` keeps the headset awake off the face (`prox_close`) and turns on XR
 Operator's experimental tools (`debug.oculus.experimentalEnabled`); none of it survives a reboot, and `-UndoSetup`
@@ -73,7 +83,9 @@ uninstalling first deletes the app's data on the headset.
 `Companion.Core.XrOperator` compiles only when the Meta XR Core SDK is installed, which only a Quest development build
 does. It registers Meta's Unity scene tools (`unity_find_canvases`, `unity_find_interactables`, `unity_get_world_pose`,
 `convert_unity_position_to_openxr` and the rest), which the SDK otherwise registers from `OVRManager` (this rig has
-none), plus `Companion_InputState` (the `[xr-input]` state line), `Companion_Buttons` (each button's label, whether it
-can be pressed, its OpenXR position and an aiming pose for each hand) and `Companion_Panel` (the hand panel: shown,
-hand, placement, held, toggles, and the render settings; `{"toggle":"left"}` does what the left grip does). List what a running build offers with
+none), plus `Companion_InputState` (the `[xr-input]` state line), `Companion_Buttons` (each button's label, icon, whether
+it can be pressed, its OpenXR position, an aiming pose for each hand and a touch path for each hand), `Companion_Panel`
+(the hand panel: shown, hand, placement, held, toggles, its distance from the eyes and how far beyond the hand it sits,
+and the render settings; `{"toggle":"left"}` does what the left grip does) and `Companion_Hands` (each hand's tracking,
+outline, touch point and touch state). List what a running build offers with
 `metavr xroperator detect`, and call one with `metavr xroperator call <tool> --args '<json>'`.

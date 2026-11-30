@@ -186,7 +186,7 @@ namespace Companion.Core.Tests.PlayMode
             yield return _driver.HoldGripAt(left, grip);
             Assert.AreEqual(HandPanelAnchor.Placement.OnHand, _anchor.State);
             Assert.AreEqual(PanelHand.Left, _anchor.Hand);
-            Pose target = HandPanelPlacement.AboveHand(_rig.LeftGrip.position, _rig.Head.position, _anchor.PanelHeight, _anchor.lift, _anchor.towardHead);
+            Pose target = HandPanelPlacement.AboveHand(_rig.LeftGrip.position, _rig.Head.position, _anchor.PanelHeight, _anchor.lift, _anchor.outward);
             Assert.Less(Vector3.Distance(target.position, _panel.transform.position), 0.01f, "above the left grip: " + _anchor.Describe());
             Assert.Greater(_panel.transform.position.y - _anchor.PanelHeight * 0.5f, _rig.LeftGrip.position.y, "its lower edge clears the hand");
             Assert.Greater(Vector3.Dot(_panel.transform.forward, (_panel.transform.position - _rig.Head.position).normalized), 0.99f, "faces the eyes");

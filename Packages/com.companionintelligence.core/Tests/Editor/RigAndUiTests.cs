@@ -167,6 +167,43 @@ namespace Companion.Core.Tests
         }
 
         [Test]
+        public void Quest_HasATouchPointPerHand_AheadOfItsRay_AndAHandOutline()
+        {
+            var rig = Build(CompanionDevice.Quest3);
+            Assert.IsNotNull(rig.Outline, "headsets draw the tracked hands' outlines");
+            foreach (bool left in new[] { true, false })
+            {
+                var poke = rig.Poke(left);
+                PokePoint point = rig.PokePointOf(left);
+                Assert.IsNotNull(poke, "every hand can touch UI");
+                Assert.IsNotNull(point);
+                Assert.AreSame(poke, point.Interactor);
+                Assert.IsTrue(poke.enableUIInteraction, "a touch presses uGUI buttons");
+                Assert.AreSame(point.transform, poke.attachTransform, "the touch point is where the poke presses");
+                Assert.AreEqual(CompanionRig.PokeReach, poke.pokeDepth, 1e-6f);
+                Assert.AreSame(rig.Origin.CameraFloorOffsetObject.transform, point.transform.parent, "in tracking space, like the hands");
+                var group = rig.Ray(left).GetComponent<UnityEngine.XR.Interaction.Toolkit.Interactors.XRInteractionGroup>();
+                Assert.IsNotNull(group, "the touch and the ray of a hand share an interaction group");
+                CollectionAssert.AreEqual(new Object[] { poke, rig.Ray(left) }, group.startingGroupMembers, "the touch comes first: it stands the ray down");
+                Assert.AreEqual(PokePoint.Source.None, point.Current, "nothing tracked yet: the touch is off");
+                Assert.IsFalse(poke.enabled);
+            }
+            var map = RigInput.HandMap(left: true);
+            Assert.AreEqual("<XRController>{LeftHand}/pokePosition", map.FindAction(RigInput.HandAction.PokePosition).bindings[0].path);
+            Assert.AreEqual("<XRController>{LeftHand}/pokeRotation", map.FindAction(RigInput.HandAction.PokeRotation).bindings[0].path);
+            map.Dispose();
+        }
+
+        [Test]
+        public void Phones_HaveNoTouchPointsOrHandOutline()
+        {
+            var rig = Build(CompanionDevice.AndroidPhone);
+            Assert.IsNull(rig.LeftPoke);
+            Assert.IsNull(rig.RightPokePoint);
+            Assert.IsNull(rig.Outline);
+        }
+
+        [Test]
         public void Phones_HaveNoGripsAndNoHaptics_ButSounds()
         {
             var rig = Build(CompanionDevice.AndroidPhone);
@@ -203,34 +240,85 @@ namespace Companion.Core.Tests
         {
             var hand = new Vector3(-0.2f, 1.1f, 0.4f);
             var head = new Vector3(0f, 1.6f, 0f);
-            Pose pose = HandPanelPlacement.AboveHand(hand, head, 0.215f, 0.07f, 0.02f);
-            Assert.AreEqual(hand.y + 0.07f + 0.1075f, pose.position.y, 1e-4f, "its lower edge is 7 cm above the grip");
+            Pose pose = HandPanelPlacement.AboveHand(hand, head, 0.26f, 0.07f, HandPanelPlacement.DefaultOutward);
+            Assert.AreEqual(hand.y + 0.07f + 0.13f, pose.position.y, 1e-4f, "its lower edge is 7 cm above the grip");
             Vector3 flat = new Vector3(pose.position.x - hand.x, 0f, pose.position.z - hand.z);
-            Assert.AreEqual(0.02f, flat.magnitude, 1e-4f, "pulled 2 cm towards the head");
-            Assert.Less(Vector3.Distance(pose.position + flat, head), Vector3.Distance(pose.position - flat, head));
+            Assert.AreEqual(0.08f, flat.magnitude, 1e-4f, "8 cm beyond the hand along the floor");
+            Assert.Greater(Vector3.Distance(pose.position + flat, head), Vector3.Distance(pose.position - flat, head), "away from the head");
             // The canvas faces away from the viewer (+Z), so the viewer sees its front; up stays in the vertical plane.
             Assert.Greater(Vector3.Dot(pose.rotation * Vector3.forward, (pose.position - head).normalized), 0.999f);
             Assert.AreEqual(0f, Vector3.Dot(pose.rotation * Vector3.right, Vector3.up), 1e-4f, "no roll");
         }
 
+        /// The owner's request of 2026-11-29: the menu 10 cm farther from the body. For hands held anywhere in front, the
+        /// panel's centre is now 10 cm farther out along the floor than the old 2 cm-towards-the-head placement put it.
+        [TestCase(-0.2f, 1.1f, 0.4f)]
+        [TestCase(-0.1f, 1.25f, 0.3f)]
+        [TestCase(-0.35f, 1.0f, 0.25f)]
+        [TestCase(0.05f, 1.2f, 0.45f)]
+        public void HandPanel_IsTenCentimetresFartherFromTheBody_ThanBefore(float x, float y, float z)
+        {
+            var hand = new Vector3(x, y, z);
+            var head = new Vector3(0f, 1.6f, 0f);
+            Pose before = HandPanelPlacement.AboveHand(hand, head, 0.215f, 0.07f, HandPanelPlacement.FormerOutward);
+            Pose now = HandPanelPlacement.AboveHand(hand, head, 0.215f, 0.07f, HandPanelPlacement.DefaultOutward);
+            float Flat(Vector3 p) => new Vector2(p.x - head.x, p.z - head.z).magnitude;
+            Assert.AreEqual(0.10f, Flat(now.position) - Flat(before.position), 1e-4f, "10 cm farther out along the floor");
+            Assert.AreEqual(0.10f, HandPanelPlacement.PushedOut, 1e-6f);
+            Assert.Greater(Vector3.Distance(head, now.position), Vector3.Distance(head, before.position), "and farther from the eyes");
+            Assert.AreEqual(before.position.y, now.position.y, 1e-5f, "at the same height");
+            TestContext.WriteLine("hand at {0}: eyes to panel centre {1:0.000} m before, {2:0.000} m now",
+                                  hand.ToString("F2"), Vector3.Distance(head, before.position), Vector3.Distance(head, now.position));
+        }
+
+        [Test]
+        public void HandPanel_Anchor_UsesTheNewDistances()
+        {
+            var go = new GameObject("Anchor", typeof(RectTransform));
+            go.transform.SetParent(_root.transform, false);
+            var anchor = go.AddComponent<HandPanelAnchor>();
+            Assert.AreEqual(HandPanelPlacement.DefaultOutward, anchor.outward, 1e-6f);
+            Assert.AreEqual(0.08f, anchor.outward, 1e-6f, "8 cm beyond the hand: it was 2 cm towards the head");
+            Assert.AreEqual(0.65f, anchor.frontDistance, 1e-6f, "the panel shown before a hand is tracked: 65 cm out, it was 55");
+        }
+
         [Test]
         public void HandPanel_InFront_IsOutAlongTheFloorAndBelowTheEyes()
         {
-            Pose pose = HandPanelPlacement.InFront(new Vector3(0f, 1.6f, 0f), new Vector3(0f, -0.6f, 0.8f), 0.55f, 0.2f);
+            Pose pose = HandPanelPlacement.InFront(new Vector3(0f, 1.6f, 0f), new Vector3(0f, -0.6f, 0.8f), HandPanelPlacement.DefaultFrontDistance, 0.2f);
             Assert.AreEqual(1.4f, pose.position.y, 1e-4f);
-            Assert.AreEqual(0.55f, pose.position.z, 1e-4f, "looking down does not pull the panel closer");
+            Assert.AreEqual(0.65f, pose.position.z, 1e-4f, "looking down does not pull the panel closer");
         }
 
         [Test]
         public void HandPanelStyle_DrawsMillimetreText_AtTheDensityItIsReadAt()
         {
             PanelStyle style = PanelStyle.Handheld;
-            Assert.AreEqual(7, style.BodySize, "7 mm is about 0.9 degrees at 45 cm");
-            Assert.AreEqual(WorldUi.PixelsPerMm(0.45f), style.PixelsPerMm, 1e-4f);
-            Assert.AreEqual(4f, style.PixelsPerMm, 0.05f);
+            Assert.AreEqual(0.55f, style.ReadingDistance, 1e-6f, "read from 55 cm, 10 cm farther than before");
+            Assert.AreEqual(9, style.BodySize, "9 mm is about 0.94 degrees at 55 cm");
+            float degrees = 2f * Mathf.Atan(style.BodySize * 0.001f * 0.5f / style.ReadingDistance) * Mathf.Rad2Deg;
+            Assert.Greater(degrees, 0.9f, "body text above Meta's minimum");
+            Assert.AreEqual(WorldUi.PixelsPerMm(0.55f), style.PixelsPerMm, 1e-4f);
             // A far panel or a pin draws its text less densely: no shimmer from glyphs shrunk without mipmaps.
-            Assert.Less(WorldUi.PixelsPerMm(1.2f), WorldUi.PixelsPerMm(0.45f));
+            Assert.Less(WorldUi.PixelsPerMm(1.2f), WorldUi.PixelsPerMm(0.55f));
             Assert.AreEqual(1f, WorldUi.PixelsPerMm(10f), 1e-4f, "never below one pixel per millimetre");
+        }
+
+        [Test]
+        public void PanelPlacement_IsNear_KnowsInFrontFromBehind()
+        {
+            var go = new GameObject("Canvas", typeof(RectTransform));
+            go.transform.SetParent(_root.transform, false);
+            var rect = (RectTransform)go.transform;
+            rect.sizeDelta = new Vector2(300f, 260f);
+            rect.localScale = Vector3.one * WorldUi.MetresPerUnit;
+            go.transform.position = new Vector3(0f, 1.3f, 0.5f);
+            // The canvas faces the viewer along -Z: in front is towards -Z.
+            Assert.IsTrue(HandPanelAnchor.IsNear(rect, new Vector3(0f, 1.3f, 0.45f), 0.15f, 0.04f), "5 cm in front, over the middle");
+            Assert.IsTrue(HandPanelAnchor.IsNear(rect, new Vector3(0.17f, 1.3f, 0.45f), 0.15f, 0.04f), "just past an edge");
+            Assert.IsFalse(HandPanelAnchor.IsNear(rect, new Vector3(0.3f, 1.3f, 0.45f), 0.15f, 0.04f), "well past an edge");
+            Assert.IsFalse(HandPanelAnchor.IsNear(rect, new Vector3(0f, 1.3f, 0.3f), 0.15f, 0.04f), "20 cm in front");
+            Assert.IsFalse(HandPanelAnchor.IsNear(rect, new Vector3(0f, 1.3f, 0.6f), 0.15f, 0.04f), "behind it");
         }
 
         [Test]

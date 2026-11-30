@@ -6,8 +6,8 @@ its addresses and its UI. The capture and the detection are in `com.companionint
 
 | Path | What |
 | --- | --- |
-| `Scripts/ScanApp.cs` | The app: reads the build's server address, asks for the room's scene permission, then adds the scene managers to the rig (planes and raycasts; on Quest also Space Setup's bounding boxes and room mesh), the capture (`ScanCapture`), tagging and pins (`DetectionPinner`), the scene recorder, and a world-space panel (Start scan or Stop scan, Add tag here, Detect, Space Setup, Settings, Withdraw): above a hand on headsets, in front on phones |
-| `Scripts/ScanStatusView.cs` | The panel's main page: a state badge (READY, CONNECTING, REC 01:23, SAVING, SAVED, NOT FINALIZED, OFFLINE) and a row with a status light for the server, keyframes, tagging, the room and the scan's upload |
+| `Scripts/ScanApp.cs` | The app: reads the build's server address, asks for the room's scene permission, then adds the scene managers to the rig (planes and raycasts; on Quest also Space Setup's bounding boxes and room mesh), the capture (`ScanCapture`), tagging and pins (`DetectionPinner`), the scene recorder, and a world-space panel (Start scan or Stop scan, Add tag, Detect, Space Setup, Settings, Withdraw), every button with an icon: above a hand on headsets, in front on phones |
+| `Scripts/ScanStatusView.cs` | The panel's main page: a state badge (READY, CONNECTING, REC 01:23, SAVING, SAVED, NOT FINALIZED, OFFLINE) and a row for the server, keyframes, tagging, the room and the scan's upload, each with its icon in the colour of its state |
 | `Scripts/ScanFeedback.cs` | The scan's cues (`ScanCues`: started, stopped, keyframe sent or failed, objects found, uploaded, finalize failed, server lost or back) as sounds and controller pulses |
 | `Scripts/ScanConsent.cs` | The yes to sending camera frames and the room's layout, asked before the first scan and kept per server, in the web client's words (`src/capture/keyframe-consent.ts`). Version 2 of the words covers Space Setup's layout, the device details and depth |
 | `Scripts/SessionViewer.cs` | The macOS build: the Scan server's sessions and four keyframes of the selected one |
@@ -39,25 +39,48 @@ environment variable `COMPANION_BUILD_SCAN_SERVER_URL`) writes the address into 
 PlayerPrefs (what a person types in Settings), then the environment, then the build's address, then the asset. No
 committed file changes, a release build still refuses plain http, and the build record names only the scheme and port.
 
-**Settings in the headset.** Settings shows where the Scan server's address comes from; "Type the address" opens the
+**Settings in the headset.** Settings shows where the Scan server's address comes from; "Type address" opens the
 system keyboard (Quest builds declare `oculus.software.overlay_keyboard`) and stores the address as the PlayerPrefs
-override, "Use the build's" clears it. Tagging goes to the Scan server's vision model (`POST /infer`, as the web
+override, "Use build's" clears it. Tagging goes to the Scan server's vision model (`POST /infer`, as the web
 scanner) by default; Settings can switch to the Grounding DINO service (`POST /detect`).
 
 ## The panel on Quest 3
 
-The panel hovers above the left hand (26 by 21.5 cm, 7 mm text, read from about 45 cm) instead of floating in front, so
-it never stands in the way while the person walks the room. Core's `HandPanelAnchor` places it:
+The panel hovers above the left hand instead of floating in front, so it never stands in the way while the person walks
+the room. Since 2026-11-29 it sits 8 cm beyond the hand, away from the body (it was 2 cm towards the head: 10 cm farther
+out, as the owner asked), and is read from about 55 cm instead of 45; it grew with the distance, to 30 by 26 cm with
+9 mm text, so it looks as large as before. Core's `HandPanelAnchor` places it:
 
 | Input | Does |
 | --- | --- |
 | A controller's grip (the "hand trigger" on the inside of the handle) | Shows the panel above that hand; on the same hand again, hides it; from the other hand, takes it over |
 | The left controller's menu button | The same as the left grip |
 | Tracked hands: palm up towards the face, then pinch | Meta's in-app menu gesture, on the non-dominant hand: shows or hides the panel there |
-| The trigger, or a pinch, with the other hand's ray | Presses a button; the panel holds still while a ray is on it |
+| A fingertip of the other hand, or the other controller's tip, touching a button | Presses it, as on a touch screen: push through the button's face and back |
+| The trigger, or a pinch, with the other hand's ray | Presses a button; while that hand's fingertip is within 10 cm of a panel its ray stands down |
 
-When its hand is not tracked the panel waits out of sight and comes back with it. Selecting a pin shows the panel
-again if it was hidden. Every press clicks and pulses the pressing controller; showing and hiding have their own sounds.
+The panel holds still while a ray is on it or the other hand reaches for it. The hand holding the panel cannot touch
+it (its fingertip sits just below the bottom row). When its hand is not tracked the panel waits out of sight and comes
+back with it. Selecting a pin (by ray or by touching its card) shows the panel again if it was hidden. Every press
+clicks and pulses the pressing controller; showing and hiding have their own sounds.
+
+**Hands.** While a hand is tracked, its outline is drawn over everything, panels included (core's `HandOutline`, from XR
+Hands' joints): a finger reaching for a button stays visible in front of it. A hand holding a controller shows a small
+ring at the controller's touch point instead.
+
+**Pages.** Every button has an icon (drawn in code by core's `UiIcons`: filled shapes on Meta's 24 dp grid) and a
+label; buttons are 30 mm tall (26 mm for the quick labels), 12 mm apart, in a grid along the bottom of the panel, with a
+way back in the bottom-left corner:
+
+| Page | Buttons, bottom row first |
+| --- | --- |
+| Main | Start scan / Stop scan, Add tag, Detect; Space Setup, Settings, Withdraw |
+| Consent | Allow, Not now |
+| Settings | Back, Type address, Use build's; Tagging: /infer or /detect |
+| Tag | Done, Type, Confirm, Delete; the twelve quick labels, each with its object's icon |
+| Placing | Cancel |
+
+Start and Allow are filled in the accent colour, Stop in red; Withdraw and Delete have red icons and labels.
 
 The main page shows the scan's state at a glance: the badge, then the server (`GET /health` every 10 s while idle, 30 s
 while recording, and at once after the address changes; while recording the keyframe uploads speak for the
@@ -84,7 +107,7 @@ the URP asset for the build only): before this the URP mobile asset's 0.8 and no
    are placed by ray and fused into tracks, with the model's facts (name, colours, materials, size, mass).
    A track whose hit falls inside a Space Setup volume of its kind is adopted onto it: one table is one object.
 4. Select a pin to rename it (the editor's quick list, or the keyboard), confirm it (later detections keep that label)
-   or delete it (twice). "Add tag here" places a tag where a controller or hand ray meets the room. A scan's own tags
+   or delete it (twice). "Add tag" places a tag where a controller or hand ray meets the room. A scan's own tags
    (the vision model's and hand-placed ones) are added and changed only while it records: Stop uploads them and the
    next Start drops them, so outside a recording the panel shows them but does not change them, and says why. Space
    Setup objects stay from scan to scan and can be changed at any time; a change made while no scan records goes into

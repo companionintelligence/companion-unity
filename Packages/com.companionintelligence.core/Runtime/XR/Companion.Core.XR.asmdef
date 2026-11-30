@@ -12,6 +12,7 @@
         "Unity.XR.ARFoundation",
         "Unity.XR.ARSubsystems",
         "Unity.XR.Interaction.Toolkit",
+        "Unity.XR.Hands",
         "Unity.XR.OpenXR"
     ],
     "includePlatforms": [],

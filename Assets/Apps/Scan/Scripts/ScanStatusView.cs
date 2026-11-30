@@ -20,13 +20,16 @@ namespace Companion.Apps.Scan
     }
 
     /// The scan panel's state at a glance: a coloured badge in the title band (READY, CONNECTING, REC 01:23, SAVING,
-    /// SAVED, OFFLINE), one row per part of the scan, each with a status light, a name and what it is doing (the server,
-    /// keyframes, tagging, the room's layout, the scan's upload), and a notice line for the latest message. Sizes follow
-    /// the panel's style, so the same view fits the hand panel (millimetre text) and the phone's wide panel.
+    /// SAVED, OFFLINE), one row per part of the scan, each with its icon in the colour of its state (the light), a name
+    /// and what it is doing (the server, keyframes, tagging, the room's layout, the scan's upload), and a notice line for
+    /// the latest message. The state is never told by colour alone: the value says it in words. Sizes follow the panel's
+    /// style, so the same view fits the hand panel (millimetre text) and the phone's wide panel.
     public sealed class ScanStatusView
     {
         public const int Server = 0, Frames = 1, Tagging = 2, Room = 3, Upload = 4;
         private static readonly string[] Labels = { "Server", "Keyframes", "Tagging", "Room", "Scan" };
+        /// Each row's icon.
+        public static readonly UiIcon[] Icons = { UiIcon.Server, UiIcon.Keyframes, UiIcon.Tagging, UiIcon.Room, UiIcon.Upload };
 
         public static readonly Color IdleColor = UiTheme.Hex(0x7d9690);
         public static readonly Color OkColor = UiTheme.Hex(0x4fd1b5);
@@ -63,18 +66,29 @@ namespace Companion.Apps.Scan
             PanelStyle style = panel.Style;
             UiTheme theme = panel.Theme;
             int size = style.BodySize;
-            float rowHeight = size * 1.75f;
-            float light = size * 0.75f;
+            float rowHeight = size * 1.65f;
+            float icon = size * 1.15f;
+            float labelLeft = icon + size * 0.6f;
+            float labelWidth = size * 5.6f;
 
             // The badge: a filled pill at the right of the title band.
             view._badge = WorldUi.AddImage(panel.Fill.transform, "Badge", IdleColor);
             var badgeRect = view._badge.rectTransform;
             badgeRect.anchorMin = badgeRect.anchorMax = new Vector2(1f, 1f);
-            badgeRect.pivot = new Vector2(1f, 1f);
-            badgeRect.sizeDelta = new Vector2(size * 9.5f, style.TitleBand - style.TitleInset * 2f);
-            badgeRect.anchoredPosition = new Vector2(-style.Padding, -style.TitleInset);
+            badgeRect.pivot = new Vector2(1f, 0.5f);
+            float badgeHeight = Mathf.Max(size * 1.6f, style.TitleBand - style.TitleInset * 2f);
+            float badgeWidth = size * 9.5f;
+            badgeRect.sizeDelta = new Vector2(badgeWidth, badgeHeight);
+            badgeRect.anchoredPosition = new Vector2(-style.Padding, -(style.TitleInset + style.TitleBand - style.TitleGap) * 0.5f);
+            WorldUi.MakeRounded(view._badge, badgeHeight * 0.5f);
             view._badge.raycastTarget = false;
             view._badgeText = WorldUi.AddText(view._badge.transform, "Text", "READY", size, UiTheme.Hex(0x06201c), TextAnchor.MiddleCenter, FontStyle.Bold);
+            // The title stops short of the badge, and a long one (the consent question, an object's name) gets smaller.
+            RectTransform title = panel.Title.rectTransform;
+            title.offsetMax = new Vector2(-(style.Padding + badgeWidth + size), title.offsetMax.y);
+            panel.Title.resizeTextForBestFit = true;
+            panel.Title.resizeTextMinSize = Mathf.Max(1, Mathf.RoundToInt(style.TitleSize * 0.65f));
+            panel.Title.resizeTextMaxSize = style.TitleSize;
 
             view._root = new GameObject("Status", typeof(RectTransform));
             view._root.transform.SetParent(panel.Content, false);
@@ -86,21 +100,32 @@ namespace Companion.Apps.Scan
                 row.Root.transform.SetParent(view._root.transform, false);
                 WorldUi.Stretch((RectTransform)row.Root.transform, new Vector2(0f, 1f), new Vector2(1f, 1f),
                                 new Vector2(0f, -(i + 1) * rowHeight), new Vector2(0f, -i * rowHeight));
-                row.Light = WorldUi.AddDot(row.Root.transform, "Light", IdleColor, light, 0f);
+                // The row's icon is its light: grey, green, amber (blinking), red.
+                row.Light = WorldUi.AddIcon(row.Root.transform, "Light", Icons[i], IdleColor, icon);
+                var lightRect = row.Light.rectTransform;
+                lightRect.anchorMin = lightRect.anchorMax = new Vector2(0f, 0.5f);
+                lightRect.pivot = new Vector2(0f, 0.5f);
+                lightRect.anchoredPosition = Vector2.zero;
                 Text label = WorldUi.AddText(row.Root.transform, "Label", Labels[i], size, theme.Title, TextAnchor.MiddleLeft, FontStyle.Bold);
-                WorldUi.Stretch(label.rectTransform, Vector2.zero, new Vector2(0f, 1f), new Vector2(light * 1.8f, 0f), new Vector2(light * 1.8f + size * 6.2f, 0f));
+                WorldUi.Stretch(label.rectTransform, Vector2.zero, new Vector2(0f, 1f), new Vector2(labelLeft, 0f), new Vector2(labelLeft + labelWidth, 0f));
                 row.Value = WorldUi.AddText(row.Root.transform, "Value", "", size, theme.Body, TextAnchor.MiddleLeft);
-                WorldUi.Stretch(row.Value.rectTransform, Vector2.zero, Vector2.one, new Vector2(light * 1.8f + size * 6.4f, 0f), Vector2.zero);
+                WorldUi.Stretch(row.Value.rectTransform, Vector2.zero, Vector2.one, new Vector2(labelLeft + labelWidth + size * 0.4f, 0f), Vector2.zero);
                 row.Value.horizontalOverflow = HorizontalWrapMode.Wrap;
                 row.Value.verticalOverflow = VerticalWrapMode.Truncate;
                 row.Value.resizeTextForBestFit = true;
-                row.Value.resizeTextMinSize = Mathf.Max(1, size - 2);
+                row.Value.resizeTextMinSize = Mathf.Max(1, Mathf.RoundToInt(size * 0.8f));
                 row.Value.resizeTextMaxSize = size;
                 view._rows[i] = row;
             }
 
-            view._notice = WorldUi.AddText(view._root.transform, "Notice", "", Mathf.Max(1, size - 1), theme.Body, TextAnchor.UpperLeft, FontStyle.Italic);
-            WorldUi.Stretch(view._notice.rectTransform, Vector2.zero, Vector2.one, new Vector2(0f, 0f), new Vector2(0f, -Labels.Length * rowHeight - size * 0.4f));
+            // Meta's typography guidance: no italics in headsets; the notice reads as plain body text, a little dimmer.
+            var noticeColor = new Color(theme.Body.r, theme.Body.g, theme.Body.b, theme.Body.a * 0.85f);
+            view._notice = WorldUi.AddText(view._root.transform, "Notice", "", Mathf.Max(1, size - 1), noticeColor, TextAnchor.UpperLeft);
+            WorldUi.Stretch(view._notice.rectTransform, Vector2.zero, Vector2.one, new Vector2(0f, 0f), new Vector2(0f, -Labels.Length * rowHeight - size * 0.5f));
+            // A long notice gets a little smaller rather than losing its last line.
+            view._notice.resizeTextForBestFit = true;
+            view._notice.resizeTextMinSize = Mathf.Max(1, size - 2);
+            view._notice.resizeTextMaxSize = Mathf.Max(1, size - 1);
             return view;
         }
 

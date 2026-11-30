@@ -19,7 +19,11 @@ namespace Companion.Perception
         /// <summary>The distance, in metres, a pin's label is drawn for (its text density, see WorldUi.PixelsPerMm).</summary>
         public const float LabelDistance = 1.2f;
 
+        /// <summary>The card's icon, in millimetres: 1.7 degrees at 1.2 m.</summary>
+        public const float IconSize = 36f;
+
         private Transform _viewer;
+        private Image _icon;
         private Text _label;
         private Text _facts;
         private Image _fill;
@@ -51,14 +55,25 @@ namespace Companion.Perception
             pin._frame.enabled = false;
             pin._fill = WorldUi.AddImage(canvas.transform, "Fill", theme.Panel);
             WorldUi.Stretch(pin._fill.rectTransform, Vector2.zero, Vector2.one, new Vector2(3f, 3f), new Vector2(-3f, -3f));
+            WorldUi.MakeRounded(pin._frame, 10f);
+            WorldUi.MakeRounded(pin._fill, 8f);
             var button = pin._fill.gameObject.AddComponent<Button>();
             button.targetGraphic = pin._fill;
+            // The card is a button: a ray, a tap or a fingertip touching it selects the object.
+            button.navigation = new Navigation { mode = Navigation.Mode.None };
             button.onClick.AddListener(() => pin.Selected?.Invoke(pin.Key));
 
-            pin._label = WorldUi.AddText(pin._fill.transform, "Text", "", 24, theme.Title, TextAnchor.MiddleCenter, FontStyle.Bold);
-            WorldUi.Stretch((RectTransform)pin._label.transform, new Vector2(0, 0.45f), Vector2.one, new Vector2(6f, 0f), new Vector2(-6f, -2f));
-            pin._facts = WorldUi.AddText(pin._fill.transform, "Facts", "", 16, theme.Body, TextAnchor.MiddleCenter);
-            WorldUi.Stretch((RectTransform)pin._facts.transform, Vector2.zero, new Vector2(1, 0.45f), new Vector2(6f, 2f), new Vector2(-6f, 0f));
+            // The object's kind as an icon at the card's left; the label and its facts beside it.
+            pin._icon = WorldUi.AddIcon(pin._fill.transform, "Icon", UiIcon.Tag, theme.Accent, IconSize);
+            var iconRect = pin._icon.rectTransform;
+            iconRect.anchorMin = iconRect.anchorMax = new Vector2(0f, 0.5f);
+            iconRect.pivot = new Vector2(0f, 0.5f);
+            iconRect.anchoredPosition = new Vector2(10f, 0f);
+            float textLeft = 10f + IconSize + 8f;
+            pin._label = WorldUi.AddText(pin._fill.transform, "Text", "", 24, theme.Title, TextAnchor.MiddleLeft, FontStyle.Bold);
+            WorldUi.Stretch((RectTransform)pin._label.transform, new Vector2(0, 0.45f), Vector2.one, new Vector2(textLeft, 0f), new Vector2(-8f, -2f));
+            pin._facts = WorldUi.AddText(pin._fill.transform, "Facts", "", 16, theme.Body, TextAnchor.MiddleLeft);
+            WorldUi.Stretch((RectTransform)pin._facts.transform, Vector2.zero, new Vector2(1, 0.45f), new Vector2(textLeft, 2f), new Vector2(-8f, 0f));
 
             Canvas dot = WorldUi.CreateCanvas("Point", new Vector2(14f, 14f), viewer, root.transform);
             WorldUi.AddImage(dot.transform, "Fill", theme.Accent);
@@ -69,6 +84,7 @@ namespace Companion.Perception
         public void Show(string text, string facts, Vector3 position, bool reviewed)
         {
             transform.position = position;
+            if (_label.text != text) _icon.sprite = UiIcons.Get(UiIcons.ForLabel(text));
             _label.text = text;
             _facts.text = facts ?? string.Empty;
             if (_reviewed != reviewed)
@@ -93,6 +109,19 @@ namespace Companion.Perception
             Color body = _theme.Body;
             body.a = alpha;
             _facts.color = body;
+            Color accent = _theme.Accent;
+            accent.a = alpha;
+            _icon.color = accent;
+        }
+
+        /// <summary>The icon shown for the object's label now (tests read it).</summary>
+        public UiIcon IconShown => _icon != null && _icon.sprite != null ? IconFor(_icon.sprite) : UiIcon.None;
+
+        private static UiIcon IconFor(Sprite sprite)
+        {
+            foreach (UiIcon icon in UiIcons.All)
+                if (UiIcons.Get(icon) == sprite) return icon;
+            return UiIcon.None;
         }
 
         private void LateUpdate()

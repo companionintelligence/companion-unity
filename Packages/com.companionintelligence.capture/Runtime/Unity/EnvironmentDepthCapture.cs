@@ -29,7 +29,12 @@ namespace Companion.Capture
     public sealed class EnvironmentDepthCapture : IDisposable
     {
         private const string LinearDepthKeyword = "XR_LINEAR_DEPTH";
+        /// Runtime/Resources/CompanionEnvironmentDepthSlice.shader.
+        private const string SliceShaderResource = "CompanionEnvironmentDepthSlice";
         private static readonly int EnvironmentDepthTextureId = Shader.PropertyToID("_EnvironmentDepthTexture");
+        private static readonly int DepthArrayId = Shader.PropertyToID("_DepthArray");
+        private static readonly int SliceId = Shader.PropertyToID("_Slice");
+        private Material _sliceMaterial;
 
         private readonly AROcclusionManager _manager;
         private readonly bool _ownsManager;
@@ -47,7 +52,9 @@ namespace Companion.Capture
         private string _problem;
         private int _framesReceived;
         private int _framesIncomplete;
+        private int _framesKept;
         private string _incompleteWhy;
+        private string _frameError;
         /// Set once reading the runtime's texture directly has failed and reading a copy of it worked: the copy is read
         /// from then on.
         private bool _readCopy;
@@ -109,7 +116,9 @@ namespace Companion.Capture
                           ", depth mode requested " + _manager.requestedEnvironmentDepthMode + ", current " + _manager.currentEnvironmentDepthMode;
                     return "no occlusion frame received (" + state + ", manager " + (_manager != null && _manager.enabled ? "enabled" : "disabled") + ")";
                 }
-                return "occlusion frames came without " + _incompleteWhy + " (" + _framesIncomplete + " of " + _framesReceived + ")";
+                if (_frameError != null) return "reading an occlusion frame failed: " + _frameError + " (" + _framesReceived + " frames)";
+                if (_framesIncomplete > 0) return "occlusion frames came without " + _incompleteWhy + " (" + _framesIncomplete + " of " + _framesReceived + ")";
+                return "no occlusion frame kept yet (" + _framesReceived + " received, " + _framesKept + " kept)";
             }
         }
 
@@ -125,6 +134,22 @@ namespace Companion.Capture
         {
             if (!_active) return;
             _framesReceived++;
+            // The manager calls this before every render: an exception here would repeat every frame and keep no frame.
+            // It is caught, said once, and becomes the reason keyframes go without depth.
+            try
+            {
+                Keep(args);
+            }
+            catch (Exception e)
+            {
+                string error = e.GetType().Name + ": " + e.Message;
+                if (error != _frameError) Debug.LogWarning("[depth] reading an occlusion frame failed: " + error + "\n" + e.StackTrace);
+                _frameError = error;
+            }
+        }
+
+        private void Keep(AROcclusionFrameEventArgs args)
+        {
             Texture texture = null;
             var textures = args.externalTextures;
             for (int i = 0; i < textures.Count; i++)
@@ -149,12 +174,17 @@ namespace Companion.Capture
             _fov = fovs[0];
             _planes = planes;
             _timestampNs = args.TryGetTimestamp(out long ns) ? ns : (long?)null;
+            // Meta's provider enables no keyword, and then the list is null, not empty (seen on a Quest 3).
             _linear = false;
             var keywords = args.shaderKeywords.enabledKeywords;
-            for (int i = 0; i < keywords.Count; i++)
+            if (keywords != null)
             {
-                if (keywords[i] == LinearDepthKeyword) _linear = true;
+                for (int i = 0; i < keywords.Count; i++)
+                {
+                    if (keywords[i] == LinearDepthKeyword) _linear = true;
+                }
             }
+            _framesKept++;
             _hasFrame = true;
         }
 
@@ -186,37 +216,25 @@ namespace Companion.Capture
                           ", near " + planes.nearZ + " m, far " + planes.farZ);
             }
 
-            // The runtime's texture is read directly. Where that fails (the texture array is the runtime's own), its left
-            // slice is copied on the GPU into a texture of the same format that this reader owns, and that is read.
+            // A texture whose format Unity knows is read back directly. The runtime's own depth texture on a Quest has
+            // none (graphicsFormat None: seen on a Quest 3), so it can be neither read back nor copied, only sampled: a
+            // small shader copies its left slice into a float texture this reader owns, as AR Foundation's occlusion
+            // shaders sample it, and that is read. A direct read that fails switches to the copy for good.
             AsyncGPUReadbackRequest request = default;
             bool read = false;
-            if (!_readCopy)
+            if (format != GraphicsFormat.None && !_readCopy)
             {
                 request = AsyncGPUReadback.Request(texture, 0, 0, width, 0, height, 0, 1);
                 while (!request.done) yield return null;
                 read = !request.hasError;
-                if (!read) Debug.LogWarning("[depth] reading the depth texture directly failed (" + format + "); trying a copy of it");
+                if (!read) Debug.LogWarning("[depth] reading the depth texture directly failed (" + format + "); copying it with a shader instead");
             }
             if (!read)
             {
-                string copyProblem = null;
-                try
-                {
-                    if (_copy == null || _copy.width != width || _copy.height != height || _copy.graphicsFormat != format)
-                    {
-                        if (_copy != null) _copy.Release();
-                        _copy = new RenderTexture(new RenderTextureDescriptor(width, height, format, 0));
-                        _copy.Create();
-                    }
-                    Graphics.CopyTexture(texture, 0, 0, _copy, 0, 0);
-                }
-                catch (Exception e)
-                {
-                    copyProblem = e.GetType().Name + ": " + e.Message;
-                }
+                string copyProblem = CopySlice(texture, width, height);
                 if (copyProblem != null)
                 {
-                    _problem = "the depth readback failed (" + format + ") and so did copying it: " + copyProblem;
+                    _problem = "the depth texture (" + format + ") could not be copied: " + copyProblem;
                     Debug.LogWarning("[depth] " + _problem);
                     done(null, null);
                     yield break;
@@ -225,13 +243,14 @@ namespace Companion.Capture
                 while (!request.done) yield return null;
                 if (request.hasError)
                 {
-                    _problem = "the depth readback failed (" + format + "), directly and from a copy";
+                    _problem = "reading the copied depth texture back failed";
                     Debug.LogWarning("[depth] " + _problem);
                     done(null, null);
                     yield break;
                 }
-                if (!_readCopy) Debug.Log("[depth] reading a copy of the depth texture works; using it from now on");
+                if (!_readCopy) Debug.Log("[depth] reading the depth through a shader copy (" + format + " -> RFloat)");
                 _readCopy = true;
+                format = _copy.graphicsFormat;
             }
 
             var samples = new ushort[width * height];
@@ -255,6 +274,39 @@ namespace Companion.Capture
                 FarM = float.IsInfinity(planes.farZ) || planes.farZ <= planes.nearZ ? (double?)null : planes.farZ,
             };
             done(Png16.Encode(width, height, samples), record);
+        }
+
+        /// Copies the left slice of the depth array into _copy (RFloat, width x height) with the slice shader. Null when it
+        /// worked, else why not.
+        private string CopySlice(Texture texture, int width, int height)
+        {
+            try
+            {
+                if (_sliceMaterial == null)
+                {
+                    var shader = Resources.Load<Shader>(SliceShaderResource);
+                    if (shader == null || !shader.isSupported) return "the slice shader is " + (shader == null ? "missing" : "not supported here");
+                    _sliceMaterial = new Material(shader);
+                }
+                if (_copy == null || _copy.width != width || _copy.height != height)
+                {
+                    if (_copy != null) _copy.Release();
+                    _copy = new RenderTexture(width, height, 0, RenderTextureFormat.RFloat, RenderTextureReadWrite.Linear)
+                    {
+                        filterMode = FilterMode.Point,
+                        name = "Companion environment depth slice",
+                    };
+                    _copy.Create();
+                }
+                _sliceMaterial.SetTexture(DepthArrayId, texture);
+                _sliceMaterial.SetFloat(SliceId, 0f);
+                Graphics.Blit(null, _copy, _sliceMaterial);
+                return null;
+            }
+            catch (Exception e)
+            {
+                return e.GetType().Name + ": " + e.Message;
+            }
         }
 
         /// The readback's samples as millimetres, rows flipped so row 0 is the top. False for a format it cannot read.
@@ -325,6 +377,11 @@ namespace Companion.Capture
             {
                 _copy.Release();
                 _copy = null;
+            }
+            if (_sliceMaterial != null)
+            {
+                UnityEngine.Object.Destroy(_sliceMaterial);
+                _sliceMaterial = null;
             }
             _hasFrame = false;
         }

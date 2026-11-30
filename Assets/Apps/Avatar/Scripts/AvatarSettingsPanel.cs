@@ -24,7 +24,9 @@ namespace Companion.Avatar
         [SerializeField] private AiConfig config;
         [SerializeField] private LanguageModelBackend languageModel;
 
-        private const int RowHeight = 92;
+        private int _rowHeight = 92;
+        private int _labelFontSize = 24;
+        private int _detailFontSize = 18;
         private AiSettingsModel _model;
         private WorldPanel _panel;
         private RectTransform _rows;
@@ -93,10 +95,15 @@ namespace Companion.Avatar
             var rig = CompanionRig.Instance;
             var traits = rig != null ? rig.Traits : BuildIdentity.Traits;
             var viewer = rig != null && rig.Camera != null ? rig.Camera : Camera.main;
-            // Eleven rows of 92: the avatar row and the ten AiSettingsModel lists, above the editor and Close.
-            _panel = WorldPanel.Create("Settings", new Vector2(1000f, 1290f), traits.Display, viewer);
+            bool aura = traits.Display == DisplayKind.OpticalSeeThrough;
+            _rowHeight = aura ? 44 : 92;
+            _labelFontSize = aura ? 18 : 24;
+            _detailFontSize = aura ? 14 : 18;
+            // Eleven rows fit above the endpoint editor and Close button on Aura's narrower optical display.
+            var size = aura ? new Vector2(520f, 800f) : new Vector2(1000f, 1290f);
+            _panel = WorldPanel.Create("Settings", size, traits.Display, viewer);
             _panel.transform.SetParent(transform, false);
-            _panel.distance = traits.IsHeadset ? 1.0f : 0.75f;
+            _panel.distance = aura ? 1.7f : traits.IsHeadset ? 1.0f : 0.75f;
             _panel.follow = false;
             _panel.Body.text = string.Empty;
 
@@ -149,11 +156,11 @@ namespace Companion.Avatar
             var line = new GameObject(lineName, typeof(RectTransform));
             line.transform.SetParent(_rows, false);
             var rect = (RectTransform)line.transform;
-            WorldUi.Stretch(rect, new Vector2(0, 1), new Vector2(1, 1), new Vector2(0, -(index + 1) * RowHeight), new Vector2(0, -index * RowHeight));
+            WorldUi.Stretch(rect, new Vector2(0, 1), new Vector2(1, 1), new Vector2(0, -(index + 1) * _rowHeight), new Vector2(0, -index * _rowHeight));
 
-            var title = WorldUi.AddText(line.transform, "Label", label, 24, warning ? theme.Accent : theme.Title, TextAnchor.UpperLeft, FontStyle.Bold);
+            var title = WorldUi.AddText(line.transform, "Label", label, _labelFontSize, warning ? theme.Accent : theme.Title, TextAnchor.UpperLeft, FontStyle.Bold);
             WorldUi.Stretch(title.rectTransform, new Vector2(0, 0.5f), new Vector2(0.7f, 1), Vector2.zero, Vector2.zero);
-            var body = WorldUi.AddText(line.transform, "Detail", detail, 18, theme.Body, TextAnchor.UpperLeft, FontStyle.Normal);
+            var body = WorldUi.AddText(line.transform, "Detail", detail, _detailFontSize, theme.Body, TextAnchor.UpperLeft, FontStyle.Normal);
             WorldUi.Stretch(body.rectTransform, new Vector2(0, 0), new Vector2(0.7f, 0.52f), Vector2.zero, Vector2.zero);
             return line.transform;
         }

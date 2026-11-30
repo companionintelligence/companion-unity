@@ -1,6 +1,6 @@
 # Avatar speech, animation, and MetaHuman roadmap
 
-Reviewed 2026-11-27 against companion-unity `39d8979` and CI-MetaHuman `9ba8260`.
+Reviewed 2026-11-30 against companion-unity `bbc840c` and CI-MetaHuman `9ba8260`.
 
 ## Reference review
 
@@ -12,10 +12,24 @@ Reviewed 2026-11-27 against companion-unity `39d8979` and CI-MetaHuman `9ba8260`
 | [VibeMetaHumans `12be3a6`](https://github.com/kevinpbuckley/VibeMetaHumans/tree/12be3a6bc001002273c54c6e8cd368c635287b4e) | CI-MetaHuman already vendors the UE 5.8 editor plugin and enables it for Editor targets. Use its authoring, rigging and audio-driven performance export as tools for an approved character and reference animation. The hosted game uses its own speech runtime and Pixel Streaming 2. |
 
 The Unity app captures push-to-talk audio, transcribes it, checks the Ollama reply, synthesizes the approved text, and
-analyzes the clip during playback. The model has blink and viewer gaze. The Green Orb reads the same audio and shows
-conversation state. `GestureController` exists as a pointer component and the shipped Avatar scene has no gesture
-choreography. `SpeechPlayer.IsSpeaking` includes pending synthesis, so the UI-facing state is distinct from audible
-playback. Measure voice latency from playback start, using the actual audio or sample index for animation.
+analyzes the clip during playback. The model has blink, viewer gaze and procedural breathing and torso posture for
+listening, thinking and audible speech. The Green Orb reads the same audio and shows conversation state.
+`GestureController` remains a pointer component; Unity has no authored gesture clips or animation mixer yet.
+`SpeechPlayer.IsSpeaking` includes pending synthesis, so body motion checks the AudioSource playback clock before
+entering its speaking pose. Measure voice latency from playback start, using the actual audio or sample index for
+animation.
+
+The Aura build uses the Android XR full-space unmanaged OpenXR activity. Its app controls use basic hand gestures; it does
+not read hand joints, eye tracking, or face tracking. The built manifest therefore has `android.software.xr.api.openxr`
+and the unmanaged activity property, with no `HEAD_TRACKING` or `HAND_TRACKING` permission. Android XR documents that
+unmanaged OpenXR activities do not need `HEAD_TRACKING` and that basic pinching, poking, aiming, and gripping do not need
+`HAND_TRACKING` ([permissions](https://developer.android.com/develop/xr/permissions)). The build CLI still prints a
+generic Android XR permission warning; that message is shared build tooling and does not account for this app's mode or
+data use. Recheck hand interaction on an Aura device before distribution.
+
+The Aura's see-through UI uses a smaller panel centered in the readable area; its physical dimensions follow XREAL's
+[Aura app design guidance](https://tutorials.xreal.com/docs/aura/developers/app-design-guidelines/). The settings panel
+has not yet been checked through the actual Aura optics.
 
 ## Delivery sequence
 

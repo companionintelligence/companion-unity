@@ -14,7 +14,7 @@ namespace Companion.Avatar.EditorTools
     /// Builds Companion Avatar's config assets and its scene, so both are made by code and can be rebuilt the same way:
     ///   Unity -batchmode -quit -projectPath . -executeMethod Companion.Avatar.EditorTools.AvatarSceneBuilder.Build
     /// or Companion > Avatar > Rebuild scene. The scene has the core rig (built for the device at start), the avatar
-    /// (<c>CI_Companion.glb</c> with lip sync, gaze and blinks, and the Green Orb that Settings can show in its place),
+    /// (<c>CI_Companion.glb</c> with lip sync, gaze, blinks and conversation-state body motion, and the Green Orb that Settings can show in its place),
     /// the language model and its reply check, speech in and out,
     /// the conversation loop, the app and its settings panel. The config assets preset the tailnet servers from the repo
     /// README; the settings panel, PlayerPrefs and the environment override them.
@@ -106,6 +106,7 @@ namespace Companion.Avatar.EditorTools
             gaze.SetRig(avatarObject.transform, avatar.Head);
             var blink = avatarObject.AddComponent<BlinkController>();
             blink.Configure(avatar.Face);
+            var bodyMotion = avatarObject.AddComponent<AvatarBodyMotion>();
 
             // The Green Orb: the other avatar, chosen in Settings. It floats where a head would be, reads the same
             // AudioSource, and stays off until it is chosen. The scene's reference to the shader carries it into the build.
@@ -128,6 +129,7 @@ namespace Companion.Avatar.EditorTools
             SetPrivate(runner, "languageModel", backend);
             SetPrivate(runner, "speechToText", stt);
             SetPrivate(runner, "speechPlayer", player);
+            bodyMotion.Configure(avatar, runner);
 
             var appObject = new GameObject("Avatar App");
             var settings = appObject.AddComponent<AvatarSettingsPanel>();
@@ -139,6 +141,7 @@ namespace Companion.Avatar.EditorTools
             SetPrivate(app, "lipSync", lipSync);
             SetPrivate(app, "gaze", gaze);
             SetPrivate(app, "blink", blink);
+            SetPrivate(app, "bodyMotion", bodyMotion);
             SetPrivate(app, "orb", orb);
             SetPrivate(app, "settings", settings);
 

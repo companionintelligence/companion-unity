@@ -39,6 +39,13 @@ Camera frames with poses on each device, keyframe selection, and Scan server ses
 - **The record says what it is.** Beside the web client's fields, a keyframe record can carry `scaleMode`
   (`native-metric`: ARCore, ARKit and OpenXR give metres), `device`, `poseSource` (`camera`, `head+lens` or `head`) and
   `intrinsics.source`. The server keeps them in `keyframes.jsonl` as sent.
+- **A Quest keyframe carries a depth map.** It is the headset's environment depth of the moment, the left eye's view, as a
+  16-bit greyscale PNG (`Png16`) in millimetres along the view's axis, 0 for no data, row 0 at the top. It goes beside
+  the image as the upload's `depth` file, and `meta.depth` (`KeyframeDepthRecord`) gives the view's own pose, pinhole
+  intrinsics (`DepthMath.FromFov`), time and near plane. The view is the depth sensor's, not the camera's: the server
+  lines the two up. Values become metres as AR Foundation linearises them to draw occlusion
+  (`DepthMath.DepthBufferToMetres`), and nearer than 0.2 m is no data. The build removes the person's hands from the
+  depth. Companion-Scan's `docs/pipelines/keyframe-depth.md` is the contract.
 - **Epochs also move on a tracking jump** (0.30 m or 25° between samples less than 100 ms apart), the Quest app's rule,
   not only after a loss, and they start at 0 in each session.
 - **No address handling here.** Addresses come from Companion Core's `ServiceEndpoints`, whose cleartext policy keeps a
@@ -48,16 +55,23 @@ Camera frames with poses on each device, keyframe selection, and Scan server ses
 
 `CaptureProfile.ForDeviceId` is the table, keyed by Companion Core's device ids:
 
-| Device | Frames | Pose | Intrinsics | Uploads |
-| --- | --- | --- | --- | --- |
-| `quest3` | AR Foundation CPU image from Meta OpenXR 2.7 (the left passthrough camera; "Camera Image Support" on, API 32+) | OpenXR head pose with the lens offset from Camera2 `LENS_POSE_*` | Meta OpenXR's `TryGetIntrinsics` | yes |
-| `pico4pro` | none: PICO gives a consumer app no camera frames (Camera Pack is for its enterprise headsets) | OpenXR head pose | none | no: poses and scene data stay on the headset |
-| `aura` | `WebCamTexture` on camera 0 (Unity's Android XR camera subsystem has no image capture) | OpenXR head pose; the HAL reports no lens pose | Camera2 focal-length estimate | yes |
-| `android` | ARCore CPU image | the AR camera's pose | ARCore's | yes |
-| `ios` | ARKit CPU image | the AR camera's pose | ARKit's | yes |
-| `macos` | none: the viewer | none | none | no |
+| Device | Frames | Pose | Intrinsics | Depth | Uploads |
+| --- | --- | --- | --- | --- | --- |
+| `quest3` | AR Foundation CPU image from Meta OpenXR 2.7 (the left passthrough camera; "Camera Image Support" on, API 32+) | OpenXR head pose with the lens offset from Camera2 `LENS_POSE_*` | Meta OpenXR's `TryGetIntrinsics` | environment depth through "Meta Quest: Occlusion", hands removed | yes |
+| `pico4pro` | none: PICO gives a consumer app no camera frames (Camera Pack is for its enterprise headsets) | OpenXR head pose | none | none | no: poses and scene data stay on the headset |
+| `aura` | `WebCamTexture` on camera 0 (Unity's Android XR camera subsystem has no image capture) | OpenXR head pose; the HAL reports no lens pose | Camera2 focal-length estimate | none | yes |
+| `android` | ARCore CPU image | the AR camera's pose | ARCore's | none | yes |
+| `ios` | ARKit CPU image | the AR camera's pose | ARKit's | none | yes |
+| `macos` | none: the viewer | none | none | none | no |
 
 ## The engine layer (`Runtime/Unity`)
+
+- **`EnvironmentDepthCapture`** reads the depth map a keyframe carries where the profile says the device has one
+  (`CaptureProfile.EnvironmentDepth`). It runs an `AROcclusionManager` on the rig camera only while a scan records,
+  keeps the newest occlusion frame (the depth texture array, each eye's pose and field of view, the near and far
+  planes), and on each keyframe reads the left eye's slice back from the GPU. The view's pose is taken into world space
+  by the camera's parent, as the camera's own pose is. A device without depth, a frame not yet received or a readback
+  that fails sends the keyframe without it.
 
 - **`ScanCapture`** runs one scan: Start (after the app's consent step) opens a Scan server session, each frame asks
   `KeyframeGate` whether to take a keyframe, the frame source encodes it off the main thread, and `ScanServerClient`

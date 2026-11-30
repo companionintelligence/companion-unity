@@ -79,6 +79,7 @@ namespace Companion.Build
 
         public const string MetaCameraFeature = "com.unity.openxr.feature.arfoundation-meta-camera";
         public const string MetaPlaneFeature = "com.unity.openxr.feature.arfoundation-meta-plane";
+        public const string MetaOcclusionFeature = "com.unity.openxr.feature.arfoundation-meta-occlusion";
 
         /// <summary>
         /// What one product adds on one device. The scanner needs scene data and pins: planes and raycasts on Quest and
@@ -97,7 +98,7 @@ namespace Companion.Build
                     yield return "com.unity.openxr.feature.arfoundation-meta-raycast";
                     yield return "com.unity.openxr.feature.arfoundation-meta-bounding-boxes";
                     yield return "com.unity.openxr.feature.arfoundation-meta-mesh";
-                    yield return "com.unity.openxr.feature.arfoundation-meta-occlusion";
+                    yield return MetaOcclusionFeature;
                     yield return "com.unity.openxr.feature.meta-display-utilities";
                     yield return "com.unity.openxr.feature.extension.performance_settings";
                     break;
@@ -119,6 +120,10 @@ namespace Companion.Build
             // seats. The room-mesh provider gives finer walls but no furniture or openings, which the schematic map needs.
             // Named here, so a change of the package's default cannot change what a scan records.
             yield return FeatureSetting.Enum(MetaPlaneFeature, "m_PlaneProviderType", "XrFbScene");
+            // The environment depth each keyframe carries (Companion.Capture.EnvironmentDepthCapture) leaves the person's
+            // hands out: a hand held up in front of the lens reads as an object half a metre away. Where the runtime cannot
+            // remove hands, the feature logs it and the setting does nothing.
+            yield return new FeatureSetting(MetaOcclusionFeature, "m_EnableHandRemoval", true);
         }
 
         static readonly string[] KhronosFeatures =

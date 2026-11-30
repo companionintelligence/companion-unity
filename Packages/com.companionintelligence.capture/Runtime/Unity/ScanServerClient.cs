@@ -90,9 +90,11 @@ namespace Companion.Capture
             }
         }
 
-        /// POST /sessions/:id/keyframes as multipart { image, meta }. A failed attempt is retried only when UploadPolicy
-        /// allows it, with the web client's back-off. Calls back once, with the last attempt's result.
-        public IEnumerator UploadKeyframe(string sessionId, int index, byte[] jpeg, string metaJson, Action<ApiResult> done)
+        /// POST /sessions/:id/keyframes as multipart { image, meta }, with the depth map as `depth` when there is one
+        /// (`meta.depth` describes it; Companion-Scan docs/pipelines/keyframe-depth.md). A failed attempt is retried only
+        /// when UploadPolicy allows it, with the web client's back-off. Calls back once, with the last attempt's result.
+        public IEnumerator UploadKeyframe(string sessionId, int index, byte[] jpeg, string metaJson, Action<ApiResult> done,
+                                          byte[] depthPng = null)
         {
             if (!TryUrl(ScanServer.KeyframesPath(sessionId), out string url, out ApiResult refused))
             {
@@ -108,6 +110,7 @@ namespace Companion.Capture
                     new MultipartFormFileSection("image", jpeg, ScanServer.UploadFileName(index), "image/jpeg"),
                     new MultipartFormDataSection("meta", metaJson),
                 };
+                if (depthPng != null) form.Add(new MultipartFormFileSection("depth", depthPng, ScanServer.DepthUploadFileName(index), "image/png"));
                 using (UnityWebRequest request = UnityWebRequest.Post(url, form))
                 {
                     request.timeout = UploadPolicy.UploadTimeoutSeconds;

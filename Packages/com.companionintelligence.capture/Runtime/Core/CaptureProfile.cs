@@ -49,6 +49,10 @@ namespace Companion.Capture
         /// managers run: Meta's providers check theirs once, when they start (Quest: USE_SCENE for planes, boxes, the
         /// room mesh, depth and environment raycasts).
         public string[] ScenePermissions { get; private set; } = new string[0];
+        /// True where the headset measures environment depth for the scan to read (Quest 3 and 3S, through the "Meta Quest:
+        /// Occlusion" feature): each keyframe then carries the depth map of the moment it was taken
+        /// (Companion-Scan docs/pipelines/keyframe-depth.md). USE_SCENE covers it.
+        public bool EnvironmentDepth { get; private set; }
         /// True when frames go to the Scan server's session routes. False where there are no frames: the server's
         /// keyframe route needs an image, so poses and scene data are kept on the device.
         public bool UploadsKeyframes { get; }
@@ -92,6 +96,7 @@ namespace Companion.Capture
                         "Quest 3: the left passthrough camera through Meta OpenXR's CPU image, the head pose with the lens offset from Camera2")
                     {
                         ScenePermissions = new[] { MetaUseScene },
+                        EnvironmentDepth = true,
                     };
                 case "pico4pro":
                     return new CaptureProfile("pico4pro", FrameSourceKind.None, PoseSourceKind.XrHead, false,

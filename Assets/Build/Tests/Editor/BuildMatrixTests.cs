@@ -452,7 +452,18 @@ namespace Companion.Build.Tests
             Assert.IsTrue(provider.IsEnum);
             Assert.AreEqual("XrFbScene", provider.EnumValue);
             StringAssert.EndsWith("m_PlaneProviderType = XrFbScene", provider.ToString());
-            Assert.AreEqual(2, scan.FeatureSettings.Count);
+            Assert.AreEqual(3, scan.FeatureSettings.Count, "camera images, Space Setup's planes and hand removal");
+        }
+
+        [Test]
+        public void ScanOnQuest_LeavesHandsOutOfTheEnvironmentDepth()
+        {
+            var scan = BuildMatrix.Create(CompanionProduct.Scan, CompanionDevice.Quest3, XrRoute.KhronosOpenXR);
+            CollectionAssert.Contains(scan.Features, BuildMatrix.MetaOcclusionFeature);
+            var removal = scan.FeatureSettings.Single(s => s.Member == "m_EnableHandRemoval");
+            Assert.AreEqual(BuildMatrix.MetaOcclusionFeature, removal.FeatureId);
+            Assert.IsTrue(removal.Value);
+            Assert.IsFalse(removal.IsEnum);
         }
 
         [Test]

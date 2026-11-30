@@ -3,6 +3,7 @@
     "rootNamespace": "Companion.Core.XrOperator",
     "references": [
         "Companion.Core.Shared",
+        "Companion.Core.UI",
         "Companion.Core.XR",
         "Oculus.VR",
         "UnityEngine.UI",

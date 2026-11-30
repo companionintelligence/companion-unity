@@ -25,9 +25,16 @@ namespace Companion.Core.UI
         public int BodySize { get; }
         /// <summary>Text pixels per millimetre (the canvas scaler's dynamic pixels per unit); see <see cref="WorldUi.PixelsPerMm"/>.</summary>
         public float PixelsPerMm { get; }
+        /// <summary>The radius of the panel's corners (0: square).</summary>
+        public float CornerRadius { get; }
+        /// <summary>The side of the icon before the title (0: no room for one).</summary>
+        public float TitleIcon { get; }
+        /// <summary>The distance the panel is designed to be read from, in metres.</summary>
+        public float ReadingDistance { get; }
 
         public PanelStyle(float frame, float padding, float titleBand, float titleInset, float titleGap, float contentBottom,
-                          int titleSize, int bodySize, float pixelsPerMm)
+                          int titleSize, int bodySize, float pixelsPerMm, float cornerRadius = 0f, float titleIcon = 0f,
+                          float readingDistance = 0.8f)
         {
             Frame = frame;
             Padding = padding;
@@ -38,16 +45,25 @@ namespace Companion.Core.UI
             TitleSize = titleSize;
             BodySize = bodySize;
             PixelsPerMm = pixelsPerMm;
+            CornerRadius = cornerRadius;
+            TitleIcon = titleIcon;
+            ReadingDistance = readingDistance;
         }
 
-        /// <summary>A panel read from about a metre away (phones, desktops): the kit's original measurements.</summary>
-        public static PanelStyle Wide => new PanelStyle(6f, 28f, 96f, 20f, 12f, 24f, 44, 26, 4f);
+        /// <summary>A panel read from about a metre away (phones, desktops): the kit's original measurements, with rounded corners.</summary>
+        public static PanelStyle Wide => new PanelStyle(6f, 28f, 96f, 20f, 12f, 24f, 44, 26, 4f, cornerRadius: 24f, titleIcon: 52f);
+
+        /// <summary>The distance a hand panel is read from: half a metre and a bit, since the panel sits 10 cm beyond its hand.</summary>
+        public const float HandheldDistance = 0.55f;
 
         /// <summary>
-        /// A panel held above a hand, read from 35 to 60 cm: 7 mm body text (about 0.9° at 45 cm, Meta's body size), 9 mm
-        /// titles, and text drawn at the density a Quest 3 eye buffer resolves at that distance.
+        /// A panel held above a hand, read from about 55 cm (it was 45 cm until the owner asked, 2026-11-29, for the panel
+        /// 10 cm farther from the body; every size grew with the distance, so the panel looks as large as before): 9 mm
+        /// body text (about 0.94° there, above Meta's 14 dp minimum), 12 mm titles, 13 mm icons (Meta's 24 dp icon) and
+        /// text drawn at the density a Quest 3 eye buffer resolves at that distance.
         /// </summary>
-        public static PanelStyle Handheld => new PanelStyle(1.5f, 7f, 17f, 3f, 3f, 6f, 9, 7, WorldUi.PixelsPerMm(0.45f));
+        public static PanelStyle Handheld => new PanelStyle(2f, 10f, 26f, 6f, 4f, 10f, 12, 9, WorldUi.PixelsPerMm(HandheldDistance),
+                                                            cornerRadius: 8f, titleIcon: 13f, readingDistance: HandheldDistance);
     }
 
     /// <summary>
@@ -72,6 +88,8 @@ namespace Companion.Core.UI
 
         public Canvas Canvas { get; private set; }
         public Text Title { get; private set; }
+        /// <summary>The icon before the title (hidden until <see cref="SetTitleIcon"/>).</summary>
+        public Image TitleIcon { get; private set; }
         public Text Body { get; private set; }
         public RectTransform Content { get; private set; }
         public UiTheme Theme { get; private set; }
@@ -103,15 +121,32 @@ namespace Companion.Core.UI
             panel._viewer = viewer != null ? viewer.transform : null;
 
             float frame = style.Frame;
-            WorldUi.AddImage(canvas.transform, "Frame", theme.Frame);
+            var frameImage = WorldUi.AddImage(canvas.transform, "Frame", theme.Frame);
             var fill = WorldUi.AddImage(canvas.transform, "Fill", theme.Panel);
             WorldUi.Stretch(fill.rectTransform, Vector2.zero, Vector2.one, new Vector2(frame, frame), new Vector2(-frame, -frame));
+            if (style.CornerRadius > 0f)
+            {
+                WorldUi.MakeRounded(frameImage, style.CornerRadius);
+                WorldUi.MakeRounded(fill, Mathf.Max(0.5f, style.CornerRadius - frame));
+            }
             panel.Fill = fill;
             // On an additive display the dark fill reads as clear, so the bright frame and text carry the panel.
 
             float pad = style.Padding;
-            panel.Title = WorldUi.AddText(fill.transform, "Title", name, style.TitleSize, theme.Title, TextAnchor.UpperLeft, FontStyle.Bold);
+            panel.Title = WorldUi.AddText(fill.transform, "Title", name, style.TitleSize, theme.Title, TextAnchor.MiddleLeft, FontStyle.Bold);
             WorldUi.Stretch(panel.Title.rectTransform, new Vector2(0, 1), new Vector2(1, 1), new Vector2(pad, -style.TitleBand + style.TitleGap), new Vector2(-pad, -style.TitleInset));
+            if (style.TitleIcon > 0f)
+            {
+                panel.TitleIcon = WorldUi.AddIcon(fill.transform, "Title Icon", UiIcon.None, theme.Accent, style.TitleIcon);
+                var iconRect = panel.TitleIcon.rectTransform;
+                iconRect.anchorMin = iconRect.anchorMax = new Vector2(0f, 1f);
+                iconRect.pivot = new Vector2(0f, 0.5f);
+                iconRect.anchoredPosition = new Vector2(pad, -(style.TitleInset + style.TitleBand - style.TitleGap) * 0.5f);
+                // A line under the title band: the title, its icon and the badge read as a header, the content below.
+                var divider = WorldUi.AddImage(fill.transform, "Divider", new Color(theme.Frame.r, theme.Frame.g, theme.Frame.b, 0.55f));
+                divider.raycastTarget = false;
+                WorldUi.Stretch(divider.rectTransform, new Vector2(0, 1), new Vector2(1, 1), new Vector2(pad, -style.TitleBand - 0.5f), new Vector2(-pad, -style.TitleBand + 0.5f));
+            }
 
             var content = new GameObject("Content", typeof(RectTransform));
             content.transform.SetParent(fill.transform, false);
@@ -127,6 +162,16 @@ namespace Companion.Core.UI
         {
             _viewer = viewer;
             _placed = false;
+        }
+
+        /// <summary>Shows <paramref name="icon"/> before the title (<see cref="UiIcon.None"/> hides it), moving the title to make room.</summary>
+        public void SetTitleIcon(UiIcon icon)
+        {
+            if (TitleIcon == null || Title == null) return;
+            TitleIcon.sprite = UiIcons.Get(icon);
+            TitleIcon.enabled = icon != UiIcon.None;
+            float shift = TitleIcon.enabled ? Style.TitleIcon + Style.TitleIcon * 0.45f : 0f;
+            Title.rectTransform.offsetMin = new Vector2(Style.Padding + shift, Title.rectTransform.offsetMin.y);
         }
 
         /// <summary>

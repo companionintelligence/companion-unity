@@ -123,7 +123,20 @@ namespace Companion.Core.XR
                 if (!_module.GetTrackedDeviceModel(ray, out _))
                     Debug.LogWarning(Tag + " wiring: " + ray.name + " is not registered with the XR UI input module");
             }
-            Debug.Log(Tag + " wiring checked: " + systems.Length + " EventSystem, module " + _module.GetType().Name + ", " + Rays().Count() + " rays");
+            int pokes = 0;
+            if (_rig != null)
+            {
+                foreach (XRPokeInteractor poke in new[] { _rig.LeftPoke, _rig.RightPoke })
+                {
+                    if (poke == null) continue;
+                    pokes++;
+                    // A poke is off while its hand is untracked or holds the panel; only one that is on must be registered.
+                    if (poke.isActiveAndEnabled && !_module.GetTrackedDeviceModel(poke, out _))
+                        Debug.LogWarning(Tag + " wiring: " + poke.name + " is not registered with the XR UI input module");
+                }
+            }
+            Debug.Log(Tag + " wiring checked: " + systems.Length + " EventSystem, module " + _module.GetType().Name + ", " + Rays().Count() + " rays, " +
+                      pokes + " pokes" + (_rig != null && _rig.Outline != null ? ", hand outline " + (_rig.Outline.OutlineShaderSupported ? "shader" : "fallback") : ""));
         }
 
         private IEnumerable<XRRayInteractor> Rays()
@@ -194,6 +207,16 @@ namespace Companion.Core.XR
                 _text.Append(" over ").Append(ray.TryGetCurrentUIRaycastResult(out RaycastResult hit) && hit.gameObject != null ? hit.gameObject.name : "-");
                 InputAction select = ray.selectInput.inputActionPerformed;
                 _text.Append(" select=").Append(select != null && select.IsPressed() ? "down" : "up");
+                bool left = ray == _rig.LeftRay;
+                PokePoint point = _rig.PokePointOf(left);
+                if (point != null)
+                {
+                    _text.Append("; ").Append(point.Describe());
+                    XRPokeInteractor poke = point.Interactor;
+                    if (poke != null && poke.isActiveAndEnabled && TrackedDeviceGraphicRaycaster.IsPokeInteractingWithUI(poke))
+                        _text.Append(TrackedDeviceGraphicRaycaster.IsPokeSelectingWithUI(poke) ? " pressing" : " touching UI");
+                }
+                if (_rig.Outline != null) _text.Append(_rig.Outline.IsShown(left) ? " outline=on" : _rig.Outline.IsTipShown(left) ? " tip=on" : " outline=off");
             }
             return _text.ToString();
         }

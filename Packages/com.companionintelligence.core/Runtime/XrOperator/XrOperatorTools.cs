@@ -18,11 +18,14 @@ namespace Companion.Core.XrOperator
     /// app does not use, so they are registered here.</item>
     /// <item><c>Companion_InputState</c>: the rig's input state line (focus, each ray's device, tracking, aim, what it is
     /// over), the same text as the <c>[xr-input]</c> log.</item>
-    /// <item><c>Companion_Buttons</c>: every active button with its label, whether it can be pressed, and where it is in
-    /// OpenXR space, with a right- and left-hand controller pose that aims at it, ready for
-    /// <c>openxr_set_controller_pose</c>.</item>
-    /// <item><c>Companion_Panel</c>: the hand panel's state (shown, hand, placement, held) and the eye buffers' render
-    /// settings; with <c>toggle</c>, does what that hand's grip does.</item>
+    /// <item><c>Companion_Buttons</c>: every active button with its label, icon, whether it can be pressed, and where it is
+    /// in OpenXR space, with a right- and left-hand controller pose that aims at it, and two more per hand that touch it:
+    /// the controller's aim pose with its tip 5 cm in front of the button's face (<c>pokeFrom</c>) and 1 cm through it
+    /// (<c>pokeTo</c>), ready for <c>openxr_set_controller_pose</c>.</item>
+    /// <item><c>Companion_Panel</c>: the hand panel's state (shown, hand, placement, held, distance from the eyes) and
+    /// the eye buffers' render settings; with <c>toggle</c>, does what that hand's grip does.</item>
+    /// <item><c>Companion_Hands</c>: per hand, whether it is tracked, whether its outline (or its controller's touch
+    /// point) is drawn, what its touch point follows and where it is, and whether it is touching or pressing UI.</item>
     /// </list>
     /// Tools are registered once, from Start, as Meta's API asks.
     /// </summary>
@@ -52,11 +55,21 @@ namespace Companion.Core.XrOperator
                 _ => InputState());
             _ = MetaXROperatorExternalTool.RegisterAgenticTool(
                 "Companion_Buttons",
-                "Every active uGUI button: its path, label and whether it is interactable, its centre in OpenXR space (metres, " +
-                "right-handed, -Z forward), and a right- and left-hand controller pose (position and x,y,z,w orientation in the " +
-                "same space) that points the hand's ray at it. Pass those poses to openxr_set_controller_pose, then press the trigger.",
+                "Every active uGUI button: its path, label, icon and whether it is interactable, its centre in OpenXR space " +
+                "(metres, right-handed, -Z forward), a right- and left-hand controller aim pose (position and x,y,z,w " +
+                "orientation in the same space) that points the hand's ray at it (aimRight, aimLeft; then press the trigger), " +
+                "and per hand two aim poses that touch it with the controller's tip: pokeFrom (the tip 5 cm in front of the " +
+                "button's face) and pokeTo (1 cm through it). Move from pokeFrom to pokeTo in small steps, then back: that is a press.",
                 null,
                 _ => Buttons());
+            _ = MetaXROperatorExternalTool.RegisterAgenticTool(
+                "Companion_Hands",
+                "The rig's hands: for each, whether hand tracking sees it, whether its outline is drawn (outline) or its " +
+                "controller's touch point (tip), what its touch point follows (hand_joint, hand_profile, controller, none), " +
+                "where that point is in OpenXR space, whether touch is allowed (off for the hand holding the panel), and " +
+                "whether it is touching or pressing UI now.",
+                null,
+                _ => Hands());
             _ = MetaXROperatorExternalTool.RegisterAgenticTool(
                 "Companion_Panel",
                 "The hand panel: whether it is shown, which hand holds it, where it is (on_hand, in_front, parked: its hand is not " +
@@ -73,7 +86,47 @@ namespace Companion.Core.XrOperator
                     },
                 },
                 Panel);
-            Debug.Log(XrInputDiagnostics.Tag + " XR Operator tools registered: Meta's Unity scene tools, Companion_InputState, Companion_Buttons, Companion_Panel");
+            Debug.Log(XrInputDiagnostics.Tag + " XR Operator tools registered: Meta's Unity scene tools, Companion_InputState, Companion_Buttons, Companion_Panel, Companion_Hands");
+        }
+
+        private static string Hands()
+        {
+            var rig = CompanionRig.Instance;
+            if (rig == null || rig.LeftPokePoint == null) return "Error: no headset rig with hands in the scene.";
+            Transform space = rig.Origin != null && rig.Origin.CameraFloorOffsetObject != null ? rig.Origin.CameraFloorOffsetObject.transform : null;
+            var json = new StringBuilder("{");
+            for (int h = 0; h < 2; h++)
+            {
+                bool left = h == 0;
+                PokePoint point = rig.PokePointOf(left);
+                var poke = point.Interactor;
+                bool touching = poke != null && poke.isActiveAndEnabled && UnityEngine.XR.Interaction.Toolkit.UI.TrackedDeviceGraphicRaycaster.IsPokeInteractingWithUI(poke);
+                bool pressing = touching && UnityEngine.XR.Interaction.Toolkit.UI.TrackedDeviceGraphicRaycaster.IsPokeSelectingWithUI(poke);
+                if (h > 0) json.Append(',');
+                json.Append(Quote(left ? "left" : "right")).Append(":{")
+                    .Append("\"tracked\":").Append(rig.IsHandTracked(left) ? "true" : "false")
+                    .Append(",\"outline\":").Append(rig.Outline != null && rig.Outline.IsShown(left) ? "true" : "false")
+                    .Append(",\"tip\":").Append(rig.Outline != null && rig.Outline.IsTipShown(left) ? "true" : "false")
+                    .Append(",\"touch\":").Append(Quote(SourceName(point.Current)))
+                    .Append(",\"touchAllowed\":").Append(point.Allowed ? "true" : "false")
+                    .Append(",\"touchAt\":").Append(Vector(ToOpenXr(Local(space, point.transform.position))))
+                    .Append(",\"touching\":").Append(touching ? "true" : "false")
+                    .Append(",\"pressing\":").Append(pressing ? "true" : "false")
+                    .Append('}');
+            }
+            json.Append(",\"outlineShader\":").Append(rig.Outline != null && rig.Outline.OutlineShaderSupported ? "true" : "false").Append('}');
+            return json.ToString();
+        }
+
+        private static string SourceName(PokePoint.Source source)
+        {
+            switch (source)
+            {
+                case PokePoint.Source.HandJoint: return "hand_joint";
+                case PokePoint.Source.HandProfile: return "hand_profile";
+                case PokePoint.Source.Controller: return "controller";
+                default: return "none";
+            }
         }
 
         private static string Panel(string parameters)
@@ -90,6 +143,8 @@ namespace Companion.Core.XrOperator
                 .Append(",\"visible\":").Append(anchor.Visible ? "true" : "false")
                 .Append(",\"held\":").Append(anchor.Held ? "true" : "false")
                 .Append(",\"toggles\":").Append(anchor.Toggles)
+                .Append(",\"distance\":").Append(F(anchor.DistanceFromHead))
+                .Append(",\"outward\":").Append(F(anchor.outward))
                 .Append(",\"render\":").Append(Quote(XrInputDiagnostics.RenderSummary()))
                 .Append('}');
             return json.ToString();
@@ -125,19 +180,41 @@ namespace Companion.Core.XrOperator
             foreach (Button button in FindObjectsByType<Button>(FindObjectsInactive.Exclude))
             {
                 if (!button.isActiveAndEnabled) continue;
-                Vector3 centre = Local(space, ((RectTransform)button.transform).TransformPoint(((RectTransform)button.transform).rect.center));
+                var rect = (RectTransform)button.transform;
+                Vector3 centreWorld = rect.TransformPoint(rect.rect.center);
+                Vector3 centre = Local(space, centreWorld);
+                // Into the button: a canvas faces the viewer along its -Z, so +Z goes through its face.
+                Vector3 into = space != null ? space.InverseTransformDirection(rect.forward) : rect.forward;
+                var icon = button.GetComponent<Companion.Core.UI.IconButton>();
                 if (!first) json.Append(',');
                 first = false;
                 json.Append("{\"path\":").Append(Quote(PathOf(button.transform)))
                     .Append(",\"label\":").Append(Quote(Label(button)))
+                    .Append(",\"icon\":").Append(Quote(icon != null ? icon.IconId.ToString() : "None"))
                     .Append(",\"interactable\":").Append(button.IsInteractable() ? "true" : "false")
                     .Append(",\"position\":").Append(Vector(ToOpenXr(centre)))
                     .Append(",\"aimRight\":").Append(Aim(head, centre, true))
                     .Append(",\"aimLeft\":").Append(Aim(head, centre, false))
+                    .Append(",\"pokeRight\":").Append(PokePath(centre, into))
+                    .Append(",\"pokeLeft\":").Append(PokePath(centre, into))
                     .Append('}');
             }
             json.Append("],\"head\":").Append(Vector(ToOpenXr(head))).Append('}');
             return json.ToString();
+        }
+
+        /// <summary>
+        /// A controller aim pose pointing into the button, placed so the rig's touch point (PokePoint.ControllerTip ahead of
+        /// the aim pose) is 5 cm in front of the button's face (from) and 1 cm through it (to), in OpenXR space.
+        /// </summary>
+        private static string PokePath(Vector3 centre, Vector3 into)
+        {
+            Quaternion look = Quaternion.LookRotation(into, Vector3.up);
+            Vector3 tip = look * PokePoint.ControllerTip;
+            Vector3 from = centre - into * 0.05f - tip, to = centre + into * 0.01f - tip;
+            string orientation = Quat(ToOpenXr(look));
+            return "{\"from\":{\"position\":" + Vector(ToOpenXr(from)) + ",\"orientation\":" + orientation + "}," +
+                   "\"to\":{\"position\":" + Vector(ToOpenXr(to)) + ",\"orientation\":" + orientation + "}}";
         }
 
         private static Vector3 Local(Transform space, Vector3 world) => space != null ? space.InverseTransformPoint(world) : world;

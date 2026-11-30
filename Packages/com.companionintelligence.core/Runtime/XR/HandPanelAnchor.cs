@@ -14,16 +14,32 @@ namespace Companion.Core.XR
     public static class HandPanelPlacement
     {
         /// <summary>
-        /// Above the hand: the panel's lower edge <paramref name="lift"/> metres over the grip, pulled
-        /// <paramref name="towardHead"/> metres towards the head along the floor, turned to face the head in yaw and pitch,
-        /// never rolled, so it reads level however the wrist turns.
+        /// How much farther from the body the panel sits than it did before 2026-11-29, in metres: the owner asked for the
+        /// menu "a bit 10cm farther away from my body" (read as 10 cm).
         /// </summary>
-        public static Pose AboveHand(Vector3 hand, Vector3 head, float panelHeight, float lift, float towardHead)
+        public const float PushedOut = 0.10f;
+
+        /// <summary>Where the panel's centre sat until then: 2 cm towards the head from straight above the hand.</summary>
+        public const float FormerOutward = -0.02f;
+
+        /// <summary>Where it sits now: 8 cm beyond the hand, away from the head (<see cref="FormerOutward"/> plus <see cref="PushedOut"/>).</summary>
+        public const float DefaultOutward = FormerOutward + PushedOut;
+
+        /// <summary>The panel shown before any hand is tracked: 55 cm in front of the eyes until then, 65 cm now.</summary>
+        public const float FormerFrontDistance = 0.55f;
+        public const float DefaultFrontDistance = FormerFrontDistance + PushedOut;
+
+        /// <summary>
+        /// Above the hand: the panel's lower edge <paramref name="lift"/> metres over the grip, pushed <paramref name="outward"/>
+        /// metres away from the head along the floor (negative: towards it), turned to face the head in yaw and pitch, never
+        /// rolled, so it reads level however the wrist turns.
+        /// </summary>
+        public static Pose AboveHand(Vector3 hand, Vector3 head, float panelHeight, float lift, float outward)
         {
-            Vector3 toHead = head - hand;
-            toHead.y = 0f;
-            Vector3 flat = toHead.sqrMagnitude > 1e-6f ? toHead.normalized : Vector3.zero;
-            Vector3 centre = hand + Vector3.up * (lift + panelHeight * 0.5f) + flat * towardHead;
+            Vector3 fromHead = hand - head;
+            fromHead.y = 0f;
+            Vector3 flat = fromHead.sqrMagnitude > 1e-6f ? fromHead.normalized : Vector3.zero;
+            Vector3 centre = hand + Vector3.up * (lift + panelHeight * 0.5f) + flat * outward;
             return new Pose(centre, Facing(centre, head));
         }
 
@@ -55,10 +71,14 @@ namespace Companion.Core.XR
     /// hand (the left by default; the other hand's is Meta's own menu). A fist is not used: walking a room, hands close by
     /// accident.</item>
     /// </list>
-    /// The panel follows its hand smoothly, faces the eyes and never rolls. While a ray is on it the panel holds still
-    /// (Meta's hands guidance: a menu that moves while the other hand aims at it gets missed presses), unless its own
-    /// hand moves away by more than <see cref="breakHold"/>. When its hand is not tracked it waits out of sight, so it
-    /// never hangs in the room where the person walks; a panel shown before any hand is tracked starts in front, once.
+    /// The panel follows its hand smoothly, faces the eyes and never rolls. It sits <see cref="outward"/> beyond the hand,
+    /// 10 cm farther from the body than it first did (<see cref="HandPanelPlacement.PushedOut"/>). While a ray is on it, or
+    /// the other hand's fingertip is close to it, the panel holds still (Meta's hands guidance: a menu that moves while
+    /// the other hand aims at it or reaches for it gets missed presses), unless its own hand moves away by more than
+    /// <see cref="breakHold"/>. Its own hand cannot touch it (the rig's poke for that hand is off while it holds the panel),
+    /// so a fingertip of the holding hand never presses a button by accident. When its hand is not tracked it waits out of
+    /// sight, so it never hangs in the room where the person walks; a panel shown before any hand is tracked starts in
+    /// front, once.
     /// </summary>
     [DisallowMultipleComponent]
     public sealed class HandPanelAnchor : MonoBehaviour
@@ -78,8 +98,8 @@ namespace Companion.Core.XR
 
         [Tooltip("Metres between the grip and the panel's lower edge.")]
         public float lift = 0.07f;
-        [Tooltip("Metres the panel sits towards the head from straight above the hand.")]
-        public float towardHead = 0.02f;
+        [Tooltip("Metres the panel sits beyond the hand, away from the head (negative: towards it).")]
+        public float outward = HandPanelPlacement.DefaultOutward;
         [Tooltip("Seconds the panel takes to catch up with its hand (0: at once).")]
         public float followTime = 0.07f;
         [Tooltip("Seconds a lost hand keeps its panel in place before it hides.")]
@@ -89,9 +109,13 @@ namespace Companion.Core.XR
         [Tooltip("Metres the hand may move while the panel holds still before it follows again.")]
         public float breakHold = 0.2f;
         [Tooltip("Metres in front of the eyes for a panel shown before any hand is tracked.")]
-        public float frontDistance = 0.55f;
+        public float frontDistance = HandPanelPlacement.DefaultFrontDistance;
         [Tooltip("Metres below the eyes for that panel.")]
         public float frontDrop = 0.2f;
+        [Tooltip("Metres in front of the panel within which the other hand's fingertip holds it still.")]
+        public float pokeHoldDepth = 0.15f;
+        [Tooltip("Metres beyond the panel's edges that still count as reaching for it.")]
+        public float pokeHoldMargin = 0.04f;
 
         /// <summary>The anchor in the scene, for the input log and agent tools; null when none.</summary>
         public static HandPanelAnchor Active { get; private set; }
@@ -163,6 +187,12 @@ namespace Companion.Core.XR
         private void OnDisable()
         {
             if (Active == this) Active = null;
+            // Both hands may touch UI again once no panel sits on either.
+            if (_rig != null)
+            {
+                _rig.SetPokeAllowed(true, true);
+                _rig.SetPokeAllowed(false, true);
+            }
         }
 
         private void OnDestroy()
@@ -253,6 +283,7 @@ namespace Companion.Core.XR
             if (!Shown)
             {
                 ApplyVisibility();
+                UpdatePokeAllowed();
                 return;
             }
 
@@ -280,6 +311,19 @@ namespace Companion.Core.XR
                 FollowInFront();
             }
             ApplyVisibility();
+            UpdatePokeAllowed();
+        }
+
+        /// <summary>
+        /// The hand holding the panel cannot touch it: its fingertip sits just below the panel, where it would press the
+        /// bottom row by accident. Its ray still works, and the other hand touches and points as usual.
+        /// </summary>
+        private void UpdatePokeAllowed()
+        {
+            if (_rig == null) return;
+            bool onHand = Shown && State == Placement.OnHand;
+            _rig.SetPokeAllowed(true, !(onHand && Hand == PanelHand.Left));
+            _rig.SetPokeAllowed(false, !(onHand && Hand == PanelHand.Right));
         }
 
         /// <summary>
@@ -311,7 +355,7 @@ namespace Companion.Core.XR
         {
             Transform grip = _rig.Grip(Hand == PanelHand.Left);
             if (grip == null) return;
-            if (RayOnPanel())
+            if (RayOnPanel() || PokeNearPanel())
             {
                 if (!Held) _heldHand = grip.position;
                 Held = true;
@@ -332,8 +376,11 @@ namespace Companion.Core.XR
             Transform grip = _rig != null ? _rig.Grip(Hand == PanelHand.Left) : null;
             Transform head = _rig != null ? _rig.Head : null;
             if (grip == null || head == null) return new Pose(transform.position, transform.rotation);
-            return HandPanelPlacement.AboveHand(grip.position, head.position, PanelHeight, lift, towardHead);
+            return HandPanelPlacement.AboveHand(grip.position, head.position, PanelHeight, lift, outward);
         }
+
+        /// <summary>The panel's distance from the eyes now, in metres (the device tools report it).</summary>
+        public float DistanceFromHead => _rig != null && _rig.Head != null ? Vector3.Distance(_rig.Head.position, transform.position) : 0f;
 
         private void Snap()
         {
@@ -377,6 +424,41 @@ namespace Companion.Core.XR
                     return true;
             }
             return false;
+        }
+
+        /// <summary>
+        /// Whether a fingertip (or controller tip) of the hand not holding the panel is reaching for it: in front of its
+        /// face within <see cref="pokeHoldDepth"/>, or just behind it, and over it or within <see cref="pokeHoldMargin"/>
+        /// of its edges.
+        /// </summary>
+        public bool PokeNearPanel()
+        {
+            var rect = transform as RectTransform;
+            if (rect == null || _rig == null) return false;
+            foreach (PokePoint point in new[] { _rig.LeftPokePoint, _rig.RightPokePoint })
+            {
+                if (point == null || point.Current == PokePoint.Source.None) continue;
+                if (Visible && State == Placement.OnHand && point.Left == (Hand == PanelHand.Left)) continue;
+                if (IsNear(rect, point.transform.position, pokeHoldDepth, pokeHoldMargin)) return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Whether a world point is within <paramref name="depth"/> metres in front of a world canvas's face (or 3 cm
+        /// behind it) and over it, or within <paramref name="margin"/> metres of its edges. A canvas faces the viewer
+        /// along its -Z.
+        /// </summary>
+        public static bool IsNear(RectTransform canvas, Vector3 world, float depth, float margin)
+        {
+            Vector3 local = canvas.InverseTransformPoint(world);
+            Vector3 scale = canvas.lossyScale;
+            float metresPerUnit = Mathf.Abs(scale.x) > 1e-9f ? Mathf.Abs(scale.x) : 1f;
+            float z = local.z * Mathf.Abs(scale.z);
+            if (z < -depth || z > 0.03f) return false;
+            Rect r = canvas.rect;
+            float m = margin / metresPerUnit;
+            return local.x >= r.xMin - m && local.x <= r.xMax + m && local.y >= r.yMin - m && local.y <= r.yMax + m;
         }
 
         private bool IsTracked(PanelHand hand)

@@ -47,6 +47,9 @@ namespace Companion.Core.Tests.PlayMode
             public ButtonControl Grip;
             /// <summary>The menu button; null for a tracked hand.</summary>
             public ButtonControl Menu;
+            /// <summary>A tracked hand's poke pose (the index fingertip); null for a controller, whose touch point is its tip.</summary>
+            public Vector3Control PokePosition;
+            public QuaternionControl PokeRotation;
         }
 
         private readonly InputTestFixture _input;
@@ -138,7 +141,110 @@ namespace Companion.Core.Tests.PlayMode
                 TrackingState = device.trackingState, IsTracked = device.isTracked,
                 Select = device.pointerActivated, SelectValue = device.pointerActivateValue,
                 GripPosition = device.devicePosition, GripRotation = device.deviceRotation,
+                PokePosition = device.pokePosition, PokeRotation = device.pokeRotation,
             };
+        }
+
+        // ── Touch ─────────────────────────────────────────────────────────────────────────────────────────────────────
+
+        private static Transform TrackingSpace(CompanionRig rig)
+        {
+            rig = rig != null ? rig : CompanionRig.Instance;
+            return rig != null && rig.Origin != null && rig.Origin.CameraFloorOffsetObject != null ? rig.Origin.CameraFloorOffsetObject.transform : null;
+        }
+
+        /// <summary>
+        /// Holds the hand's touch point at <paramref name="worldTip"/>, pointing along <paramref name="worldForward"/>: a
+        /// controller's aim pose is set so its tip (<see cref="PokePoint.ControllerTip"/> ahead of it) lands there; a tracked
+        /// hand's poke pose is set there (and its aim pose beside it). Waits a frame for the rig to read it.
+        /// </summary>
+        public IEnumerator HoldTipAt(Hand hand, Vector3 worldTip, Vector3 worldForward, CompanionRig rig = null)
+        {
+            SetTip(hand, worldTip, worldForward, rig);
+            yield return null;
+        }
+
+        private void SetTip(Hand hand, Vector3 worldTip, Vector3 worldForward, CompanionRig rig)
+        {
+            Transform space = TrackingSpace(rig);
+            Vector3 tip = space != null ? space.InverseTransformPoint(worldTip) : worldTip;
+            Vector3 forward = space != null ? space.InverseTransformDirection(worldForward) : worldForward;
+            Quaternion look = Quaternion.LookRotation(forward, Vector3.up);
+            _input.Press(hand.IsTracked);
+            _input.Set(hand.TrackingState, TrackedPositionAndRotation);
+            if (hand.PokePosition != null)
+            {
+                _input.Set(hand.PokePosition, tip);
+                _input.Set(hand.PokeRotation, look);
+                _input.Set(hand.Position, tip - forward * 0.12f);
+                _input.Set(hand.Rotation, look);
+            }
+            else
+            {
+                _input.Set(hand.Position, tip - look * PokePoint.ControllerTip);
+                _input.Set(hand.Rotation, look);
+            }
+        }
+
+        /// <summary>Frames a touch rests at its start: more than XR Interaction Toolkit's 20-frame velocity window.</summary>
+        public const int RestFrames = 24;
+
+        /// <summary>
+        /// Touches a UI element as a person does: the touch point comes in from <paramref name="from"/> metres in front of
+        /// its face to <paramref name="through"/> metres behind it in small steps, then goes back out. A canvas faces the
+        /// viewer along its -Z, so +Z of the element goes into it.
+        /// </summary>
+        public IEnumerator Touch(Hand hand, RectTransform target, CompanionRig rig = null, float from = 0.05f, float through = 0.01f, int steps = 8,
+                                 StringBuilder trace = null)
+        {
+            Vector3 centre = target.TransformPoint(target.rect.center);
+            Vector3 into = target.forward;
+            // Rest at the start first. XR Interaction Toolkit takes "moving into the button" from a regression over the
+            // touch point's last 20 frames, and a test's jump back from the previous touch would still be in it; a person's
+            // finger never jumps. Resting also gives a touch point that has just become tracked time to register.
+            for (int i = 0; i < RestFrames; i++)
+            {
+                SetTip(hand, centre - into * from, into, rig);
+                yield return null;
+            }
+            for (int i = 0; i <= 2 * steps; i++)
+            {
+                float t = i <= steps ? (float)i / steps : (float)(2 * steps - i) / steps;
+                SetTip(hand, centre + into * Mathf.Lerp(-from, through, t), into, rig);
+                yield return null;
+                if (trace != null) trace.Append(TouchState(hand, rig, target, centre, into)).Append('\n');
+            }
+            // Away from every panel, so the next touch starts clean.
+            SetTip(hand, centre - into * 0.3f, into, rig);
+            yield return null;
+            yield return null;
+        }
+
+        /// One line of a touch's progress, for a failed assertion: where the tip is against the face, and what the UI saw.
+        public static string TouchState(Hand hand, CompanionRig rig, RectTransform target, Vector3 centre, Vector3 into)
+        {
+            rig = rig != null ? rig : CompanionRig.Instance;
+            PokePoint point = rig != null ? rig.PokePointOf(!hand.Right) : null;
+            if (point == null) return "no touch point";
+            XRPokeInteractor poke = point.Interactor;
+            float depth = Vector3.Dot(point.transform.position - centre, into);
+            var text = new StringBuilder();
+            text.Append("depth ").Append((depth * 100f).ToString("F1")).Append(" cm, ").Append(point.Current)
+                .Append(poke != null && poke.isActiveAndEnabled ? " on" : " off");
+            if (poke != null)
+            {
+                text.Append(", hover ").Append(TrackedDeviceGraphicRaycaster.IsPokeInteractingWithUI(poke))
+                    .Append(", press ").Append(TrackedDeviceGraphicRaycaster.IsPokeSelectingWithUI(poke));
+                if (TrackedDeviceGraphicRaycaster.TryGetPokeStateDataForInteractor(poke, out var data))
+                    text.Append(", target ").Append(data.target != null ? data.target.name : "-").Append(" meets ").Append(data.meetsRequirements);
+                var module = Object.FindAnyObjectByType<XRUIInputModule>();
+                if (module != null && module.GetTrackedDeviceModel(poke, out TrackedDeviceModel model))
+                    text.Append(", model select ").Append(model.select).Append(" over ").Append(model.currentRaycast.gameObject != null ? model.currentRaycast.gameObject.name : "-");
+                else text.Append(", not registered");
+                var group = poke.containingGroup;
+                if (group != null) text.Append(", group active ").Append(group.activeInteractor != null ? ((Component)group.activeInteractor).name : "-");
+            }
+            return text.ToString();
         }
 
         /// <summary>XR Hands' Meta Aim Hand for one hand, whose flags carry the palm-up pinch.</summary>
@@ -230,6 +336,43 @@ namespace Companion.Core.Tests.PlayMode
             _input.Set(hand.TrackingState, 0);
             _input.Set(hand.Position, Vector3.zero);
             _input.Set(hand.Rotation, Quaternion.identity);
+            if (hand.PokePosition != null) _input.Set(hand.PokePosition, Vector3.zero);
+        }
+
+        /// <summary>
+        /// XR Hands joints for tests: a flat, open hand whose index fingertip is at a given point (tracking space),
+        /// with the joints' default radii. Turn <see cref="LeftTracked"/> or <see cref="RightTracked"/> off to lose a hand.
+        /// </summary>
+        public sealed class FakeHands : HandJoints.ISource
+        {
+            public bool LeftTracked = true;
+            public bool RightTracked = true;
+            public Vector3 LeftTip = new Vector3(-0.2f, 1.2f, 0.4f);
+            public Vector3 RightTip = new Vector3(0.2f, 1.2f, 0.4f);
+            public Vector3 Forward = Vector3.forward;
+
+            public bool TryGet(bool left, Pose[] poses, float[] radii)
+            {
+                if (left ? !LeftTracked : !RightTracked) return false;
+                Vector3 tip = left ? LeftTip : RightTip;
+                Quaternion along = Quaternion.LookRotation(Forward, Vector3.up);
+                Vector3 side = along * Vector3.right * (left ? 1f : -1f);
+                // Fingers lie along Forward, side by side; the wrist 18 cm behind the index tip.
+                for (int i = 0; i < HandJoints.Count; i++)
+                {
+                    int finger = i < 2 ? -1 : i < 6 ? 0 : (i - 6) / 5 + 1; // -1 wrist/palm, 0 thumb, 1 index .. 4 little
+                    int joint = i < 2 ? 0 : i < 6 ? i - 2 : (i - 6) % 5;  // 0 metacarpal .. 4 tip
+                    float sideways = finger <= 0 ? 0f : (finger - 1) * 0.02f;
+                    float back = 0.14f - joint * 0.035f;
+                    if (finger == 0) { sideways = -0.035f; back = 0.15f - joint * 0.03f; }
+                    if (i == 0) back = 0.19f;
+                    if (i == 1) back = 0.12f;
+                    poses[i] = new Pose(tip - Forward * back + side * sideways, along);
+                    radii[i] = HandJoints.DefaultRadii[i];
+                }
+                poses[HandJoints.IndexTip] = new Pose(tip, along);
+                return true;
+            }
         }
 
         /// <summary>Presses and releases the trigger (or pinches), with a few frames between, as a person does.</summary>

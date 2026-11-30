@@ -107,6 +107,12 @@ namespace Companion.Core.XR
             public const string Menu = "Menu";
             /// <summary>The controller's vibration motor, for <c>OpenXRInput.SendHapticImpulse</c>. Hands have none.</summary>
             public const string Haptic = "Haptic";
+            /// <summary>
+            /// A tracked hand's poke pose (the Hand Interaction profile's <c>poke_ext</c>: the index fingertip, pointing along
+            /// the finger). Controllers have none: their poke point is the controller's tip (<see cref="PokePoint"/>).
+            /// </summary>
+            public const string PokePosition = "Poke Position";
+            public const string PokeRotation = "Poke Rotation";
         }
 
         /// <summary>
@@ -139,6 +145,9 @@ namespace Companion.Core.XR
             Add(map, HandAction.Grip, InputActionType.Button, null, "<XRController>" + hand + "/gripPressed");
             Add(map, HandAction.Menu, InputActionType.Button, null, "<XRController>" + hand + "/menu");
             Add(map, HandAction.Haptic, InputActionType.PassThrough, null, "<XRController>" + hand + "/haptic");
+            // The Hand Interaction profile's poke pose (Unity OpenXR's layout and the generic XR SDK one both name it so).
+            Add(map, HandAction.PokePosition, InputActionType.Value, "Vector3", "<XRController>" + hand + "/pokePosition");
+            Add(map, HandAction.PokeRotation, InputActionType.Value, "Quaternion", "<XRController>" + hand + "/pokeRotation");
             return map;
         }
 

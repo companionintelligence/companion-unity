@@ -52,8 +52,9 @@ namespace Companion.Apps.Scan
         private const string DetectTokenKey = "Companion.Token.Detection";
         private const string DetectTokenEnv = "COMPANION_DETECTION_TOKEN";
 
-        /// The hand panel, in millimetres: about 32 by 27 degrees at 45 cm, the distance a hand is held at to read it.
-        public static readonly Vector2 HandPanelSize = new Vector2(260f, 215f);
+        /// The hand panel, in millimetres: about 31 by 27 degrees at 55 cm, where it is read now that it sits 10 cm beyond
+        /// the hand (it was 260 by 215 at 45 cm: the same angular size, grown with the distance).
+        public static readonly Vector2 HandPanelSize = new Vector2(300f, 260f);
         /// The phone and desktop panel, in millimetres, read from about 80 cm.
         public static readonly Vector2 WidePanelSize = new Vector2(900f, 780f);
 
@@ -65,26 +66,48 @@ namespace Companion.Apps.Scan
         /// Tests only: no /health requests, so a test run sends nothing to the committed server's address.
         internal static bool HealthChecksOffForTests;
 
-        /// The button rows: their pitch, a button's height, the gap between buttons, and the label size (canvas units).
-        private readonly struct Layout
+        /// The button grid (canvas units): a button's height, the tag page's quick-label height, the gap between buttons
+        /// across and up, the label size, the icon size and the corner radius.
+        internal readonly struct Layout
         {
-            public readonly float Row;
             public readonly float Button;
+            public readonly float Small;
             public readonly float Gap;
             public readonly int Font;
+            public readonly float Icon;
+            public readonly float Corner;
 
-            public Layout(float row, float button, float gap, int font)
+            public Layout(float button, float small, float gap, int font, float icon, float corner)
             {
-                Row = row;
                 Button = button;
+                Small = small;
                 Gap = gap;
                 Font = font;
+                Icon = icon;
+                Corner = corner;
             }
 
             /// The phone panel's: 60 mm buttons read from 80 cm.
-            public static Layout Wide => new Layout(68f, 60f, 4f, 26);
-            /// The hand panel's: 22.5 mm buttons, about 2.9 degrees at 45 cm (Meta: at least 2.5 to 3 for hands and rays).
-            public static Layout Handheld => new Layout(25f, 22.5f, 1.5f, 7);
+            public static Layout Wide => new Layout(60f, 52f, 12f, 26, 36f, 12f);
+            /// The hand panel's, read from about 55 cm and touched with a fingertip: 30 mm buttons (3.1 degrees; Meta asks
+            /// for at least 2.5 to 3 degrees and 22 mm for hands), 26 mm quick labels, 12 mm between targets (Meta's
+            /// minimum spacing for hand tracking), 9 mm labels and 13 mm icons (Meta's 24 dp icon at that distance).
+            public static Layout Handheld => new Layout(30f, 26f, 12f, 9, 13f, 6f);
+        }
+
+        /// The button grid of each page: the rows' heights from the bottom, and the columns.
+        private float[] RowHeights(Mode mode)
+        {
+            switch (mode)
+            {
+                case Mode.Main:
+                case Mode.Settings:
+                    return new[] { _layout.Button, _layout.Button };
+                case Mode.Tag:
+                    return new[] { _layout.Button, _layout.Small, _layout.Small, _layout.Small };
+                default:
+                    return new[] { _layout.Button };
+            }
         }
 
         // The rule for a person's tags (TagBook.Recording): the scan's own tags are uploaded at Stop and dropped at the next
@@ -280,10 +303,17 @@ namespace Companion.Apps.Scan
 
         // ── The panel ────────────────────────────────────────────────────────────────────────────────────────────────
 
-        /// The panel: above a hand on headsets with hand rays (small, millimetre text, read from about 45 cm), in front on
-        /// phones and the desktop (the original wide panel). Main page, bottom row: Start or Stop (the same place), Add tag,
-        /// Detect; above it Space Setup, Settings, Withdraw. Meta's hands guidance puts the controls used most in the
-        /// lower half.
+        /// The panel: above a hand on headsets with hand rays (read from about 55 cm, pressed by touch or by ray), in front
+        /// on phones and the desktop (the wide panel). Every button has an icon. Each page keeps its buttons in a grid at the
+        /// bottom (Meta's hands guidance puts the controls used most in the lower half, within easy reach), its text
+        /// above, and a way back in the bottom-left corner:
+        /// <list type="bullet">
+        /// <item>Main: Start or Stop (the same place), Add tag, Detect; above them Space Setup, Settings, Withdraw.</item>
+        /// <item>Consent: Allow, Not now.</item>
+        /// <item>Settings: Back, Type address, Use build's; above them the tagging service, across the panel.</item>
+        /// <item>Tag: Done, Type, Confirm, Delete; above them the quick labels, three rows of four.</item>
+        /// <item>Placing: Cancel.</item>
+        /// </list>
         private void BuildPanel()
         {
             bool handheld = _rig.LeftRay != null && _rig.RightRay != null;
@@ -295,77 +325,97 @@ namespace Companion.Apps.Scan
             if (handheld) _anchor = HandPanelAnchor.Attach(_panel, _rig, PanelHand.Left, shown: true);
             UiTheme theme = _panel.Theme;
 
-            _start = Add(Mode.Main, "Start", "Start scan", theme, 0, 0, 4, OnStart, 2);
-            _stop = Add(Mode.Main, "Stop", "Stop scan", theme, 0, 0, 4, () => _capture.StopScan(), 2);
-            _addTag = Add(Mode.Main, "AddTag", "Add tag here", theme, 0, 2, 4, OnAddTag);
-            _detect = Add(Mode.Main, "Detect", "Detect: on", theme, 0, 3, 4, () =>
+            _start = Add(Mode.Main, "Start", "Start scan", UiIcon.Record, ButtonTone.Primary, theme, 0, 0, 3, OnStart);
+            _stop = Add(Mode.Main, "Stop", "Stop scan", UiIcon.Stop, ButtonTone.Danger, theme, 0, 0, 3, () => _capture.StopScan());
+            _addTag = Add(Mode.Main, "AddTag", "Add tag", UiIcon.TagAdd, ButtonTone.Normal, theme, 0, 1, 3, OnAddTag);
+            _detect = Add(Mode.Main, "Detect", "Detect: on", UiIcon.Detect, ButtonTone.Normal, theme, 0, 2, 3, () =>
             {
                 _pinner.detect = !_pinner.detect;
                 Refresh();
             });
-            _spaceSetup = Add(Mode.Main, "SpaceSetup", "Space Setup", theme, 1, 0, 3, OnSpaceSetup);
-            Add(Mode.Main, "Settings", "Settings", theme, 1, 1, 3, () => Show(Mode.Settings));
-            _withdraw = Add(Mode.Main, "Withdraw", "Withdraw", theme, 1, 2, 3, OnWithdraw);
-            _status = ScanStatusView.Create(_panel, ButtonsTop(RowsFor(Mode.Main)));
+            _spaceSetup = Add(Mode.Main, "SpaceSetup", "Space Setup", UiIcon.Room, ButtonTone.Normal, theme, 1, 0, 3, OnSpaceSetup);
+            Add(Mode.Main, "Settings", "Settings", UiIcon.Settings, ButtonTone.Normal, theme, 1, 1, 3, () => Show(Mode.Settings));
+            _withdraw = Add(Mode.Main, "Withdraw", "Withdraw", UiIcon.Withdraw, ButtonTone.Caution, theme, 1, 2, 3, OnWithdraw);
+            _status = ScanStatusView.Create(_panel, ButtonsTop(Mode.Main));
 
-            Add(Mode.Consent, "Allow", ScanConsent.Allow, theme, 0, 0, 2, () =>
+            Add(Mode.Consent, "Allow", ScanConsent.Allow, UiIcon.Check, ButtonTone.Primary, theme, 0, 0, 2, () =>
             {
                 ScanConsent.Grant(_capture.ServerAddress);
                 Show(Mode.Main);
                 BeginScan();
             });
-            Add(Mode.Consent, "Decline", ScanConsent.Decline, theme, 0, 1, 2, () => Show(Mode.Main));
+            Add(Mode.Consent, "Decline", ScanConsent.Decline, UiIcon.Close, ButtonTone.Normal, theme, 0, 1, 2, () => Show(Mode.Main));
 
-            Add(Mode.Settings, "EditServer", "Type the address", theme, 0, 0, 3, OnEditServer);
-            Add(Mode.Settings, "ResetServer", "Use the build's", theme, 0, 1, 3, () => SetServer(null));
-            Add(Mode.Settings, "Back", "Back", theme, 0, 2, 3, () => Show(Mode.Main));
-            Add(Mode.Settings, "Backend", "Tagging: /infer", theme, 1, 0, 1, () =>
+            Add(Mode.Settings, "Back", "Back", UiIcon.Back, ButtonTone.Normal, theme, 0, 0, 3, () => Show(Mode.Main));
+            Add(Mode.Settings, "EditServer", "Type address", UiIcon.Keyboard, ButtonTone.Normal, theme, 0, 1, 3, OnEditServer);
+            Add(Mode.Settings, "ResetServer", "Use build's", UiIcon.Reset, ButtonTone.Normal, theme, 0, 2, 3, () => SetServer(null));
+            Add(Mode.Settings, "Backend", "Tagging: /infer", UiIcon.Swap, ButtonTone.Normal, theme, 1, 0, 3, () =>
             {
                 _pinner.backend = _pinner.backend == DetectionPinner.Backend.Infer ? DetectionPinner.Backend.Detect : DetectionPinner.Backend.Infer;
                 Refresh();
-            });
+            }, 3);
 
-            Add(Mode.Tag, "Keyboard", "Keyboard", theme, 0, 0, 4, OnTagKeyboard);
-            Add(Mode.Tag, "Confirm", "Confirm", theme, 0, 1, 4, () =>
+            Add(Mode.Tag, "Done", "Done", UiIcon.Back, ButtonTone.Normal, theme, 0, 0, 4, () => Show(Mode.Main));
+            Add(Mode.Tag, "Keyboard", "Type", UiIcon.Keyboard, ButtonTone.Normal, theme, 0, 1, 4, OnTagKeyboard);
+            Add(Mode.Tag, "Confirm", "Confirm", UiIcon.Confirm, ButtonTone.Normal, theme, 0, 2, 4, () =>
             {
                 _notice = _pinner.Confirm(_tagKey) ? "confirmed: later detections keep this label" : NotChanged(_tagKey);
                 Show(Mode.Main);
             });
-            _deleteTag = Add(Mode.Tag, "Delete", "Delete", theme, 0, 2, 4, OnDeleteTag);
-            Add(Mode.Tag, "Done", "Done", theme, 0, 3, 4, () => Show(Mode.Main));
+            _deleteTag = Add(Mode.Tag, "Delete", "Delete", UiIcon.Delete, ButtonTone.Caution, theme, 0, 3, 4, OnDeleteTag);
             IReadOnlyList<string> quick = SceneLabels.QuickLabels;
             for (int i = 0; i < quick.Count; i++)
             {
                 string label = quick[i];
-                Add(Mode.Tag, "Label " + label, label, theme, 3 - i / 4, i % 4, 4, () => OnQuickLabel(label));
+                Add(Mode.Tag, "Label " + label, label, UiIcons.ForLabel(label), ButtonTone.Normal, theme, 3 - i / 4, i % 4, 4, () => OnQuickLabel(label));
             }
 
-            Add(Mode.Placing, "Cancel", "Cancel", theme, 0, 0, 1, () => Show(Mode.Main));
+            Add(Mode.Placing, "Cancel", "Cancel", UiIcon.Close, ButtonTone.Normal, theme, 0, 0, 3, () => Show(Mode.Main));
             Show(Mode.Main);
         }
 
-        /// A button in row <paramref name="row"/> (0 at the bottom) of <paramref name="slots"/> equal slots, starting at
-        /// <paramref name="slot"/> and <paramref name="span"/> slots wide.
-        private Button Add(Mode mode, string name, string text, UiTheme theme, int row, int slot, int slots, UnityEngine.Events.UnityAction onClick,
-                           int span = 1)
+        /// A button in row <paramref name="row"/> (0 at the bottom) of its page's grid, in column <paramref name="column"/> of
+        /// <paramref name="columns"/> and <paramref name="span"/> columns wide, with the grid's gap between it and its
+        /// neighbours. Every button can be pressed by touch (the rig's poke) as well as by a ray, a tap or the mouse.
+        private Button Add(Mode mode, string name, string text, UiIcon icon, ButtonTone tone, UiTheme theme, int row, int column, int columns,
+                           UnityEngine.Events.UnityAction onClick, int span = 1)
         {
-            Button button = WorldUi.AddButton(_panel.Content, name, text, theme, _layout.Font);
-            float width = 1f / slots;
+            float[] heights = RowHeights(mode);
+            float height = heights[Mathf.Clamp(row, 0, heights.Length - 1)];
+            float iconSize = row > 0 && mode == Mode.Tag ? Mathf.Min(_layout.Icon, height * 0.5f) : _layout.Icon;
+            Button button = WorldUi.AddButton(_panel.Content, name, text, theme, _layout.Font, icon, tone, iconSize, _layout.Corner);
             float gap = _layout.Gap;
-            WorldUi.Stretch((RectTransform)button.transform, new Vector2(slot * width, 0), new Vector2((slot + span) * width, 0),
-                            new Vector2(gap, row * _layout.Row), new Vector2(-gap, row * _layout.Row + _layout.Button));
+            float bottom = RowBottom(heights, row);
+            // Equal columns with the gap between them: column c starts at c/n of (width + gap) and ends a gap short of the next.
+            float from = (float)column / columns, to = (float)(column + span) / columns;
+            WorldUi.Stretch((RectTransform)button.transform, new Vector2(from, 0f), new Vector2(to, 0f),
+                            new Vector2(from * gap, bottom), new Vector2(to * gap - gap, bottom + height));
+            button.GetComponent<IconButton>().Layout();
             button.onClick.AddListener(onClick);
             if (!_buttons.TryGetValue(mode, out List<Button> list)) _buttons[mode] = list = new List<Button>();
             list.Add(button);
             return button;
         }
 
-        private static int RowsFor(Mode mode) => mode == Mode.Main ? 2 : mode == Mode.Tag ? 4 : mode == Mode.Settings ? 2 : 1;
+        private float RowBottom(float[] heights, int row)
+        {
+            float y = 0f;
+            for (int i = 0; i < row && i < heights.Length; i++) y += heights[i] + _layout.Gap;
+            return y;
+        }
 
-        /// Where the text above <paramref name="rows"/> button rows starts, in canvas units above the content's lower edge.
-        private float ButtonsTop(int rows) => rows * _layout.Row + _layout.Gap * 4f;
+        /// Where the text above a page's buttons starts, in canvas units above the content's lower edge.
+        private float ButtonsTop(Mode mode)
+        {
+            float[] heights = RowHeights(mode);
+            return RowBottom(heights, heights.Length - 1) + heights[heights.Length - 1] + _layout.Gap;
+        }
 
-        private void Show(Mode mode)
+        private void Show(Mode mode) => Show(mode, true);
+
+        /// Shows a page's buttons and text; without <paramref name="refresh"/> (tests) the page is not checked against the
+        /// scan's state, which would send the placing page back to the main one while no scan records.
+        private void Show(Mode mode, bool refresh)
         {
             _mode = mode;
             if (mode != Mode.Tag) _confirmDelete = false;
@@ -373,14 +423,51 @@ namespace Companion.Apps.Scan
             {
                 foreach (Button button in pair.Value) button.gameObject.SetActive(pair.Key == mode);
             }
-            WorldUi.Stretch(_panel.Body.rectTransform, Vector2.zero, Vector2.one, new Vector2(0, ButtonsTop(RowsFor(mode))), Vector2.zero);
+            WorldUi.Stretch(_panel.Body.rectTransform, Vector2.zero, Vector2.one, new Vector2(0, ButtonsTop(mode)), Vector2.zero);
             // The main page shows the status rows; the others their own text. The long consent text is a size smaller.
             if (_status != null) _status.SetVisible(mode == Mode.Main);
             _panel.Body.gameObject.SetActive(mode != Mode.Main);
             int body = _panel.Style.BodySize;
             _panel.Body.fontSize = mode == Mode.Consent || mode == Mode.Tag ? Mathf.Max(1, body - 1) : body;
-            Refresh();
+            _panel.SetTitleIcon(TitleIcon(mode));
+            if (refresh) Refresh();
         }
+
+        private UiIcon TitleIcon(Mode mode)
+        {
+            switch (mode)
+            {
+                case Mode.Consent: return UiIcon.Keyframes;
+                case Mode.Settings: return UiIcon.Settings;
+                case Mode.Tag: return _pinner != null && _pinner.Book.TryGet(_tagKey ?? "", out TaggedObject item) ? UiIcons.ForLabel(item.Label) : UiIcon.Tag;
+                case Mode.Placing: return UiIcon.TagAdd;
+                default: return UiIcon.App;
+            }
+        }
+
+        /// Tests only: shows a page as its buttons would (the tag page needs a listed object: see <see cref="ShowTagForTests"/>).
+        internal void ShowForTests(string page)
+        {
+            Show((Mode)Enum.Parse(typeof(Mode), page), false);
+        }
+
+        /// Tests only: opens the tag page for an object of the tag book.
+        internal void ShowTagForTests(string key)
+        {
+            _tagKey = key;
+            Show(Mode.Tag, false);
+        }
+
+        /// The panel's pages, by name, and the buttons on each (tests and agent tools list them).
+        internal IReadOnlyDictionary<string, IReadOnlyList<Button>> ButtonsByPage()
+        {
+            var pages = new Dictionary<string, IReadOnlyList<Button>>();
+            foreach (KeyValuePair<Mode, List<Button>> pair in _buttons) pages[pair.Key.ToString()] = pair.Value;
+            return pages;
+        }
+
+        /// The page shown now.
+        internal string Page => _mode.ToString();
 
         // ── Scanning and consent ─────────────────────────────────────────────────────────────────────────────────────
 
@@ -683,9 +770,12 @@ namespace Companion.Apps.Scan
             _nextRefresh = Mathf.Min(_nextRefresh, Time.unscaledTime + 0.1f);
         }
 
+        /// Tests only: the panel keeps the page and buttons as a test set them (no refresh from the scan's state or events).
+        internal bool FrozenForTests { get; set; }
+
         private void Refresh()
         {
-            if (_panel == null || _capture == null) return;
+            if (_panel == null || _capture == null || FrozenForTests) return;
             _nextRefresh = Time.unscaledTime + 0.5f;
             Observe();
             switch (_mode)
@@ -972,7 +1062,7 @@ namespace Companion.Apps.Scan
             else if (!string.IsNullOrEmpty(_capture.Status)) sb.AppendLine(_capture.Status);
             if (!posesOnly && phase != ScanCapture.Phase.Recording) sb.AppendLine(TagRule);
             if (_anchor != null && _anchor.Toggles == 0)
-                sb.AppendLine("Squeeze a grip to move this panel to that hand, again to hide it. Hands: palm up, then pinch.");
+                sb.AppendLine("Touch a button, or point and pinch. Squeeze a grip to move this panel, again to hide it; hands: palm up, then pinch.");
             return sb.ToString().TrimEnd();
         }
 
@@ -1030,12 +1120,13 @@ namespace Companion.Apps.Scan
                 Show(Mode.Main);
                 return;
             }
-            SetLabel(_deleteTag, _confirmDelete ? "Delete? Again" : "Delete");
+            SetLabel(_deleteTag, _confirmDelete ? "Tap again" : "Delete");
             // Shown either way; changed only when the tag book takes the change now (TagBook.CanEdit).
             bool editable = _pinner.Book.CanEdit(item);
             foreach (Button button in _buttons[Mode.Tag]) button.interactable = editable || button.name == "Done";
             var sb = new StringBuilder();
             _panel.Title.text = item.Label;
+            _panel.SetTitleIcon(UiIcons.ForLabel(item.Label));
             sb.AppendLine(Origin(item) + (item.ReviewedByUser ? "; checked by you" : ""));
             if (!string.IsNullOrEmpty(item.AiLabel) && item.AiLabel != item.Label) sb.AppendLine("The vision model said: " + item.AiLabel);
             string facts = FactsText.Summary(item.Facts.Facts);
@@ -1070,6 +1161,12 @@ namespace Companion.Apps.Scan
 
         private static void SetLabel(Button button, string text)
         {
+            IconButton icon = button != null ? button.GetComponent<IconButton>() : null;
+            if (icon != null)
+            {
+                icon.SetLabel(text);
+                return;
+            }
             Text label = button != null ? button.GetComponentInChildren<Text>() : null;
             if (label != null) label.text = text;
         }

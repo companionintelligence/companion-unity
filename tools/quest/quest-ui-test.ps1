@@ -40,6 +40,12 @@ param(
   [int]$Seconds = 60,
   [string[]]$Press = @('Settings', 'Back'),
   [ValidateSet('right', 'left')][string]$Hand = 'right',
+  # drive: press each button by touching it with the controller's tip (Companion_Buttons' poke path) instead of the
+  # ray and trigger; both with -Both.
+  [switch]$Touch,
+  [switch]$Both,
+  # drive: a screenshot of each page the presses open (Main, Settings, ...), named after the button pressed.
+  [switch]$PageShots,
   # XR Operator's name for the grip ("hand trigger") in openxr_set_controller_input; without it the app's tool toggles.
   [string]$GripComponent = 'Grip',
   [string]$Recording = '',
@@ -270,24 +276,60 @@ switch ($Mode) {
     }
 
     Save-Screenshot 'before'
+    # One aim pose for the -Hand controller, in the app's tracking space (OpenXR's stage space for the rig's floor origin).
+    function Set-AimPose($pose) {
+      $json = @{ hand = $Hand; pose_type = 'aim'; base_space = 'stage'; position = $pose.position; orientation = $pose.orientation } | ConvertTo-Json -Compress
+      $r = Invoke-Metavr xroperator call openxr_set_controller_pose --args $json
+      return ($r.Exit -eq 0 -and $r.Text -notmatch '"isError":\s*true')
+    }
+    # A touch: the controller's tip from 5 cm in front of the button's face to 1 cm through it in small steps, then back
+    # out, as a fingertip would (XR Interaction Toolkit's poke needs the tip to move into the face).
+    function Invoke-Touch($path) {
+      $from = $path.from.position; $to = $path.to.position; $steps = 6
+      $positions = @(0..$steps | ForEach-Object { $t = $_ / $steps; ,@(0, 1, 2 | ForEach-Object { $from[$_] + ($to[$_] - $from[$_]) * $t }) })
+      foreach ($p in @($positions) + @($positions[($steps - 1)..0])) {
+        if (-not (Set-AimPose @{ position = $p; orientation = $path.from.orientation })) { return $false }
+        Start-Sleep -Milliseconds 120
+      }
+      return $true
+    }
+    $ways = if ($Both) { @('ray', 'touch') } elseif ($Touch) { @('touch') } else { @('ray') }
     foreach ($label in $Press) {
-      $buttons = Get-Buttons
-      $target = @($buttons.buttons | Where-Object { $_.label -eq $label -or $_.path -like "*/$label" }) | Select-Object -First 1
-      if (-not $target) { Add-Result "press $label" $false 'not on the panel now'; continue }
-      $aim = if ($Hand -eq 'right') { $target.aimRight } else { $target.aimLeft }
-      # The rig's rays follow the aim pose (not the grip, XR Operator's default), and Companion_Buttons reports poses
-      # in the app's tracking space, which is OpenXR's stage space for the rig's floor origin.
-      $pose = @{ hand = $Hand; pose_type = 'aim'; base_space = 'stage'; position = $aim.position; orientation = $aim.orientation } | ConvertTo-Json -Compress
-      $r = Invoke-Metavr xroperator call openxr_set_controller_pose --args $pose
-      if ($r.Exit -ne 0 -or $r.Text -match '"isError":\s*true') { Add-Result "press $label" $false ('setting the controller pose failed: ' + $r.Text.Trim()); continue }
-      Start-Sleep -Milliseconds 600
-      $before = @(Get-XrInputLines | Where-Object { $_ -match '\] click ' }).Count
-      [void](Invoke-TriggerPull); Start-Sleep -Milliseconds 1200
-      $clicks = @(Get-XrInputLines | Where-Object { $_ -match '\] click ' })
-      $new = $clicks | Select-Object -Skip $before
-      $state = (Invoke-Metavr xroperator call Companion_InputState).Text.Trim()
-      Add-Result "press $label" (@($new | Where-Object { $_ -match [regex]::Escape($target.path.Split('/')[-1]) }).Count -gt 0) ($(if ($new) { $new -join ' / ' } else { "no click; $state" }))
-      Save-Screenshot ("after-" + $label)
+      foreach ($way in $ways) {
+        $buttons = Get-Buttons
+        $target = @($buttons.buttons | Where-Object { $_.label -eq $label -or $_.path -like "*/$label" }) | Select-Object -First 1
+        if (-not $target) { Add-Result "$way $label" $false 'not on the panel now'; continue }
+        $before = @(Get-XrInputLines | Where-Object { $_ -match '\] click ' }).Count
+        if ($way -eq 'touch') {
+          $path = if ($Hand -eq 'right') { $target.pokeRight } else { $target.pokeLeft }
+          if (-not $path) { Add-Result "touch $label" $false 'Companion_Buttons gave no poke path: a build from before touch?'; continue }
+          # Start well clear of the panel, then come in.
+          [void](Set-AimPose $path.from); Start-Sleep -Milliseconds 500
+          if (-not (Invoke-Touch $path)) { Add-Result "touch $label" $false 'setting the controller pose failed'; continue }
+          Start-Sleep -Milliseconds 900
+        }
+        else {
+          $aim = if ($Hand -eq 'right') { $target.aimRight } else { $target.aimLeft }
+          # The rig's rays follow the aim pose (not the grip, XR Operator's default).
+          if (-not (Set-AimPose $aim)) { Add-Result "ray $label" $false 'setting the controller pose failed'; continue }
+          Start-Sleep -Milliseconds 600
+          [void](Invoke-TriggerPull); Start-Sleep -Milliseconds 1200
+        }
+        $clicks = @(Get-XrInputLines | Where-Object { $_ -match '\] click ' })
+        $new = $clicks | Select-Object -Skip $before
+        $state = (Invoke-Metavr xroperator call Companion_InputState).Text.Trim()
+        $expectBy = if ($way -eq 'touch') { 'Poke' } else { 'Hand' }
+        $hit = @($new | Where-Object { $_ -match [regex]::Escape($target.path.Split('/')[-1]) -and $_ -match $expectBy })
+        Add-Result "$way $label" ($hit.Count -gt 0) ($(if ($new) { $new -join ' / ' } else { "no click; $state" }))
+        Save-Screenshot ("after-" + $way + "-" + $label)
+        if ($PageShots) { Save-Screenshot ("page-after-" + $label) }
+      }
+    }
+    # The hands: is each one's outline drawn, and what does its touch point follow?
+    $hands = ConvertFrom-ToolResult (Invoke-Metavr xroperator call Companion_Hands).Text
+    if ($hands) {
+      $hands | ConvertTo-Json -Depth 4 | Set-Content (Join-Path $Out 'hands.json')
+      Write-Step ("hands: left {0}, right {1}; outline shader {2}" -f ($hands.left | ConvertTo-Json -Compress), ($hands.right | ConvertTo-Json -Compress), $hands.outlineShader)
     }
     # Hand the controllers back to the physical devices.
     [void](Invoke-Metavr xroperator call openxr_release_input_devices)

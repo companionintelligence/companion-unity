@@ -151,20 +151,85 @@ namespace Companion.Core.UI
             return label;
         }
 
-        public static Button AddButton(Transform parent, string name, string text, UiTheme theme, int fontSize = 30)
+        public static Button AddButton(Transform parent, string name, string text, UiTheme theme, int fontSize = 30) =>
+            AddButton(parent, name, text, theme, fontSize, UiIcon.None);
+
+        /// <summary>
+        /// A button with an <paramref name="icon"/> beside its label (<see cref="IconButton"/>), filled and inked for its
+        /// <paramref name="tone"/>, with rounded corners of <paramref name="cornerRadius"/> canvas units (0: square).
+        /// <paramref name="iconSize"/> is the icon's side (0: 1.5 times the label size). Every button on a world canvas can
+        /// be pressed by a ray, a tap, the mouse, and (on headsets) a fingertip or controller tip touching it: the canvas's
+        /// <see cref="TrackedDeviceGraphicRaycaster"/> takes the rig's poke interactors as well as its rays.
+        /// </summary>
+        public static Button AddButton(Transform parent, string name, string text, UiTheme theme, int fontSize, UiIcon icon,
+                                       ButtonTone tone = ButtonTone.Normal, float iconSize = 0f, float cornerRadius = 0f)
         {
             var go = new GameObject(name, typeof(RectTransform), typeof(Image), typeof(Button));
             go.transform.SetParent(parent, false);
             var image = go.GetComponent<Image>();
-            image.color = theme.Button;
+            if (cornerRadius > 0f) MakeRounded(image, cornerRadius);
+            // The fill's colour comes from the button's colour block (the image stays white), so each state is exact.
+            image.color = Color.white;
             var button = go.GetComponent<Button>();
-            var colors = button.colors;
-            colors.highlightedColor = Color.Lerp(theme.Button, Color.white, 0.25f);
-            colors.pressedColor = Color.Lerp(theme.Button, Color.black, 0.2f);
-            button.colors = colors;
-            var label = AddText(go.transform, "Label", text, fontSize, theme.ButtonText, TextAnchor.MiddleCenter, FontStyle.Bold);
+            button.targetGraphic = image;
+            button.colors = Colors(theme.FillFor(tone));
+            button.navigation = new Navigation { mode = Navigation.Mode.None };
+
+            Color ink = theme.InkFor(tone);
+            Image iconImage = null;
+            if (icon != UiIcon.None)
+            {
+                iconImage = AddIcon(go.transform, "Icon", icon, ink, iconSize > 0f ? iconSize : fontSize * 1.5f);
+            }
+            var label = AddText(go.transform, "Label", text, fontSize, ink, TextAnchor.MiddleCenter, FontStyle.Bold);
             Stretch((RectTransform)label.transform, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
+            label.resizeTextForBestFit = true;
+            label.resizeTextMinSize = Mathf.Max(1, Mathf.RoundToInt(fontSize * 0.75f));
+            label.resizeTextMaxSize = fontSize;
+            var iconButton = go.AddComponent<IconButton>();
+            iconButton.Init(button, image, iconImage, label, icon, tone, iconSize > 0f ? iconSize : fontSize * 1.5f, Mathf.Max(1f, fontSize * 0.45f));
             return button;
+        }
+
+        /// <summary>The colour block for a fill: brighter under a pointer, darker while pressed, the same when selected.</summary>
+        public static ColorBlock Colors(Color fill)
+        {
+            var colors = ColorBlock.defaultColorBlock;
+            colors.normalColor = fill;
+            colors.highlightedColor = Color.Lerp(fill, Color.white, 0.2f);
+            colors.pressedColor = Color.Lerp(fill, Color.black, 0.25f);
+            // A clicked button stays "selected" in uGUI until something else is: it must not look highlighted then.
+            colors.selectedColor = fill;
+            // IconButton fades the whole button (icon and label too) when it cannot be pressed.
+            colors.disabledColor = fill;
+            colors.colorMultiplier = 1f;
+            colors.fadeDuration = 0.06f;
+            return colors;
+        }
+
+        /// <summary>An icon of <paramref name="sizeMm"/>, tinted <paramref name="color"/>, centred in its parent.</summary>
+        public static Image AddIcon(Transform parent, string name, UiIcon icon, Color color, float sizeMm)
+        {
+            var go = new GameObject(name, typeof(RectTransform), typeof(Image));
+            go.transform.SetParent(parent, false);
+            var image = go.GetComponent<Image>();
+            image.sprite = UiIcons.Get(icon);
+            image.enabled = icon != UiIcon.None;
+            image.color = color;
+            image.preserveAspect = true;
+            image.raycastTarget = false;
+            var rect = (RectTransform)go.transform;
+            rect.anchorMin = rect.anchorMax = rect.pivot = new Vector2(0.5f, 0.5f);
+            rect.sizeDelta = new Vector2(sizeMm, sizeMm);
+            return image;
+        }
+
+        /// <summary>Gives an image rounded corners of <paramref name="radius"/> canvas units (a nine-sliced <see cref="UiIcons.RoundedRect"/>).</summary>
+        public static void MakeRounded(Image image, float radius)
+        {
+            image.sprite = UiIcons.RoundedRect;
+            image.type = Image.Type.Sliced;
+            image.pixelsPerUnitMultiplier = UiIcons.SliceMultiplier(radius);
         }
 
         /// <summary>A small square marker (a status light) of <paramref name="sizeMm"/>, anchored at its parent's left middle.</summary>

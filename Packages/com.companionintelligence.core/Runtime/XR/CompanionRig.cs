@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using Companion.Core.Devices;
 using Companion.Core.UI;
 using Unity.XR.CoreUtils;
@@ -20,9 +21,12 @@ namespace Companion.Core.XR
     /// without it, <see cref="PhoneTrackingFallback"/> drops to 3DoF. Touch reaches world-space panels through the XR
     /// UI input module.</item>
     /// <item><b>Headsets (OpenXR):</b> an XR Origin at floor level whose camera follows the headset, with a ray
-    /// interactor on each hand that a controller or a tracked hand aims. On passthrough headsets the camera clears to
-    /// transparent black and has an AR Camera Manager, which turns Meta's passthrough on. On see-through glasses black
-    /// is transparent, so the camera clears to black.</item>
+    /// interactor on each hand that a controller or a tracked hand aims, and a poke interactor at each index fingertip
+    /// (or controller tip), so any button can be pressed by touching it as well as by pointing at it. Each hand's poke
+    /// comes before its ray (an XR Interaction Group): while the fingertip is within <see cref="PokeReach"/> of a panel,
+    /// that hand's ray stands down. The hands' outlines are drawn whenever they are tracked (<see cref="HandOutline"/>).
+    /// On passthrough headsets the camera clears to transparent black and has an AR Camera Manager, which turns Meta's
+    /// passthrough on. On see-through glasses black is transparent, so the camera clears to black.</item>
     /// <item><b>macOS and the Editor:</b> a plain camera at eye height with mouse look (<see cref="DesktopLook"/>).</item>
     /// </list>
     /// The rig is made from code, not from a prefab, so it is the same in every scene and needs no input action asset.
@@ -36,6 +40,13 @@ namespace Companion.Core.XR
 
         [Tooltip("Show a ray from each hand on headsets.")]
         public bool showRays = true;
+
+        /// <summary>
+        /// The poke interactors' reach, in metres: a fingertip this close to a panel's surface is touching it (it hovers what
+        /// is under it, and its ray stands down). XR Interaction Toolkit's own default; a press needs the fingertip to
+        /// reach the button's face.
+        /// </summary>
+        public const float PokeReach = 0.1f;
 
         public static CompanionRig Instance { get; private set; }
 
@@ -56,6 +67,14 @@ namespace Companion.Core.XR
         /// <summary>Headsets only: each hand's grip pose (a controller's handle, a hand's palm), which hand panels hover above.</summary>
         public Transform LeftGrip { get; private set; }
         public Transform RightGrip { get; private set; }
+        /// <summary>Headsets only: each hand's poke interactor, which presses UI it touches.</summary>
+        public XRPokeInteractor LeftPoke { get; private set; }
+        public XRPokeInteractor RightPoke { get; private set; }
+        /// <summary>Headsets only: each hand's touch point (its index fingertip or controller tip), which its poke follows.</summary>
+        public PokePoint LeftPokePoint { get; private set; }
+        public PokePoint RightPokePoint { get; private set; }
+        /// <summary>Headsets only: the hands' outlines.</summary>
+        public HandOutline Outline { get; private set; }
         /// <summary>Phones only: the 3DoF fallback for a phone without AR tracking.</summary>
         public PhoneTrackingFallback Fallback { get; private set; }
         /// <summary>Headsets only: the input log (<c>[xr-input]</c> lines) that device tests read.</summary>
@@ -79,6 +98,24 @@ namespace Companion.Core.XR
 
         /// <summary>One hand's ray (headsets), or null.</summary>
         public XRRayInteractor Ray(bool left) => left ? LeftRay : RightRay;
+
+        /// <summary>One hand's poke interactor (headsets), or null.</summary>
+        public XRPokeInteractor Poke(bool left) => left ? LeftPoke : RightPoke;
+
+        /// <summary>One hand's touch point (headsets), or null.</summary>
+        public PokePoint PokePointOf(bool left) => left ? LeftPokePoint : RightPokePoint;
+
+        /// <summary>
+        /// Lets one hand touch UI, or stops it: a hand panel turns its own hand's poke off while it hovers above that hand,
+        /// since that hand could only touch it by accident.
+        /// </summary>
+        public void SetPokeAllowed(bool left, bool allowed)
+        {
+            PokePoint point = PokePointOf(left);
+            if (point == null || point.Allowed == allowed) return;
+            point.Allowed = allowed;
+            point.Refresh();
+        }
 
         /// <summary>True while that hand follows a tracked controller or tracked hand.</summary>
         public bool IsHandTracked(bool left)
@@ -197,16 +234,24 @@ namespace Companion.Core.XR
 
                 var manager = new GameObject("XR Interaction Manager").AddComponent<XRInteractionManager>();
                 manager.transform.SetParent(transform, false);
-                LeftRay = BuildHand(offsetGo.transform, true, manager, out Transform leftGrip, out _leftSelector);
-                RightRay = BuildHand(offsetGo.transform, false, manager, out Transform rightGrip, out _rightSelector);
+                LeftRay = BuildHand(offsetGo.transform, true, manager, out Transform leftGrip, out _leftSelector, out PokePoint leftPoke);
+                RightRay = BuildHand(offsetGo.transform, false, manager, out Transform rightGrip, out _rightSelector, out PokePoint rightPoke);
                 LeftGrip = leftGrip;
                 RightGrip = rightGrip;
+                LeftPokePoint = leftPoke;
+                RightPokePoint = rightPoke;
+                LeftPoke = leftPoke.Interactor;
+                RightPoke = rightPoke.Interactor;
+                // The hands' outlines live in tracking space, beside the hands and their touch points.
+                Outline = gameObject.AddComponent<HandOutline>();
+                Outline.Init(this, offsetGo.transform);
             }
 
             originGo.SetActive(true);
         }
 
-        private XRRayInteractor BuildHand(Transform parent, bool left, XRInteractionManager manager, out Transform grip, out HandDeviceSelector selector)
+        private XRRayInteractor BuildHand(Transform parent, bool left, XRInteractionManager manager, out Transform grip, out HandDeviceSelector selector,
+                                          out PokePoint pokePoint)
         {
             var handGo = new GameObject(left ? "Left Hand" : "Right Hand");
             handGo.SetActive(false);
@@ -245,10 +290,35 @@ namespace Companion.Core.XR
                 line.lineWidth = 0.004f;
                 line.validColorGradient = Solid(UiTheme.Hex(0x8ff0d4));
                 line.invalidColorGradient = Solid(UiTheme.Hex(0xc5e8dc, 0.35f));
+                // While the same hand's fingertip touches a panel, the ray stands down (the interaction group blocks it):
+                // it is not drawn then, so only the touch shows.
+                line.blockedColorGradient = Solid(new Color(0f, 0f, 0f, 0f));
                 var renderer = handGo.GetComponent<LineRenderer>();
                 var shader = Shader.Find("Sprites/Default");
                 if (renderer != null && shader != null) renderer.sharedMaterial = new Material(shader) { name = "Companion Ray" };
             }
+
+            // The hand's touch: a poke interactor at its index fingertip or controller tip (PokePoint moves it there each
+            // frame). XR Interaction Toolkit presses a UI element when the point pushes through its face, through every
+            // world canvas's tracked-device raycaster; no button needs anything of its own.
+            var pokeGo = new GameObject(left ? "Left Poke" : "Right Poke");
+            pokeGo.SetActive(false);
+            pokeGo.transform.SetParent(parent, false);
+            var poke = pokeGo.AddComponent<XRPokeInteractor>();
+            poke.interactionManager = manager;
+            poke.attachTransform = pokeGo.transform;
+            poke.enableUIInteraction = true;
+            poke.pokeDepth = PokeReach;
+            // UI only: a 3D object would need a poke filter to be poked, and the apps have none.
+            poke.requirePokeFilter = true;
+            pokePoint = pokeGo.AddComponent<PokePoint>();
+            pokePoint.Init(left, actions, selector, poke);
+            pokeGo.SetActive(true);
+
+            // Poke before ray: while the fingertip is touching a panel the ray is blocked, as Meta's hybrid hands guidance asks.
+            var group = handGo.AddComponent<XRInteractionGroup>();
+            group.interactionManager = manager;
+            group.startingGroupMembers = new List<Object> { poke, ray };
 
             handGo.SetActive(true);
             return ray;

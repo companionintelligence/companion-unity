@@ -306,6 +306,7 @@ MonoBehaviour:
   lipSync: {fileID: 1864223027}
   gaze: {fileID: 1864223026}
   blink: {fileID: 1864223025}
+  bodyMotion: {fileID: 321776050}
   orb: {fileID: 573109975}
   avatarDistance: 1.6
   settings: {fileID: 902100107}
@@ -544,6 +545,7 @@ GameObject:
   m_Component:
   - component: {fileID: 1864223024}
   - component: {fileID: 1864223028}
+  - component: {fileID: 321776050}
   - component: {fileID: 1864223023}
   - component: {fileID: 1864223029}
   - component: {fileID: 1864223027}
@@ -738,6 +740,23 @@ MonoBehaviour:
   avatarPrefab: {fileID: 0}
   avatarRoot: {fileID: 1756038843}
   headOverride: {fileID: 0}
+--- !u!114 &321776050
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1864223022}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 1b3d0b61ab384217b10eae2e4a50f37c, type: 3}
+  m_Name: ''
+  m_EditorClassIdentifier: Companion.AI.Avatar::Companion.AI.Avatar.AvatarBodyMotion
+  rig: {fileID: 1864223028}
+  conversation: {fileID: 1597217445}
+  response: 2.2
+  breathingDegrees: 0.45
+  speakingDegrees: 0.65
 --- !u!114 &1864223029
 MonoBehaviour:
   m_ObjectHideFlags: 0

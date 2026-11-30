@@ -1,6 +1,6 @@
 # Avatar speech, animation, and MetaHuman roadmap
 
-Reviewed 2026-11-27 against companion-unity `39d8979` and CI-MetaHuman `9ba8260`.
+Reviewed 2026-11-30 against companion-unity `bbc840c` and CI-MetaHuman `9ba8260`.
 
 ## Reference review
 
@@ -12,20 +12,40 @@ Reviewed 2026-11-27 against companion-unity `39d8979` and CI-MetaHuman `9ba8260`
 | [VibeMetaHumans `12be3a6`](https://github.com/kevinpbuckley/VibeMetaHumans/tree/12be3a6bc001002273c54c6e8cd368c635287b4e) | CI-MetaHuman already vendors the UE 5.8 editor plugin and enables it for Editor targets. Use its authoring, rigging and audio-driven performance export as tools for an approved character and reference animation. The hosted game uses its own speech runtime and Pixel Streaming 2. |
 
 The Unity app captures push-to-talk audio, transcribes it, checks the Ollama reply, synthesizes the approved text, and
-analyzes the clip during playback. The model has blink and viewer gaze. The Green Orb reads the same audio and shows
-conversation state. `GestureController` exists as a pointer component and the shipped Avatar scene has no gesture
-choreography. `SpeechPlayer.IsSpeaking` includes pending synthesis, so the UI-facing state is distinct from audible
-playback. Measure voice latency from playback start, using the actual audio or sample index for animation.
+analyzes the clip during playback. The model has blink, viewer gaze and procedural breathing and torso posture for
+listening, thinking and audible speech. The Green Orb reads the same audio and shows conversation state.
+`GestureController` remains a pointer component; Unity has no authored gesture clips or animation mixer yet.
+`SpeechPlayer.IsSpeaking` includes pending synthesis, so body motion checks the AudioSource playback clock before
+entering its speaking pose. Measure voice latency from playback start, using the actual audio or sample index for
+animation.
+
+The Aura build uses the Android XR full-space unmanaged OpenXR activity. Its app controls use basic hand gestures; it does
+not read hand joints, eye tracking, or face tracking. The built manifest therefore has `android.software.xr.api.openxr`
+and the unmanaged activity property, with no `HEAD_TRACKING` or `HAND_TRACKING` permission. Android XR documents that
+unmanaged OpenXR activities do not need `HEAD_TRACKING` and that basic pinching, poking, aiming, and gripping do not need
+`HAND_TRACKING` ([permissions](https://developer.android.com/develop/xr/permissions)). The build CLI still prints a
+generic Android XR permission warning; that message is shared build tooling and does not account for this app's mode or
+data use. Recheck hand interaction on an Aura device before distribution.
+
+The Aura's see-through UI uses a smaller panel centered in the readable area; its physical dimensions follow XREAL's
+[Aura app design guidance](https://tutorials.xreal.com/docs/aura/developers/app-design-guidelines/). The settings panel
+has not yet been checked through the actual Aura optics.
+
+## Completed in the Unity Avatar
+
+`AvatarLipSync` already binds phonemes from the active uLipSync profile and falls back to audio amplitude when the
+profile is missing or none of its phonemes map to blend shapes on the current rig. The current review also added
+procedural breathing and conversation posture on the spine and chest. These channels remain separate from facial
+visemes, blink and gaze. Device timing, authored body clips and a Unity animation mixer remain open work.
 
 ## Delivery sequence
 
 | Order | Owner | Work and acceptance |
 | --- | --- | --- |
-| 1 | Companion Avatar | Fall back to amplitude when uLipSync has no profile or the profile has no mapped shape on the rig. Use the active profile's labels when binding. The existing sample profile has five voiced labels and a rest label. |
-| 2 | Companion Avatar | Run the same WAVs through amplitude, uLipSync, and a candidate timed-cue track. Cover P/B/M, F/V, S/Z, vowels, a pause, and a mid-utterance interruption. Record device, build, voice, time to first audible sample, mouth-to-audio offset, lip closure, and whether the face returns to rest. Use Quest 3, Aura, and one Android phone. |
-| 3 | Avatar speech service | Compare wav2vec2 acoustic cues against the existing CI-MetaHuman Kokoro alignment prototype on the same audio. Prefer cues generated from the exact played waveform or the same synthesis call. Adopt a versioned cue track with playback ID, timing source, clip duration and ordered viseme spans tied to that specific clip. Reject invalid or stale cues and retain playback-time fallback so an unavailable aligner cannot block speech. |
-| 4 | Companion Avatar | Pilot cue playback using the audio sample clock, then add overlap and explicit P/B/M closure. Cancel both audio and animation on interruption. Layer blink, gaze, expression and body motion after checking channel ownership so two drivers cannot write the same shape. Use the fixed-utterance results to decide whether the added path ships. |
-| 5 | Companion Avatar / voice service | Prototype a streamed voice mode using cancellable checked text segments and bounded audio buffering. Measure first audio, interruption latency, reconnect behavior, and rejected segments. Keep push-to-talk available and compare before changing the default. |
+| 1 | Companion Avatar | Run the same WAVs through amplitude, uLipSync, and a candidate timed-cue track. Cover P/B/M, F/V, S/Z, vowels, a pause, and a mid-utterance interruption. Record device, build, voice, time to first audible sample, mouth-to-audio offset, lip closure, and whether the face returns to rest. Use Quest 3, Aura, and one Android phone. |
+| 2 | Avatar speech service | Compare wav2vec2 acoustic cues against the existing CI-MetaHuman Kokoro alignment prototype on the same audio. Prefer cues generated from the exact played waveform or the same synthesis call. Adopt a versioned cue track with playback ID, timing source, clip duration and ordered viseme spans tied to that specific clip. Reject invalid or stale cues and retain playback-time fallback so an unavailable aligner cannot block speech. |
+| 3 | Companion Avatar | Pilot cue playback using the audio sample clock, then add overlap and explicit P/B/M closure. Cancel both audio and animation on interruption. Layer blink, gaze, expression and body motion after checking channel ownership so two drivers cannot write the same shape. Use the fixed-utterance results to decide whether the added path ships. |
+| 4 | Companion Avatar / voice service | Prototype a streamed voice mode using cancellable checked text segments and bounded audio buffering. Measure first audio, interruption latency, reconnect behavior, and rejected segments. Keep push-to-talk available and compare before changing the default. |
 | M1 | CI-MetaHuman | Author Eliza's in-house MetaHuman variant in UE 5.8 with the bundled VibeMetaHumans editor tools and stage the private Eliza directory with `eliza_manifest.json` set to `variant: metahuman`. Prepare a fixed audio-driven performance as a visual reference. The repo records owner acceptance of Epic terms and approval for one auto-rig and texture-source download as prerequisites. [Editor setup](https://github.com/companionintelligence/CI-MetaHuman/blob/9ba8260/Docs/EDITOR-AI-TOOLS.md), [owner steps](https://github.com/companionintelligence/CI-MetaHuman/blob/9ba8260/NOTICE.md#L303-L311). |
 | M2 | CI-MetaHuman | Author and cook an isolated Eliza preview with `MHLLM_RESIDENT=eliza` and `MHLLM_ELIZA_VARIANT=metahuman`. Require `resident: ELIZA placed (variant=metahuman` in the authoring result. Verify the `ARKitMH` profile publishes to the Eliza Live Link subject and drives the face Animation Blueprint in the packaged stream. Check a full voice turn, eye and mouth movement, and interruption. [Resident authoring](https://github.com/companionintelligence/CI-MetaHuman/blob/9ba8260/Docs/SCENE-AUTHORING.md#the-resident), [face pipeline](https://github.com/companionintelligence/CI-MetaHuman/blob/9ba8260/Docs/FACE-PIPELINE.md#332-elizas-metahuman-variant-arkitmh-over-live-link). |
 | M3 | Avatar product | Pilot a separately hosted MetaHuman Avatar mode for desktop and mobile browsers. Use the shared utterance fixtures and explicit audio/cue agreement before connecting its live voice experience. Measure browser startup, input-to-audio delay, face synchronization, and GPU cost per session. Set auth and session isolation before expanding access. |

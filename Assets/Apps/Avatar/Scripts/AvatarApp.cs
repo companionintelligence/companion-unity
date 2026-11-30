@@ -34,6 +34,7 @@ namespace Companion.Avatar
         [SerializeField] private AvatarLipSync lipSync;
         [SerializeField] private GazeController gaze;
         [SerializeField] private BlinkController blink;
+        [SerializeField] private AvatarBodyMotion bodyMotion;
         [Tooltip("The Green Orb, shown in place of the model when it is chosen in Settings.")]
         [SerializeField] private OrbAvatar orb;
         [Tooltip("Metres in front of the user the avatar stands.")]
@@ -174,6 +175,7 @@ namespace Companion.Avatar
             var player = conversation != null ? conversation.SpeechPlayer : null;
             if (lipSync != null && player != null) lipSync.Configure(player.Source, avatar.Face);
             if (blink != null) blink.Configure(avatar.Face);
+            if (bodyMotion != null) bodyMotion.Configure(avatar, conversation);
             if (gaze != null) gaze.SetRig(avatar.AvatarRoot != null ? avatar.AvatarRoot : avatar.transform, avatar.Head);
         }
 
@@ -188,6 +190,7 @@ namespace Companion.Avatar
             if (lipSync != null) lipSync.enabled = !useOrb;
             if (gaze != null) gaze.enabled = !useOrb;
             if (blink != null) blink.enabled = !useOrb;
+            if (bodyMotion != null) bodyMotion.enabled = !useOrb;
             if (orb == null) return;
             orb.Mood = OrbMoodNow;
             orb.gameObject.SetActive(useOrb);
@@ -227,10 +230,12 @@ namespace Companion.Avatar
         private void BuildMainPanel()
         {
             var traits = Traits;
-            _main = WorldPanel.Create(DeviceCatalog.ProductName(CompanionProduct.Avatar), new Vector2(720f, 520f), traits.Display, Viewer);
+            bool aura = traits.Display == DisplayKind.OpticalSeeThrough;
+            var size = aura ? new Vector2(560f, 440f) : new Vector2(720f, 520f);
+            _main = WorldPanel.Create(DeviceCatalog.ProductName(CompanionProduct.Avatar), size, traits.Display, Viewer);
             _main.transform.SetParent(transform, false);
-            _main.distance = traits.IsHeadset ? 1.1f : 0.8f;
-            _main.drop = traits.IsHeadset ? 0.35f : 0.15f;
+            _main.distance = aura ? 1.3f : traits.IsHeadset ? 1.1f : 0.8f;
+            _main.drop = aura ? 0.1f : traits.IsHeadset ? 0.35f : 0.15f;
 
             var content = _main.Content;
             WorldUi.Stretch(_main.Body.rectTransform, new Vector2(0, 1), new Vector2(1, 1), new Vector2(0, -60), Vector2.zero);
@@ -270,9 +275,12 @@ namespace Companion.Avatar
         private void ShowNotice()
         {
             var traits = Traits;
-            _notice = WorldPanel.Create("About the answers", new Vector2(760f, 360f), traits.Display, Viewer);
+            bool aura = traits.Display == DisplayKind.OpticalSeeThrough;
+            var size = aura ? new Vector2(560f, 360f) : new Vector2(760f, 360f);
+            _notice = WorldPanel.Create("About the answers", size, traits.Display, Viewer);
             _notice.transform.SetParent(transform, false);
-            _notice.distance = traits.IsHeadset ? 1.0f : 0.7f;
+            _notice.distance = aura ? 1.3f : traits.IsHeadset ? 1.0f : 0.7f;
+            if (aura) _notice.drop = 0.1f;
             _notice.Body.text = AiDisclosure.Line;
             WorldUi.Stretch(_notice.Body.rectTransform, Vector2.zero, Vector2.one, new Vector2(0, 76), Vector2.zero);
             var ok = WorldUi.AddButton(_notice.Content, "Understood", "Understood", _notice.Theme, 30);

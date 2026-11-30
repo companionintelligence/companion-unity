@@ -57,6 +57,37 @@ namespace Companion.AI.Avatar
             return contains != null ? contains : root;
         }
 
+        /// <summary>Finds a named humanoid bone, including common Mixamo-prefixed exports.</summary>
+        public static Transform FindBone(Transform root, params string[] names)
+        {
+            if (root == null || names == null || names.Length == 0) return null;
+            var requested = new HashSet<string>();
+            foreach (var name in names)
+            {
+                var key = NormalizeBoneName(name);
+                if (!string.IsNullOrEmpty(key)) requested.Add(key);
+            }
+
+            var transforms = root.GetComponentsInChildren<Transform>(true);
+            foreach (var name in names)
+            {
+                foreach (var transform in transforms)
+                    if (string.Equals(transform.name, name, System.StringComparison.OrdinalIgnoreCase)) return transform;
+            }
+
+            foreach (var transform in transforms)
+                if (requested.Contains(NormalizeBoneName(transform.name))) return transform;
+            return null;
+        }
+
+        private static string NormalizeBoneName(string name)
+        {
+            return string.IsNullOrEmpty(name)
+                ? string.Empty
+                : name.ToLowerInvariant().Replace("mixamorig:", "").Replace("mixamorig", "")
+                    .Replace("_", "").Replace(":", "").Replace(" ", "");
+        }
+
         /// <summary>The skinned mesh lip sync should drive (<see cref="Visemes.PickFaceMesh"/>).</summary>
         public static SkinnedMeshRenderer FindFace(Transform root)
         {

@@ -38,6 +38,30 @@ SDK levels, graphics API and activity; per product: the app id `com.companionint
 | ios | ARKit | ARKit | Unity writes an Xcode project; `COMPANION_IOS_TEAM_ID` sets the signing team. |
 | macos | none | none | Mono desktop test build. |
 
+**Quest hands.** The Quest profile enables XR Hands' joint subsystem, `com.unity.openxr.feature.input.handtrackingsubsystem`.
+Since OpenXR 1.19 the old id `com.unity.openxr.feature.input.handtracking` is the OpenXR package's Microsoft Hand
+Interaction profile, so the list got no hand joints, no Meta hand aim and no HAND_TRACKING permission. The Aura and
+Khronos (PICO) lists still name the old id; their devices are not part of the 0.2.2 test and need their own check.
+Quest development builds also carry the Meta XR Core SDK (for XR Operator), whose own manifest step
+(`OVRGradleGeneration`, callback order 99999) removes the hand-tracking permission and feature, and the overlay
+keyboard, unless the SDK's project config asks for them: a development build installed on 2026-11-26 had no hands for
+that reason. `QuestHandTrackingManifestPatcher`, `QuestKeyboardManifestPatcher` and `QuestOperatorManifestPatcher` run
+after it (order 100000) and put them back.
+
+**Scan on Quest** adds, beyond planes and raycasts: Space Setup's bounding boxes and room mesh, environment depth
+(occlusion), display utilities and `XR_EXT_performance_settings`. Feature settings are bools or enums
+(`FeatureSetting.Enum`, set by name through reflection): the camera's `cameraImageSupportEnabled` and the planes'
+`m_PlaneProviderType = XrFbScene` (Space Setup's planes, with furniture and door and window frames). Meta OpenXR 2.7
+decides depth timestamps itself from the extension's version, so there is no setting for them. Quest Scan builds also
+declare `oculus.software.overlay_keyboard` (not required) for the system keyboard.
+
+**A build's own server.** `-scanServerUrl https://<host>:<port>` (or `COMPANION_BUILD_SCAN_SERVER_URL` in the builder's
+environment) writes `companion-build.json` into the Android Gradle project's assets, so the APK's streaming assets
+carry the address and no committed file changes. Plain http is refused for a release build. Unity keeps the Gradle
+project between builds, so a build given no address removes the file an earlier build wrote. The build record lists the
+address without its host (`overrides`), and fails the build when the APK lacks the file it was given, or carries one it
+was not (`overridesInApk`).
+
 ## What each product carries
 
 All three apps build from one project, so code, plug-ins, permissions and purpose strings that one product uses are

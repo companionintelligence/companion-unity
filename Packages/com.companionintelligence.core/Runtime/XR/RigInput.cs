@@ -10,6 +10,8 @@ namespace Companion.Core.XR
     /// <item>Aim: the OpenXR pointer pose of a controller (Oculus Touch, Meta Quest Touch Plus, Khronos Simple) or of a
     /// hand (Hand Interaction profile). All of them are <c>XRController</c> layouts with <c>pointerPosition</c>.</item>
     /// <item>Select: a controller's trigger, the Khronos Simple <c>select</c>, or a hand's aim-activate gesture.</item>
+    /// <item>Grip pose, grip and menu buttons, vibration: what the hand panel (<see cref="HandPanelAnchor"/>) and
+    /// <see cref="RigHaptics"/> use. A hand's palm-up pinch arrives through <see cref="MenuGesture"/>.</item>
     /// </list>
     /// Touch and the mouse reach world-space panels through the XR UI input module instead.
     /// </summary>
@@ -81,6 +83,85 @@ namespace Companion.Core.XR
             action.AddBinding("<XRController>" + hand + "/trigger");
             action.AddBinding("<XRController>" + hand + "/pointerActivateValue");
             return action;
+        }
+
+        /// <summary>Names of the actions in a <see cref="HandMap"/>.</summary>
+        public static class HandAction
+        {
+            public const string AimPosition = "Aim Position";
+            public const string AimRotation = "Aim Rotation";
+            public const string AimTrackingState = "Aim Tracking State";
+            public const string Select = "Select";
+            public const string SelectValue = "Select Value";
+            public const string UiPress = "UI Press";
+            public const string UiPressValue = "UI Press Value";
+            /// <summary>The grip pose: the controller's handle, or the hand's palm. The hand panel hovers above it.</summary>
+            public const string GripPosition = "Grip Position";
+            public const string GripRotation = "Grip Rotation";
+            /// <summary>
+            /// The grip button (Meta's "hand trigger", the one the middle finger squeezes on the inside of a Touch
+            /// controller's handle). Tracked hands have no grip button: they use <see cref="MenuGesture"/> instead.
+            /// </summary>
+            public const string Grip = "Grip";
+            /// <summary>The left controller's menu button (the right one's is Meta's own). Hands: <see cref="MenuGesture"/>.</summary>
+            public const string Menu = "Menu";
+            /// <summary>The controller's vibration motor, for <c>OpenXRInput.SendHapticImpulse</c>. Hands have none.</summary>
+            public const string Haptic = "Haptic";
+        }
+
+        /// <summary>
+        /// One hand's actions (aim and grip pose, tracking state, select and UI press, the grip and menu buttons and the
+        /// vibration motor, with the bindings above) in one map, so <see cref="HandDeviceSelector"/> can hold them all on
+        /// the same device. With the bindings alone, each action resolves separately: when a controller and a hand both
+        /// exist for one hand, the position can come from one and the rotation from the other, and the ray points nowhere
+        /// useful.
+        /// </summary>
+        public static InputActionMap HandMap(bool left)
+        {
+            string hand = HandUsage(left);
+            var map = new InputActionMap((left ? "Left" : "Right") + " Hand");
+            Add(map, HandAction.AimPosition, InputActionType.Value, "Vector3", "<XRController>" + hand + "/pointerPosition");
+            Add(map, HandAction.AimRotation, InputActionType.Value, "Quaternion", "<XRController>" + hand + "/pointerRotation");
+            Add(map, HandAction.AimTrackingState, InputActionType.Value, "Integer", "<XRController>" + hand + "/trackingState");
+            foreach (string name in new[] { HandAction.Select, HandAction.UiPress })
+            {
+                Add(map, name, InputActionType.Button, null,
+                    "<XRController>" + hand + "/triggerPressed", "<XRController>" + hand + "/select", "<XRController>" + hand + "/pointerActivated");
+            }
+            foreach (string name in new[] { HandAction.SelectValue, HandAction.UiPressValue })
+            {
+                Add(map, name, InputActionType.Value, "Axis",
+                    "<XRController>" + hand + "/trigger", "<XRController>" + hand + "/pointerActivateValue");
+            }
+            // Controllers and the Hand Interaction profile both name their grip pose devicePosition / deviceRotation.
+            Add(map, HandAction.GripPosition, InputActionType.Value, "Vector3", "<XRController>" + hand + "/devicePosition");
+            Add(map, HandAction.GripRotation, InputActionType.Value, "Quaternion", "<XRController>" + hand + "/deviceRotation");
+            Add(map, HandAction.Grip, InputActionType.Button, null, "<XRController>" + hand + "/gripPressed");
+            Add(map, HandAction.Menu, InputActionType.Button, null, "<XRController>" + hand + "/menu");
+            Add(map, HandAction.Haptic, InputActionType.PassThrough, null, "<XRController>" + hand + "/haptic");
+            return map;
+        }
+
+        /// <summary>
+        /// Meta's in-app menu gesture for tracked hands: the palm turned up towards the face, then an index pinch. The
+        /// runtime reports it on the non-dominant hand (the left, unless the person set the headset to left-handed) as
+        /// the menu-pressed bit of XR Hands' Meta Aim Hand flags; the other hand's palm-up pinch opens Meta's own menu and
+        /// never reaches apps. Bound by layout name, so nothing here needs XR Hands: without it the action binds nothing.
+        /// </summary>
+        public static InputAction MenuGesture(bool left)
+        {
+            var action = new InputAction((left ? "Left" : "Right") + " Menu Gesture", InputActionType.Value, expectedControlType: "Integer");
+            action.AddBinding("<MetaAimHand>" + HandUsage(left) + "/aimFlags");
+            return action;
+        }
+
+        /// <summary>The menu-pressed bit of the Meta Aim Hand flags (XR Hands' <c>MetaAimFlags.MenuPressed</c>).</summary>
+        public const int MetaAimMenuPressed = 1 << 8;
+
+        private static void Add(InputActionMap map, string name, InputActionType type, string controlType, params string[] bindings)
+        {
+            InputAction action = map.AddAction(name, type, expectedControlLayout: controlType);
+            foreach (string binding in bindings) action.AddBinding(binding);
         }
     }
 }

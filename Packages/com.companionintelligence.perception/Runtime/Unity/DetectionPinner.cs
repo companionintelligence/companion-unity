@@ -3,219 +3,685 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using Companion.Capture;
 using Companion.Core.UI;
 using Companion.Perception.Detection;
+using Companion.Perception.Export;
 using Companion.Perception.Extras;
+using Companion.Perception.Facts;
 using Companion.Perception.Scene;
+using Companion.Perception.Tagging;
 using Companion.Perception.Tracking;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 using UnityEngine;
 using UnityEngine.XR.ARFoundation;
 
 namespace Companion.Perception
 {
-    /// Finds things in the keyframes a ScanCapture takes and pins them in the room. A keyframe goes to the detection
-    /// service (one at a time, at most one per MinSecondsBetween); each box becomes a ray from the camera through its
-    /// centre, the SceneProbe finds where the ray meets the room, and the TrackTable fuses the hits across keyframes, so a
-    /// second sweep of the room moves a pin rather than adding one. When the session ends, the frames, the tracks and the
-    /// runtime's planes are written as a scan extras v2 document (`extras.json`) beside the session's other files on the
-    /// device; the Scan server has no route for it yet.
-    public sealed class DetectionPinner : MonoBehaviour
+    /// <summary>
+    /// Finds things in the keyframes a ScanCapture takes and pins them in the room, and turns the walk into a scan the
+    /// Spatial Editor can open. A keyframe goes to the Scan server's vision model (<c>POST /infer</c>, as the web
+    /// scanner tags) or to the Grounding DINO service (<c>POST /detect</c>), one at a time and at most one per
+    /// <see cref="minSecondsBetween"/>; each box becomes a ray from the camera through its centre, the SceneProbe finds
+    /// where the ray meets the room, and the TrackTable fuses the hits across keyframes. The <see cref="TagBook"/> holds
+    /// every object: the tracks with the model's facts, the room's Space Setup volumes with their measured sizes, and
+    /// the tags a person places; a person can rename, confirm or delete any of them through its pin. When the session
+    /// ends it is the scan's <see cref="IScanFinisher"/>: it builds the GLB and its sidecar (<see cref="ScanExport"/>)
+    /// and uploads them, and writes the session's extras v2 document beside the session's files on the device.
+    /// </summary>
+    public sealed class DetectionPinner : MonoBehaviour, IScanFinisher
     {
-        [Tooltip("What to look for: phrases separated by full stops or commas (the service's own rule).")]
+        /// <summary>Where keyframes go to be tagged.</summary>
+        public enum Backend
+        {
+            /// <summary>The Scan server's own vision model, <c>POST /infer</c>: labels and facts, as on the web scanner.</summary>
+            Infer,
+
+            /// <summary>The Grounding DINO service, <c>POST /detect</c>: labels from a fixed list of classes, no facts.</summary>
+            Detect,
+        }
+
+        [Tooltip("Where keyframes go to be tagged: the Scan server's vision model (/infer) or the Grounding DINO service (/detect).")]
+        public Backend backend = Backend.Infer;
+        [Tooltip("What to look for with /detect: phrases separated by full stops or commas (the service's own rule).")]
         [TextArea] public string prompt = DetectService.DefaultPrompt;
         [Range(0f, 1f)] public float threshold = (float)DetectService.DefaultThreshold;
         [Range(1, 200)] public int maxDetections = 20;
         [Tooltip("Seconds between two detection requests.")]
         public float minSecondsBetween = 2f;
-        [Tooltip("Send keyframes to the detection service.")]
+        [Tooltip("Send keyframes to be tagged.")]
         public bool detect = true;
+        [Tooltip("Metres a detection's hit may lie outside a Space Setup volume of its kind and still be adopted onto it.")]
+        public float adoptMarginMetres = 0.15f;
+        [Tooltip("Keep a copy of each scan's GLB and sidecar in the session's folder on the device.")]
+        public bool keepLocalCopy = true;
 
         private ScanCapture _capture;
-        private DetectionClient _client;
+        private InferClient _infer;
+        private DetectionClient _detection;
         private SceneProbe _probe;
         private ARPlaneManager _planes;
+        private SceneGraphRecorder _scene;
         private Camera _viewer;
         private UiTheme _theme;
         private TrackTable _table = new TrackTable();
-        private readonly Dictionary<int, PinView> _pins = new Dictionary<int, PinView>();
+        // A person's changes to the scan's own tags are taken only while it records (TagBook.Recording): OnCaptureChanged keeps it in step.
+        private readonly TagBook _book = new TagBook { Recording = false };
+        private readonly Dictionary<string, PinView> _pins = new Dictionary<string, PinView>(StringComparer.Ordinal);
+        private readonly HashSet<int> _lostTracks = new HashSet<int>();
         private readonly List<ScanFrame> _frames = new List<ScanFrame>();
         private Transform _pinRoot;
         private string _sessionId;
         private string _sessionStartedUtc;
+        private string _extrasWrittenFor;
+        /// <summary>The session whose scan Finish has built: a tagging reply for it that lands later is dropped, so the pins show what was uploaded.</summary>
+        private string _finishedSession;
         private bool _inFlight;
         private float _nextAllowed;
+        private int _shownVersion = -1;
+        private int _captureIndex;
         private ScanCapture.Phase _lastPhase = ScanCapture.Phase.Idle;
+        private ScanConsent _consent;
 
         public int Requests { get; private set; }
         public int Boxes { get; private set; }
         public int Placed { get; private set; }
         public int PinCount => _pins.Count;
         public string Status { get; private set; } = "";
-        public string DetectionAddress => _client != null ? _client.Address : "no detection service";
-        /// The last extras document written, for the status panel.
+        /// <summary>What the last finished scan's upload did, for the status panel.</summary>
+        public string ExportStatus { get; private set; } = "";
+
+        /// <summary>Where the last scan's model is on its way to the server.</summary>
+        public enum ExportStep
+        {
+            /// <summary>Nothing to send yet: no scan has stopped since the last start.</summary>
+            None,
+            /// <summary>Waiting for the vision model's last reply, so what it finds is in the scan.</summary>
+            Waiting,
+            /// <summary>Building the GLB and its sidecar.</summary>
+            Building,
+            /// <summary>Sending them to the server (<c>POST /upload-scan</c>).</summary>
+            Uploading,
+            /// <summary>The server stored it (<see cref="UploadedFile"/>).</summary>
+            Uploaded,
+            /// <summary>It could not be built or sent (<see cref="ExportStatus"/> says why).</summary>
+            Failed,
+        }
+
+        /// <summary>The last scan's export step, for the status panel and its sounds.</summary>
+        public ExportStep Export { get; private set; } = ExportStep.None;
+
+        /// <summary>The name the server stored the last scan under, once uploaded; null otherwise.</summary>
+        public string UploadedFile { get; private set; }
+
+        /// <summary>True while a tagging request (the vision model, or detection) is out.</summary>
+        public bool InFlight => _inFlight;
+
+        /// <summary>Tagging requests that failed in this session.</summary>
+        public int Failures { get; private set; }
+        /// <summary>The last extras document written, for the status panel.</summary>
         public string LastExtrasPath { get; private set; }
 
-        public void Configure(ScanCapture capture, DetectionClient client, SceneProbe probe, ARPlaneManager planes, Camera viewer,
-                              UiTheme theme)
+        /// <summary>Every object of the scan.</summary>
+        public TagBook Book => _book;
+        /// <summary>Where rays meet the room (for "Add tag here").</summary>
+        public SceneProbe Probe => _probe;
+        public SceneGraphRecorder Scene => _scene;
+
+        /// <summary>Whether the runtime offered its room setup, and whether the person ran it (the sidecar's <c>roomSetup</c>).</summary>
+        public bool RoomSetupOffered { get; set; }
+        public bool RoomSetupStarted { get; set; }
+
+        /// <summary>The permissions the device snapshot reports as granted or not.</summary>
+        public IEnumerable<string> ReportedPermissions { get; set; }
+
+        /// <summary>A pin's card was pressed: the object's key.</summary>
+        public event Action<string> PinSelected;
+
+        /// <summary>The tag book or the status changed.</summary>
+        public event Action Changed;
+
+        /// <summary>The address frames are tagged at, for the status panel.</summary>
+        public string BackendAddress
+        {
+            get
+            {
+                if (backend == Backend.Infer) return _infer != null ? _infer.Address + InferService.InferPath : "no Scan server";
+                return _detection != null ? _detection.Address + DetectService.DetectPath : "no detection service";
+            }
+        }
+
+        /// <summary>True when frames can be tagged with the chosen backend.</summary>
+        public bool BackendUsable => backend == Backend.Infer ? _infer != null && _infer.IsUsable : _detection != null && _detection.IsUsable;
+
+        public void Configure(ScanCapture capture, InferClient infer, DetectionClient detection, SceneProbe probe, ARPlaneManager planes,
+                              SceneGraphRecorder scene, Camera viewer, UiTheme theme)
         {
             if (_capture != null)
             {
                 _capture.KeyframeCaptured -= OnKeyframe;
                 _capture.Changed -= OnCaptureChanged;
             }
+            if (_scene != null)
+            {
+                _scene.VolumeChanged -= OnVolume;
+                _scene.VolumeRemoved -= OnVolumeRemoved;
+            }
             _capture = capture;
-            _client = client;
+            _infer = infer;
+            _detection = detection;
             _probe = probe;
             _planes = planes;
+            _scene = scene;
             _viewer = viewer;
             _theme = theme;
             if (_capture != null)
             {
                 _capture.KeyframeCaptured += OnKeyframe;
                 _capture.Changed += OnCaptureChanged;
+                _capture.Finisher = this;
+            }
+            _book.Recording = _capture != null && _capture.CurrentPhase == ScanCapture.Phase.Recording;
+            if (_scene != null)
+            {
+                _scene.VolumeChanged += OnVolume;
+                _scene.VolumeRemoved += OnVolumeRemoved;
+                foreach (SceneVolumeRecord volume in _scene.Graph.Volumes) OnVolume(volume);
             }
             if (_pinRoot == null) _pinRoot = new GameObject("Pins").transform;
-            Status = client == null ? "no detection service" : client.IsUsable ? "ready: " + client.Address : "detection off: " + client.Problem;
+            Status = BackendUsable ? "ready: " + BackendAddress : "tagging off: " + BackendProblem();
+        }
+
+        /// <summary>The probe and planes once the scene managers run (they start after the scene permission).</summary>
+        public void SetProbe(SceneProbe probe, ARPlaneManager planes)
+        {
+            _probe = probe;
+            _planes = planes;
+        }
+
+        /// <summary>The vision model's client after the Scan server's address changed.</summary>
+        public void SetInferClient(InferClient infer)
+        {
+            _infer = infer;
+            Status = BackendUsable ? "ready: " + BackendAddress : "tagging off: " + BackendProblem();
+            Changed?.Invoke();
+        }
+
+        /// <summary>The person's consent, for the session's extras: the notice's version, when, and the server it named.</summary>
+        public void SetConsent(string noticeVersion, string agreedAtUtc, string server)
+        {
+            _consent = new ScanConsent { NoticeVersion = noticeVersion, AgreedAtUtc = agreedAtUtc, Server = server };
+        }
+
+        private string BackendProblem()
+        {
+            if (backend == Backend.Infer) return _infer != null ? _infer.Problem : "no Scan server";
+            return _detection != null ? _detection.Problem : "no detection service";
         }
 
         private void OnDestroy()
         {
-            if (_capture == null) return;
-            _capture.KeyframeCaptured -= OnKeyframe;
-            _capture.Changed -= OnCaptureChanged;
+            if (_capture != null)
+            {
+                _capture.KeyframeCaptured -= OnKeyframe;
+                _capture.Changed -= OnCaptureChanged;
+                if (ReferenceEquals(_capture.Finisher, this)) _capture.Finisher = null;
+            }
+            if (_scene != null)
+            {
+                _scene.VolumeChanged -= OnVolume;
+                _scene.VolumeRemoved -= OnVolumeRemoved;
+            }
         }
+
+        // ── Tagging ──────────────────────────────────────────────────────────────────────────────────────────────────
 
         private void OnKeyframe(CapturedFrame frame, int index, string sessionId)
         {
             if (sessionId != _sessionId) BeginSession(sessionId);
             _frames.Add(SceneDocument.Frame(sessionId, index, Iso(DateTimeOffset.FromUnixTimeMilliseconds(frame.CapturedAtMs)),
                                             frame.CameraPose, frame.Pinhole));
-            if (!detect || _client == null || !_client.IsUsable || _inFlight || Time.realtimeSinceStartup < _nextAllowed) return;
+            if (!detect || !BackendUsable || _inFlight || Time.realtimeSinceStartup < _nextAllowed) return;
             _inFlight = true;
             _nextAllowed = Time.realtimeSinceStartup + Mathf.Max(0.2f, minSecondsBetween);
-            StartCoroutine(Run(frame, index, sessionId));
+            StartCoroutine(backend == Backend.Infer ? RunInfer(frame, index, sessionId) : RunDetect(frame, index, sessionId));
+            Changed?.Invoke();
         }
 
-        private IEnumerator Run(CapturedFrame frame, int index, string sessionId)
+        /// <summary>One sighting: where its ray met the room, and what the detector said about it.</summary>
+        private struct Sighting
         {
-            DetectReply reply = null;
+            public Vec3 Point;
+            public Ray3 Ray;
+            public string Placement;
+            public float Distance;
+            public Detection2D Box;
+            public NormalizedBox? ImageBox;
+            public ObjectFacts Facts;
+            public string Description;
+            public double Score;
+        }
+
+        /// <summary>
+        /// Whether a tagging reply for <paramref name="sessionId"/> still counts: not when the session ended or changed
+        /// meanwhile, nor once Finish has built its scan (Stop waited for the reply as long as the request may take).
+        /// </summary>
+        private bool TakesReplyFor(string sessionId)
+        {
+            return sessionId == _sessionId && sessionId != _finishedSession;
+        }
+
+        private IEnumerator RunInfer(CapturedFrame frame, int index, string sessionId)
+        {
+            InferReply reply = null;
             string error = null;
             bool retryable = false;
             Requests++;
-            yield return _client.Detect(frame.Jpeg, prompt, threshold, maxDetections, (r, e, again) =>
+            int captureIndex = ++_captureIndex;
+            yield return _infer.Detect(frame.Jpeg, (r, e, again) =>
             {
                 reply = r;
                 error = e;
                 retryable = again;
             });
             _inFlight = false;
-            if (sessionId != _sessionId) yield break; // the session ended or changed meanwhile
+            if (!TakesReplyFor(sessionId)) yield break;
             if (reply == null)
             {
-                Status = "detection: " + error;
-                if (!retryable) _nextAllowed = Time.realtimeSinceStartup + 30f; // a bad request repeats: back off
+                Failures++;
+                Status = "vision model: " + error;
+                // A model that is loading answers soon; a request the server refuses would fail the same way again.
+                _nextAllowed = Time.realtimeSinceStartup + (retryable ? 5f : 30f);
+                Changed?.Invoke();
                 yield break;
             }
 
             Boxes += reply.Detections.Count;
-            PinholeIntrinsics pinhole = frame.RayPinhole();
-            var hits = new List<Detection3D>(reply.Detections.Count);
-            foreach (Detection2D box in reply.Detections)
+            var boxes = new List<(Detection2D box, NormalizedBox image, ObjectFacts facts, string description)>(reply.Detections.Count);
+            foreach (InferDetection d in reply.Detections)
             {
-                if (!DetectionRay.TryDetectionRay(box, reply.FrameWidth, reply.FrameHeight, pinhole, frame.CameraPose, out Ray3 ray)) continue;
+                boxes.Add((d.ToPixels(frame.Width, frame.Height), d.Box, d.Facts, d.Description));
+                if (d.FactProblems.Count > 0) Debug.Log("[scan] facts of " + d.Label + ": " + string.Join("; ", d.FactProblems));
+            }
+            int placed = Place(frame, index, captureIndex, frame.Width, frame.Height, boxes);
+            Status = reply.Detections.Count + " found, " + placed + " placed in kf " + index;
+            Changed?.Invoke();
+        }
+
+        private IEnumerator RunDetect(CapturedFrame frame, int index, string sessionId)
+        {
+            DetectReply reply = null;
+            string error = null;
+            bool retryable = false;
+            Requests++;
+            int captureIndex = ++_captureIndex;
+            yield return _detection.Detect(frame.Jpeg, prompt, threshold, maxDetections, (r, e, again) =>
+            {
+                reply = r;
+                error = e;
+                retryable = again;
+            });
+            _inFlight = false;
+            if (!TakesReplyFor(sessionId)) yield break;
+            if (reply == null)
+            {
+                Failures++;
+                Status = "detection: " + error;
+                if (!retryable) _nextAllowed = Time.realtimeSinceStartup + 30f; // a bad request repeats: back off
+                Changed?.Invoke();
+                yield break;
+            }
+
+            Boxes += reply.Detections.Count;
+            var boxes = new List<(Detection2D box, NormalizedBox image, ObjectFacts facts, string description)>(reply.Detections.Count);
+            foreach (Detection2D d in reply.Detections)
+            {
+                if (d.TryNormalize(reply.FrameWidth, reply.FrameHeight, out NormalizedBox image)) boxes.Add((d, image, null, null));
+            }
+            int placed = Place(frame, index, captureIndex, reply.FrameWidth, reply.FrameHeight, boxes);
+            Status = reply.Detections.Count + " found, " + placed + " placed in kf " + index +
+                     (double.IsNaN(reply.InferenceMs) ? "" : " (" + reply.InferenceMs.ToString("0", CultureInfo.InvariantCulture) + " ms)");
+            Changed?.Invoke();
+        }
+
+        /// <summary>Casts each box into the room, fuses the hits into tracks, and gives the tag book each sighting. Returns how many were placed.</summary>
+        private int Place(CapturedFrame frame, int index, int captureIndex, int frameWidth, int frameHeight,
+                          List<(Detection2D box, NormalizedBox image, ObjectFacts facts, string description)> boxes)
+        {
+            PinholeIntrinsics pinhole = frame.RayPinhole();
+            PinholeIntrinsics inFrame = frameWidth == pinhole.Width && frameHeight == pinhole.Height ? pinhole : pinhole.ScaledTo(frameWidth, frameHeight);
+            var hits = new List<Detection3D>(boxes.Count);
+            var sightings = new List<Sighting>(boxes.Count);
+            foreach ((Detection2D box, NormalizedBox image, ObjectFacts facts, string description) in boxes)
+            {
+                if (!DetectionRay.TryDetectionRay(box, frameWidth, frameHeight, pinhole, frame.CameraPose, out Ray3 ray)) continue;
                 if (_probe == null || !_probe.TryHit(ray, out Vec3 point, out Vec3 normal)) continue;
-                hits.Add(DetectionRay.ToDetection3D(box, reply.FrameWidth, reply.FrameHeight, point, normal, SceneDocument.FrameId(index)));
+                hits.Add(DetectionRay.ToDetection3D(box, frameWidth, frameHeight, point, normal, SceneDocument.FrameId(index)));
+                sightings.Add(new Sighting
+                {
+                    Point = point,
+                    Ray = ray,
+                    Placement = _probe.LastPlacement,
+                    Distance = _probe.LastDistance,
+                    Box = box,
+                    ImageBox = image,
+                    Facts = facts,
+                    Description = description,
+                    Score = box.Confidence,
+                });
             }
             Placed += hits.Count;
-            Apply(_table.Update(Time.realtimeSinceStartupAsDouble, hits));
-            Status = reply.Detections.Count + " found, " + hits.Count + " placed in kf " + index +
-                     (double.IsNaN(reply.InferenceMs) ? "" : " (" + reply.InferenceMs.ToString("0", CultureInfo.InvariantCulture) + " ms)");
-        }
 
-        private void Update()
-        {
-            if (_sessionId != null) Apply(_table.Tick(Time.realtimeSinceStartupAsDouble));
-        }
-
-        private void Apply(IReadOnlyList<TrackEvent> events)
-        {
-            foreach (TrackEvent e in events)
+            foreach (TrackEvent e in _table.Update(Time.realtimeSinceStartupAsDouble, hits))
             {
                 switch (e.Kind)
                 {
                     case TrackEventKind.Found:
                     case TrackEventKind.Updated:
                     case TrackEventKind.Revived:
-                        if (!_table.TryGetTrack(e.TrackId, out Track track)) break;
-                        if (!_pins.TryGetValue(e.TrackId, out PinView pin))
+                        _lostTracks.Remove(e.TrackId);
+                        if (!_table.TryGetTrack(e.TrackId, out Track track) || e.DetectionIndex < 0 || e.DetectionIndex >= sightings.Count) break;
+                        Sighting s = sightings[e.DetectionIndex];
+                        var vision = new VisionSighting
                         {
-                            pin = PinView.Create(e.TrackId, _viewer, _theme, _pinRoot);
-                            _pins[e.TrackId] = pin;
+                            Score = s.Score,
+                            Facts = s.Facts,
+                            Description = s.Description,
+                            ImageBox = s.ImageBox,
+                            FrameId = SceneDocument.FrameId(index),
+                            AtMs = frame.CapturedAtMs,
+                            CaptureIndex = captureIndex,
+                            Placement = s.Placement,
+                            EstimatedBox = OrientedBox.FromDetection(s.Point, s.Ray.Direction, s.Distance, s.Box.Width, s.Box.Height, inFrame.Fx, inFrame.Fy),
+                        };
+                        Vec3? normal = track.Normal == Vec3.Zero ? (Vec3?)null : track.Normal;
+                        TaggedObject item = _book.ObserveTrack(e.TrackId, track.Text, track.Confidence, track.Position, normal, vision);
+                        if (item.Origin == ObjectOrigin.Vision && item.MergedInto == null && !item.Deleted)
+                        {
+                            string volume = _book.VolumeFor(track.Text, s.Point, adoptMarginMetres);
+                            if (volume != null && _book.Adopt(e.TrackId, volume)) Debug.Log("[scan] " + track.Text + " adopted onto Space Setup volume " + volume);
                         }
-                        pin.Show(track.Text + " " + track.Confidence.ToString("0.00", CultureInfo.InvariantCulture),
-                                 new Vector3((float)track.Position.X, (float)track.Position.Y, (float)track.Position.Z));
                         break;
                     case TrackEventKind.Lost:
-                        if (_pins.TryGetValue(e.TrackId, out PinView lost)) lost.SetLost(true);
-                        break;
-                    case TrackEventKind.Retired:
-                        if (_pins.TryGetValue(e.TrackId, out PinView retired))
-                        {
-                            Destroy(retired.gameObject);
-                            _pins.Remove(e.TrackId);
-                        }
+                        _lostTracks.Add(e.TrackId);
+                        _shownVersion = -1;
                         break;
                 }
             }
+            return hits.Count;
         }
+
+        private void Update()
+        {
+            if (_sessionId != null)
+            {
+                foreach (TrackEvent e in _table.Tick(Time.realtimeSinceStartupAsDouble))
+                {
+                    if (e.Kind != TrackEventKind.Lost) continue;
+                    _lostTracks.Add(e.TrackId);
+                    _shownVersion = -1;
+                }
+            }
+            if (_book.Version != _shownVersion) RefreshPins();
+        }
+
+        // ── Scene volumes ────────────────────────────────────────────────────────────────────────────────────────────
+
+        private void OnVolume(SceneVolumeRecord volume)
+        {
+            if (volume == null) return;
+            _book.SetVolume(volume.Id, volume.SemanticLabel, volume.RawSemanticLabel, volume.UnityBox, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+        }
+
+        private void OnVolumeRemoved(string volumeId)
+        {
+            _book.RemoveVolume(volumeId);
+        }
+
+        // ── A person's edits ─────────────────────────────────────────────────────────────────────────────────────────
+
+        /// <summary>
+        /// A tag a person places at <paramref name="point"/> (Unity's frame). Returns its key, or null when no scan is
+        /// recording or the label is empty. Rename, Confirm and Delete likewise change the scan's own tags only while it
+        /// records, and a Space Setup volume at any time (<see cref="TagBook.CanEdit"/>).
+        /// </summary>
+        public string AddManualTag(string label, Vector3 point, Vector3 normal)
+        {
+            string id = Guid.NewGuid().ToString("N").Substring(0, 12);
+            TaggedObject item = _book.AddUser(id, label, new Vec3(point.x, point.y, point.z), new Vec3(normal.x, normal.y, normal.z),
+                                              DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), Iso(DateTimeOffset.UtcNow));
+            Changed?.Invoke();
+            return item?.Key;
+        }
+
+        public bool Rename(string key, string label)
+        {
+            bool done = _book.Rename(key, label, Iso(DateTimeOffset.UtcNow));
+            Changed?.Invoke();
+            return done;
+        }
+
+        public bool Confirm(string key)
+        {
+            bool done = _book.Confirm(key, Iso(DateTimeOffset.UtcNow));
+            Changed?.Invoke();
+            return done;
+        }
+
+        public bool Delete(string key)
+        {
+            bool done = _book.Delete(key, Iso(DateTimeOffset.UtcNow));
+            Changed?.Invoke();
+            return done;
+        }
+
+        // ── Pins ─────────────────────────────────────────────────────────────────────────────────────────────────────
+
+        private void RefreshPins()
+        {
+            _shownVersion = _book.Version;
+            var listed = new HashSet<string>(StringComparer.Ordinal);
+            foreach (TaggedObject item in _book.Listed())
+            {
+                listed.Add(item.Key);
+                if (!_pins.TryGetValue(item.Key, out PinView pin))
+                {
+                    pin = PinView.Create(item.Key, _viewer, _theme, _pinRoot);
+                    pin.Selected += key => PinSelected?.Invoke(key);
+                    _pins[item.Key] = pin;
+                }
+                Vec3 p = item.PinPosition;
+                string text = item.Origin == ObjectOrigin.Vision && item.LabelSource == Tagging.LabelSource.Vision
+                    ? item.Label + " " + item.Confidence.ToString("0.00", CultureInfo.InvariantCulture)
+                    : item.Label;
+                pin.Show(text, FactsText.Summary(item.Facts.Facts), new Vector3((float)p.X, (float)p.Y, (float)p.Z), item.ReviewedByUser);
+                if (item.TrackId.HasValue && _lostTracks.Contains(item.TrackId.Value)) pin.SetLost(true);
+            }
+            foreach (string key in _pins.Keys.ToList())
+            {
+                if (listed.Contains(key)) continue;
+                if (_pins[key] != null) Destroy(_pins[key].gameObject);
+                _pins.Remove(key);
+            }
+        }
+
+        /// <summary>The world position of an object's pin (for placing the edit panel), or null.</summary>
+        public Vector3? PinPosition(string key)
+        {
+            if (!_pins.TryGetValue(key ?? string.Empty, out PinView pin) || pin == null) return null;
+            return pin.transform.position;
+        }
+
+        // ── The session ──────────────────────────────────────────────────────────────────────────────────────────────
 
         private void OnCaptureChanged()
         {
             ScanCapture.Phase phase = _capture.CurrentPhase;
+            _book.Recording = phase == ScanCapture.Phase.Recording;
             if (phase == ScanCapture.Phase.Recording && _lastPhase != ScanCapture.Phase.Recording)
             {
                 BeginSession(_capture.SessionId);
             }
             else if (_lastPhase == ScanCapture.Phase.Finalizing && phase == ScanCapture.Phase.Idle)
             {
-                WriteExtras();
+                // A session that had no finisher step (no server, or a device that keeps its poses) still gets its document.
+                if (_sessionId != null && _extrasWrittenFor != _sessionId) WriteExtras(_sessionId);
             }
             else if (phase == ScanCapture.Phase.Withdrawing)
             {
-                // No consent: forget what this session found, and write nothing.
-                ClearPins();
+                // No consent: forget what this session found, and what the vision model taught the room's volumes, and
+                // remove what it left on the device.
+                string withdrawn = _sessionId ?? _capture.SessionId;
+                _book.Withdraw();
+                _table = new TrackTable();
                 _frames.Clear();
+                _lostTracks.Clear();
+                if (!string.IsNullOrEmpty(withdrawn)) DeleteSessionFolder(withdrawn);
                 _sessionId = null;
+                ExportStatus = "";
+                Export = ExportStep.None;
+                UploadedFile = null;
             }
             _lastPhase = phase;
         }
 
         private void BeginSession(string sessionId)
         {
-            ClearPins();
+            _book.ClearSession();
             _table = new TrackTable();
             _frames.Clear();
+            _lostTracks.Clear();
             _sessionId = sessionId;
             _sessionStartedUtc = Iso(DateTimeOffset.UtcNow);
+            _captureIndex = 0;
             Requests = 0;
             Boxes = 0;
             Placed = 0;
+            Failures = 0;
+            ExportStatus = "";
+            Export = ExportStep.None;
+            UploadedFile = null;
+            Changed?.Invoke();
         }
 
-        private void ClearPins()
+        /// <summary>
+        /// Builds the scan's GLB and sidecar from the tag book, the room's scene and the camera path, uploads them, and
+        /// writes the session's extras on the device. Called by ScanCapture before it finalizes the session. A tagging
+        /// request still out at Stop lands first (it ends by its own timeout at the latest), so what it finds is in the
+        /// scan; a withdrawal meanwhile builds and sends nothing.
+        /// </summary>
+        public IEnumerator Finish(string sessionId, ScanServerClient client, Action<ScanFinish> done)
         {
-            foreach (PinView pin in _pins.Values)
+            if (_inFlight)
             {
-                if (pin != null) Destroy(pin.gameObject);
+                ExportStatus = "waiting for the vision model's last reply before building the scan";
+                Export = ExportStep.Waiting;
+                Changed?.Invoke();
+                yield return InferService.WaitForReply(() => _inFlight && StillFinishing(), () => Time.realtimeSinceStartupAsDouble,
+                                                       InferService.TimeoutSeconds);
+                if (!StillFinishing())
+                {
+                    Export = ExportStep.None;
+                    done(new ScanFinish());
+                    yield break;
+                }
+                ExportStatus = "";
             }
-            _pins.Clear();
+            _finishedSession = sessionId;
+            Export = ExportStep.Building;
+            Changed?.Invoke();
+
+            ScanExportResult export = null;
+            string fileName = null;
+            string sidecar = null;
+            string problem = null;
+            try
+            {
+                DateTimeOffset now = DateTimeOffset.UtcNow;
+                fileName = ScanExport.FileName(now);
+                var path = new List<PoseF>();
+                if (_capture != null)
+                {
+                    foreach (PoseF pose in _capture.CameraPath) path.Add(ScanCoordinates.Pose(pose));
+                }
+                float floorY = 0f;
+                if (_probe != null && _probe.TryFloorHeight(out float y)) floorY = y;
+                var input = new ScanExportInput
+                {
+                    SessionId = sessionId,
+                    CapturedAt = Iso(now),
+                    ExportedAt = Iso(now),
+                    ScanName = fileName.Substring(0, fileName.Length - ".glb".Length),
+                    Objects = ScanExport.FromBook(_book),
+                    DeletedVolumeIds = ScanExport.DeletedVolumeIds(_book),
+                    Scene = _scene != null ? _scene.Graph : null,
+                    CameraPath = path,
+                    Device = DeviceSnapshot.Capture(ReportedPermissions),
+                    EnabledFeatures = DeviceSnapshot.EnabledExtensions(),
+                    RoomSetupOffered = RoomSetupOffered,
+                    RoomSetupStarted = RoomSetupStarted,
+                    OriginFloorY = floorY,
+                };
+                export = ScanExport.Build(input);
+                sidecar = export.Sidecar.ToString(Formatting.None);
+                Debug.Log("[scan] built " + fileName + ": " + export.Glb.Length + " bytes, " + export.DetectionCount + " objects, " +
+                          export.PlaneCount + " planes, " + export.MeshesWritten + " meshes (" + export.MeshVerticesWritten + " vertices" +
+                          (export.MeshesLeftOut > 0 ? ", " + export.MeshesLeftOut + " left out by the cap" : "") + "), sidecar " + sidecar.Length + " chars");
+                WriteExtras(sessionId);
+                if (keepLocalCopy) SaveLocalCopy(sessionId, fileName, export.Glb, sidecar);
+            }
+            catch (Exception e)
+            {
+                Debug.LogException(e);
+                problem = "the scan's model could not be built: " + e.Message;
+            }
+            if (problem != null)
+            {
+                ExportStatus = problem;
+                Export = ExportStep.Failed;
+                Changed?.Invoke();
+                done(new ScanFinish { Status = problem });
+                yield break;
+            }
+
+            Export = ExportStep.Uploading;
+            ExportStatus = "uploading the scan's model (" + (export.Glb.Length / 1024) + " KB)";
+            Changed?.Invoke();
+            ApiResult result = default;
+            string stored = null;
+            yield return client.UploadScan(export.Glb, fileName, sidecar, (r, f) =>
+            {
+                result = r;
+                stored = f;
+            });
+            var finish = new ScanFinish
+            {
+                GlbFilename = result.Ok ? stored : null,
+                DetectionCount = export.DetectionCount,
+                PoseCount = export.PoseCount,
+                Status = result.Ok
+                    ? "scan uploaded as " + stored + ": " + export.DetectionCount + " objects, " + export.PlaneCount + " planes, " + export.MeshesWritten + " meshes"
+                    : "the scan's model was not uploaded: " + result.Describe() + (keepLocalCopy ? " (a copy is on the device)" : ""),
+            };
+            ExportStatus = finish.Status;
+            Export = result.Ok ? ExportStep.Uploaded : ExportStep.Failed;
+            UploadedFile = result.Ok ? stored : null;
+            Changed?.Invoke();
+            done(finish);
         }
 
-        /// The session's frames, tracks and planes as scan extras v2, next to the session's files on the device.
-        private void WriteExtras()
+        /// <summary>True while the capture is finalizing the scan Finish builds: a withdrawal takes it out of Finalizing.</summary>
+        private bool StillFinishing()
         {
-            if (string.IsNullOrEmpty(_sessionId)) return;
+            return _capture == null || _capture.CurrentPhase == ScanCapture.Phase.Finalizing;
+        }
+
+        /// <summary>The session's frames, objects, planes, consent and edits as scan extras v2, next to the session's files on the device.</summary>
+        private void WriteExtras(string sessionId)
+        {
+            if (string.IsNullOrEmpty(sessionId)) return;
             try
             {
                 var planes = new List<ScanPlane>();
@@ -230,20 +696,81 @@ namespace Companion.Perception
                     App = Application.productName,
                     AppVersion = Application.version,
                 };
-                ScanExtras extras = SceneDocument.Build(_sessionId, _sessionStartedUtc, Iso(DateTimeOffset.UtcNow), device, _frames, _table, planes);
-                string folder = Path.Combine(Application.persistentDataPath, "scan-sessions", _sessionId);
+                device.Unknown["snapshot"] = DeviceSnapshot.Capture(ReportedPermissions);
+                var objects = new List<ScanObject>();
+                foreach (TaggedObject item in _book.Listed()) objects.Add(SceneDocument.ObjectFromTag(item, sessionId));
+                ScanExtras extras = SceneDocument.BuildWithObjects(sessionId, _sessionStartedUtc ?? Iso(DateTimeOffset.UtcNow), Iso(DateTimeOffset.UtcNow),
+                                                                   device, _frames, objects, planes);
+                if (_consent != null) extras.Consent = _consent;
+                if (_book.Edits.Count > 0)
+                {
+                    var edits = new JArray();
+                    foreach (TagEdit edit in _book.Edits)
+                    {
+                        edits.Add(new JObject
+                        {
+                            ["object_id"] = edit.ObjectKey,
+                            ["action"] = edit.Action,
+                            ["before"] = edit.Before,
+                            ["after"] = edit.After,
+                            ["at_utc"] = edit.AtUtc,
+                        });
+                    }
+                    extras.Unknown["edits"] = edits;
+                }
+                string folder = SessionFolder(sessionId);
                 Directory.CreateDirectory(folder);
                 LastExtrasPath = Path.Combine(folder, "extras.json");
                 File.WriteAllText(LastExtrasPath, ExtrasWriter.ToJson(extras));
-                Status = "scene written: " + extras.Objects.Count + " objects, " + extras.Planes.Count + " planes, " +
-                         extras.Frames.Count + " frames, in " + LastExtrasPath;
-                Debug.Log("[scan] " + Status);
+                _extrasWrittenFor = sessionId;
+                Debug.Log("[scan] scene written: " + extras.Objects.Count + " objects, " + extras.Planes.Count + " planes, " +
+                          extras.Frames.Count + " frames, in " + LastExtrasPath);
             }
             catch (Exception e)
             {
-                Status = "the scene could not be written: " + e.Message;
-                Debug.LogWarning("[scan] " + Status);
+                Debug.LogWarning("[scan] the scene could not be written: " + e.Message);
             }
+        }
+
+        private static void SaveLocalCopy(string sessionId, string fileName, byte[] glb, string sidecar)
+        {
+            try
+            {
+                string folder = SessionFolder(sessionId);
+                Directory.CreateDirectory(folder);
+                File.WriteAllBytes(Path.Combine(folder, fileName), glb);
+                File.WriteAllText(Path.Combine(folder, Path.ChangeExtension(fileName, ".json")), sidecar);
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning("[scan] the scan's local copy could not be written: " + e.Message);
+            }
+        }
+
+        private static void DeleteSessionFolder(string sessionId)
+        {
+            if (!ScanServer.IsFolderName(sessionId))
+            {
+                Debug.LogWarning("[scan] the session id is not a folder name; nothing on the device was deleted");
+                return;
+            }
+            try
+            {
+                string folder = SessionFolder(sessionId);
+                if (Directory.Exists(folder)) Directory.Delete(folder, true);
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning("[scan] the session's files on the device could not be deleted: " + e.Message);
+            }
+        }
+
+        /// <summary>The session's folder on the device. The id comes from the server, so one that is not a plain folder
+        /// name (a separator, "..") is refused: the folder is written to, and deleted on withdrawal.</summary>
+        private static string SessionFolder(string sessionId)
+        {
+            if (!ScanServer.IsFolderName(sessionId)) throw new ArgumentException("the session id is not a folder name", nameof(sessionId));
+            return Path.Combine(Application.persistentDataPath, "scan-sessions", sessionId);
         }
 
         private static ScanPlane ToScanPlane(ARPlane plane)
@@ -256,7 +783,9 @@ namespace Companion.Perception
                 Vector3 world = t.TransformPoint(new Vector3(p.x, 0f, p.y));
                 boundary.Add(new Vec3(world.x, world.y, world.z));
             }
-            return SceneDocument.Plane(plane.trackableId.ToString(), (uint)plane.classifications, pose, plane.size.x, plane.size.y, boundary);
+            Vector2 center = plane.centerInPlaneSpace;
+            return SceneDocument.PlaneFromArFoundation(plane.trackableId.ToString(), (uint)plane.classifications, pose, new Vec2(center.x, center.y),
+                                                       plane.size.x, plane.size.y, boundary);
         }
 
         private static string Iso(DateTimeOffset time)

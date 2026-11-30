@@ -47,7 +47,50 @@ looks down +Z with +Y up, and v runs down the image), with the frame's pinhole r
 at another size. Where the ray meets the room is the engine's job (an AR raycast, or a collider); `ToDetection3D` then
 gives the `Detection3D` that `TrackTable.Update` takes.
 
+## What a scan uploads (`Runtime/Core`: `Facts`, `Scene`, `Tagging`, `Export`)
+
+These follow Companion-Scan's wire conventions for the 0.2.2 test release, so the Spatial Editor shows a Unity scan as
+it shows a web one:
+
+- **`Detection/InferService`**: the Scan server's own vision model, `POST /infer` (multipart `image`). The reply is a
+  list (or `{detections}`) of `{label, bbox [x1, y1, x2, y2] in 0..1, confidence, description, attributes?}`; labels are
+  Companion-Scan's words (sofa, tv), which the export keeps; the tracker still folds them with its own vocabulary.
+  503 `model-loading`, 502, 504 and no response are worth a later frame; 400, 413 and `model-failed` are not.
+- **`Facts`**: Companion Memory's physical facts (`ObjectFacts`: name, category, brand, condition, colours, materials,
+  composition, length, width and height in mm, mass in g, volume in mL, value), a port of Companion-Scan's
+  `src/shared/object-facts.ts`: `FactsNormalizer` reads the model's words ("200 x 90 x 85 cm", "about 12 kg") the way
+  the web does, `ObjectFacts.FromBox` gives a measured box's sizes, and `SourcedFacts` merges by source, a person over a
+  measurement over the model. `FactsText` is the editor's one-line summary.
+- **`Scene`**: `SceneLabels` ports `src/shared/scene-labels.ts` (COUCH is sofa, SCREEN is tv, STORAGE is cabinet).
+  `SceneGraph` holds the room in the scan frame, the contract's `ScenePlane` (the normal on the pose's +Y, the outline
+  in the pose's x and z, and in the scan frame), `SceneVolume` (made upright: size.y is the height) and `SceneMesh`;
+  `SummaryJson` is the sidecar's `sceneGraph`. `ScanCoordinates` is the mirror into the scan frame: (x, y, -z), and a
+  mesh's triangles turned over so their front faces stay front in glTF.
+- **`Tagging/TagBook`**: every object of a scan, from vision tracks, Space Setup volumes and a person's hand. Renaming
+  keeps the model's label as `aiLabel`; a person's (or confirmed) label is never replaced by a later detection; a
+  deleted object stays deleted; a track whose hit falls inside a volume of its kind is adopted onto it. While
+  `Recording` is false (the scanner keeps it in step with the capture) the scan's own tags take no person's change,
+  since Stop has uploaded them; volumes take changes at any time. A new scan keeps the volumes without the last scan's
+  frame references, and `Withdraw` also takes off them what the vision model said (its label, description and facts),
+  keeping measured and a person's facts.
+- **`Export`**: `GlbWriter` is a small glTF 2.0 binary writer with per-node extras, which glTFast's exporter cannot write.
+  `ScanExport` builds the GLB in the web exporter's layout (`room-scan` > `Floor_Ground` > `Room_Unknown` > camera path,
+  `detections`, `scene-planes`, `scene-meshes`, and an estimated floor only without a floor plane), every node stamped
+  with `sessionId` and `capturedAt`, detection nodes named `<safe label>_NNN` with gltf.ts's extras plus `facts`,
+  `factSources`, `aiLabel`, `labelSource`, `origin`, `placement`, `sceneObjectId` and `obb`. As in gltf.ts, only a
+  usable measured box (`scene-volume`, `scene-mesh`) gives `placeholder: false` and `dimensionsEstimated: false`; a
+  `bbox-at-distance` estimate sizes the node and stays a placeholder. Plane and mesh nodes never carry `label`. Meshes
+  past 200,000 vertices are in the sidecar only. The sidecar has the web's keys (no `geo*`: a Quest has no GNSS), the
+  detections in node order with their `objectId`, `sceneGraph` (without the volumes a person deleted), and `device`.
+
 ## The engine layer (`Runtime/Unity`)
+
+- `SceneGraphRecorder` listens to the plane, bounding box and mesh managers and keeps the `SceneGraph`.
+- `DeviceSnapshot` is the sidecar's `device`: model and OS build, app and Unity versions, the XR loader, the OpenXR
+  runtime and the extensions it enabled, refresh rates, battery, heat, permissions and the runtime's performance
+  notifications (`XrPerformanceLog`). Nothing that names the person.
+- `InferClient` is `POST /infer` on the Scan server's client. `DetectionPinner.backend` picks it (the default) or
+  Grounding DINO's `/detect`.
 
 `DetectionPinner` takes the keyframes a `ScanCapture` sends, one detection request at a time and at most one every 2 s.
 Each box becomes a ray from the camera's pose through its centre; `SceneProbe` finds where the ray meets the room (AR
@@ -59,7 +102,16 @@ objects and planes as scan extras v2 to `scan-sessions/<session>/extras.json` on
 route for it, so it is not uploaded.
 
 `SceneDocument.Plane` maps AR Foundation's plane classifications to tags and Meta labels through the same vocabulary as
-the detections (a floor is `floor` and `FLOOR`, a seat `chair` and `OTHER`).
+the detections (a floor is `floor` and `FLOOR`, a seat `chair` and `OTHER`). `SceneDocument.PlaneFromArFoundation` puts
+an AR Foundation plane into the extras' own convention (`ScanPlane`: a rectangle on its pose's x and y, the normal on
++Z): the pose turns by -90° about its x axis and the centre in plane space (x, z) becomes (x, -z). Until 0.2.2 the
+pinner wrote AR Foundation's pose and a centre of (0, 0) instead. The objects of the extras now come from the tag book
+(`ObjectFromTag`: a person's label is the label text, the model's stays as `ai_label`), with the person's `edits` and
+the `consent` they gave.
+
+When it is the capture's finisher, `DetectionPinner` builds the scan with `ScanExport` from the tag book, the scene and
+the camera path, uploads it, keeps a copy in `scan-sessions/<session>/`, and writes `extras.json` there. A pin's card is
+a button: pressing it raises `PinSelected`, and the Scan app's panel renames, confirms or deletes the object.
 
 ## Running the tests
 

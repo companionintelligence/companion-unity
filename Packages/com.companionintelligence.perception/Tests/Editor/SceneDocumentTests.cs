@@ -101,6 +101,50 @@ namespace Companion.Perception.Tests
         }
 
         [Test]
+        public void AnArFoundationPlane_TakesTheExtrasConvention_NormalOnZ()
+        {
+            // AR Foundation: a floor's normal is its pose's +Y, its extents on x and z, its centre in plane space (x, z).
+            ScanPlane floor = SceneDocument.PlaneFromArFoundation("f", PlaneClasses.Floor, PoseF.Identity, new Vec2(0.25, 0.5), 4, 3, null);
+            var q = new Quat(floor.Pose.Rotation.X, floor.Pose.Rotation.Y, floor.Pose.Rotation.Z, floor.Pose.Rotation.W);
+            Vec3 z = SceneMath.Rotate(q, new Vec3(0, 0, 1));
+            Assert.AreEqual(1.0, z.Y, 1e-6, "the pose's +Z is the plane's normal (up for a floor)");
+            Vec3 y = SceneMath.Rotate(q, new Vec3(0, 0, 0) + new Vec3(0, 1, 0));
+            Assert.AreEqual(-1.0, y.Z, 1e-6, "the pose's +Y is AR Foundation's -Z");
+            Assert.AreEqual(new Vec2(0.25, -0.5), floor.Center.Value, "the centre (x, z) is (x, -z) on the new axes");
+            Assert.AreEqual(new Vec2(4, 3), floor.Size.Value);
+            Assert.AreEqual("floor", floor.Label);
+        }
+
+        [Test]
+        public void TheTagBooksObjects_BecomeExtrasObjects_WithTheirSources()
+        {
+            var book = new Tagging.TagBook();
+            book.ObserveTrack(4, "cup", 0.7, new Vec3(0.5, 0.8, 1.5), new Vec3(0, 1, 0), new Tagging.VisionSighting { Score = 0.7 });
+            book.SetVolume("V-1", "table", "TABLE", new OrientedBox(new Vec3(1, 0.4, 2), Quat.Identity, new Vec3(1.2, 0.8, 0.6)), 0);
+            book.AddUser("u1", "kettle", new Vec3(0, 1, 0), null, 0, Created);
+            book.Rename("track-4", "mug", Created);
+            var objects = book.Listed().Select(item => SceneDocument.ObjectFromTag(item, "sess-1")).ToList();
+
+            Assert.AreEqual("sess-1-track-4", objects[0].Id);
+            Assert.AreEqual(ObjectSource.Manual, objects[0].Source, "a person renamed it");
+            Assert.AreEqual("mug", objects[0].Label.Text);
+            Assert.AreEqual("cup", (string)objects[0].Unknown["ai_label"]);
+            Assert.AreEqual("anchor-V-1", objects[1].Id);
+            Assert.AreEqual(ObjectSource.Device, objects[1].Source);
+            Assert.AreEqual("V-1", objects[1].AnchorUuid);
+            Assert.AreEqual(1.2, objects[1].Bounds.Size.X, 1e-9);
+            Assert.AreEqual(0.8, objects[1].Bounds.Size.Y, 1e-9);
+            Assert.AreEqual(0.6, objects[1].Bounds.Size.Z, 1e-9);
+            Assert.AreEqual(ObjectSource.Manual, objects[2].Source);
+            Assert.AreEqual("sess-1-user-u1", objects[2].Id);
+
+            ScanExtras extras = SceneDocument.BuildWithObjects("sess-1", Created, Updated, null, null, objects, null);
+            JObject written = ExtrasWriter.Write(extras);
+            var errors = MiniSchema.Validate(written, JObject.Parse(TestPaths.ReadSchema()));
+            CollectionAssert.IsEmpty(errors, string.Join("; ", errors));
+        }
+
+        [Test]
         public void NonFiniteSizesAndPoints_AreLeftOut()
         {
             ScanPlane plane = SceneDocument.Plane("x", PlaneClasses.Table, PoseF.Identity, double.NaN, 1,

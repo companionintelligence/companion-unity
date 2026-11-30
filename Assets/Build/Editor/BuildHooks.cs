@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Xml.Linq;
@@ -17,6 +18,89 @@ namespace Companion.Build
 
         /// <summary>True while <see cref="CLI"/> makes a development build.</summary>
         public static bool Development { get; internal set; }
+
+        /// <summary>
+        /// The server addresses this build was asked to use, by service name (<c>-scanServerUrl</c>): written into the
+        /// player's streaming assets as <see cref="Companion.Core.Settings.BuildOverrides.FileName"/>. Empty for none.
+        /// </summary>
+        public static IReadOnlyDictionary<string, string> Overrides { get; internal set; } = new Dictionary<string, string>();
+    }
+
+    /// <summary>
+    /// Writes the build's addresses (<see cref="BuildContext.Overrides"/>) into the Android Gradle project's assets, where
+    /// the player's streaming assets go, so a test build points at the test server while every committed asset stays as
+    /// it is. The app reads the file at start (<c>BuildOverridesFile</c>), after the in-app setting. Unity keeps the
+    /// Gradle project between builds, so a build given no addresses removes the file an earlier build wrote.
+    /// </summary>
+    public sealed class BuildOverridesWriter : IPostGenerateGradleAndroidProject
+    {
+        public int callbackOrder => 1200;
+
+        public void OnPostGenerateGradleAndroidProject(string path)
+        {
+            string assets = Path.Combine(path, "src", "main", "assets");
+            IReadOnlyDictionary<string, string> addresses = BuildContext.Current != null ? BuildContext.Overrides : null;
+            if (addresses == null || addresses.Count == 0)
+            {
+                if (RemoveStale(assets)) Debug.Log("[Companion.Build] Removed an earlier build's " + Companion.Core.Settings.BuildOverrides.FileName + " from " + assets);
+                return;
+            }
+            string written = Write(assets, addresses);
+            Debug.Log("[Companion.Build] Wrote the build's addresses (" + string.Join(", ", addresses.Keys) + ") to " + written);
+        }
+
+        /// <summary>Writes the file into <paramref name="assetsFolder"/> and returns its path.</summary>
+        internal static string Write(string assetsFolder, IEnumerable<KeyValuePair<string, string>> addresses)
+        {
+            Directory.CreateDirectory(assetsFolder);
+            string file = Path.Combine(assetsFolder, Companion.Core.Settings.BuildOverrides.FileName);
+            File.WriteAllText(file, Companion.Core.Settings.BuildOverrides.ToJson(addresses));
+            return file;
+        }
+
+        /// <summary>Deletes the file from <paramref name="assetsFolder"/>; true when there was one.</summary>
+        internal static bool RemoveStale(string assetsFolder)
+        {
+            string file = Path.Combine(assetsFolder, Companion.Core.Settings.BuildOverrides.FileName);
+            if (!File.Exists(file)) return false;
+            File.Delete(file);
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// Quest Scan builds declare Horizon OS's system keyboard (<c>oculus.software.overlay_keyboard</c>, not required), so
+    /// TouchScreenKeyboard can show it for the server's address and a tag's name.
+    /// </summary>
+    public sealed class QuestKeyboardManifestPatcher : IPostGenerateGradleAndroidProject
+    {
+        const string Android = "http://schemas.android.com/apk/res/android";
+        public const string OverlayKeyboard = "oculus.software.overlay_keyboard";
+
+        // After the Meta XR Core SDK's manifest step (OVRGradleGeneration, 99999) in development builds: that step removes
+        // the keyboard feature unless the SDK's own project config asks for it.
+        public int callbackOrder => QuestHandTrackingManifestPatcher.AfterMetaSdk;
+
+        public void OnPostGenerateGradleAndroidProject(string path)
+        {
+            var profile = BuildContext.Current;
+            if (profile == null || profile.Device != CompanionDevice.Quest3 || profile.Product != CompanionProduct.Scan) return;
+            var manifestPath = Path.Combine(path, "src", "main", "AndroidManifest.xml");
+            if (File.Exists(manifestPath)) Patch(manifestPath);
+        }
+
+        internal static bool Patch(string manifestPath)
+        {
+            XNamespace android = Android;
+            var doc = XDocument.Load(manifestPath);
+            var root = doc.Root;
+            if (root == null) return false;
+            if (root.Elements("uses-feature").Any(e => (string)e.Attribute(android + "name") == OverlayKeyboard)) return false;
+            root.Add(new XElement("uses-feature", new XAttribute(android + "name", OverlayKeyboard), new XAttribute(android + "required", "false")));
+            doc.Save(manifestPath);
+            Debug.Log("[Companion.Build] Declared " + OverlayKeyboard + " in " + manifestPath);
+            return true;
+        }
     }
 
     /// <summary>
@@ -99,7 +183,7 @@ namespace Companion.Build
         const string Android = "http://schemas.android.com/apk/res/android";
         public const string ExperimentalFeature = "com.oculus.experimental.enabled";
 
-        public int callbackOrder => 1000;
+        public int callbackOrder => QuestHandTrackingManifestPatcher.AfterMetaSdk;
 
         public void OnPostGenerateGradleAndroidProject(string path)
         {
@@ -120,6 +204,56 @@ namespace Companion.Build
                                   new XAttribute(android + "required", "false")));
             doc.Save(manifestPath);
             Debug.Log("[Companion.Build] Declared " + ExperimentalFeature + " for XR Operator in " + manifestPath);
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// Keeps hand tracking in Quest manifests. Release builds get <c>com.oculus.permission.HAND_TRACKING</c> and the
+    /// <c>oculus.software.handtracking</c> feature from XR Hands' OpenXR features. Development builds also carry the Meta
+    /// XR Core SDK (for XR Operator), whose manifest step runs last (OVRGradleGeneration, order 99999) and removes both
+    /// unless its own project config says "controllers and hands": the headset then offers the app no hands at all. This
+    /// runs after that step and puts them back (the feature not required, as the release build has it).
+    /// </summary>
+    public sealed class QuestHandTrackingManifestPatcher : IPostGenerateGradleAndroidProject
+    {
+        const string Android = "http://schemas.android.com/apk/res/android";
+        public const string HandTrackingPermission = "com.oculus.permission.HAND_TRACKING";
+        public const string HandTrackingFeature = "oculus.software.handtracking";
+        /// <summary>After the Meta XR Core SDK's own manifest step (99999).</summary>
+        public const int AfterMetaSdk = 100000;
+
+        public int callbackOrder => AfterMetaSdk;
+
+        public void OnPostGenerateGradleAndroidProject(string path)
+        {
+            var profile = BuildContext.Current;
+            if (profile == null || profile.Device != CompanionDevice.Quest3) return;
+            var manifestPath = Path.Combine(path, "src", "main", "AndroidManifest.xml");
+            if (File.Exists(manifestPath)) Patch(manifestPath);
+        }
+
+        internal static bool Patch(string manifestPath)
+        {
+            XNamespace android = Android;
+            var doc = XDocument.Load(manifestPath);
+            var root = doc.Root;
+            if (root == null) return false;
+            bool changed = false;
+            if (!root.Elements("uses-permission").Any(e => (string)e.Attribute(android + "name") == HandTrackingPermission))
+            {
+                root.Add(new XElement("uses-permission", new XAttribute(android + "name", HandTrackingPermission)));
+                changed = true;
+            }
+            if (!root.Elements("uses-feature").Any(e => (string)e.Attribute(android + "name") == HandTrackingFeature))
+            {
+                root.Add(new XElement("uses-feature", new XAttribute(android + "name", HandTrackingFeature),
+                                      new XAttribute(android + "required", "false")));
+                changed = true;
+            }
+            if (!changed) return false;
+            doc.Save(manifestPath);
+            Debug.Log("[Companion.Build] Declared hand tracking (" + HandTrackingPermission + ", " + HandTrackingFeature + ") in " + manifestPath);
             return true;
         }
     }

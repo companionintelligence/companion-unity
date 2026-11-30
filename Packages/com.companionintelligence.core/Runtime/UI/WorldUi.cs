@@ -1,5 +1,6 @@
 using UnityEngine;
 using UnityEngine.EventSystems;
+using UnityEngine.InputSystem;
 using UnityEngine.UI;
 using UnityEngine.XR.Interaction.Toolkit.UI;
 
@@ -53,14 +54,57 @@ namespace Companion.Core.UI
             module.enableXRInput = true;
             module.enableMouseInput = true;
             module.enableTouchInput = true;
+            UsePointerActions(module);
             return system;
         }
 
+        private static InputActionAsset s_pointerActions;
+
+        /// <summary>
+        /// Gives the module pointer actions that read a touch or a mouse button alike (<c>&lt;Pointer&gt;/position</c> and
+        /// <c>&lt;Pointer&gt;/press</c>). Left on its built-in fallback actions, XR Interaction Toolkit 3.7's module reads a
+        /// touchscreen's position but takes "pressed" only from a mouse, so a phone's taps reach no button. The module
+        /// picks its mode in OnEnable, so it is switched off and on again around the change; registered rays stay.
+        /// </summary>
+        public static void UsePointerActions(XRUIInputModule module)
+        {
+            if (module == null || (module.pointAction != null && module.leftClickAction != null)) return;
+            if (s_pointerActions == null)
+            {
+                s_pointerActions = ScriptableObject.CreateInstance<InputActionAsset>();
+                s_pointerActions.name = "Companion UI pointer";
+                var map = s_pointerActions.AddActionMap("UI");
+                map.AddAction("Point", InputActionType.PassThrough, "<Pointer>/position", expectedControlLayout: "Vector2");
+                map.AddAction("Click", InputActionType.PassThrough, "<Pointer>/press", expectedControlLayout: "Button");
+                map.AddAction("Scroll Wheel", InputActionType.PassThrough, "<Mouse>/scroll", expectedControlLayout: "Vector2");
+            }
+            bool wasEnabled = module.enabled;
+            module.enabled = false;
+            module.pointAction = InputActionReference.Create(s_pointerActions.FindAction("UI/Point", true));
+            module.leftClickAction = InputActionReference.Create(s_pointerActions.FindAction("UI/Click", true));
+            module.scrollWheelAction = InputActionReference.Create(s_pointerActions.FindAction("UI/Scroll Wheel", true));
+            module.enabled = wasEnabled;
+        }
+
+        /// <summary>The text density panels had before it depended on distance: 4 pixels per millimetre.</summary>
+        public const float DefaultPixelsPerMm = 4f;
+
+        /// <summary>
+        /// How many pixels per millimetre to draw text at for a panel read from <paramref name="distanceMetres"/> on a
+        /// headset: about twice what a Quest 3 eye buffer resolves there (render scale 1.25 gives about 15.8 pixels per
+        /// degree at the centre, so 0.9 pixels per millimetre at a metre). Fewer blurs the glyphs; many more makes them
+        /// shimmer, because Unity's dynamic font atlas has no mipmaps and a glyph drawn far larger than it shows is
+        /// sampled sparsely. The old fixed 4 drew a 1.2 m panel's text about 6 times larger than it showed.
+        /// </summary>
+        public static float PixelsPerMm(float distanceMetres) => Mathf.Clamp(1.8f / Mathf.Max(0.1f, distanceMetres), 1f, 6f);
+
         /// <summary>
         /// Makes a world-space canvas of the given size in millimetres, with both raycasters, so XR rays, touch and
-        /// the mouse all reach it. <paramref name="eventCamera"/> is the camera that touch and mouse rays start from.
+        /// the mouse all reach it. <paramref name="eventCamera"/> is the camera that touch and mouse rays start from;
+        /// <paramref name="pixelsPerMm"/> is how densely its text is drawn (see <see cref="PixelsPerMm"/>).
         /// </summary>
-        public static Canvas CreateCanvas(string name, Vector2 sizeMm, Camera eventCamera, Transform parent = null)
+        public static Canvas CreateCanvas(string name, Vector2 sizeMm, Camera eventCamera, Transform parent = null,
+                                          float pixelsPerMm = DefaultPixelsPerMm)
         {
             var go = new GameObject(name, typeof(RectTransform));
             if (parent != null) go.transform.SetParent(parent, false);
@@ -68,8 +112,8 @@ namespace Companion.Core.UI
             canvas.renderMode = RenderMode.WorldSpace;
             canvas.worldCamera = eventCamera;
             var scaler = go.AddComponent<CanvasScaler>();
-            // Rasterise the built-in font at a higher density, so text stays sharp at arm's length.
-            scaler.dynamicPixelsPerUnit = 4f;
+            // A world canvas rasterises its dynamic font at this many pixels per unit (1 unit = 1 mm).
+            scaler.dynamicPixelsPerUnit = pixelsPerMm;
             go.AddComponent<GraphicRaycaster>();
             go.AddComponent<TrackedDeviceGraphicRaycaster>();
             var rect = (RectTransform)go.transform;
@@ -121,6 +165,20 @@ namespace Companion.Core.UI
             var label = AddText(go.transform, "Label", text, fontSize, theme.ButtonText, TextAnchor.MiddleCenter, FontStyle.Bold);
             Stretch((RectTransform)label.transform, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
             return button;
+        }
+
+        /// <summary>A small square marker (a status light) of <paramref name="sizeMm"/>, anchored at its parent's left middle.</summary>
+        public static Image AddDot(Transform parent, string name, Color color, float sizeMm, float leftMm)
+        {
+            var dot = AddImage(parent, name, color);
+            var rect = dot.rectTransform;
+            rect.anchorMin = new Vector2(0f, 0.5f);
+            rect.anchorMax = new Vector2(0f, 0.5f);
+            rect.pivot = new Vector2(0f, 0.5f);
+            rect.sizeDelta = new Vector2(sizeMm, sizeMm);
+            rect.anchoredPosition = new Vector2(leftMm, 0f);
+            dot.raycastTarget = false;
+            return dot;
         }
 
         /// <summary>Anchors a rect between two normalised corners, with offsets in canvas units.</summary>

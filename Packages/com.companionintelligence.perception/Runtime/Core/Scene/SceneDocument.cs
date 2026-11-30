@@ -107,11 +107,39 @@ namespace Companion.Perception.Scene
         }
 
         /// <summary>
+        /// A plane AR Foundation reports, in the extras' own convention (<see cref="ScanPlane"/>: a rectangle on its pose's
+        /// x and y, the normal along the pose's +Z). AR Foundation puts the normal on the plane's +Y and its extents on x
+        /// and z, so the pose turns by -90° about its x axis (<c>arRotation * Euler(-90, 0, 0)</c>: the old +Y becomes the
+        /// new +Z and the old +Z the new -Y), the centre in plane space (x, z) becomes (x, -z), and the size stays.
+        /// </summary>
+        public static ScanPlane PlaneFromArFoundation(string id, uint classifications, PoseF arPose, Vec2 centerInPlaneSpace, double width,
+                                                      double length, IEnumerable<Vec3> boundaryWorld)
+        {
+            Quat turned = SceneMath.Multiply(SceneMath.Normalized(SceneMath.RotationOf(arPose)), SceneMath.AxisAngle(new Vec3(1, 0, 0), -90));
+            var pose = new PoseF(arPose.X, arPose.Y, arPose.Z, (float)turned.X, (float)turned.Y, (float)turned.Z, (float)turned.W);
+            ScanPlane plane = Plane(id, classifications, pose, width, length, boundaryWorld);
+            if (centerInPlaneSpace.IsFinite) plane.Center = new Vec2(centerInPlaneSpace.X, -centerInPlaneSpace.Y);
+            return plane;
+        }
+
+        /// <summary>
         /// The session's document: the space (one per session), the device, the frames, an object per track the table
         /// still holds, and the planes. Bounds are computed from the content.
         /// </summary>
         public static ScanExtras Build(string sessionId, string createdAtUtc, string updatedAtUtc, ScanDevice device,
                                        IEnumerable<ScanFrame> frames, TrackTable tracks, IEnumerable<ScanPlane> planes)
+        {
+            var objects = new List<ScanObject>();
+            if (tracks != null)
+            {
+                foreach (Track track in tracks.Tracks) objects.Add(ScanObject.FromTrack(track, sessionId));
+            }
+            return BuildWithObjects(sessionId, createdAtUtc, updatedAtUtc, device, frames, objects, planes);
+        }
+
+        /// <summary>The session's document with the objects given (the tag book's, <see cref="ObjectFromTag"/>), the planes and the frames.</summary>
+        public static ScanExtras BuildWithObjects(string sessionId, string createdAtUtc, string updatedAtUtc, ScanDevice device,
+                                                  IEnumerable<ScanFrame> frames, IEnumerable<ScanObject> objects, IEnumerable<ScanPlane> planes)
         {
             if (string.IsNullOrEmpty(sessionId)) throw new ArgumentException("a session id is required", nameof(sessionId));
             var extras = new ScanExtras
@@ -126,16 +154,70 @@ namespace Companion.Perception.Scene
                 Device = device,
             };
             if (frames != null) extras.Frames.AddRange(frames);
-            if (tracks != null)
+            if (objects != null)
             {
-                foreach (Track track in tracks.Tracks)
+                foreach (ScanObject item in objects)
                 {
-                    extras.Objects.Add(ScanObject.FromTrack(track, sessionId));
+                    if (item != null) extras.Objects.Add(item);
                 }
             }
             if (planes != null) extras.Planes.AddRange(planes);
             extras.Bounds = extras.ComputeBounds();
             return extras;
+        }
+
+        /// <summary>
+        /// A tag book's object as an extras object (Unity's world, as the rest of the document): a vision track is
+        /// <c>cv</c> with its track's id, a scene volume <c>device</c> with its anchor id and box, a hand-placed tag
+        /// <c>manual</c>. A person's label is the label text; the vision model's stays in <c>ai_label</c>.
+        /// </summary>
+        public static ScanObject ObjectFromTag(Tagging.TaggedObject item, string sessionId)
+        {
+            if (item == null) throw new ArgumentNullException(nameof(item));
+            string tag = TagVocabulary.Default.Normalize(item.Label);
+            var result = new ScanObject
+            {
+                Id = item.TrackId.HasValue ? ScanObject.MakeId(sessionId, item.TrackId.Value)
+                    : item.SceneObjectId != null && item.Origin == Tagging.ObjectOrigin.Scene ? ScanObject.MakeAnchorId(item.SceneObjectId)
+                    : (string.IsNullOrEmpty(sessionId) ? item.Key : sessionId + "-" + item.Key),
+                TrackId = item.TrackId ?? 0,
+                Label = new ScanLabel(item.Label, tag, TagVocabulary.Default.ToSemanticLabel(tag)),
+                Confidence = item.Confidence,
+                Source = item.Origin == Tagging.ObjectOrigin.Scene ? ObjectSource.Device
+                    : item.Origin == Tagging.ObjectOrigin.User || item.ReviewedByUser ? ObjectSource.Manual
+                    : ObjectSource.Cv,
+                Pose = new ScanPose(item.Position, item.Rotation),
+                Normal = item.Normal,
+                AnchorUuid = item.Origin == Tagging.ObjectOrigin.Scene ? item.SceneObjectId : null,
+            };
+            if (item.Box.HasValue && (item.BoxBasis == "scene-volume" || item.BoxBasis == "scene-mesh"))
+            {
+                result.Bounds = WorldBounds(item.Box.Value);
+            }
+            if (item.ImageBox.HasValue)
+            {
+                result.Observations.Add(new ScanObservation { FrameId = item.FrameId ?? string.Empty, Box = item.ImageBox, Score = item.Confidence });
+            }
+            if (!string.IsNullOrEmpty(item.AiLabel) && item.AiLabel != item.Label) result.Unknown["ai_label"] = item.AiLabel;
+            if (!item.Facts.Facts.IsEmpty) result.Unknown["facts"] = item.Facts.Facts.ToJson();
+            if (!string.IsNullOrEmpty(item.Description)) result.Unknown["description"] = item.Description;
+            return result;
+        }
+
+        private static ScanBounds WorldBounds(OrientedBox box)
+        {
+            Vec3 min = new Vec3(double.MaxValue, double.MaxValue, double.MaxValue);
+            Vec3 max = new Vec3(double.MinValue, double.MinValue, double.MinValue);
+            for (int i = 0; i < 8; i++)
+            {
+                var local = new Vec3((i & 1) == 0 ? -box.Size.X / 2 : box.Size.X / 2,
+                                     (i & 2) == 0 ? -box.Size.Y / 2 : box.Size.Y / 2,
+                                     (i & 4) == 0 ? -box.Size.Z / 2 : box.Size.Z / 2);
+                Vec3 corner = SceneMath.Transform(box.Center, SceneMath.Normalized(box.Rotation), local);
+                min = Vec3.Min(min, corner);
+                max = Vec3.Max(max, corner);
+            }
+            return new ScanBounds((min + max) * 0.5, max - min);
         }
 
         private static double Finite(double value)

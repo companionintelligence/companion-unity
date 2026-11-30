@@ -85,6 +85,15 @@ namespace Companion.Capture
             return verdict;
         }
 
+        /// The runtime moved the tracking origin (the person recentred, or the headset re-localised): poses after this
+        /// are in another frame, so the epoch moves on, and the next sample is not compared with one from before.
+        public void OriginChanged(double timeSeconds)
+        {
+            Bump(timeSeconds);
+            _hasLast = false;
+            _lostSinceLastAccepted = false;
+        }
+
         /// True when two poses `dtSeconds` apart differ by more than a head moves in that time.
         public static bool IsJump(PoseF previous, PoseF next, double dtSeconds)
         {

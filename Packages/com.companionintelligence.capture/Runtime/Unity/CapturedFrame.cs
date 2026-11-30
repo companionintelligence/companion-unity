@@ -34,6 +34,15 @@ namespace Companion.Capture
         /// Milliseconds since the Unix epoch, the record's `capturedAt`.
         public long CapturedAtMs { get; }
 
+        /// The camera image's own timestamp, seconds on the runtime's clock (XRCpuImage.timestamp); null when the source has none.
+        public double? ImageTimestamp { get; set; }
+
+        /// The latest camera frame's timestamp before the image was read, nanoseconds (ARCameraFrameEventArgs.timestampNs).
+        public long? FrameTimestampNs { get; set; }
+
+        /// Which camera took it: "left" or "right" on a Quest; null elsewhere.
+        public string Camera { get; set; }
+
         /// The pinhole to cast detection rays with: the frame's own, or one assumed from its field of view.
         public PinholeIntrinsics RayPinhole()
         {

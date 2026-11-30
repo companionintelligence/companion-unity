@@ -90,9 +90,11 @@ namespace Companion.Capture
             }
         }
 
-        /// POST /sessions/:id/keyframes as multipart { image, meta }. A failed attempt is retried only when UploadPolicy
-        /// allows it, with the web client's back-off. Calls back once, with the last attempt's result.
-        public IEnumerator UploadKeyframe(string sessionId, int index, byte[] jpeg, string metaJson, Action<ApiResult> done)
+        /// POST /sessions/:id/keyframes as multipart { image, meta }, with the depth map as `depth` when there is one
+        /// (`meta.depth` describes it; Companion-Scan docs/pipelines/keyframe-depth.md). A failed attempt is retried only
+        /// when UploadPolicy allows it, with the web client's back-off. Calls back once, with the last attempt's result.
+        public IEnumerator UploadKeyframe(string sessionId, int index, byte[] jpeg, string metaJson, Action<ApiResult> done,
+                                          byte[] depthPng = null)
         {
             if (!TryUrl(ScanServer.KeyframesPath(sessionId), out string url, out ApiResult refused))
             {
@@ -108,6 +110,7 @@ namespace Companion.Capture
                     new MultipartFormFileSection("image", jpeg, ScanServer.UploadFileName(index), "image/jpeg"),
                     new MultipartFormDataSection("meta", metaJson),
                 };
+                if (depthPng != null) form.Add(new MultipartFormFileSection("depth", depthPng, ScanServer.DepthUploadFileName(index), "image/png"));
                 using (UnityWebRequest request = UnityWebRequest.Post(url, form))
                 {
                     request.timeout = UploadPolicy.UploadTimeoutSeconds;
@@ -128,6 +131,12 @@ namespace Companion.Capture
         /// POST /sessions/:id/finalize with an empty JSON object: the server counts the keyframes it holds.
         public IEnumerator FinalizeSession(string sessionId, Action<ApiResult> done)
         {
+            yield return FinalizeSession(sessionId, "{}", done);
+        }
+
+        /// POST /sessions/:id/finalize with a body (ScanServer.FinalizeJson): the GLB the session made and its counts.
+        public IEnumerator FinalizeSession(string sessionId, string bodyJson, Action<ApiResult> done)
+        {
             if (!TryUrl(ScanServer.FinalizePath(sessionId), out string url, out ApiResult refused))
             {
                 done(refused);
@@ -135,10 +144,114 @@ namespace Companion.Capture
             }
             using (var request = new UnityWebRequest(url, UnityWebRequest.kHttpVerbPOST))
             {
-                request.uploadHandler = new UploadHandlerRaw(Encoding.UTF8.GetBytes("{}"));
+                request.uploadHandler = new UploadHandlerRaw(Encoding.UTF8.GetBytes(string.IsNullOrEmpty(bodyJson) ? "{}" : bodyJson));
                 request.downloadHandler = new DownloadHandlerBuffer();
                 request.SetRequestHeader("Content-Type", "application/json");
                 request.timeout = UploadPolicy.ControlTimeoutSeconds;
+                Authorize(request);
+                yield return request.SendWebRequest();
+                done(ApiResult.From(request));
+            }
+        }
+
+        /// Seconds the scan upload may take: a room mesh makes the GLB a few megabytes, which a slow tailnet hop needs time for.
+        public const int ScanUploadTimeoutSeconds = 180;
+
+        /// POST /upload-scan as multipart { file (the GLB), metadata (the sidecar JSON) }, as the web client sends a scan.
+        /// Calls back with the result and the stored file name (null when the reply has none). Retried as a keyframe is.
+        public IEnumerator UploadScan(byte[] glb, string fileName, string metadataJson, Action<ApiResult, string> done)
+        {
+            if (glb == null || glb.Length == 0)
+            {
+                done(ApiResult.Refused("no GLB to upload"), null);
+                yield break;
+            }
+            if (glb.LongLength > ScanServer.MaxScanBytes)
+            {
+                done(ApiResult.Refused("the GLB is larger than the server takes (" + glb.LongLength + " bytes)"), null);
+                yield break;
+            }
+            if (!TryUrl(ScanServer.UploadScanPath, out string url, out ApiResult refused))
+            {
+                done(refused, null);
+                yield break;
+            }
+            int generation = _cancelGeneration;
+            ApiResult result = default;
+            for (int attempt = 0; attempt < UploadPolicy.Attempts; attempt++)
+            {
+                var form = new List<IMultipartFormSection>
+                {
+                    new MultipartFormFileSection("file", glb, fileName, "model/gltf-binary"),
+                    new MultipartFormDataSection("metadata", metadataJson ?? "{}"),
+                };
+                using (UnityWebRequest request = UnityWebRequest.Post(url, form))
+                {
+                    request.timeout = ScanUploadTimeoutSeconds;
+                    Authorize(request);
+                    _inflight = request;
+                    yield return request.SendWebRequest();
+                    _inflight = null;
+                    result = ApiResult.From(request);
+                }
+                if (result.Ok || generation != _cancelGeneration || !UploadPolicy.IsRetryable(result.Status)) break;
+                yield return new WaitForSecondsRealtime(UploadPolicy.BackoffSeconds(attempt));
+                if (generation != _cancelGeneration) break;
+            }
+            string stored = null;
+            if (result.Ok && !ScanServer.TryParseUploadReply(result.Body, out stored))
+            {
+                result.Ok = false;
+                result.Error = "the reply names no stored scan: is this the Scan server's address?";
+            }
+            done(result, stored);
+        }
+
+        /// DELETE /scans/:filename: the uploaded scan, its sidecar and the sessions only it names. 404 means already gone.
+        public IEnumerator DeleteScan(string filename, Action<ApiResult> done)
+        {
+            if (!TryUrl(ScanServer.ScanPath(filename), out string url, out ApiResult refused))
+            {
+                done(refused);
+                yield break;
+            }
+            using (var request = new UnityWebRequest(url, UnityWebRequest.kHttpVerbDELETE))
+            {
+                request.downloadHandler = new DownloadHandlerBuffer();
+                request.timeout = UploadPolicy.ControlTimeoutSeconds;
+                Authorize(request);
+                yield return request.SendWebRequest();
+                done(ApiResult.From(request));
+            }
+        }
+
+        /// POSTs one image as multipart `image` (with any extra text fields) to `path` on this server, and calls back with
+        /// the reply: the Scan server's vision model (`POST /infer`) takes a keyframe this way. Not retried: the caller has
+        /// the next frame.
+        public IEnumerator PostImage(string path, byte[] jpeg, string fileName, IList<KeyValuePair<string, string>> fields,
+                                     int timeoutSeconds, Action<ApiResult> done)
+        {
+            if (jpeg == null || jpeg.Length == 0)
+            {
+                done(ApiResult.Refused("no image"));
+                yield break;
+            }
+            if (!TryUrl(path, out string url, out ApiResult refused))
+            {
+                done(refused);
+                yield break;
+            }
+            var form = new List<IMultipartFormSection> { new MultipartFormFileSection("image", jpeg, fileName, "image/jpeg") };
+            if (fields != null)
+            {
+                foreach (KeyValuePair<string, string> field in fields)
+                {
+                    if (!string.IsNullOrEmpty(field.Key) && field.Value != null) form.Add(new MultipartFormDataSection(field.Key, field.Value));
+                }
+            }
+            using (UnityWebRequest request = UnityWebRequest.Post(url, form))
+            {
+                request.timeout = timeoutSeconds;
                 Authorize(request);
                 yield return request.SendWebRequest();
                 done(ApiResult.From(request));
@@ -185,6 +298,22 @@ namespace Companion.Capture
                 ApiResult result = ApiResult.From(request);
                 result.Body = null;
                 done(result, result.Ok ? request.downloadHandler.data : null);
+            }
+        }
+
+        /// GET /health: whether the server answers, and its vision model's state. Sends no token: the route is open.
+        public IEnumerator CheckHealth(Action<ApiResult> done)
+        {
+            if (!TryUrl(ScanServer.HealthPath, out string url, out ApiResult refused))
+            {
+                done(refused);
+                yield break;
+            }
+            using (UnityWebRequest request = UnityWebRequest.Get(url))
+            {
+                request.timeout = UploadPolicy.ControlTimeoutSeconds;
+                yield return request.SendWebRequest();
+                done(ApiResult.From(request));
             }
         }
 

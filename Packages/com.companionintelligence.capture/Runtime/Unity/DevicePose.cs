@@ -39,16 +39,44 @@ namespace Companion.Capture
         /// The camera's pose this frame, and whether it is tracked.
         public bool TryGetCameraPose(out PoseF pose, out bool tracked)
         {
+            return TryGetCameraPose(out pose, out _, out tracked);
+        }
+
+        /// The camera's pose this frame, the head (or AR camera) pose it was made from, and whether it is tracked. Unity's
+        /// convention; on a phone the two are the same.
+        public bool TryGetCameraPose(out PoseF pose, out PoseF head, out bool tracked)
+        {
             pose = default;
+            head = default;
             tracked = false;
             if (_camera == null || _kind == PoseSourceKind.None) return false;
 
             Vector3 p = _camera.position;
             Quaternion q = _camera.rotation;
-            var head = new PoseF(p.x, p.y, p.z, q.x, q.y, q.z, q.w);
+            head = new PoseF(p.x, p.y, p.z, q.x, q.y, q.z, q.w);
             pose = _kind == PoseSourceKind.XrHead && _lensKnown ? CameraExtrinsics.CameraInWorld(head, _headFromCamera) : head;
             tracked = IsTracked();
             return true;
+        }
+
+        /// "tracking" (position and rotation), "limited" (one of them, or a phone's limited state) or "none", for the
+        /// keyframe record.
+        public string TrackingStateName()
+        {
+            if (_camera == null || _kind == PoseSourceKind.None) return "none";
+            if (_isPhone)
+            {
+                if (ARSession.state == ARSessionState.SessionTracking && ARSession.notTrackingReason == NotTrackingReason.None) return "tracking";
+                return ARSession.state == ARSessionState.SessionTracking ? "limited" : "none";
+            }
+            if (_kind == PoseSourceKind.XrHead)
+            {
+                InputDevice device = InputDevices.GetDeviceAtXRNode(XRNode.Head);
+                if (!device.isValid || !device.TryGetFeatureValue(CommonUsages.trackingState, out InputTrackingState state)) return "none";
+                if ((state & Required) == Required) return "tracking";
+                return state != InputTrackingState.None ? "limited" : "none";
+            }
+            return "tracking";
         }
 
         private bool IsTracked()

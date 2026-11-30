@@ -42,21 +42,59 @@ namespace Companion.Build
         public override string ToString() => Name + " (" + Source + ")";
     }
 
-    /// <summary>A bool setting on an OpenXR feature, such as Meta's Camera (Passthrough) "Camera Image Support".</summary>
+    /// <summary>
+    /// A setting on an OpenXR feature: a bool, such as Meta's Camera (Passthrough) "Camera Image Support", or an enum by
+    /// the name of its value, such as Meta's Planes "Plane Provider Type" (<see cref="Enum"/>).
+    /// </summary>
     public readonly struct FeatureSetting
     {
         public string FeatureId { get; }
         public string Member { get; }
+        /// <summary>A bool setting's value (false for an enum setting).</summary>
         public bool Value { get; }
+        /// <summary>An enum setting's value, by name; null for a bool setting.</summary>
+        public string EnumValue { get; }
+        public bool IsEnum => EnumValue != null;
 
         public FeatureSetting(string featureId, string member, bool value)
+            : this(featureId, member, value, null)
+        {
+        }
+
+        private FeatureSetting(string featureId, string member, bool value, string enumValue)
         {
             FeatureId = featureId;
             Member = member;
             Value = value;
+            EnumValue = enumValue;
         }
 
-        public override string ToString() => FeatureId + "." + Member + " = " + Value;
+        /// <summary>An enum setting: the member is set to the value of its enum type named <paramref name="valueName"/>.</summary>
+        public static FeatureSetting Enum(string featureId, string member, string valueName)
+        {
+            if (string.IsNullOrEmpty(valueName)) throw new ArgumentException("an enum setting needs a value name", nameof(valueName));
+            return new FeatureSetting(featureId, member, false, valueName);
+        }
+
+        public override string ToString() => FeatureId + "." + Member + " = " + (IsEnum ? EnumValue : Value.ToString());
+    }
+
+    /// <summary>The eye buffers a headset build renders: the render scale (1.0 is the runtime's default size) and MSAA samples.</summary>
+    public readonly struct RenderQuality
+    {
+        public float RenderScale { get; }
+        public int MsaaSamples { get; }
+
+        public RenderQuality(float renderScale, int msaaSamples)
+        {
+            if (renderScale < 0.1f || renderScale > 2f) throw new ArgumentOutOfRangeException(nameof(renderScale), "URP takes 0.1 to 2");
+            if (msaaSamples != 1 && msaaSamples != 2 && msaaSamples != 4 && msaaSamples != 8)
+                throw new ArgumentOutOfRangeException(nameof(msaaSamples), "1, 2, 4 or 8");
+            RenderScale = renderScale;
+            MsaaSamples = msaaSamples;
+        }
+
+        public override string ToString() => "scale " + RenderScale.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) + ", MSAA " + MsaaSamples + "x";
     }
 
     /// <summary>Everything one of the 18 builds needs: target, XR route, loader, features, scenes, ids and icon.</summary>
@@ -71,11 +109,14 @@ namespace Companion.Build
         public IReadOnlyList<VendorPackage> Packages { get; }
         public IReadOnlyList<FeatureSetting> FeatureSettings { get; }
         public string Notes { get; }
+        /// <summary>The eye buffers this build sets on the URP asset for the build (RenderConfigurator), or null for the asset's own.</summary>
+        public RenderQuality? Render { get; }
 
         public BuildProfile(CompanionProduct product, CompanionDevice device, XrRoute route, IEnumerable<string> loaders,
                             IEnumerable<string> featureSets, IEnumerable<string> features, IEnumerable<VendorPackage> packages,
-                            string notes, IEnumerable<FeatureSetting> featureSettings = null)
+                            string notes, IEnumerable<FeatureSetting> featureSettings = null, RenderQuality? render = null)
         {
+            Render = render;
             Product = product;
             Device = device;
             Route = route;

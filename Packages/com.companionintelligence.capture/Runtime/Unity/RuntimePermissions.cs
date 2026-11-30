@@ -9,12 +9,26 @@ using UnityEngine.Android;
 namespace Companion.Capture
 {
     /// Asks for the Android runtime permissions a capture profile lists, and waits for the answers. Each one must also be
-    /// declared in the manifest (the XR packages add theirs: Meta OpenXR the headset camera, Android XR scene
+    /// declared in the manifest (the XR packages add theirs: Meta OpenXR the headset camera and USE_SCENE, Android XR scene
     /// understanding), or Android refuses it without asking. Elsewhere it does nothing: iOS asks on the camera's first use.
+    ///
+    /// Meta's providers check their permission once, when they start: a camera or scene manager that started before the
+    /// grant stays without data until it is started again. Callers compare IsGranted before and after the request and
+    /// restart what was waiting (ScanCapture restarts the camera; the Scan app enables its scene managers after the grant).
     public static class RuntimePermissions
     {
         /// How long the prompt may take before the capture goes on without the permission.
         public const float WaitSeconds = 60f;
+
+        /// Whether the person has granted `permission`. True outside an Android player, where nothing is asked.
+        public static bool IsGranted(string permission)
+        {
+#if UNITY_ANDROID && !UNITY_EDITOR
+            return !string.IsNullOrEmpty(permission) && Permission.HasUserAuthorizedPermission(permission);
+#else
+            return true;
+#endif
+        }
 
         /// Asks for every permission not yet granted; `done` gets the ones that were refused (empty when all were granted).
         public static IEnumerator Request(IEnumerable<string> permissions, Action<List<string>> done)

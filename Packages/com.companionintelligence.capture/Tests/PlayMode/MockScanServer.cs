@@ -23,13 +23,25 @@ namespace Companion.Capture.Tests.PlayMode
             public string ImageType;
         }
 
+        internal sealed class Upload
+        {
+            public string StoredName;
+            public string FileName;
+            public string FileType;
+            public byte[] Bytes;
+            public string Metadata;
+        }
+
         private readonly HttpListener _listener = new HttpListener();
         private readonly Thread _thread;
         private readonly object _lock = new object();
         private readonly List<string> _sessions = new List<string>();
         private readonly List<Keyframe> _keyframes = new List<Keyframe>();
         private readonly List<string> _finalized = new List<string>();
+        private readonly List<string> _finalizeBodies = new List<string>();
         private readonly List<string> _deleted = new List<string>();
+        private readonly List<Upload> _uploads = new List<Upload>();
+        private readonly List<string> _deletedScans = new List<string>();
         private int _failKeyframes;
         private volatile bool _running = true;
 
@@ -52,7 +64,11 @@ namespace Companion.Capture.Tests.PlayMode
         public string[] Sessions { get { lock (_lock) return _sessions.ToArray(); } }
         public Keyframe[] Keyframes { get { lock (_lock) return _keyframes.ToArray(); } }
         public string[] Finalized { get { lock (_lock) return _finalized.ToArray(); } }
+        /// The JSON bodies of the finalize calls, in order.
+        public string[] FinalizeBodies { get { lock (_lock) return _finalizeBodies.ToArray(); } }
         public string[] Deleted { get { lock (_lock) return _deleted.ToArray(); } }
+        public Upload[] Uploads { get { lock (_lock) return _uploads.ToArray(); } }
+        public string[] DeletedScans { get { lock (_lock) return _deletedScans.ToArray(); } }
 
         /// The next `count` keyframe uploads answer 503, as a server that is down for a moment would.
         public void FailNextKeyframes(int count)
@@ -99,6 +115,39 @@ namespace Companion.Capture.Tests.PlayMode
                     _sessions.Add(id);
                 }
                 Reply(context, 201, "{\"sessionId\":\"" + id + "\",\"startedAt\":\"2026-11-25T00:00:00.000Z\",\"keyframeCount\":0}");
+                return;
+            }
+            if (method == "POST" && parts.Length == 1 && parts[0] == "upload-scan")
+            {
+                // server/main.ts: multipart { file (.glb), metadata? }; the stored name gets a time prefix.
+                Dictionary<string, Part> form = Multipart(ReadAll(request.InputStream), request.ContentType);
+                if (!form.TryGetValue("file", out Part file) || file.FileName == null) { Reply(context, 400, "{\"error\":\"Missing file field (expected .glb)\"}"); return; }
+                string stored;
+                lock (_lock)
+                {
+                    stored = "1764324000" + _uploads.Count + "_" + file.FileName;
+                    _uploads.Add(new Upload
+                    {
+                        StoredName = stored,
+                        FileName = file.FileName,
+                        FileType = file.ContentType,
+                        Bytes = file.Data,
+                        Metadata = form.TryGetValue("metadata", out Part metadata) ? Encoding.UTF8.GetString(metadata.Data) : null,
+                    });
+                }
+                Reply(context, 200, "{\"filename\":" + JsonText.Quote(stored) + ",\"size\":" + file.Data.Length + ",\"job\":\"job-1\"}");
+                return;
+            }
+            if (method == "DELETE" && parts.Length == 2 && parts[0] == "scans")
+            {
+                string name = Uri.UnescapeDataString(parts[1]);
+                bool known;
+                lock (_lock)
+                {
+                    known = _uploads.Exists(u => u.StoredName == name) && !_deletedScans.Contains(name);
+                    if (known) _deletedScans.Add(name);
+                }
+                Reply(context, known ? 200 : 404, known ? "{\"deleted\":true}" : "{\"error\":\"Scan not found\"}");
                 return;
             }
             if (parts.Length >= 2 && parts[0] == "sessions")
@@ -149,9 +198,11 @@ namespace Companion.Capture.Tests.PlayMode
                 if (method == "POST" && parts.Length == 3 && parts[2] == "finalize")
                 {
                     int count;
+                    string body = Encoding.UTF8.GetString(ReadAll(request.InputStream));
                     lock (_lock)
                     {
                         _finalized.Add(id);
+                        _finalizeBodies.Add(body);
                         count = _keyframes.FindAll(k => k.SessionId == id).Count;
                     }
                     Reply(context, 200, "{\"sessionId\":\"" + id + "\",\"keyframeCount\":" + count + ",\"finalizedAt\":\"2026-11-25T00:00:01.000Z\"}");

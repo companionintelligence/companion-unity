@@ -1,0 +1,31 @@
+{
+    "name": "Companion.Apps.Scan.Tests.Editor",
+    "rootNamespace": "Companion.Apps.Scan.Tests",
+    "references": [
+        "Companion.Apps.Scan",
+        "Companion.Capture",
+        "Companion.Capture.Runtime",
+        "Companion.Perception",
+        "Companion.Perception.Runtime",
+        "Companion.Core",
+        "Companion.Core.Shared",
+        "Companion.Core.UI",
+        "UnityEngine.TestRunner",
+        "UnityEditor.TestRunner"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": true,
+    "precompiledReferences": [
+        "nunit.framework.dll"
+    ],
+    "autoReferenced": false,
+    "defineConstraints": [
+        "UNITY_INCLUDE_TESTS"
+    ],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

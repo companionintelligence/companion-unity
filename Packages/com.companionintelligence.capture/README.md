@@ -39,6 +39,13 @@ Camera frames with poses on each device, keyframe selection, and Scan server ses
 - **The record says what it is.** Beside the web client's fields, a keyframe record can carry `scaleMode`
   (`native-metric`: ARCore, ARKit and OpenXR give metres), `device`, `poseSource` (`camera`, `head+lens` or `head`) and
   `intrinsics.source`. The server keeps them in `keyframes.jsonl` as sent.
+- **A Quest keyframe carries a depth map.** It is the headset's environment depth of the moment, the left eye's view, as a
+  16-bit greyscale PNG (`Png16`) in millimetres along the view's axis, 0 for no data, row 0 at the top. It goes beside
+  the image as the upload's `depth` file, and `meta.depth` (`KeyframeDepthRecord`) gives the view's own pose, pinhole
+  intrinsics (`DepthMath.FromFov`), time and near plane. The view is the depth sensor's, not the camera's: the server
+  lines the two up. Values become metres as AR Foundation linearises them to draw occlusion
+  (`DepthMath.DepthBufferToMetres`), and nearer than 0.2 m is no data. The build removes the person's hands from the
+  depth. Companion-Scan's `docs/pipelines/keyframe-depth.md` is the contract.
 - **Epochs also move on a tracking jump** (0.30 m or 25° between samples less than 100 ms apart), the Quest app's rule,
   not only after a loss, and they start at 0 in each session.
 - **No address handling here.** Addresses come from Companion Core's `ServiceEndpoints`, whose cleartext policy keeps a
@@ -48,23 +55,50 @@ Camera frames with poses on each device, keyframe selection, and Scan server ses
 
 `CaptureProfile.ForDeviceId` is the table, keyed by Companion Core's device ids:
 
-| Device | Frames | Pose | Intrinsics | Uploads |
-| --- | --- | --- | --- | --- |
-| `quest3` | AR Foundation CPU image from Meta OpenXR 2.7 (the left passthrough camera; "Camera Image Support" on, API 32+) | OpenXR head pose with the lens offset from Camera2 `LENS_POSE_*` | Meta OpenXR's `TryGetIntrinsics` | yes |
-| `pico4pro` | none: PICO gives a consumer app no camera frames (Camera Pack is for its enterprise headsets) | OpenXR head pose | none | no: poses and scene data stay on the headset |
-| `aura` | `WebCamTexture` on camera 0 (Unity's Android XR camera subsystem has no image capture) | OpenXR head pose; the HAL reports no lens pose | Camera2 focal-length estimate | yes |
-| `android` | ARCore CPU image | the AR camera's pose | ARCore's | yes |
-| `ios` | ARKit CPU image | the AR camera's pose | ARKit's | yes |
-| `macos` | none: the viewer | none | none | no |
+| Device | Frames | Pose | Intrinsics | Depth | Uploads |
+| --- | --- | --- | --- | --- | --- |
+| `quest3` | AR Foundation CPU image from Meta OpenXR 2.7 (the left passthrough camera; "Camera Image Support" on, API 32+) | OpenXR head pose with the lens offset from Camera2 `LENS_POSE_*` | Meta OpenXR's `TryGetIntrinsics` | environment depth through "Meta Quest: Occlusion", hands removed | yes |
+| `pico4pro` | none: PICO gives a consumer app no camera frames (Camera Pack is for its enterprise headsets) | OpenXR head pose | none | none | no: poses and scene data stay on the headset |
+| `aura` | `WebCamTexture` on camera 0 (Unity's Android XR camera subsystem has no image capture) | OpenXR head pose; the HAL reports no lens pose | Camera2 focal-length estimate | none | yes |
+| `android` | ARCore CPU image | the AR camera's pose | ARCore's | none | yes |
+| `ios` | ARKit CPU image | the AR camera's pose | ARKit's | none | yes |
+| `macos` | none: the viewer | none | none | none | no |
 
 ## The engine layer (`Runtime/Unity`)
 
+- **`EnvironmentDepthCapture`** reads the depth map a keyframe carries where the profile says the device has one
+  (`CaptureProfile.EnvironmentDepth`). It runs an `AROcclusionManager` on the rig camera only while a scan records,
+  keeps the newest occlusion frame (the depth texture array, each eye's pose and field of view, the near and far
+  planes), and on each keyframe reads the left eye's slice back from the GPU. The view's pose is taken into world space
+  by the camera's parent, as the camera's own pose is. A device without depth, a frame not yet received or a readback
+  that fails sends the keyframe without it.
+
 - **`ScanCapture`** runs one scan: Start (after the app's consent step) opens a Scan server session, each frame asks
   `KeyframeGate` whether to take a keyframe, the frame source encodes it off the main thread, and `ScanServerClient`
-  uploads it (one in flight, the web client's retries and its 10 s pause after a failure). Stop finalizes; Withdraw
-  cancels the upload in flight and deletes the session's frames (`DELETE /sessions/:id`); leaving the app finalizes.
-  Where the device gives no frames, `LocalSessionRecorder` keeps pose-only records on the device instead. Its
-  `KeyframeCaptured` event hands each keyframe to the perception package. From the Aura scaffold's `AuraScanController`.
+  uploads it (one in flight, the web client's retries and its 10 s pause after a failure). Stop lets its `Finisher`
+  (`IScanFinisher`, the perception package's `DetectionPinner`) build and upload the scan's GLB and sidecar
+  (`POST /upload-scan`), then finalizes the session with `{glbFilename, detectionCount, poseCount}`; Withdraw cancels the
+  upload in flight and deletes the uploaded scan (`DELETE /scans/:filename`) and the session's frames
+  (`DELETE /sessions/:id`) on the server the session ran on, even when `SetClient` has since pointed the capture at
+  another one (that one takes the next scan); a scan that lands while the withdrawal runs is deleted once its name
+  comes back. Leaving the app finalizes. Where the device gives no frames, `LocalSessionRecorder` keeps
+  pose-only records on the device instead. Its `KeyframeCaptured` event hands each keyframe to the perception package.
+  From the Aura scaffold's `AuraScanController`.
+  - A headset camera permission granted at Start restarts the camera manager: Meta's provider checks it once, when it
+    starts, and the rig started it before anyone asked (on Quest the restart drops passthrough for a frame).
+  - It samples the camera path (every 0.25 s while tracked, and at each keyframe) for the scan's GLB.
+  - A recentre (`XRInputSubsystem.trackingOriginUpdated`) starts a new epoch (`KeyframeGate.OriginChanged`).
+  - Each keyframe record carries its own facts beside the session's (`KeyframeContext`): `camera`, `imageTimestamp`
+    (`XRCpuImage.timestamp`), `frameTimestampNs` (the latest `frameReceived`), `headPose` (before the lens offset),
+    `lens` (Camera2's lens pose and calibration, Meta's vendor keys), `trackingState`, `battery` and `thermal`
+    (`DeviceStatus`: SystemInfo, and Android's PowerManager over JNI, read at most every 10 s). The server keeps them
+    in `keyframes.jsonl` as sent.
+- **`XrPlatform`** reaches what only one vendor's provider does without referencing it. `Runtime/Quest`
+  (`Companion.Capture.Quest`: Android and the Editor, Quest Scan builds only) fills it with Meta OpenXR's scene capture
+  (Space Setup, `MetaOpenXRSessionSubsystem.TryRequestSceneCapture`) and display refresh rates, so the iOS and other
+  Android builds compile without Meta's assembly.
+- **`CaptureProfile.ScenePermissions`** is what the room's scene model needs (Quest: `com.oculus.permission.USE_SCENE`);
+  the app asks for it before it starts the scene managers.
 - **Frame sources** (`IFrameSource`):
   - `ArCpuImageFrameSource`: AR Foundation's CPU image, converted to RGBA at a 1280 px long edge, turned upright for a
     phone's orientation, intrinsics from `ARCameraManager.TryGetIntrinsics`. It asks once for the camera
@@ -107,7 +141,13 @@ None of this has run on a device. Each check answers what the code cannot.
 5. **Lens offset, Quest.** A keyframe's pose should be about 5 cm forward of and below the head; `poseSource` is
    `head+lens`. A wrong sign shows as a reconstruction that drifts with head rotation.
 6. **PICO 4 Pro.** Start keeps `poses.jsonl` under `scan-sessions/local-*/`; nothing is uploaded.
-7. **Withdraw.** The session's frames are deleted on the server (200), and a repeat returns 404.
+7. **Withdraw.** The session's frames are deleted on the server (200), and a repeat returns 404. After a finished scan,
+   the uploaded scan is deleted too (`DELETE /scans/:filename`).
+8. **Quest 3, first run.** With the headset camera granted at the first Start scan, frames arrive without restarting
+   the app (`[scan] restarted the camera after the headset camera permission was granted`), and passthrough comes back.
+9. **Quest 3, keyframe facts.** `keyframes.jsonl` lines carry `camera: "left"`, `imageTimestamp`, `frameTimestampNs`,
+   `headPose`, `lens`, `trackingState`, `battery` and `thermal`; check the thermal values change on a warm headset.
+10. **Recentre.** Holding the Meta button to recentre during a scan moves `epoch` on by one in the next keyframe.
 
 ## Running the tests
 

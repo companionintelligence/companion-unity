@@ -199,6 +199,9 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             }
             RectTransform panel = (RectTransform)app.Panel.transform;
             Assert.AreEqual(ScanApp.HandPanelSize, panel.rect.size);
+            Assert.IsFalse(app.Panel.OnScreen, "headsets keep their hand panel: a screen overlay never reaches the eye buffers");
+            Assert.AreEqual(RenderMode.WorldSpace, app.Panel.Canvas.renderMode);
+            Assert.IsNull(app.Dock, "the phone's dock is the phone's");
         }
 
         [UnityTest]

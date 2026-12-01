@@ -40,11 +40,15 @@ namespace Companion.Apps.Compass
 
         public bool Selected
         {
+            get => _selected;
             set
             {
+                _selected = value;
                 if (_fill != null) _fill.color = value ? Color.Lerp(_theme.Panel, _theme.Accent, 0.45f) : _theme.Panel;
             }
         }
+
+        private bool _selected;
 
         public static PlaceLabel Create(GeoSession session, Place place, int stack, UiTheme theme, Camera viewer, float renderDistanceM)
         {

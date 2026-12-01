@@ -59,6 +59,8 @@ namespace Companion.Apps.Compass
             Settings,
             Account,
             History,
+            Search,
+            Filters,
         }
 
         private CompanionAccount _account;
@@ -83,6 +85,13 @@ namespace Companion.Apps.Compass
         private PhotoViewer _viewer;
         private TrailRibbon _ribbon;
         private HistoryPages _history;
+        private CompassFilters _filters;
+        private FiltersPages _filtersPages;
+        private SearchPages _search;
+        private GuideArrow _arrow;
+        // The place picked from search, an event's card or (from slice 3) a label: its pin is highlighted and the guide
+        // arrow points to it until it is cleared.
+        private Place _selected;
         private string _memoryUrlSource;
         private string _memoryKeySource;
         private float _nextStatus;
@@ -115,13 +124,11 @@ namespace Companion.Apps.Compass
             AddSources(traits, launch);
             EnsureTrailSource();
 
-            _feed = new PlaceFeed
-            {
-                Memory = settings == null || settings.memories ? _memory : null,
-                RadiusM = settings != null ? settings.placeRadiusM : 5000,
-                UseWikipedia = settings == null || settings.wikipedia,
-                UseOverpass = settings == null || settings.openStreetMap,
-            };
+            _filters = new CompassFilters((settings != null ? settings.placeRadiusM : 5000) / 1000.0);
+            _filters.Load();
+            _feed = new PlaceFeed();
+            ConfigureFeed();
+            _filters.Changed += OnFiltersChanged;
             _feed.Changed += LayOutLabels;
             // Counts and failures only (no coordinates or addresses), so a device log says what each source answered.
             _feed.Changed += () => Debug.Log("[Compass] Places refreshed: " + _feed.Describe() + "; " + _labels.Count + " labels.");
@@ -138,6 +145,14 @@ namespace Companion.Apps.Compass
             {
                 _settingsNote = null;
                 ShowSettings();
+            }, Select, (start, end) => _filters.SetCustomRange(start, end));
+            _arrow = GuideArrow.Create(_session, _rig.Camera, _theme);
+            _arrow.transform.SetParent(transform, false);
+            _filtersPages = new FiltersPages(_ui, _filters, _memory, ShowHome);
+            _search = new SearchPages(_ui, _memory, _session, _feed, _filters, _media, _viewer, _keyboard, ShowHome, Select, ClearSelection, place =>
+            {
+                _mode = Mode.Home;
+                StartAimAtPlace(place);
             });
             // The Companion Account on the Scan server (Settings > Companion Account). Compass sends the token nowhere: its
             // own servers do not take it. A kept sign-in is checked with whoami once the address is known.
@@ -161,6 +176,15 @@ namespace Companion.Apps.Compass
         internal CompassMedia Media => _media;
         internal HistoryPages History => _history;
         internal PhotoViewer Viewer => _viewer;
+
+        /// <summary>The filters, search, the guide arrow and the selected place (tests read them).</summary>
+        internal CompassFilters Filters => _filters;
+        internal SearchPages Search => _search;
+        internal GuideArrow Arrow => _arrow;
+        internal Place Selected => _selected;
+
+        /// <summary>Tests only: the system keyboard came back with <paramref name="text"/> for a search.</summary>
+        internal void TypedSearchForTests(string text) => _search.Run(text);
 
         /// <summary>Tests only: the system keyboard came back with <paramref name="text"/> for the position.</summary>
         internal void TypedPositionForTests(string text) => OnTypedPosition(text);
@@ -303,9 +327,10 @@ namespace Companion.Apps.Compass
                     _session.Declination.DeclinationDeg >= 0 ? "E" : "W")
                 : string.Empty;
             string places = _labels.Count + " labels · " + _feed.Describe();
-            // ODbL asks for the attribution wherever OpenStreetMap data is shown.
+            // ODbL asks for the attribution wherever OpenStreetMap data is shown, and Wikipedia for its own: every source
+            // that is on is credited, whatever else is filtered.
             return position + " · " + north + (declination.Length > 0 ? " · " + declination : string.Empty) + "\n" + places +
-                   "\nPlaces from Wikipedia and © OpenStreetMap contributors";
+                   "\n" + _filters.Attribution();
         }
 
         private static string KindName(FixKind kind)
@@ -340,9 +365,16 @@ namespace Companion.Apps.Compass
             var options = new SelectionOptions
             {
                 MaxLabels = settings != null ? settings.maxLabels : 30,
-                MaxDistanceM = settings != null ? settings.maxLabelDistanceM : 20000,
+                MaxDistanceM = Math.Min(_filters.RadiusM, settings != null ? settings.maxLabelDistanceM : 20000),
             };
-            List<LabelledPlace> chosen = PlaceSelection.Select(_feed.Places(), here.Value, options);
+            List<LabelledPlace> chosen = PlaceSelection.Select(VisiblePlaces(), here.Value, options);
+            if (_selected != null && chosen.All(l => l.Place.Id != _selected.Id))
+            {
+                // The selected place keeps its pin whatever the filters or the radius say.
+                chosen.Add(new LabelledPlace(_selected,
+                    Geodesy.HaversineDistanceM(here.Value.LatitudeDeg, here.Value.LongitudeDeg, _selected.LatitudeDeg, _selected.LongitudeDeg),
+                    Geodesy.BearingDeg(here.Value.LatitudeDeg, here.Value.LongitudeDeg, _selected.LatitudeDeg, _selected.LongitudeDeg), 0));
+            }
             var keep = new HashSet<string>();
             foreach (LabelledPlace l in chosen)
             {
@@ -354,6 +386,7 @@ namespace Companion.Apps.Compass
                 }
                 PlaceLabel label = PlaceLabel.Create(_session, l.Place, l.Stack, _theme, _rig.Camera, RenderDistance);
                 label.Clicked += OnLabelClicked;
+                label.Selected = _selected != null && l.Place.Id == _selected.Id;
                 _labels[l.Place.Id] = label;
             }
             foreach (string id in _labels.Keys.Where(id => !keep.Contains(id)).ToList())
@@ -362,6 +395,67 @@ namespace Companion.Apps.Compass
                 _labels.Remove(id);
             }
         }
+
+        /// <summary>The feed's places the filters let through.</summary>
+        private IEnumerable<Place> VisiblePlaces()
+        {
+            DateTime now = DateTime.UtcNow;
+            return _feed.Places().Where(p => _filters.Accepts(p, now));
+        }
+
+        // ---- Filters ------------------------------------------------------------------------------------------------
+
+        /// <summary>The feed asks what the filters and the build's switches allow, as far as the filters' radius.</summary>
+        private void ConfigureFeed()
+        {
+            DateTime now = DateTime.UtcNow;
+            _feed.Memory = (settings == null || settings.memories) && _filters.Has(CompassFilters.Source.Memories) ? _memory : null;
+            _feed.RadiusM = _filters.RadiusM;
+            _feed.UseWikipedia = (settings == null || settings.wikipedia) && _filters.Has(CompassFilters.Source.Wikipedia);
+            _feed.UseOverpass = settings == null || settings.openStreetMap;
+            _feed.OverpassParts = _filters.OverpassParts;
+            _feed.MemoriesSinceUtc = _filters.MemoriesSinceUtc(now);
+            _feed.MemoriesUntilUtc = _filters.MemoriesUntilUtc;
+            _feed.MemoryEventTypes = _filters.EventTypes != null ? _filters.EventTypes.ToList() : null;
+        }
+
+        /// <summary>A filter changed: the feed asks again what it now needs, and the labels follow at once.</summary>
+        private void OnFiltersChanged()
+        {
+            ConfigureFeed();
+            LayOutLabels();
+            GeoPoint? here = _session.DevicePosition;
+            if (here.HasValue) _feed.RefreshAsync(here.Value).Forget();
+        }
+
+        // ---- Selection ----------------------------------------------------------------------------------------------
+
+        /// <summary>Selects a place: its pin (put in the world when it has none) is highlighted and the guide arrow points to it.</summary>
+        private void Select(Place place)
+        {
+            if (place == null) return;
+            _selected = place;
+            if (_feed.Places().All(p => p.Id != place.Id)) _feed.Put(SelectedFeedSource, new List<Place> { place });
+            else LayOutLabels();
+            HighlightSelected();
+            _arrow.Point(place);
+        }
+
+        private void ClearSelection()
+        {
+            _selected = null;
+            _arrow.Clear();
+            _feed.Put(SelectedFeedSource, new List<Place>());
+            HighlightSelected();
+        }
+
+        private void HighlightSelected()
+        {
+            foreach (PlaceLabel label in _labels.Values) label.Selected = _selected != null && label.Place.Id == _selected.Id;
+        }
+
+        /// <summary>The place feed's source for a selected place that had no pin.</summary>
+        public const string SelectedFeedSource = "Selected";
 
         private void OnLabelClicked(PlaceLabel label)
         {
@@ -397,6 +491,20 @@ namespace Companion.Apps.Compass
                 _mode = Mode.History;
                 _ui.ReticleVisible = false;
                 _history.ShowHistory();
+            }));
+            screen.Actions.Add(("Search", () =>
+            {
+                _message = null;
+                _mode = Mode.Search;
+                _ui.ReticleVisible = false;
+                _search.Begin();
+            }));
+            screen.Actions.Add(("Filters", () =>
+            {
+                _message = null;
+                _mode = Mode.Filters;
+                _ui.ReticleVisible = false;
+                _filtersPages.ShowFilters();
             }));
             screen.Actions.Add(("Refresh", () =>
             {
@@ -616,7 +724,7 @@ namespace Companion.Apps.Compass
             var screen = new CompassUi.Screen { Title = "Aim at a place", Body = "Pick a place you can see from here, or tap its label." };
             if (here.HasValue)
             {
-                foreach (LabelledPlace l in PlaceSelection.Select(_feed.Places(), here.Value)
+                foreach (LabelledPlace l in PlaceSelection.Select(VisiblePlaces(), here.Value)
                              .Where(l => _session.TargetPlace(l.Place).Ok)
                              .OrderBy(l => l.Place.Source == PlaceSource.Memory ? 1 : 0)
                              .ThenBy(l => l.DistanceM)
@@ -657,7 +765,7 @@ namespace Companion.Apps.Compass
             screen.Actions.Add(("Set", () => ConfirmAim(_session.TargetPlace(_aimPlace), _aimPlace.Name)));
             screen.Actions.Add(("Cancel", () =>
             {
-                foreach (PlaceLabel label in _labels.Values) label.Selected = false;
+                HighlightSelected();
                 ShowHome();
             }));
             _ui.Show(screen);
@@ -668,7 +776,7 @@ namespace Companion.Apps.Compass
             _message = _session.ConfirmAim(target, out string problem)
                 ? string.Format(CultureInfo.InvariantCulture, "North set from {0} (±{1:0.0}°).", what, target.SigmaDeg)
                 : problem;
-            foreach (PlaceLabel label in _labels.Values) label.Selected = false;
+            HighlightSelected();
             ShowHome();
         }
 
@@ -689,7 +797,7 @@ namespace Companion.Apps.Compass
             GeoPoint? here = _session.DevicePosition;
             if (here.HasValue)
             {
-                foreach (LabelledPlace l in PlaceSelection.Select(_feed.Places(), here.Value).OrderBy(l => l.DistanceM).Take(4))
+                foreach (LabelledPlace l in PlaceSelection.Select(VisiblePlaces(), here.Value).OrderBy(l => l.DistanceM).Take(4))
                 {
                     Place place = l.Place;
                     screen.List.Add(("I am at " + Short(place.Name), () =>

@@ -1,0 +1,363 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Threading.Tasks;
+using Companion.Geo;
+using Companion.Geo.History;
+using Companion.Geo.Places;
+using Companion.Geo.Unity;
+using UnityEngine;
+
+namespace Companion.Apps.Compass
+{
+    /// <summary>
+    /// Search and a place's card. A search matches the names of the places around the user (every source the feed has,
+    /// whatever the filters show) and asks the user's Memory (<c>search(query)</c> with a location, within the filters'
+    /// radius, time range and kinds). Each result says how far the place is and in which direction; picking one selects
+    /// it (its pin is highlighted, the guide arrow turns to it) and opens its card. The card has the place's source,
+    /// distance, bearing and picture, and Aim here, Photos and Clear.
+    /// </summary>
+    public sealed class SearchPages
+    {
+        public const int PerPage = 8;
+        public const int MemoryResults = 20;
+
+        /// <summary>A search result: a place, where it is from here, and how well its name matched.</summary>
+        public sealed class Result
+        {
+            public Place Place;
+            public double DistanceM;
+            public double BearingDeg;
+            /// <summary>3 the whole name, 2 its start, 1 a word's start, 0 a Memory result (Memory ranks those).</summary>
+            public int Match;
+            public bool FromMemory;
+        }
+
+        private readonly CompassUi _ui;
+        private readonly MemoryConnection _memory;
+        private readonly GeoSession _session;
+        private readonly PlaceFeed _feed;
+        private readonly CompassFilters _filters;
+        private readonly CompassMedia _media;
+        private readonly PhotoViewer _viewer;
+        private readonly SystemKeyboard _keyboard;
+        private readonly Action _home;
+        private readonly Action<Place> _select;
+        private readonly Action _clear;
+        private readonly Action<Place> _aim;
+
+        private string _query;
+        private List<Result> _results = new List<Result>();
+        private bool _memoryLoading;
+        private string _memoryNote;
+        private int _page;
+        private int _shownVersion = -1;
+        private bool _onResults;
+
+        internal SearchPages(CompassUi ui, MemoryConnection memory, GeoSession session, PlaceFeed feed, CompassFilters filters, CompassMedia media,
+            PhotoViewer viewer, SystemKeyboard keyboard, Action home, Action<Place> select, Action clear, Action<Place> aim)
+        {
+            _ui = ui;
+            _memory = memory;
+            _session = session;
+            _feed = feed;
+            _filters = filters;
+            _media = media;
+            _viewer = viewer;
+            _keyboard = keyboard;
+            _home = home;
+            _select = select;
+            _clear = clear;
+            _aim = aim;
+        }
+
+        public string Query => _query;
+        public IReadOnlyList<Result> Results => _results;
+
+        /// <summary>Home > Search: the keyboard opens for the words; the page shows the last results meanwhile.</summary>
+        public void Begin()
+        {
+            ShowResults();
+            if (!_keyboard.Open("search", _query ?? string.Empty, TouchScreenKeyboardType.Search, false, "Search places and memories", Run))
+            {
+                _memoryNote = "This device has no system keyboard here, so search needs a headset or a phone.";
+                ShowResults();
+            }
+        }
+
+        /// <summary>Searches for <paramref name="query"/>: the places around at once, then the user's Memory.</summary>
+        public void Run(string query)
+        {
+            _query = query == null ? null : query.Trim();
+            _page = 0;
+            _memoryNote = null;
+            _results = new List<Result>();
+            if (string.IsNullOrEmpty(_query))
+            {
+                ShowResults();
+                return;
+            }
+            GeoPoint? here = _session.DevicePosition;
+            if (here.HasValue) _results.AddRange(MatchPlaces(_feed.Places(), _query, here.Value));
+            if (_memory.IsConfigured && here.HasValue)
+            {
+                _memoryLoading = true;
+                SearchMemoryAsync(_query, here.Value).Forget();
+            }
+            else if (!_memory.IsConfigured)
+            {
+                _memoryNote = "Your memories are not searched: set your Memory in Settings.";
+            }
+            ShowResults();
+        }
+
+        public void ShowResults()
+        {
+            _onResults = true;
+            var screen = new CompassUi.Screen { Title = string.IsNullOrEmpty(_query) ? "Search" : "Search: " + Short(_query, 28) };
+            var lines = new List<string>();
+            GeoPoint? here = _session.DevicePosition;
+            if (string.IsNullOrEmpty(_query))
+            {
+                lines.Add("Search the places around you and your memories by name: Type opens the keyboard.");
+            }
+            else if (!here.HasValue)
+            {
+                lines.Add("Compass needs your position to search around you: Position.");
+            }
+            else
+            {
+                lines.Add(_results.Count == 0
+                    ? (_memoryLoading ? "Searching…" : "Nothing called that within " + CompassFilters.RadiusName(_filters.RadiusKm) + ".")
+                    : Count(_results.Count) + (_memoryLoading ? " so far" : string.Empty) + ", nearest and best matches first. Pick one to see it.");
+            }
+            if (_memoryNote != null) lines.Add(_memoryNote);
+            int pages = Mathf.Max(1, (_results.Count + PerPage - 1) / PerPage);
+            _page = Mathf.Clamp(_page, 0, pages - 1);
+            foreach (Result r in _results.Skip(_page * PerPage).Take(PerPage))
+            {
+                Result result = r;
+                screen.List.Add((Short(result.Place.Name, 16) + " · " + Where(result), () =>
+                {
+                    _select(result.Place);
+                    ShowCard(result.Place, ShowResults);
+                }));
+            }
+            if (pages > 1) lines.Add(string.Format(CultureInfo.InvariantCulture, "Page {0} of {1}.", _page + 1, pages));
+            screen.Body = string.Join("\n", lines);
+
+            screen.Actions.Add(("Type", Begin));
+            if (_page > 0) screen.Actions.Add(("Previous", () =>
+            {
+                _page--;
+                ShowResults();
+            }));
+            if (_page < pages - 1) screen.Actions.Add(("Next", () =>
+            {
+                _page++;
+                ShowResults();
+            }));
+            screen.Actions.Add(("Back", () =>
+            {
+                _onResults = false;
+                _home();
+            }));
+            _ui.Show(screen);
+            _shownVersion = _ui.ScreenVersion;
+        }
+
+        private async Task SearchMemoryAsync(string query, GeoPoint here)
+        {
+            DateTime now = DateTime.UtcNow;
+            MemoryAnswer<EventPage> answer = await _memory.SearchAsync(query, here, _filters.RadiusM, _filters.MemoriesSinceUtc(now), _filters.MemoriesUntilUtc,
+                _filters.EventTypes, MemoryResults);
+            if (query != _query) return;
+            _memoryLoading = false;
+            if (answer.HasValue)
+            {
+                foreach (MemoryEvent e in answer.Value.Events)
+                {
+                    Place place = e.ToPlace(_memory.ServerUrl);
+                    if (place == null || _results.Any(r => r.Place.Id == place.Id)) continue;
+                    _results.Add(new Result
+                    {
+                        Place = place,
+                        DistanceM = Geodesy.HaversineDistanceM(here.LatitudeDeg, here.LongitudeDeg, place.LatitudeDeg, place.LongitudeDeg),
+                        BearingDeg = Geodesy.BearingDeg(here.LatitudeDeg, here.LongitudeDeg, place.LatitudeDeg, place.LongitudeDeg),
+                        FromMemory = true,
+                    });
+                }
+                if (answer.Error != null) _memoryNote = "Part of your Memory's answer failed: " + answer.Error;
+            }
+            else
+            {
+                _memoryNote = answer.IsUnauthenticated ? "Your Memory refused the key (Settings > Memory key)." : "Your Memory did not answer: " + answer.Error;
+            }
+            if (_onResults && _ui.ScreenVersion == _shownVersion) ShowResults();
+        }
+
+        /// <summary>
+        /// The places whose name has every word of <paramref name="query"/> at the start of one of its words, best match
+        /// first (the whole name, then its start, then any word's start), then nearest.
+        /// </summary>
+        public static List<Result> MatchPlaces(IEnumerable<Place> places, string query, GeoPoint here)
+        {
+            string[] words = Words(query);
+            var results = new List<Result>();
+            if (words.Length == 0) return results;
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (Place p in PlaceSelection.Deduplicate(places))
+            {
+                if (!seen.Add(p.Id)) continue;
+                int match = Match(p.Name, words);
+                if (match == 0) continue;
+                results.Add(new Result
+                {
+                    Place = p,
+                    Match = match,
+                    DistanceM = Geodesy.HaversineDistanceM(here.LatitudeDeg, here.LongitudeDeg, p.LatitudeDeg, p.LongitudeDeg),
+                    BearingDeg = Geodesy.BearingDeg(here.LatitudeDeg, here.LongitudeDeg, p.LatitudeDeg, p.LongitudeDeg),
+                });
+            }
+            return results.OrderByDescending(r => r.Match).ThenBy(r => r.DistanceM).ToList();
+        }
+
+        private static int Match(string name, string[] words)
+        {
+            string[] nameWords = Words(name);
+            if (nameWords.Length == 0) return 0;
+            foreach (string w in words)
+            {
+                if (!nameWords.Any(n => n.StartsWith(w, StringComparison.Ordinal))) return 0;
+            }
+            string joinedName = string.Join(" ", nameWords), joinedQuery = string.Join(" ", words);
+            if (joinedName == joinedQuery) return 3;
+            if (joinedName.StartsWith(joinedQuery, StringComparison.Ordinal)) return 2;
+            return 1;
+        }
+
+        /// <summary>Lower-case words of letters and digits, accents removed ("Café" matches "cafe").</summary>
+        public static string[] Words(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return new string[0];
+            string decomposed = text.Normalize(System.Text.NormalizationForm.FormD);
+            var sb = new System.Text.StringBuilder(decomposed.Length);
+            foreach (char c in decomposed)
+            {
+                UnicodeCategory category = CharUnicodeInfo.GetUnicodeCategory(c);
+                if (category == UnicodeCategory.NonSpacingMark) continue;
+                sb.Append(char.IsLetterOrDigit(c) ? char.ToLowerInvariant(c) : ' ');
+            }
+            return sb.ToString().Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+        }
+
+        // ---- A place's card ---------------------------------------------------------------------------------------------
+
+        /// <summary>A place's card: what and where it is, its picture, and what to do with it.</summary>
+        public void ShowCard(Place place, Action back)
+        {
+            _onResults = false;
+            GeoPoint? here = _session.DevicePosition;
+            var lines = new List<string> { SourceName(place) };
+            if (here.HasValue)
+            {
+                double d = Geodesy.HaversineDistanceM(here.Value.LatitudeDeg, here.Value.LongitudeDeg, place.LatitudeDeg, place.LongitudeDeg);
+                double b = Geodesy.BearingDeg(here.Value.LatitudeDeg, here.Value.LongitudeDeg, place.LatitudeDeg, place.LongitudeDeg);
+                lines.Add(string.Format(CultureInfo.InvariantCulture, "{0} to the {1} ({2:0}°)", Geodesy.FormatDistance(d), CompassPoint(b), b));
+            }
+            if (!string.IsNullOrEmpty(place.Description) && place.Description != SourceName(place)) lines.Add(place.Description);
+            lines.Add("The arrow below your view points to it.");
+            var screen = new CompassUi.Screen { Title = Short(place.Name, 40), Body = string.Join("\n", lines) };
+            bool picture = place.Source == PlaceSource.Wikipedia || (place.Source == PlaceSource.Memory && CompassFilters.IsEvent(place) && _memory.IsConfigured);
+            if (picture) screen.PictureExpected = true;
+            if (picture) screen.Actions.Add(("Photos", () => ShowPhotos(place, () => ShowCard(place, back))));
+            screen.Actions.Add(("Aim here", () => _aim(place)));
+            screen.Actions.Add(("Clear", () =>
+            {
+                _clear();
+                back();
+            }));
+            screen.Actions.Add(("Back", back));
+            _ui.Show(screen);
+            if (picture) LoadCardPictureAsync(place, _ui.ScreenVersion).Forget();
+        }
+
+        private async Task LoadCardPictureAsync(Place place, int version)
+        {
+            Texture2D picture = null;
+            if (place.Source == PlaceSource.Wikipedia)
+            {
+                WikiSummary summary = await _media.WikipediaSummaryAsync(place.Name, _feed.Language);
+                picture = summary != null ? await _media.WikipediaPictureAsync(summary, CompassMedia.ThumbnailPixels) : null;
+            }
+            else
+            {
+                MemoryEvent e = await EventOf(place);
+                if (e != null && e.HasPicture) picture = await _media.MemoryPictureAsync(_memory, e.ThumbnailLink, CompassMedia.ThumbnailPixels);
+            }
+            if (_ui.ScreenVersion == version) _ui.SetPicture(picture);
+        }
+
+        /// <summary>A memory pin's event, with its media (a map pin carries none).</summary>
+        private async Task<MemoryEvent> EventOf(Place place)
+        {
+            const string prefix = "ciserver_event_";
+            if (!place.Id.StartsWith(prefix, StringComparison.Ordinal)) return null;
+            MemoryAnswer<MemoryEvent> answer = await _memory.EventAsync(place.Id.Substring(prefix.Length));
+            return answer.HasValue ? answer.Value : null;
+        }
+
+        private void ShowPhotos(Place place, Action back)
+        {
+            var items = new List<PhotoItem>();
+            if (place.Source == PlaceSource.Wikipedia)
+            {
+                items.Add(PhotoItem.FromWikipediaTitle(place.Name, _feed.Language, _media));
+            }
+            else
+            {
+                var item = new PhotoItem { Title = place.Name, Source = "From your Memory" };
+                item.Load = async cancel =>
+                {
+                    MemoryEvent e = await EventOf(place);
+                    if (e == null || !e.HasPicture) return null;
+                    PhotoItem full = PhotoItem.FromMemory(e, _memory, _media);
+                    item.Source = full.Source;
+                    item.Detail = full.Detail;
+                    return await full.Load(cancel);
+                };
+                items.Add(item);
+            }
+            _viewer.Show("Photos", items, 0, back);
+        }
+
+        // ---- Words ---------------------------------------------------------------------------------------------------------
+
+        private static string Where(Result r) => Geodesy.FormatDistance(r.DistanceM) + " " + CompassPoint(r.BearingDeg);
+
+        public static string SourceName(Place place)
+        {
+            switch (place.Source)
+            {
+                case PlaceSource.Memory: return CompassFilters.IsEvent(place) ? "A memory" : "A place you know";
+                case PlaceSource.Wikipedia: return "Wikipedia";
+                case PlaceSource.OpenStreetMap: return "OpenStreetMap · " + CompassFilters.CategoryName(place.Category);
+                default: return "Your list";
+            }
+        }
+
+        /// <summary>The 16-point compass name of a bearing: N, NNE, NE, …</summary>
+        public static string CompassPoint(double bearingDeg)
+        {
+            string[] points = { "N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW" };
+            int i = (int)Math.Floor(((bearingDeg % 360 + 360) % 360 + 11.25) / 22.5) % 16;
+            return points[i];
+        }
+
+        private static string Count(int n) => n + (n == 1 ? " result" : " results");
+
+        internal static string Short(string text, int max) =>
+            string.IsNullOrEmpty(text) || text.Length <= max ? text : text.Substring(0, max - 1) + "…";
+    }
+}

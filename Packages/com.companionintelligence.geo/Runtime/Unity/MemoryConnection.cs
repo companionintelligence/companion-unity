@@ -68,9 +68,15 @@ namespace Companion.Geo.Unity
         }
 
         /// <summary>Places and memories around a point (Compass's query).</summary>
-        public async Task<MemoriesResult> MemoriesAsync(double latDeg, double lonDeg, double radiusM, DateTime? sinceUtc, CancellationToken cancel = default)
+        public Task<MemoriesResult> MemoriesAsync(double latDeg, double lonDeg, double radiusM, DateTime? sinceUtc, CancellationToken cancel = default) =>
+            MemoriesAsync(latDeg, lonDeg, radiusM, sinceUtc, null, null, cancel);
+
+        /// <summary>Places and memories around a point, the memories within a time range and of the given kinds (null: all).</summary>
+        public async Task<MemoriesResult> MemoriesAsync(double latDeg, double lonDeg, double radiusM, DateTime? sinceUtc, DateTime? untilUtc,
+            IEnumerable<string> eventTypes, CancellationToken cancel = default)
         {
-            WebReply reply = await GraphqlAsync(CiServerMemories.BuildMemoriesRequest(latDeg, lonDeg, radiusM, sinceUtc), cancel);
+            WebReply reply = await GraphqlAsync(CiServerMemories.BuildMemoriesRequest(latDeg, lonDeg, radiusM, sinceUtc, CiServerMemories.PlaceLimit,
+                CiServerMemories.PinLimit, untilUtc, eventTypes), cancel);
             if (!reply.Ok && reply.Body == null) return new MemoriesResult(null, 0, false, "CI-Server: " + reply.Describe(), null);
             MemoriesResult result = CiServerMemories.ParseMemories(reply.Body, ServerUrl);
             Status = result.Ok ? "connected" : result.IsUnauthenticated ? "session expired" : "refused: " + result.Error;
@@ -108,6 +114,19 @@ namespace Companion.Geo.Unity
             return QueryAsync(MemoryHistory.BuildHereBeforeRequest(here.LatitudeDeg, here.LongitudeDeg, radiusM),
                 json => MemoryHistory.ParseHereBefore(json, issued), cancel);
         }
+
+        /// <summary>Events with a place matching words, near a point, Memory's best matches first.</summary>
+        public Task<MemoryAnswer<EventPage>> SearchAsync(string query, GeoPoint here, double radiusM, DateTime? sinceUtc = null, DateTime? untilUtc = null,
+            IEnumerable<string> eventTypes = null, int first = 20, CancellationToken cancel = default)
+        {
+            DateTime issued = UtcNow();
+            return QueryAsync(MemoryHistory.BuildSearchRequest(query, here.LatitudeDeg, here.LongitudeDeg, radiusM, sinceUtc, untilUtc, eventTypes, first),
+                json => MemoryHistory.ParseEvents(json, issued), cancel);
+        }
+
+        /// <summary>The kinds of event the user's Memory has ("photo", "visited", …).</summary>
+        public Task<MemoryAnswer<List<string>>> EventTypesAsync(CancellationToken cancel = default) =>
+            QueryAsync(MemoryHistory.BuildEventTypesRequest(), MemoryHistory.ParseEventTypes, cancel);
 
         /// <summary>One event with its media (a map pin carries none).</summary>
         public Task<MemoryAnswer<MemoryEvent>> EventAsync(string id, CancellationToken cancel = default)

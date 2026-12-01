@@ -133,6 +133,7 @@ namespace Companion.Geo.History
             return new Place("ciserver_event_" + Id, DisplayName, PlaceSource.Memory, PlaceCategories.Memories, LatitudeDeg.Value, LongitudeDeg.Value)
             {
                 Description = parts.Count > 0 ? string.Join(" · ", parts) : "Memory",
+                Kind = EventType,
                 WhenUtc = TimeUnknown ? null : StartUtc,
                 LowConfidence = TimeUnknown,
                 Url = server == null ? null : CiServerMemories.RecordHref(server, "events", Id),

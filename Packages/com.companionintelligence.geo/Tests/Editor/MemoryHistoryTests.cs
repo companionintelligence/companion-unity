@@ -87,6 +87,49 @@ namespace Companion.Geo.Tests
             Assert.AreEqual("/photos/k0?sig=x", urls[0].AsString());
         }
 
+        [Test]
+        public void ASearch_AsksForWordsWithAPlace_AroundThePoint_WithinTheFilters()
+        {
+            var start = new DateTime(2026, 11, 22, 8, 0, 0, DateTimeKind.Utc);
+            JsonNode input = Variables(MemoryHistory.BuildSearchRequest("pala", PalaceLat, PalaceLon, 1000, start, start.AddDays(7), new[] { "photo" }))["input"];
+            Assert.AreEqual("pala", input["query"].AsString());
+            Assert.IsTrue(input["prefix"].AsBool(), "a word's start finds it");
+            Assert.IsTrue(input["hasLocation"].AsBool());
+            Assert.AreEqual("relevance", input["sortBy"].AsString());
+            Assert.AreEqual(4, input["bbox"].Count);
+            Assert.AreEqual(1000, Geodesy.HaversineDistanceM(PalaceLat, PalaceLon, input["bbox"][3].AsDouble(), PalaceLon), 5, "the filters' radius");
+            Assert.AreEqual("2026-11-22T08:00:00.000Z", input["startTime"].AsString());
+            Assert.AreEqual("photo", input["eventTypes"][0].AsString());
+
+            input = Variables(MemoryHistory.BuildSearchRequest("pala", PalaceLat, PalaceLon, 1000))["input"];
+            Assert.IsTrue(input["startTime"].IsMissing && input["eventTypes"].IsMissing, "no time or kinds: no filter");
+        }
+
+        [Test]
+        public void TheKindsOfEvent_ComeSorted_WithoutBlanksOrRepeats()
+        {
+            MemoryAnswer<List<string>> answer = MemoryHistory.ParseEventTypes("{\"data\":{\"eventTypes\":[\"visited\",\"photo\",\"\",\"photo\"]}}");
+            Assert.AreEqual(new[] { "photo", "visited" }, answer.Value.ToArray());
+        }
+
+        [Test]
+        public void TheMemoriesQuery_TakesATimeRangeAndKinds_AndItsPinsKnowTheirKind()
+        {
+            var start = new DateTime(2026, 11, 22, 8, 0, 0, DateTimeKind.Utc);
+            JsonNode v = Variables(CiServerMemories.BuildMemoriesRequest(PalaceLat, PalaceLon, 5000, start, CiServerMemories.PlaceLimit, CiServerMemories.PinLimit,
+                start.AddDays(1), new[] { "photo", "visited" }));
+            Assert.AreEqual("2026-11-23T08:00:00.000Z", v["endTime"].AsString());
+            Assert.AreEqual(2, v["eventTypes"].Count);
+            v = Variables(CiServerMemories.BuildMemoriesRequest(PalaceLat, PalaceLon, 5000, null));
+            Assert.IsTrue(v["endTime"].IsNull && v["eventTypes"].IsNull, "null: no filter");
+
+            const string json = "{\"data\":{\"places\":[],\"memories\":{\"pins\":[{\"id\":\"e1\",\"title\":\"Lunch\",\"latitude\":37.8,\"longitude\":-122.4," +
+                                "\"startTime\":\"2026-11-29T12:00:00.000Z\",\"eventType\":\"visited\",\"timeSource\":\"source\"}],\"totalCount\":1,\"truncated\":false}}}";
+            Place pin = CiServerMemories.ParseMemories(json).Places.Single();
+            Assert.AreEqual("visited", pin.Kind);
+            Assert.AreEqual("visited", MemoryHistory.ParseEvents(EventsJson(), Issued).Value.Events[0].ToPlace(null).Kind);
+        }
+
         // ---- Answers --------------------------------------------------------------------------------------------------
 
         [Test]

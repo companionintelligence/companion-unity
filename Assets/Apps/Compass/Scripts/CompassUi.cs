@@ -25,7 +25,19 @@ namespace Companion.Apps.Compass
             public readonly List<(string label, Action action)> Actions = new List<(string, Action)>();
         }
 
-        private static readonly Vector2 PanelMm = new Vector2(560, 420);
+        /// <summary>The panel's size with nothing that needs more room; a long list or body makes it taller, never narrower.</summary>
+        public static readonly Vector2 PanelMm = new Vector2(560, 420);
+
+        // The parts of a screen, in canvas units (mm, read from 1.1 m), stacked from the bottom: the actions, the list's
+        // rows, the status, and the body above them.
+        private const float ActionsHeight = 46f;
+        private const float StatusHeight = 62f;
+        private const float RowHeight = 38f;
+        private const float RowGap = 6f;
+        private const float ColumnGap = 8f;
+        private const float PartGap = 8f;
+        private const float MinBodyHeight = 96f;
+        private const float MaxBodyHeight = 240f;
 
         /// <summary>
         /// The sign-in page's measurements on this panel (canvas units, mm, read from 1.1 m): 40 mm buttons 8 mm apart, 16 mm
@@ -40,11 +52,16 @@ namespace Companion.Apps.Compass
         private readonly Text _status;
         private readonly GameObject _reticle;
         private AccountPage _account;
+        private int _rows;
 
         public WorldPanel Panel => _panel;
 
         /// <summary>The sign-in page, once Settings opened it (null before).</summary>
         public AccountPage AccountPage => _account;
+
+        /// <summary>The list's buttons and the action row's, in order (tests press them and check where they are).</summary>
+        public RectTransform List => _list;
+        public RectTransform Actions => _actions;
 
         private CompassUi(WorldPanel panel, RectTransform list, RectTransform actions, Text status, GameObject reticle)
         {
@@ -62,25 +79,22 @@ namespace Companion.Apps.Compass
             panel.drop = 0.25f;
             // A long title ("Sign in to Companion", "Aim at" a long name) gets smaller instead of losing its end.
             AccountPage.FitTitle(panel);
-            // The body text holds the screen's message; the status line sits under it.
-            WorldUi.Stretch(panel.Body.rectTransform, new Vector2(0, 0.62f), new Vector2(1, 1), Vector2.zero, Vector2.zero);
+            // The body text holds the screen's message; the status line sits under it. LayOut places both.
             panel.Body.fontSize = 24;
 
             Text status = WorldUi.AddText(panel.Content, "Status", string.Empty, 17, panel.Theme.Body);
-            WorldUi.Stretch(status.rectTransform, new Vector2(0, 0.44f), new Vector2(1, 0.62f), Vector2.zero, Vector2.zero);
 
             var list = new GameObject("List", typeof(RectTransform), typeof(GridLayoutGroup)).GetComponent<RectTransform>();
             list.SetParent(panel.Content, false);
-            WorldUi.Stretch(list, new Vector2(0, 0.17f), new Vector2(1, 0.44f), Vector2.zero, new Vector2(0, -6));
             var grid = list.GetComponent<GridLayoutGroup>();
-            grid.cellSize = new Vector2(246, 38);
-            grid.spacing = new Vector2(8, 6);
+            // Two columns that fill the content's width exactly (two 246 mm cells and their gap were 8 mm too wide).
+            grid.cellSize = new Vector2((panel.Content.rect.width - ColumnGap) / 2f, RowHeight);
+            grid.spacing = new Vector2(ColumnGap, RowGap);
             grid.constraint = GridLayoutGroup.Constraint.FixedColumnCount;
             grid.constraintCount = 2;
 
             var actions = new GameObject("Actions", typeof(RectTransform), typeof(HorizontalLayoutGroup)).GetComponent<RectTransform>();
             actions.SetParent(panel.Content, false);
-            WorldUi.Stretch(actions, new Vector2(0, 0), new Vector2(1, 0.16f), Vector2.zero, Vector2.zero);
             var row = actions.GetComponent<HorizontalLayoutGroup>();
             row.spacing = 8;
             row.childForceExpandWidth = true;
@@ -88,7 +102,9 @@ namespace Companion.Apps.Compass
             row.childControlWidth = true;
             row.childControlHeight = true;
 
-            return new CompassUi(panel, list, actions, status, CreateReticle(viewer, panel.Theme));
+            var ui = new CompassUi(panel, list, actions, status, CreateReticle(viewer, panel.Theme));
+            ui.LayOut();
+            return ui;
         }
 
         /// <summary>Shows a screen: its title, body, list and actions.</summary>
@@ -101,7 +117,44 @@ namespace Companion.Apps.Compass
             _panel.Body.text = screen.Body ?? string.Empty;
             Fill(_list, screen.List, 18);
             Fill(_actions, screen.Actions, 22);
+            _rows = (screen.List.Count + 1) / 2;
+            LayOut();
         }
+
+        /// <summary>
+        /// Stacks the screen's parts from the bottom (the actions, the list's rows, the status, then the body above them)
+        /// and makes the panel tall enough for all of them, never shorter than <see cref="PanelMm"/>. Every row of the list
+        /// gets its own room, so no place or move is ever drawn under the action row, where pressing it pressed the action
+        /// on top (simulator test, 2026-12-01).
+        /// </summary>
+        private void LayOut()
+        {
+            float listHeight = _rows > 0 ? _rows * RowHeight + (_rows - 1) * RowGap : 0f;
+            float body = Mathf.Clamp(_panel.Body.preferredHeight, MinBodyHeight, MaxBodyHeight);
+            float content = ActionsHeight + PartGap + (listHeight > 0f ? listHeight + PartGap : 0f) + StatusHeight + PartGap + body;
+            PanelStyle style = _panel.Style;
+            float chrome = 2f * style.Frame + style.TitleBand + style.ContentBottom;
+            SetHeight(Mathf.Max(PanelMm.y, Mathf.Ceil(content + chrome)));
+
+            float y = 0f;
+            Place(_actions, y, ActionsHeight);
+            y += ActionsHeight + PartGap;
+            Place(_list, y, listHeight);
+            if (listHeight > 0f) y += listHeight + PartGap;
+            Place(_status.rectTransform, y, StatusHeight);
+            y += StatusHeight + PartGap;
+            WorldUi.Stretch(_panel.Body.rectTransform, Vector2.zero, Vector2.one, new Vector2(0f, y), Vector2.zero);
+        }
+
+        private void SetHeight(float height)
+        {
+            var card = (RectTransform)_panel.Canvas.transform;
+            if (Mathf.Abs(card.sizeDelta.y - height) > 0.5f) card.sizeDelta = new Vector2(PanelMm.x, height);
+        }
+
+        /// <summary>A band across the content, <paramref name="height"/> tall, its bottom <paramref name="bottom"/> above the content's.</summary>
+        private static void Place(RectTransform rect, float bottom, float height) =>
+            WorldUi.Stretch(rect, Vector2.zero, new Vector2(1f, 0f), new Vector2(0f, bottom), new Vector2(0f, bottom + height));
 
         /// <summary>
         /// Shows core's sign-in page in place of the screen (made the first time) and starts the sign-in.
@@ -116,6 +169,8 @@ namespace Companion.Apps.Compass
             }
             _accountClosed = closed;
             ShowScreenParts(false);
+            // The page is measured for the panel's own size (its 288 mm content), whatever the last screen needed.
+            SetHeight(PanelMm.y);
             _panel.Title.text = AccountPage.Title;
             _panel.SetTitleIcon(UiIcon.Account);
             _account.Open();
@@ -135,8 +190,14 @@ namespace Companion.Apps.Compass
 
         public void SetStatus(string text) => _status.text = text;
 
-        /// <summary>Changes the body text alone, leaving the buttons as they are.</summary>
-        public void SetBody(string text) => _panel.Body.text = text ?? string.Empty;
+        /// <summary>Changes the body text alone, leaving the buttons as they are (the panel grows if the text needs it).</summary>
+        public void SetBody(string text)
+        {
+            string value = text ?? string.Empty;
+            if (_panel.Body.text == value) return;
+            _panel.Body.text = value;
+            LayOut();
+        }
 
         /// <summary>The ring in the middle of the view that the user lines a target up in.</summary>
         public bool ReticleVisible

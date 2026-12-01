@@ -52,8 +52,9 @@ after it (order 100000) and put them back.
 (occlusion), display utilities and `XR_EXT_performance_settings`. Feature settings are bools or enums
 (`FeatureSetting.Enum`, set by name through reflection): the camera's `cameraImageSupportEnabled` and the planes'
 `m_PlaneProviderType = XrFbScene` (Space Setup's planes, with furniture and door and window frames). Meta OpenXR 2.7
-decides depth timestamps itself from the extension's version, so there is no setting for them. Quest Scan builds also
-declare `oculus.software.overlay_keyboard` (not required) for the system keyboard.
+decides depth timestamps itself from the extension's version, so there is no setting for them. Quest builds of the
+apps that take typing (Scan, Avatar's server addresses in Settings, Compass's typed position) also declare
+`oculus.software.overlay_keyboard` (not required) for the system keyboard.
 
 **The Aura.**
 - **What every Aura build carries.**

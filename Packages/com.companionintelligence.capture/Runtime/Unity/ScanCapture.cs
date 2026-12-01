@@ -187,7 +187,11 @@ namespace Companion.Capture
             client?.CancelUploads();
             ReleaseFrames();
             _phase = Phase.Withdrawing;
-            Changed?.Invoke();
+            // Said at once, so the press is answered before the delete is; Delete says how it went.
+            SetStatus(string.IsNullOrEmpty(target)
+                ? "consent withdrawn: nothing had been sent"
+                : local ? "withdrawing consent: deleting the recording on the device…"
+                : "withdrawing consent: deleting this scan's frames and model on the server…");
             StartCoroutine(Delete(_run, target, local, glb, client));
         }
 

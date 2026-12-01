@@ -44,6 +44,9 @@ namespace Companion.Core.UI
         Window,
         Other,
         Tag,
+        // The Companion Account (added at the end: an icon's number is its cell in the atlas)
+        Account,
+        SignOut,
     }
 
     /// <summary>
@@ -275,6 +278,8 @@ namespace Companion.Core.UI
         private static readonly float[] LampShade = { 6.5f, 12.5f, 17.5f, 12.5f, 14.6f, 21f, 9.4f, 21f };
         private static readonly float[] PlantPot = { 7.3f, 9.2f, 16.7f, 9.2f, 15f, 2.2f, 9f, 2.2f };
         private static readonly float[] TagShape = { 2.5f, 12f, 8.5f, 18.5f, 21f, 18.5f, 21f, 5.5f, 8.5f, 5.5f };
+        private static readonly float[] SignOutFrame = { 11f, 4f, 4.5f, 4f, 4.5f, 20f, 11f, 20f };
+        private static readonly float[] SignOutHead = { 15f, 16.2f, 19.4f, 12f, 15f, 7.8f };
         private static readonly float[] GearCos = Angles(true);
         private static readonly float[] GearSin = Angles(false);
 
@@ -421,6 +426,15 @@ namespace Companion.Core.UI
                     return Mathf.Min(Circle(p, 6f, 12f, 2.2f), Mathf.Min(Circle(p, 12f, 12f, 2.2f), Circle(p, 18f, 12f, 2.2f)));
                 case UiIcon.Tag:
                     return Mathf.Max(Polygon(p, TagShape), -Circle(p, 8.4f, 12f, 1.7f));
+                case UiIcon.Account:
+                    // A person: a head over the dome of the shoulders, a unit apart.
+                    return Mathf.Min(Circle(p, 12f, 15.6f, 4.3f), Mathf.Max(Circle(p, 12f, 2.5f, 7.8f), 2.5f - p.y));
+                case UiIcon.SignOut:
+                {
+                    // An arrow leaving a door frame.
+                    float arrow = Mathf.Min(Segment(p, 9.5f, 12f, 19f, 12f, 2.4f), Polyline(p, SignOutHead, 2.4f));
+                    return Mathf.Min(Polyline(p, SignOutFrame, 2.4f), arrow);
+                }
                 default:
                     return float.MaxValue;
             }

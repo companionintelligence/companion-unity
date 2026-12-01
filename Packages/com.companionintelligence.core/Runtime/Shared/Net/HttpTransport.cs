@@ -49,7 +49,22 @@ namespace Companion.Core.Net
         /// <summary>The caller cancelled the request (its token), so this is not a failure of the server.</summary>
         public bool Cancelled;
 
+        /// <summary>The response's headers (names compared without case), or null when none came or the transport keeps none.</summary>
+        public Dictionary<string, string> Headers;
+
         public bool IsSuccess => Status >= 200 && Status < 300 && string.IsNullOrEmpty(Error) && !TimedOut && !Cancelled;
+
+        /// <summary>A response header's value, or null.</summary>
+        public string Header(string name)
+        {
+            if (Headers == null || string.IsNullOrEmpty(name)) return null;
+            if (Headers.TryGetValue(name, out string value)) return value;
+            foreach (KeyValuePair<string, string> pair in Headers)
+            {
+                if (string.Equals(pair.Key, name, System.StringComparison.OrdinalIgnoreCase)) return pair.Value;
+            }
+            return null;
+        }
 
         public static HttpReply Refused(string reason) => new HttpReply { Status = 0, Error = reason };
     }

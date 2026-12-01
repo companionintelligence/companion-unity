@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 using Companion.Capture;
+using Companion.Core.Auth;
 using Companion.Core.Devices;
 using Companion.Core.Net;
 using Companion.Core.Settings;
@@ -55,6 +56,10 @@ namespace Companion.Apps.Scan
         private const string ScanTokenEnv = "COMPANION_SCAN_SERVER_TOKEN";
         private const string DetectTokenKey = "Companion.Token.Detection";
         private const string DetectTokenEnv = "COMPANION_DETECTION_TOKEN";
+
+        /// What signing in does in Scan, on the sign-in page.
+        internal const string AccountPurpose = "Scan sends this sign-in with every request to this Scan server: sessions, keyframes, " +
+                                               "scans, the session list and deletes. A server that asks for sign-in refuses them without it.";
 
         /// The hand panel, in millimetres: about 31 by 27 degrees at 55 cm, where it is read now that it sits 10 cm beyond
         /// the hand (it was 260 by 215 at 45 cm: the same angular size, grown with the distance).
@@ -110,8 +115,9 @@ namespace Companion.Apps.Scan
             switch (mode)
             {
                 case Mode.Main:
-                case Mode.Settings:
                     return new[] { _layout.Button, _layout.Button };
+                case Mode.Settings:
+                    return new[] { _layout.Button, _layout.Button, _layout.Button };
                 case Mode.Tag:
                     return new[] { _layout.Button, _layout.Small, _layout.Small, _layout.Small };
                 default:
@@ -124,8 +130,9 @@ namespace Companion.Apps.Scan
         private const string TagRule = "Tags are added and changed while a scan records; Space Setup objects at any time.";
         private const string NotRecording = "not changed: a scan's tags are fixed at Stop, which uploads them. Start a scan to tag again.";
 
-        /// The panel's pages. Status is the phone's: the full status rows, opened from the dock's chip.
-        private enum Mode { Main, Consent, Settings, Tag, Placing, Status }
+        /// The panel's pages. Status is the phone's: the full status rows, opened from the dock's chip. Account is core's
+        /// sign-in page (AccountPage), opened from Settings or when the Scan server asks for a sign-in.
+        private enum Mode { Main, Consent, Settings, Tag, Placing, Status, Account }
 
         private CompanionRig _rig;
         private DeviceTraits _traits;
@@ -145,6 +152,8 @@ namespace Companion.Apps.Scan
         private ScanPhoneDock _dock;
         private ScanStatusView _status;
         private ScanFeedback _feedback;
+        private CompanionAccount _account;
+        private AccountPage _accountPage;
         private readonly ScanServerHealth _health = new ScanServerHealth();
         private bool _checkHealthNow;
         private Layout _layout = Layout.Wide;
@@ -183,6 +192,9 @@ namespace Companion.Apps.Scan
         public ScanFeedback Feedback => _feedback;
         /// The phone's screen dock (null on headsets and the desktop): tests read it.
         internal ScanPhoneDock Dock => _dock;
+        /// The Companion Account on the Scan server, and its sign-in page: tests read them.
+        internal CompanionAccount Account => _account;
+        internal AccountPage AccountPage => _accountPage;
 
         private bool PosesOnly => _profile != null && _capture != null && !_profile.UploadsKeyframes && !_capture.placeholderFrames;
 
@@ -221,6 +233,12 @@ namespace Companion.Apps.Scan
                           "); the in-app setting still comes first");
             }
             if (_buildProblem != null) Debug.LogWarning("[scan] " + _buildProblem);
+
+            // The Companion Account on this Scan server: a kept sign-in is checked with whoami now, and its token goes with
+            // every Scan-server request (NewScanClient).
+            _account = CompanionAccount.Attach(gameObject, DeviceClientIds.Scan, AccountPurpose);
+            _account.ServerHint = "Set it in Settings with Type address.";
+            _account.SetServer(_endpoints.Resolve(CompanionService.ScanServer));
 
             _profile = CaptureProfile.ForDeviceId(_traits.Id);
             Debug.Log("[scan] " + BuildIdentity.Describe() + "; " + _profile.Summary);
@@ -270,9 +288,21 @@ namespace Companion.Apps.Scan
             Refresh();
         }
 
+        /// A client for the Scan server the settings name now. Each request carries the Companion Account's token for that
+        /// server (read at the request, so a sign-in during a scan reaches its next keyframe), else the configured token
+        /// (Companion.Token.ScanServer), else none, as before sign-in existed. A 401 may open the sign-in page.
         private ScanServerClient NewScanClient()
         {
-            return new ScanServerClient(_endpoints.Resolve(CompanionService.ScanServer), Token(ScanTokenKey, ScanTokenEnv));
+            EndpointCheck server = _endpoints.Resolve(CompanionService.ScanServer);
+            string configured = Token(ScanTokenKey, ScanTokenEnv);
+            CompanionAccount account = _account;
+            var client = new ScanServerClient(server, () =>
+            {
+                string signedIn = account != null ? account.TokenFor(server) : null;
+                return !string.IsNullOrEmpty(signedIn) ? signedIn : configured;
+            });
+            client.Unauthorized += OnScanServerUnauthorized;
+            return client;
         }
 
         private static string Token(string prefsKey, string envKey)
@@ -366,9 +396,33 @@ namespace Companion.Apps.Scan
             Add(Mode.Settings, "EditServer", "Type address", UiIcon.Keyboard, ButtonTone.Normal, theme, 0, 1, 3, OnEditServer);
             Add(Mode.Settings, "ResetServer", "Use build's", UiIcon.Reset, ButtonTone.Normal, theme, 0, 2, 3, () => SetServer(null));
             Add(Mode.Settings, "Backend", "Tagging: /infer", UiIcon.Swap, ButtonTone.Normal, theme, 1, 0, 3, ToggleBackend, 3);
+            AddAccountPage(theme);
             AddTagPage(theme);
             Add(Mode.Placing, "Cancel", "Cancel", UiIcon.Close, ButtonTone.Normal, theme, 0, 0, 3, () => Show(Mode.Main));
             Show(Mode.Main);
+        }
+
+        /// Settings' "Companion Account" entry, across the top row, and the sign-in page it opens (core's AccountPage, in this
+        /// panel's content, measured like the panel's own pages). Cancel or Back on it comes back to Settings.
+        private void AddAccountPage(UiTheme theme)
+        {
+            Add(Mode.Settings, "Account", "Companion Account", UiIcon.Account, ButtonTone.Normal, theme, 2, 0, 3, OpenAccount, 3);
+            var metrics = AccountPage.Metrics.For(_panel.Style, _layout.Button, _layout.Gap, _layout.Font, _layout.Icon, _layout.Corner);
+            _accountPage = AccountPage.Create(_panel.Content, theme, metrics, _account);
+            _accountPage.Closed += () =>
+            {
+                // A sign-in asked for after a 401 is done once signed in: its notice would only mislead in Settings now.
+                if (_account.SignIn != null && _account.SignIn.State == DeviceSignInState.SignedIn) _notice = "";
+                Show(Mode.Settings);
+            };
+            foreach (Button button in _accountPage.Buttons) Register(Mode.Account, button);
+        }
+
+        /// Opens the sign-in page and starts the sign-in (a code, or the account when signed in already).
+        private void OpenAccount()
+        {
+            Show(Mode.Account);
+            _accountPage.Open();
         }
 
         /// <summary>
@@ -408,6 +462,7 @@ namespace Companion.Apps.Scan
             Add(Mode.Settings, "ResetServer", "Use build's", UiIcon.Reset, ButtonTone.Normal, theme, 0, 2, 3, () => SetServer(null));
             Add(Mode.Settings, "Backend", "Tagging: /infer", UiIcon.Swap, ButtonTone.Normal, theme, 1, 0, 3, ToggleBackend, 2);
             _withdraw = Add(Mode.Settings, "Withdraw", "Withdraw", UiIcon.Withdraw, ButtonTone.Caution, theme, 1, 2, 3, OnWithdraw);
+            AddAccountPage(theme);
             AddTagPage(theme);
             Add(Mode.Placing, "Cancel", "Cancel", UiIcon.Close, ButtonTone.Normal, theme, 0, 0, 3, () => Show(Mode.Main));
             // The capture's start-up summary goes to the log; the dock's messages are what happens from here on.
@@ -519,14 +574,16 @@ namespace Companion.Apps.Scan
             {
                 foreach (Button button in pair.Value) button.gameObject.SetActive(pair.Key == mode);
             }
+            // The sign-in page shows its own buttons for its state (after the loop above showed them all).
+            if (_accountPage != null) _accountPage.SetVisible(mode == Mode.Account);
             // The phone's main page has no card: its buttons are in the dock.
             if (_dock == null || mode != Mode.Main)
                 WorldUi.Stretch(_panel.Body.rectTransform, Vector2.zero, Vector2.one, new Vector2(0, ButtonsTop(mode)), Vector2.zero);
-            // The status rows show on the main page (the phone's Status page); the others show their own text. The long
-            // consent text is a size smaller.
+            // The status rows show on the main page (the phone's Status page); the others show their own text (the sign-in
+            // page has its own texts). The long consent text is a size smaller.
             bool rows = StatusRowsShown;
             if (_status != null) _status.SetVisible(rows);
-            _panel.Body.gameObject.SetActive(!rows);
+            _panel.Body.gameObject.SetActive(!rows && mode != Mode.Account);
             int body = _panel.Style.BodySize;
             _panel.Body.fontSize = mode == Mode.Consent || mode == Mode.Tag ? Mathf.Max(1, body - 1) : body;
             if (_dock != null)
@@ -554,6 +611,7 @@ namespace Companion.Apps.Scan
             {
                 case Mode.Consent: return UiIcon.Keyframes;
                 case Mode.Settings: return UiIcon.Settings;
+                case Mode.Account: return UiIcon.Account;
                 case Mode.Tag: return _pinner != null && _pinner.Book.TryGet(_tagKey ?? "", out TaggedObject item) ? UiIcons.ForLabel(item.Label) : UiIcon.Tag;
                 case Mode.Placing: return UiIcon.TagAdd;
                 default: return UiIcon.App;
@@ -820,12 +878,61 @@ namespace Companion.Apps.Scan
                 }
             }
             ConfigOverrides.SetOverride(key, url);
+            // The sign-in follows the server: a token is kept per server, so a new one has its own (or none yet).
+            _account.SetServer(_endpoints.Resolve(CompanionService.ScanServer));
             ScanServerClient client = NewScanClient();
             _capture.SetClient(client);
             _pinner.SetInferClient(new InferClient(client));
             _notice = string.IsNullOrWhiteSpace(url) ? "using the build's address" : "the Scan server is set";
             _checkHealthNow = true;
             Refresh();
+        }
+
+        // ── The Companion Account ────────────────────────────────────────────────────────────────────────────────────
+
+        /// A Scan-server request came back 401. If the server has sign-in on (and the kept sign-in, if any, no longer
+        /// holds), the sign-in page opens in place of a plain error; otherwise the 401 stays the request's own error.
+        private void OnScanServerUnauthorized(ApiResult result)
+        {
+            if (_account == null || _account.SignIn == null) return;
+            _account.SignIn.HandleUnauthorized(needsSignIn =>
+            {
+                if (needsSignIn) PromptSignIn();
+            });
+        }
+
+        private void PromptSignIn()
+        {
+            if (_panel == null || _accountPage == null)
+            {
+                Debug.Log("[scan] the Scan server asks for a sign-in: open Settings > Companion Account on a device with the panel");
+                return;
+            }
+            _notice = "The Scan server asks you to sign in: Settings > Companion Account.";
+            if (_mode == Mode.Account) return;
+            Debug.Log("[scan] the Scan server asks for a sign-in; showing the sign-in page");
+            OpenAccount();
+            // The hand panel shows itself where it is (a hidden one comes back on its hand); a desktop's comes in front.
+            if (_anchor != null) _anchor.Reveal();
+            else if (_dock == null) _panel.PlaceInFront();
+        }
+
+        /// Tests only: a Scan-server request was refused with 401, as ScanServerClient reports one.
+        internal void UnauthorizedForTests() => OnScanServerUnauthorized(ApiResult.Refused("HTTP 401"));
+
+        /// The account's state in a line, for Settings.
+        private string AccountLine()
+        {
+            DeviceSignIn signIn = _account != null ? _account.SignIn : null;
+            if (signIn == null) return "not set up";
+            switch (signIn.State)
+            {
+                case DeviceSignInState.SignedIn: return "signed in as " + signIn.Account;
+                case DeviceSignInState.NotNeeded: return "this server needs no sign-in";
+                case DeviceSignInState.ShowingCode: return "waiting for the code to be approved";
+                case DeviceSignInState.Checking: return "checking…";
+                default: return signIn.Problem == DeviceSignInProblem.NoServer ? "needs a Scan server address" : "not signed in";
+            }
         }
 
         // ── The Scan server's health ─────────────────────────────────────────────────────────────────────────────────
@@ -936,6 +1043,11 @@ namespace Companion.Apps.Scan
                 case Mode.Status:
                     RefreshMain();
                     _panel.Title.text = "Scan status";
+                    break;
+                case Mode.Account:
+                    // The page keeps itself up to date (AccountPage). Not RefreshMain: on headsets it would show the main
+                    // page's buttons over this one. The scan's cues still play (Observe, above).
+                    _panel.Title.text = AccountPage.Title;
                     break;
                 default:
                     RefreshMain();
@@ -1277,6 +1389,7 @@ namespace Companion.Apps.Scan
             sb.AppendLine("Connection: " + _health.Describe());
             if (!check.IsUsable) sb.AppendLine(check.ToString());
             if (_buildProblem != null) sb.AppendLine(_buildProblem);
+            sb.AppendLine("Companion Account: " + AccountLine());
             sb.AppendLine("Tagging: " + _pinner.BackendAddress + (_pinner.BackendUsable ? "" : " (not usable)"));
             if (!string.IsNullOrEmpty(_notice)) sb.AppendLine(_notice);
             SetLabel(_buttons[Mode.Settings].First(b => b.name == "Backend"),

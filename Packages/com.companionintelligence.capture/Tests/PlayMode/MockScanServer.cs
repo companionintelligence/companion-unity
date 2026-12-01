@@ -43,6 +43,8 @@ namespace Companion.Capture.Tests.PlayMode
         private readonly List<Upload> _uploads = new List<Upload>();
         private readonly List<string> _deletedScans = new List<string>();
         private int _failKeyframes;
+        private readonly List<KeyValuePair<string, string>> _authorizations = new List<KeyValuePair<string, string>>();
+        private string _requiredToken;
         private volatile bool _running = true;
 
         public MockScanServer()
@@ -76,6 +78,17 @@ namespace Companion.Capture.Tests.PlayMode
             lock (_lock) _failKeyframes = count;
         }
 
+        /// Every request's "METHOD /path" and its Authorization header (null when it had none), in order.
+        public KeyValuePair<string, string>[] Authorizations { get { lock (_lock) return _authorizations.ToArray(); } }
+
+        /// While set, every request but `GET /health` without `Authorization: Bearer <token>` answers 401, as a Scan
+        /// server with sign-in on does. Null: no sign-in needed (the default).
+        public string RequiredToken
+        {
+            get { lock (_lock) return _requiredToken; }
+            set { lock (_lock) _requiredToken = value; }
+        }
+
         private void Serve()
         {
             while (_running)
@@ -105,6 +118,20 @@ namespace Companion.Capture.Tests.PlayMode
             HttpListenerRequest request = context.Request;
             string[] parts = request.Url.AbsolutePath.Trim('/').Split('/');
             string method = request.HttpMethod;
+
+            string authorization = request.Headers["Authorization"];
+            string required;
+            lock (_lock)
+            {
+                _authorizations.Add(new KeyValuePair<string, string>(method + " " + request.Url.AbsolutePath, authorization));
+                required = _requiredToken;
+            }
+            if (required != null && authorization != "Bearer " + required && !(method == "GET" && request.Url.AbsolutePath == "/health"))
+            {
+                ReadAll(request.InputStream); // read the upload before answering, so the client sees the 401 and not a reset
+                Reply(context, 401, "{\"error\":\"unauthorized\"}");
+                return;
+            }
 
             if (method == "POST" && parts.Length == 1 && parts[0] == "sessions")
             {

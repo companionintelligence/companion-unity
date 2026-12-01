@@ -1,0 +1,129 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using Companion.Core.Net;
+using Companion.Core.Settings;
+
+namespace Companion.Core.Auth
+{
+    /// <summary>
+    /// An <see cref="ISignInStore"/> for one app and one server origin, kept on a settings store: PlayerPrefs on a device
+    /// (<see cref="ConfigOverrides.Store"/>, which the engine assembly makes PlayerPrefs), a
+    /// <see cref="MemorySettingsStore"/> in tests. Each app (its sign-in client id) and each server origin
+    /// (<c>https://host:port</c>, no path) has its own keys, so a token is only ever sent to the server that issued it:
+    /// <c>Companion.Account.&lt;client id&gt;.&lt;escaped origin&gt;.Session</c>, <c>.Pending</c> and <c>.SeenCodes</c>.
+    /// <para>PlayerPrefs is plain text in the app's private storage, not a secure store; see the package README.</para>
+    /// </summary>
+    public sealed class SettingsSignInStore : ISignInStore
+    {
+        public const string KeyPrefix = "Companion.Account.";
+
+        private readonly ISettingsStore _settings;
+
+        /// <summary>The app's sign-in client id, such as <c>companion-unity-scan</c>.</summary>
+        public string ClientId { get; }
+
+        /// <summary>The server's origin, <c>https://host:port</c>.</summary>
+        public string Origin { get; }
+
+        /// <summary>The keys' common start: <c>Companion.Account.&lt;client id&gt;.&lt;escaped origin&gt;</c>.</summary>
+        public string Key { get; }
+
+        /// <summary>
+        /// The store for <paramref name="clientId"/> on <paramref name="origin"/>. <paramref name="settings"/> null means
+        /// <see cref="ConfigOverrides.Store"/> as it is at each read and write (PlayerPrefs in the player).
+        /// </summary>
+        public SettingsSignInStore(ISettingsStore settings, string clientId, string origin)
+        {
+            if (string.IsNullOrWhiteSpace(clientId)) throw new ArgumentException("A client id is needed.", nameof(clientId));
+            if (string.IsNullOrWhiteSpace(origin)) throw new ArgumentException("An origin is needed.", nameof(origin));
+            _settings = settings;
+            ClientId = clientId.Trim();
+            Origin = origin.Trim().ToLowerInvariant();
+            Key = KeyPrefix + ClientId + "." + Uri.EscapeDataString(Origin);
+        }
+
+        /// <summary>The store for <paramref name="clientId"/> on <paramref name="server"/>'s origin; null when the server is not a usable address.</summary>
+        public static SettingsSignInStore For(ISettingsStore settings, string clientId, EndpointUrl server) =>
+            server.IsValid ? new SettingsSignInStore(settings, clientId, OriginOf(server)) : null;
+
+        /// <summary>The token kept for <paramref name="clientId"/> on <paramref name="server"/>'s origin, or null. Never log it.</summary>
+        public static string TokenFor(ISettingsStore settings, string clientId, EndpointUrl server)
+        {
+            if (!server.IsValid || string.IsNullOrWhiteSpace(clientId)) return null;
+            string token = For(settings, clientId, server).Session?.token;
+            return string.IsNullOrEmpty(token) ? null : token;
+        }
+
+        /// <summary>A server's origin: scheme, host and port (the port only when it is not the scheme's default), no path.</summary>
+        public static string OriginOf(EndpointUrl server)
+        {
+            if (!server.IsValid) return string.Empty;
+            return server.Scheme + "://" + server.HostForUrl + (server.IsDefaultPort ? string.Empty : ":" + server.Port.ToString(CultureInfo.InvariantCulture));
+        }
+
+        private ISettingsStore Settings => _settings ?? ConfigOverrides.Store;
+
+        public ShellSession Session
+        {
+            get
+            {
+                string json = Settings.GetString(Key + ".Session");
+                if (string.IsNullOrEmpty(json) || !MiniJson.TryGetString(json, "token", out string token) || string.IsNullOrEmpty(token)) return null;
+                MiniJson.TryGetString(json, "email", out string email);
+                MiniJson.TryGetString(json, "name", out string name);
+                return new ShellSession { token = token, server = Origin, email = email, name = name };
+            }
+            set
+            {
+                ISettingsStore settings = Settings;
+                if (value == null || string.IsNullOrEmpty(value.token)) settings.DeleteKey(Key + ".Session");
+                else settings.SetString(Key + ".Session", MiniJson.Object(("token", value.token), ("email", value.email), ("name", value.name)));
+                settings.Save();
+            }
+        }
+
+        public PendingSignIn Pending
+        {
+            get
+            {
+                string json = Settings.GetString(Key + ".Pending");
+                if (string.IsNullOrEmpty(json) || !MiniJson.TryGetString(json, "verifier", out string verifier)) return null;
+                MiniJson.TryGetString(json, "server", out string server);
+                MiniJson.TryGetString(json, "startedAtMs", out string started);
+                long.TryParse(started, NumberStyles.Integer, CultureInfo.InvariantCulture, out long startedAtMs);
+                return new PendingSignIn { verifier = verifier, server = server, startedAtMs = startedAtMs };
+            }
+            set
+            {
+                ISettingsStore settings = Settings;
+                if (value == null) settings.DeleteKey(Key + ".Pending");
+                else settings.SetString(Key + ".Pending", MiniJson.Object(("verifier", value.verifier), ("server", value.server),
+                                                                           ("startedAtMs", value.startedAtMs.ToString(CultureInfo.InvariantCulture))));
+                settings.Save();
+            }
+        }
+
+        public List<string> SeenCodes
+        {
+            get
+            {
+                string joined = Settings.GetString(Key + ".SeenCodes");
+                var codes = new List<string>();
+                if (string.IsNullOrEmpty(joined)) return codes;
+                foreach (string code in joined.Split('\n'))
+                {
+                    if (code.Length > 0) codes.Add(code);
+                }
+                return codes;
+            }
+            set
+            {
+                ISettingsStore settings = Settings;
+                if (value == null || value.Count == 0) settings.DeleteKey(Key + ".SeenCodes");
+                else settings.SetString(Key + ".SeenCodes", string.Join("\n", value));
+                settings.Save();
+            }
+        }
+    }
+}

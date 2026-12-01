@@ -37,3 +37,11 @@ prints it.
 
 `memoryKey` (or `COMPANION_MEMORY_API_KEY`, or PlayerPrefs `Companion.Compass.MemoryApiKey`) is a CI-Server API key with
 the Read-only capability and no scopes. Keys never go in an asset.
+
+## Companion Account
+
+Home > Settings > Companion Account opens core's sign-in page (`AccountPage`; the core package's README describes the
+sign-in with a code) on the panel, against the Scan server's address: `Companion.Url.ScanServer`,
+`COMPANION_SCAN_SERVER_URL`, or a build's `-scanServerUrl` (`CompassEndpoints` names none). Without one, the page says
+sign-in needs one. The client id is `companion-unity-compass`. Compass sends the token nowhere: CI-Server (Companion
+Memory) does not take it and keeps its own key, and the page says so.

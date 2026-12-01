@@ -13,16 +13,25 @@ namespace Companion.Core.Auth
         public long startedAtMs;
     }
 
-    /// <summary>The session a finished sign-in gives: a bearer token for one server's origin.</summary>
+    /// <summary>
+    /// The session a finished sign-in gives: a bearer token for one server's origin, and the account it belongs to.
+    /// Never log or show <see cref="token"/>.
+    /// </summary>
     [Serializable]
     public sealed class ShellSession
     {
         public string token;
         public string server;
         public string email;
+        /// <summary>The account's display name, or null when the server has none.</summary>
+        public string name;
     }
 
-    /// <summary>Where sign-in state is kept. The PlayerPrefs store is plain text; see the package README.</summary>
+    /// <summary>
+    /// Where sign-in state is kept: <see cref="MemorySignInStore"/> in tests, <see cref="SettingsSignInStore"/> (one per app
+    /// and server origin, on the settings store: PlayerPrefs in the player) on a device. PlayerPrefs is plain text; see the
+    /// package README.
+    /// </summary>
     public interface ISignInStore
     {
         PendingSignIn Pending { get; set; }

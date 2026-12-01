@@ -1,5 +1,7 @@
 using System.Collections;
+using Companion.Core.Auth;
 using Companion.Core.Devices;
+using Companion.Core.Settings;
 using Companion.Core.Tests.PlayMode;
 using Companion.Core.XR;
 using NUnit.Framework;
@@ -14,11 +16,31 @@ namespace Companion.Apps.Scan.Tests.PlayMode
     {
         public const string ScenePath = "Assets/Apps/Scan/Scenes/Scan.unity";
 
-        /// <summary>Loads Scan.unity with the rig built for <paramref name="device"/>, through the rig's own Awake.</summary>
-        public static IEnumerator Load(CompanionDevice device)
+        /// <summary>The address tests give the Scan server, so the committed one never shows up in a test's sign-in.</summary>
+        public const string TestServer = "https://scan.example.org:5173";
+
+        /// <summary>The Scan server's sign-in routes for this test, in memory: no sign-in request leaves the Editor.</summary>
+        public static FakeSignInServer SignInServer { get; private set; }
+
+        /// <summary>The settings (PlayerPrefs) for this test, in memory: the Editor's own are never read or written.</summary>
+        public static MemorySettingsStore Settings { get; private set; }
+
+        /// <summary>
+        /// Loads Scan.unity with the rig built for <paramref name="device"/>, through the rig's own Awake. The settings and the
+        /// sign-in are in memory (<see cref="Settings"/>, <see cref="SignInServer"/>); <paramref name="scanServer"/>, when
+        /// given, is the Scan server's address as typed in Settings, and <paramref name="prepare"/> can put more in the
+        /// settings before the app starts.
+        /// </summary>
+        public static IEnumerator Load(CompanionDevice device, string scanServer = null, System.Action<MemorySettingsStore> prepare = null)
         {
             // No /health requests to the committed server's address from a test run.
             ScanApp.HealthChecksOffForTests = true;
+            Settings = new MemorySettingsStore();
+            ConfigOverrides.Store = Settings;
+            if (scanServer != null) Settings.SetString(ServiceEndpoints.PrefsKey(CompanionService.ScanServer), scanServer);
+            prepare?.Invoke(Settings);
+            SignInServer = new FakeSignInServer();
+            CompanionAccount.TransportForTests = SignInServer;
             CompanionRig.TraitsOverrideForTests = DeviceCatalog.Traits(device);
             try
             {
@@ -43,6 +65,10 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             CompanionRig.TraitsOverrideForTests = null;
             foreach (GameObject go in SceneManager.GetActiveScene().GetRootGameObjects()) Object.DestroyImmediate(go);
             QuestInputDriver.DestroyEventSystems();
+            CompanionAccount.TransportForTests = null;
+            ConfigOverrides.ResetToDefaults();
+            SignInServer = null;
+            Settings = null;
         }
 
         public static IEnumerator WaitForButton(string name, float seconds = 10f)

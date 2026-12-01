@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using Companion.Core.Auth;
 using Companion.Core.Devices;
 using Companion.Core.Net;
 using Companion.Core.Settings;
@@ -37,6 +38,11 @@ namespace Companion.Apps.Compass
     {
         public CompassSettings settings;
 
+        /// <summary>What signing in does in Compass today, on the sign-in page.</summary>
+        internal const string AccountPurpose = "Compass does not use your Companion Account yet: places come from Wikipedia and " +
+                                               "OpenStreetMap, and memories from your CI-Server with its own key. Your sign-in is never " +
+                                               "sent to them; signing in only links this device to your account on the Scan server.";
+
         private enum Mode
         {
             Home,
@@ -44,8 +50,11 @@ namespace Companion.Apps.Compass
             PickPlace,
             AimPlace,
             Position,
+            Settings,
+            Account,
         }
 
+        private CompanionAccount _account;
         private CompanionRig _rig;
         private GeoSession _session;
         private PlaceFeed _feed;
@@ -97,10 +106,18 @@ namespace Companion.Apps.Compass
             _feed.Changed += () => Debug.Log("[Compass] Places refreshed: " + _feed.Describe() + "; " + _labels.Count + " labels.");
 
             _ui = CompassUi.Create(traits.Display, _rig.Camera);
+            // The Companion Account on the Scan server (Settings > Companion Account). Compass sends the token nowhere: its
+            // own servers do not take it. A kept sign-in is checked with whoami once the address is known.
+            _account = CompanionAccount.Attach(gameObject, DeviceClientIds.Compass, AccountPurpose);
+            StartCoroutine(_account.UseScanServerOf(settings != null ? settings.endpoints : null));
             ShowHome();
             WatchForRecentres();
             Debug.Log("[Compass] Started on " + traits.DisplayName + " with " + SourceList() + ".");
         }
+
+        /// <summary>The app's Companion Account on the Scan server, and its panel (tests read them).</summary>
+        public CompanionAccount Account => _account;
+        public CompassUi Ui => _ui;
 
         /// <summary>The sources and their states, without their status lines (a set position's carries its coordinates).</summary>
         private string SourceList()
@@ -300,7 +317,42 @@ namespace Companion.Apps.Compass
                 GeoPoint? here = _session.DevicePosition;
                 if (here.HasValue) _ = _feed.RefreshAsync(here.Value);
             }));
+            screen.Actions.Add(("Settings", ShowSettings));
             _ui.Show(screen);
+        }
+
+        // ---- Settings and the Companion Account ---------------------------------------------------------------------
+
+        private void ShowSettings()
+        {
+            _mode = Mode.Settings;
+            _ui.ReticleVisible = false;
+            var screen = new CompassUi.Screen { Title = "Settings", Body = SettingsBody() };
+            screen.Actions.Add(("Companion Account", ShowAccount));
+            screen.Actions.Add(("Back", ShowHome));
+            _ui.Show(screen);
+        }
+
+        private string SettingsBody()
+        {
+            DeviceSignIn signIn = _account != null ? _account.SignIn : null;
+            string account;
+            if (signIn == null) account = "not set up";
+            else if (signIn.State == DeviceSignInState.SignedIn) account = "signed in as " + signIn.Account;
+            else if (signIn.Problem == DeviceSignInProblem.NoServer) account = "needs a Scan server address";
+            else account = "not signed in";
+            return "Memories: " + (_memory != null ? "your CI-Server, with its own key" : "no CI-Server set") + "\n" +
+                   "Scan server: " + (_account != null && _account.Server.IsUsable ? _account.Origin : "none set") + "\n" +
+                   "Companion Account: " + account + "\n" +
+                   "Compass sends your sign-in nowhere yet.";
+        }
+
+        /// <summary>Core's sign-in page on the panel, against the Scan server; Cancel or Back returns to Settings.</summary>
+        private void ShowAccount()
+        {
+            _mode = Mode.Account;
+            _ui.ReticleVisible = false;
+            _ui.ShowAccount(_account, ShowSettings);
         }
 
         private string HomeBody()

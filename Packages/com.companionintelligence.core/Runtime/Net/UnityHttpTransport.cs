@@ -51,11 +51,22 @@ namespace Companion.Core.Net
                     Error = failed ? (cancelled ? "Cancelled." : request.error) : null,
                     TimedOut = timedOut,
                     Cancelled = cancelled,
+                    Headers = CopyHeaders(request),
                 };
                 request.Dispose();
                 done.TrySetResult(reply);
             };
             return done.Task;
+        }
+
+        /// <summary>The response headers, names compared without case (a later duplicate wins), or null when none came.</summary>
+        private static System.Collections.Generic.Dictionary<string, string> CopyHeaders(UnityWebRequest request)
+        {
+            var headers = request.GetResponseHeaders();
+            if (headers == null) return null;
+            var copy = new System.Collections.Generic.Dictionary<string, string>(headers.Count, System.StringComparer.OrdinalIgnoreCase);
+            foreach (var header in headers) copy[header.Key] = header.Value;
+            return copy;
         }
 
         /// <summary>UnityWebRequest reports a timeout as a connection error whose text says so; the clock backs that up.</summary>

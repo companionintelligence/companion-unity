@@ -10,6 +10,7 @@
         "Companion.Core.XR",
         "Unity.XR.CoreUtils",
         "Unity.XR.ARFoundation",
+        "Unity.XR.ARSubsystems",
         "Unity.InputSystem",
         "UnityEngine.UI"
     ],

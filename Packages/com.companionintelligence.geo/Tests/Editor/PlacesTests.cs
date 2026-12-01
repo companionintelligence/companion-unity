@@ -293,7 +293,7 @@ namespace Companion.Geo.Tests
         }
 
         [Test]
-        public void SelectionPutsMemoriesFirstThenTheNearestAndStacksCrowdedBearings()
+        public void SelectionPutsMemoriesFirstThenWikipediaThenTheNearestAndStacksCrowdedBearings()
         {
             var places = new List<Place>
             {
@@ -306,13 +306,19 @@ namespace Companion.Geo.Tests
                 At("g", "Too far", PlaceSource.Wikipedia, 0, 50000, PlaceCategories.Wikipedia),
             };
             List<LabelledPlace> chosen = PlaceSelection.Select(places, new GeoPoint(37.8047, -122.443));
-            CollectionAssert.AreEqual(new[] { "a", "c", "b", "f" }, chosen.Select(l => l.Place.Id));
-            CollectionAssert.AreEqual(new[] { 0, 1, 2, 0 }, chosen.Select(l => l.Stack));
+            CollectionAssert.AreEqual(new[] { "a", "f", "c", "b" }, chosen.Select(l => l.Place.Id));
+            CollectionAssert.AreEqual(new[] { 0, 0, 1, 2 }, chosen.Select(l => l.Stack));
             // A distance is Compass's, on the sphere: a 9 km geodesic east at 37.8 N is about 8,979 m there.
             Place far = places[0];
             Assert.AreEqual(Geodesy.HaversineDistanceM(37.8047, -122.443, far.LatitudeDeg, far.LongitudeDeg), chosen[0].DistanceM, 1e-6);
             Assert.AreEqual(9000, chosen[0].DistanceM, 25);
             Assert.Less(Angles.Between(chosen[0].BearingDeg, 90), 0.01);
+
+            // A preferred (selected) place goes first, whatever its source: it takes its bearing's base.
+            List<LabelledPlace> preferred = PlaceSelection.Select(places, new GeoPoint(37.8047, -122.443), new SelectionOptions { PreferredId = "e" });
+            Assert.AreEqual("e", preferred[0].Place.Id);
+            Assert.AreEqual(0, preferred[0].Stack);
+            Assert.AreEqual(1, preferred.Single(l => l.Place.Id == "a").Stack);
 
             List<LabelledPlace> wikiOnly = PlaceSelection.Select(places, new GeoPoint(37.8047, -122.443),
                 new SelectionOptions { Categories = new HashSet<string> { PlaceCategories.Wikipedia } });

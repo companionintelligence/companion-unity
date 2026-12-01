@@ -33,11 +33,16 @@ namespace Companion.Geo.Places
         public int MaxStack { get; set; } = 3;
         /// <summary>Categories to show; null shows all.</summary>
         public ISet<string> Categories { get; set; }
+
+        /// <summary>A place that goes before every other (the selected one), by id; null for none.</summary>
+        public string PreferredId { get; set; }
     }
 
     /// <summary>
-    /// Which places get a label: the user's own memories first, then the nearest, without piling labels onto one
-    /// bearing. Duplicates across sources (the same name within 150 m) are merged first, keeping the richer source.
+    /// Which places get a label, without piling more than <see cref="SelectionOptions.MaxStack"/> onto one bearing: the
+    /// preferred (selected) place first, then the user's own memories, then Wikipedia's articles, then OpenStreetMap,
+    /// each nearest first. Duplicates across sources (the same name within 150 m) are merged first, keeping the richer
+    /// source.
     /// </summary>
     public static class PlaceSelection
     {
@@ -79,7 +84,7 @@ namespace Companion.Geo.Places
             }
 
             var chosen = new List<LabelledPlace>();
-            foreach (var c in candidates.OrderBy(c => c.place.Source == PlaceSource.Memory ? 0 : 1).ThenBy(c => c.distance))
+            foreach (var c in candidates.OrderBy(c => c.place.Id == options.PreferredId ? -1 : Rank(c.place)).ThenBy(c => c.distance))
             {
                 if (chosen.Count >= options.MaxLabels) break;
                 int stack = 0;

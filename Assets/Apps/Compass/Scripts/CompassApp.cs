@@ -89,6 +89,11 @@ namespace Companion.Apps.Compass
         private FiltersPages _filtersPages;
         private SearchPages _search;
         private GuideArrow _arrow;
+        private GroundModel _ground;
+        private EnvironmentDepthSource _depthSource;
+        private readonly DepthSwitch _depth = new DepthSwitch();
+        private OffscreenArrow _offscreen;
+        private float _nextDepthCheck;
         // The place picked from search, an event's card or (from slice 3) a label: its pin is highlighted and the guide
         // arrow points to it until it is cleared.
         private Place _selected;
@@ -136,6 +141,15 @@ namespace Companion.Apps.Compass
             _ui = CompassUi.Create(traits.Display, _rig.Camera);
             _media = new CompassMedia();
             _viewer = new PhotoViewer(_ui);
+            // The ground under the viewer: a headset's tracked floor, a phone's lowest AR plane, else eye height.
+            _ground = new GroundModel(_session, _rig, _isHeadset, traits.UsesArFoundation ? GroundModel.AddPhonePlanes(_rig) : null);
+            // Environment depth hides near pins behind real surfaces where the device and build give it: never on a
+            // desktop, nor in the Editor, where no AR runtime gives depth (tests put their own in).
+            if (!_isDesktop && !Application.isEditor)
+            {
+                _depthSource = EnvironmentDepthSource.Create(_rig.Camera, _session.trackingSpace);
+                _depth.Source = _depthSource;
+            }
             _ribbon = TrailRibbon.Create(_session, GroundY, _theme.Accent);
             _history = new HistoryPages(_ui, _memory, _session, _feed, _media, _viewer, _ribbon, () =>
             {
@@ -147,6 +161,7 @@ namespace Companion.Apps.Compass
                 ShowSettings();
             }, Select, (start, end) => _filters.SetCustomRange(start, end));
             _arrow = GuideArrow.Create(_session, _rig.Camera, _theme);
+            _offscreen = OffscreenArrow.Create(_ui.Panel, _rig.Camera, _session, _theme, () => _selected);
             _arrow.transform.SetParent(transform, false);
             _filtersPages = new FiltersPages(_ui, _filters, _memory, ShowHome);
             _search = new SearchPages(_ui, _memory, _session, _feed, _filters, _media, _viewer, _keyboard, ShowHome, Select, ClearSelection, place =>
@@ -182,6 +197,15 @@ namespace Companion.Apps.Compass
         internal SearchPages Search => _search;
         internal GuideArrow Arrow => _arrow;
         internal Place Selected => _selected;
+
+        /// <summary>The ground model, the off-screen arrow, and the depth the labels read (tests put their own in).</summary>
+        internal GroundModel Ground => _ground;
+        internal OffscreenArrow Offscreen => _offscreen;
+        internal IDepthSource DepthForTests
+        {
+            get => _depth.Source;
+            set => _depth.Source = value;
+        }
 
         /// <summary>Tests only: the system keyboard came back with <paramref name="text"/> for a search.</summary>
         internal void TypedSearchForTests(string text) => _search.Run(text);
@@ -309,6 +333,12 @@ namespace Companion.Apps.Compass
                 _nextStatus = Time.unscaledTime + 0.5f;
                 _ui.SetStatus(StatusLine());
                 foreach (PlaceLabel label in _labels.Values) label.gameObject.SetActive(_session.Estimate.IsPlaced);
+                // Depth runs only while a near pin shows: it costs the device power.
+                if (_depthSource != null && Time.unscaledTime >= _nextDepthCheck)
+                {
+                    _nextDepthCheck = Time.unscaledTime + 1f;
+                    _depthSource.Active = _session.Estimate.IsPlaced && _labels.Values.Any(l => l.Band == PinBand.Near);
+                }
                 if (_mode == Mode.Home) _ui.SetBody(HomeBody());
             }
         }
@@ -366,6 +396,8 @@ namespace Companion.Apps.Compass
             {
                 MaxLabels = settings != null ? settings.maxLabels : 30,
                 MaxDistanceM = Math.Min(_filters.RadiusM, settings != null ? settings.maxLabelDistanceM : 20000),
+                // Crowded bearings keep the selected place, then memories, then Wikipedia, then OpenStreetMap.
+                PreferredId = _selected != null ? _selected.Id : null,
             };
             List<LabelledPlace> chosen = PlaceSelection.Select(VisiblePlaces(), here.Value, options);
             if (_selected != null && chosen.All(l => l.Place.Id != _selected.Id))
@@ -384,7 +416,7 @@ namespace Companion.Apps.Compass
                     existing.SetStack(l.Stack);
                     continue;
                 }
-                PlaceLabel label = PlaceLabel.Create(_session, l.Place, l.Stack, _theme, _rig.Camera, RenderDistance);
+                PlaceLabel label = PlaceLabel.Create(_session, l.Place, l.Stack, _theme, _rig.Camera, RenderDistance, GroundY, _depth);
                 label.Clicked += OnLabelClicked;
                 label.Selected = _selected != null && l.Place.Id == _selected.Id;
                 _labels[l.Place.Id] = label;
@@ -642,23 +674,8 @@ namespace Companion.Apps.Compass
             if (here.HasValue && _memory.IsConfigured && settings != null && settings.memories) _ = _feed.RefreshAsync(here.Value);
         }
 
-        /// <summary>
-        /// The ground's height in the geo session's content frame (east-up-north): the floor under the viewer. On a headset
-        /// tracked from the floor the viewer's own height above it; elsewhere the eye height the registration assumes.
-        /// </summary>
-        private float GroundY()
-        {
-            if (_session == null || _rig == null || _rig.Head == null) return 0f;
-            Transform root = _session.ContentRoot;
-            float eye = root.InverseTransformPoint(_rig.Head.position).y;
-            float aboveFloor = _session.eyeHeightM;
-            if (_isHeadset && _session.trackingSpace != null)
-            {
-                float tracked = _session.trackingSpace.InverseTransformPoint(_rig.Head.position).y;
-                if (tracked > 0.5f && tracked < 2.3f) aboveFloor = tracked;
-            }
-            return eye - aboveFloor;
-        }
+        /// <summary>The ground's height in the geo session's content frame (east-up-north): see <see cref="GroundModel"/>.</summary>
+        private float GroundY() => _ground != null ? _ground.GroundY() : 0f;
 
         /// <summary>Core's sign-in page on the panel, against the Scan server; Cancel or Back returns to Settings.</summary>
         private void ShowAccount()
@@ -792,7 +809,8 @@ namespace Companion.Apps.Compass
             var screen = new CompassUi.Screen
             {
                 Title = "Your position",
-                Body = (string.IsNullOrEmpty(_positionNote) ? string.Empty : _positionNote + "\n") + _session.Describe(),
+                Body = (string.IsNullOrEmpty(_positionNote) ? string.Empty : _positionNote + "\n") + _session.Describe() +
+                       "\nGround: " + GroundSource() + " · depth: " + _depth.Describe(),
             };
             GeoPoint? here = _session.DevicePosition;
             if (here.HasValue)
@@ -882,6 +900,13 @@ namespace Companion.Apps.Compass
                 default: better = "Another fix"; break;
             }
             return done + " " + better + " is more accurate here, so it is used while it lasts.";
+        }
+
+        private string GroundSource()
+        {
+            if (_ground == null) return "unknown";
+            _ground.GroundY();
+            return _ground.Source;
         }
 
         private static string Short(string name) => name.Length <= 24 ? name : name.Substring(0, 23) + "…";

@@ -15,6 +15,7 @@
         "Unity.InputSystem.TestFramework",
         "Unity.XR.Interaction.Toolkit",
         "Unity.XR.OpenXR",
+        "Unity.XR.CoreUtils",
         "UnityEngine.TestRunner",
         "UnityEditor.TestRunner"
     ],

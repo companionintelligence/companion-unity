@@ -56,6 +56,17 @@ namespace Companion.Geo.Unity
             return byId.Values.ToList();
         }
 
+        /// <summary>
+        /// Places from somewhere other than the feed's own sources (an app's own list, a test), kept as
+        /// <paramref name="source"/>'s last good answer and shown with the others; <see cref="Changed"/> is raised.
+        /// </summary>
+        public void Put(string source, IEnumerable<Place> places)
+        {
+            if (string.IsNullOrEmpty(source)) throw new ArgumentException("a source name is needed", nameof(source));
+            Store(source, places != null ? places.ToList() : new List<Place>());
+            Changed?.Invoke();
+        }
+
         /// <summary>One line per source: how many places, or why none.</summary>
         public string Describe() => string.Join("; ", _status.Select(kv => kv.Key + ": " + kv.Value));
 

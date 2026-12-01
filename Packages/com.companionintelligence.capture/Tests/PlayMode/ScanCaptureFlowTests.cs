@@ -296,6 +296,7 @@ namespace Companion.Capture.Tests.PlayMode
             yield return Walk(1);
             string session = _capture.SessionId;
             _capture.WithdrawConsent();
+            StringAssert.StartsWith("withdrawing consent: deleting", _capture.Status, "the press is answered at once, before the delete");
             yield return Until(() => _capture.CurrentPhase == ScanCapture.Phase.Idle, 10f, "the withdrawal");
             CollectionAssert.AreEqual(new[] { session }, _server.Deleted);
             Assert.IsEmpty(_server.Finalized, "a withdrawn session is not finalized");

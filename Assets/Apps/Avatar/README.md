@@ -25,7 +25,9 @@ Build for a device with the core builder, for example `tools/build.sh avatar que
 ## Using it
 
 - **Talk:** hold either controller's grip on a headset, hold the panel's "Hold to talk" button (a hand's pinch, a tap
-  on a phone), or hold Space on a desktop. Release to send. A phone and a desktop also take a typed question.
+  on a phone), or hold Space on a desktop. Release to send. A phone and a desktop also take a typed question. On a
+  headset the status line names the control in hand: the grip for controllers, Hold to talk for tracked hands, which
+  have no grip button. The transcript shows a reply only beside the question it answers.
 - **Avatar:** Settings' first row switches between the CI Companion model and the **Green Orb**, a floating ball of light
   in CI phthalo that glows and sends rings out as it speaks, the same orb as companion-avatar's web app. The choice is
   kept in PlayerPrefs (`orb:green` or `model`), Reset puts the model back, and `-companionAvatar orb` chooses the orb

@@ -124,6 +124,25 @@ namespace Companion.Core.XR
             return selector != null && selector.IsCurrentTracked;
         }
 
+        /// <summary>What each hand of a headset holds now, for hints that name a control.</summary>
+        public enum HeldInput
+        {
+            /// <summary>Nothing tracked yet (or not a headset).</summary>
+            None,
+            /// <summary>A tracked controller, with its grip and menu buttons.</summary>
+            Controller,
+            /// <summary>A tracked hand: it touches or pinches, and has no grip button.</summary>
+            Hand,
+        }
+
+        /// <summary>What that hand follows now: a tracked controller, a tracked hand, or nothing.</summary>
+        public HeldInput Holds(bool left)
+        {
+            HandDeviceSelector selector = Selector(left);
+            if (selector == null || !selector.IsCurrentTracked) return HeldInput.None;
+            return PokePoint.IsHandDevice(selector.Current) ? HeldInput.Hand : HeldInput.Controller;
+        }
+
         private void Awake()
         {
             if (Instance != null && Instance != this)

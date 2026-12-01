@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
+using Companion.Core.Settings;
 using Companion.Geo.Heading;
 using Companion.Geo.Magnetic;
 using Companion.Geo.Places;
@@ -38,7 +39,7 @@ namespace Companion.Geo.Unity
         [Tooltip("Whether the compass still counts after the user has aimed at the sun or a place.")]
         public bool compassAfterAim;
 
-        [Tooltip("Remember a hand-set position between runs.")]
+        [Tooltip("Remember a hand-set position between runs (in the settings store: PlayerPrefs on a device).")]
         public bool rememberManualPosition = true;
 
         [Tooltip("Compass readings per second fed to the filter.")]
@@ -56,6 +57,9 @@ namespace Companion.Geo.Unity
         private bool _wasPlaced;
         private string _lastFixSource = "none";
         private LocationReading? _lastReading;
+        // The last position a source gave as set by hand (a launch option), as it was added: Forget puts it back.
+        private PositionFix? _givenFix;
+        private string _givenFixSource;
 
         public TrackingRegistration Registration => _registration ?? (_registration = CreateRegistration());
 
@@ -152,10 +156,16 @@ namespace Companion.Geo.Unity
                 if (source is ITickingSource ticking) ticking.Tick();
                 while (source.TryDequeue(out LocationReading reading))
                 {
-                    registration.AddFix(new PositionFix(reading.Position, reading.HorizontalAccuracyM, reading.VerticalAccuracyM,
-                        viewerPosition, now, reading.Kind));
+                    var fix = new PositionFix(reading.Position, reading.HorizontalAccuracyM, reading.VerticalAccuracyM,
+                        viewerPosition, now, reading.Kind);
+                    registration.AddFix(fix);
                     _lastFixSource = source.Name + " (" + reading.Provider + ")";
                     _lastReading = reading;
+                    if (reading.Kind == FixKind.Manual && TrackingRegistration.IsUsable(fix))
+                    {
+                        _givenFix = fix;
+                        _givenFixSource = _lastFixSource;
+                    }
                 }
             }
 
@@ -263,7 +273,10 @@ namespace Companion.Geo.Unity
 
         public void ClearAim() => Registration.ClearAim();
 
-        /// <summary>A position set by hand (a map, a list, an intent extra) for where the viewer is now.</summary>
+        /// <summary>
+        /// A position set by hand (a map, a list, a typed one, a nudge) for where the viewer is now. It replaces the one
+        /// set before, and <see cref="Estimate"/> has it at once.
+        /// </summary>
         public void SetManualPosition(GeoPoint position, double accuracyM)
         {
             ViewerPose(out Vec3d p, out _);
@@ -271,10 +284,12 @@ namespace Companion.Geo.Unity
             _lastFixSource = "set by hand";
             if (rememberManualPosition)
             {
-                PlayerPrefs.SetString(ManualPositionPrefsKey, string.Format(CultureInfo.InvariantCulture, "{0:R},{1:R},{2:R}",
+                ISettingsStore store = ConfigOverrides.Store;
+                store.SetString(ManualPositionPrefsKey, string.Format(CultureInfo.InvariantCulture, "{0:R},{1:R},{2:R}",
                     position.LatitudeDeg, position.LongitudeDeg, accuracyM));
-                PlayerPrefs.Save();
+                store.Save();
             }
+            Registration.Solve(Now);
         }
 
         /// <summary>Moves the hand-set position by metres east and north (the user lining labels up by eye).</summary>
@@ -288,15 +303,35 @@ namespace Companion.Geo.Unity
             return true;
         }
 
+        /// <summary>
+        /// Forgets the position set by hand and the one remembered from last time. A position a source gave as set by hand
+        /// (a launch option) is not the user's to forget here: it applies again, tied to where the device was when it
+        /// came. Before 2026-12-01 Forget removed it too, and a headset without GPS was left with no position at all.
+        /// </summary>
         public void ForgetManualPosition()
         {
             Registration.ClearManualPosition();
-            PlayerPrefs.DeleteKey(ManualPositionPrefsKey);
+            if (_givenFix.HasValue)
+            {
+                Registration.AddFix(_givenFix.Value);
+                _lastFixSource = _givenFixSource;
+            }
+            else if (Registration.Fixes.Count == 0)
+            {
+                _lastFixSource = "none";
+            }
+            if (rememberManualPosition)
+            {
+                ISettingsStore store = ConfigOverrides.Store;
+                store.DeleteKey(ManualPositionPrefsKey);
+                store.Save();
+            }
+            Registration.Solve(Now);
         }
 
         private void RestoreManualPosition()
         {
-            string saved = PlayerPrefs.GetString(ManualPositionPrefsKey, string.Empty);
+            string saved = ConfigOverrides.Store.GetString(ManualPositionPrefsKey);
             if (FixedLocationSource.TryParse(saved, out GeoPoint position, out double accuracy))
             {
                 // A remembered position is where the user was last time: weaker than it was when set.
@@ -311,7 +346,19 @@ namespace Companion.Geo.Unity
         {
             ViewerPose(out Vec3d p, out _);
             Registration.ResetTracking(p, Now, userStayedPut);
+            // The launch position Forget would put back is tied to the new frame as the registration ties its own.
+            if (_givenFix.HasValue && userStayedPut)
+            {
+                PositionFix g = _givenFix.Value;
+                _givenFix = new PositionFix(g.Position, g.HorizontalAccuracyM, g.VerticalAccuracyM, p, Now, g.Kind);
+            }
+            else
+            {
+                _givenFix = null;
+            }
             _wasPlaced = false;
+            // Whoever shows the state next (Compass's Home, at once) sees north gone.
+            Registration.Solve(Now);
         }
 
         /// <summary>A few lines for a diagnostics panel: what each source says and what the registration found.</summary>

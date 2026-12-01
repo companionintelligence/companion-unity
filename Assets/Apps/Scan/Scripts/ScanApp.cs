@@ -162,6 +162,11 @@ namespace Companion.Apps.Scan
         private int _seenFailed;
         private float _lastUploadOk = -1f;
         private float _lastUploadFailed = -1f;
+        // The keyframes taken this scan at the last refresh, when the last one was taken (or the scan started), and how many
+        // the camera could not deliver by then: a camera that gives nothing shows as more misses and no new keyframe.
+        private int _seenTaken;
+        private float _lastFrameAt = -1f;
+        private int _unavailableAtFrame;
         private ScanCapture.Phase _seenPhase = ScanCapture.Phase.Idle;
         private readonly Dictionary<Mode, List<Button>> _buttons = new Dictionary<Mode, List<Button>>();
         private Button _start;
@@ -383,7 +388,7 @@ namespace Companion.Apps.Scan
             UiTheme theme = _panel.Theme;
 
             _start = Add(Mode.Main, "Start", "Start scan", UiIcon.Record, ButtonTone.Primary, theme, 0, 0, 3, OnStart);
-            _stop = Add(Mode.Main, "Stop", "Stop scan", UiIcon.Stop, ButtonTone.Danger, theme, 0, 0, 3, () => _capture.StopScan());
+            _stop = Add(Mode.Main, "Stop", "Stop scan", UiIcon.Stop, ButtonTone.Danger, theme, 0, 0, 3, OnStop);
             _addTag = Add(Mode.Main, "AddTag", "Add tag", UiIcon.TagAdd, ButtonTone.Normal, theme, 0, 1, 3, OnAddTag);
             _detect = Add(Mode.Main, "Detect", "Detect: on", UiIcon.Detect, ButtonTone.Normal, theme, 0, 2, 3, ToggleDetect);
             _spaceSetup = Add(Mode.Main, "SpaceSetup", "Space Setup", UiIcon.Room, ButtonTone.Normal, theme, 1, 0, 3, OnSpaceSetup);
@@ -446,7 +451,7 @@ namespace Companion.Apps.Scan
             UiTheme theme = _panel.Theme;
 
             _start = AddToBar("Start", "Start scan", UiIcon.Record, ButtonTone.Primary, 0, OnStart);
-            _stop = AddToBar("Stop", "Stop scan", UiIcon.Stop, ButtonTone.Danger, 0, () => _capture.StopScan());
+            _stop = AddToBar("Stop", "Stop scan", UiIcon.Stop, ButtonTone.Danger, 0, OnStop);
             _addTag = AddToBar("AddTag", "Add tag", UiIcon.TagAdd, ButtonTone.Normal, 1, OnAddTag);
             _detect = AddToBar("Detect", "Detect: on", UiIcon.Detect, ButtonTone.Normal, 2, ToggleDetect);
             AddToBar("Settings", "Settings", UiIcon.Settings, ButtonTone.Normal, 3, () => Show(Mode.Settings));
@@ -679,10 +684,23 @@ namespace Companion.Apps.Scan
             _capture.StartScan();
         }
 
+        /// Withdraw deletes the scan with one press, so what the panel says next is the withdrawal's own (deleting, then
+        /// deleted or why not), never an older notice: before 2026-12-01 a tag edit's notice stayed and hid the confirmation.
         private void OnWithdraw()
         {
+            _notice = "";
             ScanConsent.Withdraw(_capture.ServerAddress);
             _capture.WithdrawConsent();
+            Refresh();
+        }
+
+        /// Stop starts the upload, whose result ("finalized: …" or why not) is the next thing to say; an older notice (a
+        /// tag's, say) would hide it.
+        private void OnStop()
+        {
+            _notice = "";
+            _capture.StopScan();
+            Refresh();
         }
 
         // ── Space Setup ──────────────────────────────────────────────────────────────────────────────────────────────
@@ -1066,16 +1084,27 @@ namespace Companion.Apps.Scan
             KeyframeGate gate = _capture.Gate;
             int sent = gate != null ? gate.Sent : 0;
             int failed = gate != null ? gate.Failed : 0;
+            int taken = gate != null ? gate.NextIndex : 0;
+            int unavailable = gate != null ? gate.Unavailable : 0;
             if (phase == ScanCapture.Phase.Recording && _seenPhase != ScanCapture.Phase.Recording)
             {
                 _recordingSince = now;
                 _lastUploadOk = _lastUploadFailed = -1f;
+                _lastFrameAt = now;
+                _unavailableAtFrame = unavailable;
+                _seenTaken = taken;
             }
             if (sent > _seenSent) _lastUploadOk = now;
             if (failed > _seenFailed) _lastUploadFailed = now;
+            if (taken > _seenTaken)
+            {
+                _lastFrameAt = now;
+                _unavailableAtFrame = unavailable;
+            }
             _seenPhase = phase;
             _seenSent = sent;
             _seenFailed = failed;
+            _seenTaken = taken;
             _feedback?.Observe(new ScanSnapshot
             {
                 Phase = phase,
@@ -1226,6 +1255,24 @@ namespace Companion.Apps.Scan
             }
         }
 
+        /// Seconds a scan may go with keyframes due and no image from the camera before the frames row says so.
+        internal const float CameraSilentSeconds = 3f;
+
+        /// True when the camera started but gives no image: since the last keyframe it took (or since Start), keyframes
+        /// were due and none could be taken, for <see cref="CameraSilentSeconds"/>. Walking does not mend that (the Quest
+        /// frame path in Meta XR Simulator, 2026-12-01: a whole scan sent nothing under "walk slowly, look around").
+        /// Standing still is not silence: no keyframe is due then, so none is missing.
+        internal static bool CameraGivesNoFrames(int unavailableSinceLastFrame, float secondsSinceLastFrame) =>
+            unavailableSinceLastFrame > 0 && secondsSinceLastFrame >= CameraSilentSeconds;
+
+        /// The frames row while a scan records: the counts, then what the person can do, or that the camera gives nothing.
+        internal static string RecordingFramesLine(int sent, int failed, bool noCameraFrames)
+        {
+            string counts = sent + " sent" + (failed > 0 ? " · " + failed + " failed" : "");
+            if (noCameraFrames) return counts + " · no camera frames";
+            return counts + (sent == 0 && failed == 0 ? " · walk slowly, look around" : "");
+        }
+
         private void RefreshFramesRow(bool posesOnly, ScanCapture.Phase phase)
         {
             KeyframeGate gate = _capture.Gate;
@@ -1241,9 +1288,10 @@ namespace Companion.Apps.Scan
             {
                 case ScanCapture.Phase.Recording:
                     bool failing = _lastUploadFailed > _lastUploadOk;
-                    string frames = _capture.Frames != null ? "" : " · no camera frames";
-                    _status.SetRow(ScanStatusView.Frames, counts + (sent == 0 && failed == 0 ? " · walk slowly, look around" : "") + frames,
-                                   failing || _capture.Frames == null ? StatusTone.Bad : sent > 0 ? StatusTone.Live : StatusTone.Busy);
+                    bool noFrames = _capture.Frames == null ||
+                                    CameraGivesNoFrames(gate != null ? gate.Unavailable - _unavailableAtFrame : 0, Time.unscaledTime - _lastFrameAt);
+                    _status.SetRow(ScanStatusView.Frames, RecordingFramesLine(sent, failed, noFrames),
+                                   failing || noFrames ? StatusTone.Bad : sent > 0 ? StatusTone.Live : StatusTone.Busy);
                     break;
                 case ScanCapture.Phase.Finalizing:
                     _status.SetRow(ScanStatusView.Frames, counts + " · finishing the last upload", StatusTone.Busy);

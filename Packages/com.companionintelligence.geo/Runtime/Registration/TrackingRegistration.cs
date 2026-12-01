@@ -190,9 +190,13 @@ namespace Companion.Geo.Registration
         /// <summary>Raised when the floating origin moves; everything placed by geodetic coordinates must be placed again.</summary>
         public event Action<GeoPoint> OriginMoved;
 
+        /// <summary>Whether <see cref="AddFix"/> takes a fix: a valid position and a finite, positive accuracy.</summary>
+        public static bool IsUsable(PositionFix fix) =>
+            fix.Position.IsValid && fix.HorizontalAccuracyM > 0 && !double.IsInfinity(fix.HorizontalAccuracyM);
+
         public void AddFix(PositionFix fix)
         {
-            if (!fix.Position.IsValid || !(fix.HorizontalAccuracyM > 0) || double.IsInfinity(fix.HorizontalAccuracyM)) return;
+            if (!IsUsable(fix)) return;
             if (fix.Kind == FixKind.Manual)
             {
                 _fixes.RemoveAll(f => f.Kind == FixKind.Manual);

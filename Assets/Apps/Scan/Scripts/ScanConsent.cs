@@ -1,6 +1,6 @@
 using System;
 using System.Globalization;
-using UnityEngine;
+using Companion.Core.Settings;
 
 namespace Companion.Apps.Scan
 {
@@ -44,7 +44,7 @@ namespace Companion.Apps.Scan
         public static bool TryGetGrant(string server, out string agreedAtUtc)
         {
             agreedAtUtc = null;
-            string stored = PlayerPrefs.GetString(Key, "");
+            string stored = ConfigOverrides.Store.GetString(Key) ?? "";
             string[] parts = stored.Split('|');
             if (parts.Length < 4 || parts[0] != "granted") return false;
             if (!int.TryParse(parts[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out int version) || version != CopyVersion) return false;
@@ -63,11 +63,14 @@ namespace Companion.Apps.Scan
             Store("withdrawn", server);
         }
 
+        /// Kept in the settings store (PlayerPrefs on a device; memory in tests, so a test's yes or withdrawal never
+        /// reaches the Editor's own PlayerPrefs).
         private static void Store(string state, string server)
         {
             string at = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);
-            PlayerPrefs.SetString(Key, state + "|" + at + "|" + CopyVersion.ToString(CultureInfo.InvariantCulture) + "|" + (server ?? ""));
-            PlayerPrefs.Save();
+            ISettingsStore store = ConfigOverrides.Store;
+            store.SetString(Key, state + "|" + at + "|" + CopyVersion.ToString(CultureInfo.InvariantCulture) + "|" + (server ?? ""));
+            store.Save();
         }
     }
 }

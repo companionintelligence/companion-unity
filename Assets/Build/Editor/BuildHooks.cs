@@ -69,8 +69,10 @@ namespace Companion.Build
     }
 
     /// <summary>
-    /// Quest Scan builds declare Horizon OS's system keyboard (<c>oculus.software.overlay_keyboard</c>, not required), so
-    /// TouchScreenKeyboard can show it for the server's address and a tag's name.
+    /// Quest builds of the apps that take typing declare Horizon OS's system keyboard
+    /// (<c>oculus.software.overlay_keyboard</c>, not required), so TouchScreenKeyboard and uGUI input fields can show it:
+    /// Scan for the server's address and a tag's name, Avatar for its servers' addresses in Settings, Compass for a
+    /// position typed by hand. Until 2026-12-01 only Scan declared it, and Avatar's address fields had no keyboard.
     /// </summary>
     public sealed class QuestKeyboardManifestPatcher : IPostGenerateGradleAndroidProject
     {
@@ -81,10 +83,17 @@ namespace Companion.Build
         // the keyboard feature unless the SDK's own project config asks for it.
         public int callbackOrder => QuestHandTrackingManifestPatcher.AfterMetaSdk;
 
+        /// <summary>Whether a build declares the system keyboard: a Quest build of an app that takes typing.</summary>
+        public static bool Declares(BuildProfile profile) =>
+            profile != null && profile.Device == CompanionDevice.Quest3 && TakesTyping(profile.Product);
+
+        /// <summary>The apps with a text field or the system keyboard somewhere in them.</summary>
+        public static bool TakesTyping(CompanionProduct product) =>
+            product == CompanionProduct.Scan || product == CompanionProduct.Avatar || product == CompanionProduct.Compass;
+
         public void OnPostGenerateGradleAndroidProject(string path)
         {
-            var profile = BuildContext.Current;
-            if (profile == null || profile.Device != CompanionDevice.Quest3 || profile.Product != CompanionProduct.Scan) return;
+            if (!Declares(BuildContext.Current)) return;
             var manifestPath = Path.Combine(path, "src", "main", "AndroidManifest.xml");
             if (File.Exists(manifestPath)) Patch(manifestPath);
         }

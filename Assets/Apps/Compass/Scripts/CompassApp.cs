@@ -64,7 +64,12 @@ namespace Companion.Apps.Compass
         private readonly Dictionary<string, PlaceLabel> _labels = new Dictionary<string, PlaceLabel>();
         private Mode _mode = Mode.Home;
         private Place _aimPlace;
+        // What the last action came to ("North set from …", why an aim was refused, a recentre), shown on Home above what
+        // to do next; cleared when another screen opens.
         private string _message;
+        // The same for the Your position page: a position typed, moved, or forgotten, or why not.
+        private string _positionNote;
+        private TouchScreenKeyboard _keyboard;
         private float _nextStatus;
         private float _nextLayout;
         private bool _isHeadset;
@@ -118,6 +123,16 @@ namespace Companion.Apps.Compass
         /// <summary>The app's Companion Account on the Scan server, and its panel (tests read them).</summary>
         public CompanionAccount Account => _account;
         public CompassUi Ui => _ui;
+
+        /// <summary>The geo session and the place feed (tests read the position and put places in).</summary>
+        internal GeoSession Session => _session;
+        internal PlaceFeed Feed => _feed;
+
+        /// <summary>Tests only: the system keyboard came back with <paramref name="text"/> for the position.</summary>
+        internal void TypedPositionForTests(string text) => OnTypedPosition(text);
+
+        /// <summary>Tests only: the headset was recentred.</summary>
+        internal void RecentredForTests() => OnRecentred(null);
 
         /// <summary>The sources and their states, without their status lines (a set position's carries its coordinates).</summary>
         private string SourceList()
@@ -201,6 +216,7 @@ namespace Companion.Apps.Compass
         private void Update()
         {
             if (_session == null) return;
+            UpdateKeyboard();
             GeoPoint? here = _session.DevicePosition;
             if (here.HasValue && _feed.NeedsRefresh(here.Value)) _ = _feed.RefreshAsync(here.Value);
 
@@ -309,15 +325,28 @@ namespace Companion.Apps.Compass
             if (!_isDesktop)
             {
                 screen.Actions.Add(("Aim at the sun", StartAimAtSun));
-                screen.Actions.Add(("Aim at a place", ShowPickPlace));
+                screen.Actions.Add(("Aim at a place", () =>
+                {
+                    _message = null;
+                    ShowPickPlace();
+                }));
             }
-            screen.Actions.Add(("Position", ShowPosition));
+            screen.Actions.Add(("Position", () =>
+            {
+                _message = null;
+                _positionNote = null;
+                ShowPosition();
+            }));
             screen.Actions.Add(("Refresh", () =>
             {
                 GeoPoint? here = _session.DevicePosition;
                 if (here.HasValue) _ = _feed.RefreshAsync(here.Value);
             }));
-            screen.Actions.Add(("Settings", ShowSettings));
+            screen.Actions.Add(("Settings", () =>
+            {
+                _message = null;
+                ShowSettings();
+            }));
             _ui.Show(screen);
         }
 
@@ -355,18 +384,32 @@ namespace Companion.Apps.Compass
             _ui.ShowAccount(_account, ShowSettings);
         }
 
+        /// <summary>
+        /// Home's text: what the last action came to, then what to do next while the position or north is missing. Until
+        /// 2026-12-01 the next step hid the message until north was known, so an aim at the sun refused at night, a place
+        /// refused from its label and a recentre all said nothing.
+        /// </summary>
         private string HomeBody()
+        {
+            string next = NextStep();
+            if (string.IsNullOrEmpty(_message)) return next ?? "Tap a label to aim at it if the labels sit off their places.";
+            return next == null ? _message : _message + "\n" + next;
+        }
+
+        /// <summary>What to do next while the position or north is missing; null once both are known.</summary>
+        private string NextStep()
         {
             RegistrationEstimate e = _session.Estimate;
             if (!e.HasPosition)
                 return _isHeadset
-                    ? "This headset has no GPS. Set your position: your phone's trail on your CI-Server, a place you are at, or a position given at launch."
+                    ? "This headset has no GPS. Set your position: Position > Type position" +
+                      (_trail != null ? ", your phone's trail on your CI-Server," : "") + " or a position given at launch."
                     : "Waiting for your position.";
             if (!e.HasYaw)
                 return _isHeadset
                     ? "Now find north: aim at the sun, or at a place you can see."
                     : "Finding north. Hold the phone up and turn slowly, or aim at the sun or a place.";
-            return _message ?? "Tap a label to aim at it if the labels sit off their places.";
+            return null;
         }
 
         private void StartAimAtSun()
@@ -453,6 +496,11 @@ namespace Companion.Apps.Compass
             ShowHome();
         }
 
+        /// <summary>
+        /// Your position: where the session puts the device, from what, and the ways to set it by hand. "I am at" a place
+        /// and the moves need a position to start from; Type position does not, so a headset without GPS, a launch option
+        /// or a phone's trail can still get one (before 2026-12-01 nothing in the app could set one there).
+        /// </summary>
         private void ShowPosition()
         {
             _mode = Mode.Position;
@@ -460,7 +508,7 @@ namespace Companion.Apps.Compass
             var screen = new CompassUi.Screen
             {
                 Title = "Your position",
-                Body = _session.Describe(),
+                Body = (string.IsNullOrEmpty(_positionNote) ? string.Empty : _positionNote + "\n") + _session.Describe(),
             };
             GeoPoint? here = _session.DevicePosition;
             if (here.HasValue)
@@ -471,27 +519,86 @@ namespace Companion.Apps.Compass
                     screen.List.Add(("I am at " + Short(place.Name), () =>
                     {
                         _session.SetManualPosition(new GeoPoint(place.LatitudeDeg, place.LongitudeDeg), 15);
+                        _positionNote = "Set at " + place.Name + ".";
                         ShowPosition();
                     }));
                 }
                 foreach (var (label, east, north) in new[] { ("10 m north", 0.0, 10.0), ("10 m south", 0.0, -10.0), ("10 m east", 10.0, 0.0), ("10 m west", -10.0, 0.0) })
                 {
                     double e = east, n = north;
+                    string moved = "Moved " + label + ".";
                     screen.List.Add(("Move " + label, () =>
                     {
-                        _session.NudgeManualPosition(e, n);
+                        _positionNote = _session.NudgeManualPosition(e, n) ? moved : "There is no position to move yet.";
                         ShowPosition();
                     }));
                 }
             }
+            if (!_isDesktop) screen.Actions.Add(("Type position", TypePosition));
             if (_trail != null) screen.Actions.Add(("Phone's trail", () => _trail.PollNow()));
             screen.Actions.Add(("Forget set position", () =>
             {
                 _session.ForgetManualPosition();
+                _positionNote = "The position set by hand is forgotten.";
                 ShowPosition();
             }));
             screen.Actions.Add(("Back", ShowHome));
             _ui.Show(screen);
+        }
+
+        /// <summary>
+        /// Opens the system keyboard for the position as "latitude, longitude", with an optional accuracy in metres: what a
+        /// map app on a phone shows for a long press.
+        /// </summary>
+        private void TypePosition()
+        {
+            if (!TouchScreenKeyboard.isSupported)
+            {
+                _positionNote = "This device has no system keyboard here: give the position at launch instead.";
+                ShowPosition();
+                return;
+            }
+            GeoPoint? here = _session.DevicePosition;
+            string current = here.HasValue
+                ? string.Format(CultureInfo.InvariantCulture, "{0:0.000000}, {1:0.000000}", here.Value.LatitudeDeg, here.Value.LongitudeDeg)
+                : string.Empty;
+            _keyboard = TouchScreenKeyboard.Open(current, TouchScreenKeyboardType.NumbersAndPunctuation, false, false, false, false,
+                "latitude, longitude");
+        }
+
+        private void UpdateKeyboard()
+        {
+            if (_keyboard == null) return;
+            switch (_keyboard.status)
+            {
+                case TouchScreenKeyboard.Status.Done:
+                    string text = _keyboard.text;
+                    _keyboard = null;
+                    OnTypedPosition(text);
+                    break;
+                case TouchScreenKeyboard.Status.Canceled:
+                case TouchScreenKeyboard.Status.LostFocus:
+                    _keyboard = null;
+                    break;
+            }
+        }
+
+        /// <summary>Sets the position typed as "latitude, longitude[, accuracy]"; anything else is refused with what to type.</summary>
+        private void OnTypedPosition(string text)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return;
+            if (FixedLocationSource.TryParse(text, out GeoPoint point, out double accuracy))
+            {
+                _session.SetManualPosition(point, accuracy);
+                _positionNote = string.Format(CultureInfo.InvariantCulture, "Set by hand at {0:0.00000}, {1:0.00000} (±{2:0} m).",
+                    point.LatitudeDeg, point.LongitudeDeg, accuracy);
+            }
+            else
+            {
+                _positionNote = "Not a position: type the latitude and longitude in degrees, such as 37.8047, -122.443 " +
+                                "(a third number is the accuracy in metres).";
+            }
+            if (_mode == Mode.Position) ShowPosition();
         }
 
         private static string Short(string name) => name.Length <= 24 ? name : name.Substring(0, 23) + "…";
@@ -508,7 +615,7 @@ namespace Companion.Apps.Compass
         private void OnRecentred(XRInputSubsystem subsystem)
         {
             _session.OnTrackingReset(userStayedPut: true);
-            _message = "The view was recentred: aim at the sun or a place again to find north.";
+            _message = "The view was recentred, so north has to be found again.";
             ShowHome();
         }
     }

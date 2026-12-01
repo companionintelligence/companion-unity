@@ -54,9 +54,23 @@ namespace Companion.Avatar
         private bool _placed;
         private string _toast;
         private float _toastUntil;
+        // What the headset's hands held when the status line was last written: its hint names their control.
+        private CompanionRig.HeldInput _heldLeft;
+        private CompanionRig.HeldInput _heldRight;
 
         public AiConfig Config => config;
         public ConversationRunner Conversation => conversation;
+
+        /// <summary>Tests only: the AI config and the conversation, given before the app wakes (on an inactive object).</summary>
+        internal void ConfigureForTests(AiConfig aiConfig, ConversationRunner runner)
+        {
+            config = aiConfig;
+            conversation = runner;
+        }
+
+        /// <summary>Tests only: the main panel's status line and transcript, as shown.</summary>
+        internal string StatusShown => _status != null ? _status.text : null;
+        internal string TranscriptShown => _transcript != null ? _transcript.text : null;
 
         private void Awake()
         {
@@ -333,6 +347,10 @@ namespace Companion.Avatar
                 _toast = null;
                 RefreshStatus();
             }
+
+            // Putting the controllers down for hands (or back) changes how to talk.
+            CompanionRig rig = CompanionRig.Instance;
+            if (rig != null && rig.Traits.IsHeadset && (rig.Holds(true) != _heldLeft || rig.Holds(false) != _heldRight)) RefreshStatus();
         }
 
         private bool _holdingButton;
@@ -374,13 +392,38 @@ namespace Companion.Avatar
         private void RefreshStatus()
         {
             if (_status == null) return;
+            CompanionRig rig = CompanionRig.Instance;
+            _heldLeft = rig != null ? rig.Holds(true) : CompanionRig.HeldInput.None;
+            _heldRight = rig != null ? rig.Holds(false) : CompanionRig.HeldInput.None;
             _status.text = _toast ?? StatusLine();
+            if (_transcript != null) _transcript.text = TranscriptText(conversation != null ? conversation.LastQuestion : string.Empty, AiReplies.Last);
+        }
 
+        /// <summary>
+        /// The transcript: the latest question and, once it has come, the reply to it. The conversation records each reply
+        /// with the question it answers, so a reply shows only beside that question. Before 2026-12-01 a new question was
+        /// shown with the reply to the one before while the companion thought.
+        /// </summary>
+        internal static string TranscriptText(string question, AiReply reply)
+        {
             var sb = new StringBuilder();
-            if (conversation != null && conversation.LastQuestion.Length > 0) sb.Append("You: ").Append(conversation.LastQuestion).Append('\n');
-            var reply = AiReplies.Last;
-            if (reply != null) sb.Append("Companion: ").Append(reply.Hidden ? "(hidden)" : reply.Reply);
-            if (_transcript != null) _transcript.text = sb.ToString();
+            bool asked = !string.IsNullOrEmpty(question);
+            if (asked) sb.Append("You: ").Append(question).Append('\n');
+            if (reply != null && (!asked || reply.Question == question)) sb.Append("Companion: ").Append(reply.Hidden ? "(hidden)" : reply.Reply);
+            return sb.ToString();
+        }
+
+        /// <summary>
+        /// How to talk on a headset, by what its hands hold now: a controller's grip, or, for tracked hands, which have no
+        /// grip button, the Hold to talk button with a touch or a pinch. Until something is tracked, either.
+        /// </summary>
+        internal static string HeadsetTalkHint(CompanionRig.HeldInput left, CompanionRig.HeldInput right)
+        {
+            bool controller = left == CompanionRig.HeldInput.Controller || right == CompanionRig.HeldInput.Controller;
+            bool hand = left == CompanionRig.HeldInput.Hand || right == CompanionRig.HeldInput.Hand;
+            if (controller && !hand) return "Hold a grip button and talk.";
+            if (hand && !controller) return "Touch Hold to talk, or point at it and pinch, and keep holding while you talk.";
+            return "Hold a grip button, or Hold to talk, and talk.";
         }
 
         private string StatusLine()
@@ -396,7 +439,7 @@ namespace Companion.Avatar
             if (conversation.IsSpeaking) return "Speaking.";
             var llm = conversation.LanguageModel;
             if (llm != null && llm.WarmUpProblem != null && llm.WarmUpProblem != "not yet") return "The language model is not ready: " + llm.WarmUpProblem;
-            return Traits.IsHeadset ? "Hold a grip button and talk." : Traits.Display == DisplayKind.Screen && !Application.isMobilePlatform
+            return Traits.IsHeadset ? HeadsetTalkHint(_heldLeft, _heldRight) : Traits.Display == DisplayKind.Screen && !Application.isMobilePlatform
                 ? "Hold Space or the button and talk, or type a question."
                 : "Hold the button and talk, or type a question.";
         }

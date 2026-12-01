@@ -231,6 +231,22 @@ namespace Companion.Build.Tests
         }
 
         [Test]
+        public void QuestBuildsOfTheAppsThatType_DeclareTheSystemKeyboard()
+        {
+            // Avatar's LLM and speech addresses are typed in Settings, Compass's position on its Position page.
+            foreach (var product in new[] { CompanionProduct.Scan, CompanionProduct.Avatar, CompanionProduct.Compass })
+            {
+                Assert.IsTrue(QuestKeyboardManifestPatcher.Declares(BuildMatrix.Get(product, CompanionDevice.Quest3)), product + " on Quest 3");
+                Assert.IsTrue(QuestKeyboardManifestPatcher.Declares(BuildMatrix.Get(product, CompanionDevice.Quest3, development: true)),
+                              product + " on Quest 3, development");
+            }
+            // Other devices bring their own keyboard, or none: the Horizon OS feature means nothing there.
+            Assert.IsFalse(QuestKeyboardManifestPatcher.Declares(BuildMatrix.Get(CompanionProduct.Avatar, CompanionDevice.AndroidPhone)));
+            Assert.IsFalse(QuestKeyboardManifestPatcher.Declares(BuildMatrix.Get(CompanionProduct.Avatar, CompanionDevice.XrealAura)));
+            Assert.IsFalse(QuestKeyboardManifestPatcher.Declares(null), "not a builder's build");
+        }
+
+        [Test]
         public void QuestScanBuilds_DeclareTheSystemKeyboardOnce()
         {
             var path = Path.Combine(Path.GetTempPath(), "companion-keyboard-manifest-" + System.Guid.NewGuid().ToString("N") + ".xml");

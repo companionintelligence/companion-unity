@@ -8,6 +8,8 @@
         "Companion.Core.UI",
         "Companion.Core.XR",
         "Companion.Core.Tests.PlayMode",
+        "Companion.Geo",
+        "Companion.Geo.Unity",
         "UnityEngine.UI",
         "Unity.InputSystem",
         "Unity.InputSystem.TestFramework",

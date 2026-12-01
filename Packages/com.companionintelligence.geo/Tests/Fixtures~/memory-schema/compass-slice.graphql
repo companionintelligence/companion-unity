@@ -1,0 +1,153 @@
+# Companion Memory GraphQL: the slice of its committed schema that Compass uses (types, fields and inputs only,
+# without descriptions). Cut from CI-Memory backend/apps/api/src/domains/graphql/__generated__/schema.graphql at
+# origin/main 7fb839686 (2026-12-01). MemorySchemaTests checks every document in MemoryHistory and CiServerMemories
+# against it: refresh it from that file when Memory changes the fields Compass reads.
+
+type Query {
+  activityTimeline(end: String! filters: ActivityTimelineFiltersInput start: String!): [ActivityBucketType!]!
+  event(id: ID!): EventType
+  mapPins(input: SearchInput!, limit: Int): MapPinsType!
+  placesNear(latitude: Float!, limit: Int, longitude: Float!, radiusMeters: Float): [PlaceNearType!]!
+  positionTrack(input: PositionTrackInput): PositionTrackType!
+  refreshMediaUrls(urls: [String!]!): [String]!
+  search(input: SearchInput!): SearchResultConnection!
+}
+
+type ActivityBucketType {
+  count: Int!
+  date: String!
+}
+
+input ActivityTimelineFiltersInput {
+  connectors: [String!]
+  eventTypes: [String!]
+  excludeTypes: [String!]
+  includeTypes: [String!]
+  people: [String!]
+  places: [String!]
+  query: String
+  tags: [String!]
+}
+
+input SearchInput {
+  after: String
+  areas: [[Float!]!]
+  bbox: [Float!]
+  connectors: [String!]
+  direction: String
+  endTime: String
+  eventTypes: [String!]
+  excludeTypes: [String!]
+  fileKinds: [String!]
+  first: Int
+  hasLocation: Boolean
+  includeFiles: Boolean
+  includeTypes: [String!]
+  people: [String!]
+  places: [String!]
+  prefix: Boolean
+  query: String
+  semantic: Boolean
+  shareToken: String
+  sortBy: String
+  sortOrder: String
+  startTime: String
+  tags: [String!]
+}
+
+type SearchResultConnection {
+  edges: [SearchResultEdge!]!
+  matchingTags: [TagType!]!
+  nameSortCutShort: Boolean!
+  pageInfo: PageInfo!
+  totalCount: Int!
+}
+
+type SearchResultEdge {
+  cursor: String!
+  node: SearchResultType!
+}
+
+type PageInfo {
+  endCursor: String
+  hasNextPage: Boolean!
+  hasPreviousPage: Boolean!
+  startCursor: String
+}
+
+type EventType {
+  endTime: DateTime
+  eventType: String
+  id: ID!
+  locationCoordinates: JSONObject
+  locationName: String
+  mediaContentType: String
+  mediaHeight: Int
+  mediaUrl: String
+  mediaWidth: Int
+  previewUrl: String
+  sourceSystem: String
+  startTime: DateTime!
+  timeSource: String
+  title: String
+}
+
+type PlaceNearType {
+  distanceMeters: Float!
+  place: PlaceType!
+}
+
+type PlaceType {
+  id: ID!
+  latitude: Float
+  longitude: Float
+  name: String
+  placeKind: String
+}
+
+input PositionTrackInput {
+  after: String
+  bbox: [Float!]
+  endTime: String
+  first: Int
+  maxPoints: Int
+  startTime: String
+}
+
+type PositionTrackType {
+  bucketSeconds: Int
+  endCursor: String
+  hasNextPage: Boolean!
+  points: [PositionPointType!]!
+  totalCount: Int
+}
+
+type PositionPointType {
+  activityType: String
+  cursor: String!
+  endTime: DateTime!
+  fixCount: Int!
+  latitude: Float!
+  longitude: Float!
+  startTime: DateTime!
+}
+
+type MapPinsType {
+  pins: [MapPinType!]!
+  totalCount: Int!
+  truncated: Boolean!
+}
+
+type MapPinType {
+  endTime: DateTime
+  eventType: String
+  id: ID!
+  latitude: Float!
+  locationName: String
+  longitude: Float!
+  startTime: DateTime
+  timeSource: String
+  title: String
+}
+
+union SearchResultType = ActionType | AnswerType | BrowserActivityType | CommunicationType | ConceptType | ContentType | EventType | FileChunkType | FileType | ItemType | NoteType | PersonType | PlaceType | ProductModelType | ReceiptType | TaskType | ThreadType

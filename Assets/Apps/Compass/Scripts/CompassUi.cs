@@ -10,9 +10,9 @@ namespace Companion.Apps.Compass
 {
     /// <summary>
     /// Compass's panel: core's <see cref="WorldPanel"/> with a status text, a row of actions and a list. Each screen of the
-    /// app (home, aiming, picking a place, setting the position) is a title, a body and a set of buttons, so the panel is
-    /// rebuilt from a <see cref="Screen"/> rather than kept as separate panels. A ray, a tap and a click all press the
-    /// buttons (core's world UI).
+    /// app (home, aiming, picking a place, setting the position, history, photos) is a title, a body, an optional picture
+    /// and a set of buttons, so the panel is rebuilt from a <see cref="Screen"/> rather than kept as separate panels. A
+    /// ray, a tap and a click all press the buttons (core's world UI).
     /// </summary>
     public sealed class CompassUi
     {
@@ -23,13 +23,27 @@ namespace Companion.Apps.Compass
             public string Body;
             public readonly List<(string label, Action action)> List = new List<(string, Action)>();
             public readonly List<(string label, Action action)> Actions = new List<(string, Action)>();
+
+            /// <summary>A picture: beside the body as a thumbnail, or across the panel (<see cref="PictureLarge"/>).</summary>
+            public Texture Picture;
+
+            /// <summary>Room for a picture that is still loading (a frame with <see cref="Caption"/> in it).</summary>
+            public bool PictureExpected;
+
+            /// <summary>The picture fills the panel's width (the photo viewer) rather than sitting beside the body.</summary>
+            public bool PictureLarge;
+
+            /// <summary>A line under a large picture: where it is from and its licence.</summary>
+            public string Caption;
+
+            public bool HasPicture => Picture != null || PictureExpected;
         }
 
         /// <summary>The panel's size with nothing that needs more room; a long list or body makes it taller, never narrower.</summary>
         public static readonly Vector2 PanelMm = new Vector2(560, 420);
 
         // The parts of a screen, in canvas units (mm, read from 1.1 m), stacked from the bottom: the actions, the list's
-        // rows, the status, and the body above them.
+        // rows, the status, a large picture and its caption, and the body above them.
         private const float ActionsHeight = 46f;
         private const float StatusHeight = 62f;
         private const float RowHeight = 38f;
@@ -38,6 +52,14 @@ namespace Companion.Apps.Compass
         private const float PartGap = 8f;
         private const float MinBodyHeight = 96f;
         private const float MaxBodyHeight = 240f;
+
+        /// <summary>At most this many actions share a row; more wrap onto a second row.</summary>
+        public const int ActionsPerRow = 5;
+
+        /// <summary>A thumbnail's side beside the body, and a large picture's greatest height.</summary>
+        public const float ThumbnailMm = 150f;
+        public const float LargePictureMaxMm = 300f;
+        private const float CaptionHeight = 40f;
 
         /// <summary>
         /// The sign-in page's measurements on this panel (canvas units, mm, read from 1.1 m): 40 mm buttons 8 mm apart, 16 mm
@@ -51,8 +73,14 @@ namespace Companion.Apps.Compass
         private readonly RectTransform _actions;
         private readonly Text _status;
         private readonly GameObject _reticle;
+        private readonly Image _pictureFrame;
+        private readonly RawImage _picture;
+        private readonly Text _caption;
         private AccountPage _account;
         private int _rows;
+        private int _actionCount;
+        private bool _pictureShown;
+        private bool _pictureLarge;
 
         public WorldPanel Panel => _panel;
 
@@ -63,13 +91,30 @@ namespace Companion.Apps.Compass
         public RectTransform List => _list;
         public RectTransform Actions => _actions;
 
-        private CompassUi(WorldPanel panel, RectTransform list, RectTransform actions, Text status, GameObject reticle)
+        /// <summary>The picture on the screen and its caption (tests check what shows).</summary>
+        public RawImage Picture => _picture;
+        public Text Caption => _caption;
+
+        /// <summary>The status line under the body.</summary>
+        public Text Status => _status;
+
+        /// <summary>
+        /// Counts the screens shown. Something that finishes loading after its screen was shown (a photo, a page of
+        /// history) updates the panel only while this is still what it was then.
+        /// </summary>
+        public int ScreenVersion { get; private set; }
+
+        private CompassUi(WorldPanel panel, RectTransform list, RectTransform actions, Text status, GameObject reticle, Image pictureFrame,
+            RawImage picture, Text caption)
         {
             _panel = panel;
             _list = list;
             _actions = actions;
             _status = status;
             _reticle = reticle;
+            _pictureFrame = pictureFrame;
+            _picture = picture;
+            _caption = caption;
         }
 
         public static CompassUi Create(DisplayKind display, Camera viewer)
@@ -93,23 +138,35 @@ namespace Companion.Apps.Compass
             grid.constraint = GridLayoutGroup.Constraint.FixedColumnCount;
             grid.constraintCount = 2;
 
-            var actions = new GameObject("Actions", typeof(RectTransform), typeof(HorizontalLayoutGroup)).GetComponent<RectTransform>();
+            // The actions: one row of up to ActionsPerRow equal buttons across the content, wrapping onto a second row.
+            var actions = new GameObject("Actions", typeof(RectTransform), typeof(GridLayoutGroup)).GetComponent<RectTransform>();
             actions.SetParent(panel.Content, false);
-            var row = actions.GetComponent<HorizontalLayoutGroup>();
-            row.spacing = 8;
-            row.childForceExpandWidth = true;
-            row.childForceExpandHeight = true;
-            row.childControlWidth = true;
-            row.childControlHeight = true;
+            var row = actions.GetComponent<GridLayoutGroup>();
+            row.spacing = new Vector2(ColumnGap, ColumnGap);
+            row.constraint = GridLayoutGroup.Constraint.FixedColumnCount;
+            row.constraintCount = 1;
+            row.cellSize = new Vector2(panel.Content.rect.width, ActionsHeight);
 
-            var ui = new CompassUi(panel, list, actions, status, CreateReticle(viewer, panel.Theme));
+            // The picture: a dim frame (seen while it loads) with the image fitted inside it, and a caption line under it.
+            Image frame = WorldUi.AddImage(panel.Content, "Picture Frame", new Color(panel.Theme.Frame.r, panel.Theme.Frame.g, panel.Theme.Frame.b, 0.25f));
+            frame.raycastTarget = false;
+            var pictureGo = new GameObject("Picture", typeof(RectTransform), typeof(RawImage));
+            pictureGo.transform.SetParent(frame.transform, false);
+            var picture = pictureGo.GetComponent<RawImage>();
+            picture.raycastTarget = false;
+            Text caption = WorldUi.AddText(panel.Content, "Caption", string.Empty, 17, panel.Theme.Body);
+            frame.gameObject.SetActive(false);
+            caption.gameObject.SetActive(false);
+
+            var ui = new CompassUi(panel, list, actions, status, CreateReticle(viewer, panel.Theme), frame, picture, caption);
             ui.LayOut();
             return ui;
         }
 
-        /// <summary>Shows a screen: its title, body, list and actions.</summary>
+        /// <summary>Shows a screen: its title, body, picture, list and actions.</summary>
         public void Show(Screen screen)
         {
+            ScreenVersion++;
             if (_account != null) _account.SetVisible(false);
             ShowScreenParts(true);
             _panel.SetTitleIcon(UiIcon.None);
@@ -118,32 +175,144 @@ namespace Companion.Apps.Compass
             Fill(_list, screen.List, 18);
             Fill(_actions, screen.Actions, 22);
             _rows = (screen.List.Count + 1) / 2;
+            _actionCount = screen.Actions.Count;
+            _pictureShown = screen.HasPicture;
+            _pictureLarge = screen.PictureLarge;
+            _picture.texture = screen.Picture;
+            _picture.enabled = screen.Picture != null;
+            _caption.text = screen.Caption ?? string.Empty;
             LayOut();
         }
 
         /// <summary>
-        /// Stacks the screen's parts from the bottom (the actions, the list's rows, the status, then the body above them)
-        /// and makes the panel tall enough for all of them, never shorter than <see cref="PanelMm"/>. Every row of the list
-        /// gets its own room, so no place or move is ever drawn under the action row, where pressing it pressed the action
-        /// on top (simulator test, 2026-12-01).
+        /// The picture arrived (or was evicted and came back) after its screen was shown: it goes in the frame the screen
+        /// left for it, fitted to its shape.
+        /// </summary>
+        public void SetPicture(Texture picture)
+        {
+            _picture.texture = picture;
+            _picture.enabled = picture != null;
+            if (!_pictureShown) return;
+            LayOut();
+        }
+
+        public void SetCaption(string text)
+        {
+            string value = text ?? string.Empty;
+            if (_caption.text == value) return;
+            _caption.text = value;
+            LayOut();
+        }
+
+        /// <summary>
+        /// Stacks the screen's parts from the bottom (the actions, the list's rows, the status, a large picture with its
+        /// caption, then the body above them) and makes the panel tall enough for all of them, never shorter than
+        /// <see cref="PanelMm"/>. Every row of the list gets its own room, so no place or move is ever drawn under the
+        /// action row, where pressing it pressed the action on top (simulator test, 2026-12-01).
         /// </summary>
         private void LayOut()
         {
+            float width = _panel.Content.rect.width;
+            int columns = _actionCount <= ActionsPerRow ? Mathf.Max(1, _actionCount) : Mathf.CeilToInt(_actionCount / 2f);
+            int actionRows = _actionCount == 0 ? 1 : Mathf.CeilToInt(_actionCount / (float)columns);
+            var grid = _actions.GetComponent<GridLayoutGroup>();
+            grid.constraintCount = columns;
+            grid.cellSize = new Vector2((width - (columns - 1) * ColumnGap) / columns, ActionsHeight);
+            float actionsHeight = actionRows * ActionsHeight + (actionRows - 1) * ColumnGap;
+
             float listHeight = _rows > 0 ? _rows * RowHeight + (_rows - 1) * RowGap : 0f;
-            float body = Mathf.Clamp(_panel.Body.preferredHeight, MinBodyHeight, MaxBodyHeight);
-            float content = ActionsHeight + PartGap + (listHeight > 0f ? listHeight + PartGap : 0f) + StatusHeight + PartGap + body;
+            bool large = _pictureShown && _pictureLarge;
+            bool thumbnail = _pictureShown && !_pictureLarge;
+            Vector2 largeSize = large ? FitPicture(width, LargePictureMaxMm) : Vector2.zero;
+            float pictureBlock = large ? largeSize.y + PartGap + CaptionHeight + PartGap : 0f;
+
+            // The body's width decides how tall its text is: narrower beside a thumbnail.
+            float bodyInset = thumbnail ? ThumbnailMm + 12f : 0f;
+            WorldUi.Stretch(_panel.Body.rectTransform, Vector2.zero, Vector2.one, new Vector2(bodyInset, 0f), Vector2.zero);
+            float bodyText = Mathf.Clamp(_panel.Body.preferredHeight, MinBodyHeight, MaxBodyHeight);
+            float body = thumbnail ? Mathf.Max(bodyText, ThumbnailMm) : bodyText;
+
+            float content = actionsHeight + PartGap + (listHeight > 0f ? listHeight + PartGap : 0f) + StatusHeight + PartGap + pictureBlock + body;
             PanelStyle style = _panel.Style;
             float chrome = 2f * style.Frame + style.TitleBand + style.ContentBottom;
             SetHeight(Mathf.Max(PanelMm.y, Mathf.Ceil(content + chrome)));
 
             float y = 0f;
-            Place(_actions, y, ActionsHeight);
-            y += ActionsHeight + PartGap;
+            Place(_actions, y, actionsHeight);
+            y += actionsHeight + PartGap;
             Place(_list, y, listHeight);
             if (listHeight > 0f) y += listHeight + PartGap;
             Place(_status.rectTransform, y, StatusHeight);
             y += StatusHeight + PartGap;
-            WorldUi.Stretch(_panel.Body.rectTransform, Vector2.zero, Vector2.one, new Vector2(0f, y), Vector2.zero);
+
+            _pictureFrame.gameObject.SetActive(_pictureShown);
+            _caption.gameObject.SetActive(large);
+            if (large)
+            {
+                Place(_caption.rectTransform, y, CaptionHeight);
+                y += CaptionHeight + PartGap;
+                // The frame spans the content; the picture keeps its shape, centred in it.
+                Place(_pictureFrame.rectTransform, y, largeSize.y);
+                CentrePicture(largeSize);
+                y += largeSize.y + PartGap;
+            }
+            WorldUi.Stretch(_panel.Body.rectTransform, Vector2.zero, Vector2.one, new Vector2(bodyInset, y), Vector2.zero);
+            if (thumbnail)
+            {
+                // A square at the top left of the body's room, the picture fitted inside it.
+                RectTransform frame = _pictureFrame.rectTransform;
+                frame.anchorMin = new Vector2(0f, 1f);
+                frame.anchorMax = new Vector2(0f, 1f);
+                frame.pivot = new Vector2(0f, 1f);
+                frame.sizeDelta = new Vector2(ThumbnailMm, ThumbnailMm);
+                frame.anchoredPosition = Vector2.zero;
+                CentrePicture(FitInside(ThumbnailMm, ThumbnailMm));
+            }
+        }
+
+        /// <summary>The picture's size inside a box <paramref name="width"/> wide and at most <paramref name="maxHeight"/> tall.</summary>
+        private Vector2 FitPicture(float width, float maxHeight)
+        {
+            Texture t = _picture.texture;
+            if (t == null || t.width <= 0 || t.height <= 0) return new Vector2(width, maxHeight * 0.6f);
+            Vector2 size = FitInside(width, maxHeight);
+            // The frame spans the content's width; its height is the picture's.
+            return new Vector2(width, size.y);
+        }
+
+        private Vector2 FitInside(float boxWidth, float boxHeight)
+        {
+            Texture t = _picture.texture;
+            if (t == null || t.width <= 0 || t.height <= 0) return new Vector2(boxWidth, boxHeight);
+            float aspect = t.width / (float)t.height;
+            float w = boxWidth, h = boxWidth / aspect;
+            if (h > boxHeight)
+            {
+                h = boxHeight;
+                w = boxHeight * aspect;
+            }
+            return new Vector2(w, h);
+        }
+
+        private void CentrePicture(Vector2 frameSize)
+        {
+            RectTransform rect = _picture.rectTransform;
+            rect.anchorMin = rect.anchorMax = rect.pivot = new Vector2(0.5f, 0.5f);
+            rect.anchoredPosition = Vector2.zero;
+            Texture t = _picture.texture;
+            if (t == null || t.width <= 0 || t.height <= 0)
+            {
+                rect.sizeDelta = Vector2.zero;
+                return;
+            }
+            float aspect = t.width / (float)t.height;
+            float w = frameSize.x, h = frameSize.x / aspect;
+            if (h > frameSize.y)
+            {
+                h = frameSize.y;
+                w = frameSize.y * aspect;
+            }
+            rect.sizeDelta = new Vector2(w, h);
         }
 
         private void SetHeight(float height)
@@ -162,6 +331,7 @@ namespace Companion.Apps.Compass
         /// </summary>
         public AccountPage ShowAccount(CompanionAccount account, Action closed)
         {
+            ScreenVersion++;
             if (_account == null)
             {
                 _account = AccountPage.Create(_panel.Content, _panel.Theme, AccountMetrics, account);
@@ -181,13 +351,18 @@ namespace Companion.Apps.Compass
 
         private Action _accountClosed;
 
-        /// <summary>The screen's own body, status, list and actions: hidden while the sign-in page shows.</summary>
+        /// <summary>The screen's own body, status, picture, list and actions: hidden while the sign-in page shows.</summary>
         private void ShowScreenParts(bool visible)
         {
             _panel.Body.gameObject.SetActive(visible);
             _status.gameObject.SetActive(visible);
             _list.gameObject.SetActive(visible);
             _actions.gameObject.SetActive(visible);
+            if (!visible)
+            {
+                _pictureFrame.gameObject.SetActive(false);
+                _caption.gameObject.SetActive(false);
+            }
         }
 
         public void SetStatus(string text) => _status.text = text;
@@ -219,7 +394,13 @@ namespace Companion.Apps.Compass
 
         private void Fill(RectTransform parent, List<(string label, Action action)> buttons, int fontSize)
         {
-            for (int i = parent.childCount - 1; i >= 0; i--) UnityEngine.Object.Destroy(parent.GetChild(i).gameObject);
+            for (int i = parent.childCount - 1; i >= 0; i--)
+            {
+                // Out of the layout at once (Destroy waits for the frame's end), so the new buttons take the first cells.
+                GameObject old = parent.GetChild(i).gameObject;
+                old.SetActive(false);
+                UnityEngine.Object.Destroy(old);
+            }
             foreach (var (label, action) in buttons)
             {
                 Button button = WorldUi.AddButton(parent, label, label, _panel.Theme, fontSize);

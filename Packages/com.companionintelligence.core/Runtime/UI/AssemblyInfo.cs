@@ -4,3 +4,4 @@ using System.Runtime.CompilerServices;
 [assembly: InternalsVisibleTo("Companion.Core.Tests.Editor")]
 [assembly: InternalsVisibleTo("Companion.Core.Tests.PlayMode")]
 [assembly: InternalsVisibleTo("Companion.Apps.Scan.Tests.PlayMode")]
+[assembly: InternalsVisibleTo("Companion.Apps.Compass.Tests.PlayMode")]

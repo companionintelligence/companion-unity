@@ -1,0 +1,329 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using Companion.Core.Auth;
+using Companion.Core.Devices;
+using Companion.Core.Settings;
+using Companion.Core.Tests.PlayMode;
+using Companion.Core.UI;
+using Companion.Core.XR;
+using Companion.Geo;
+using Companion.Geo.Places;
+using Companion.Geo.Unity;
+using NUnit.Framework;
+using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.TestTools;
+using UnityEngine.UI;
+
+namespace Companion.Apps.Compass.Tests.PlayMode
+{
+    /// <summary>
+    /// Pictures of Compass's pages, from synthetic data only (<see cref="FakeMemoryServer"/>, public landmarks): on a
+    /// Quest 3 rig, seen from the viewer's eye by a camera of its own, and on a phone's screen through core's screen test
+    /// surface (<see cref="WorldUi.ScreenForTests"/>, a 6.4 inch phone held upright). They are written as PNGs under
+    /// <c>COMPASS_SCREENSHOT_DIR</c> when it is set; either way each picture must show the page (it is not one colour).
+    /// </summary>
+    public class CompassScreenshotTests : InputTestFixture
+    {
+        private const string DirectoryVariable = "COMPASS_SCREENSHOT_DIR";
+        private static readonly GeoPoint Palace = new GeoPoint(37.8029, -122.4484);
+        private static readonly Color Background = new Color(0.10f, 0.11f, 0.13f, 1f);
+
+        private MemorySettingsStore _settings;
+        private FakeMemoryServer _server;
+        private GameObject _root;
+        private CompassSettings _compass;
+        private CompassApp _app;
+        private ScreenTestSurface _surface;
+        private readonly List<string> _written = new List<string>();
+
+        public override void Setup()
+        {
+            base.Setup();
+            _settings = new MemorySettingsStore();
+            ConfigOverrides.Store = _settings;
+            ConfigOverrides.EnvironmentReader = _ => null;
+            CompanionAccount.TransportForTests = new FakeSignInServer();
+            _server = new FakeMemoryServer();
+            GeoWeb.TransportForTests = _server;
+            PhotoViewer.OpenUrl = _ => { };
+            _written.Clear();
+        }
+
+        public override void TearDown()
+        {
+            if (_surface != null)
+            {
+                _surface.Release();
+                _surface = null;
+            }
+            WorldUi.ScreenForTests = null;
+            if (_root != null) UnityEngine.Object.DestroyImmediate(_root);
+            if (_compass != null)
+            {
+                UnityEngine.Object.DestroyImmediate(_compass.endpoints);
+                UnityEngine.Object.DestroyImmediate(_compass);
+            }
+            foreach (Canvas canvas in UnityEngine.Object.FindObjectsByType<Canvas>(FindObjectsInactive.Include))
+            {
+                if (canvas != null && canvas.isRootCanvas) UnityEngine.Object.DestroyImmediate(canvas.gameObject);
+            }
+            QuestInputDriver.DestroyEventSystems();
+            GeoWeb.TransportForTests = null;
+            PhotoViewer.OpenUrl = Application.OpenURL;
+            CompanionAccount.TransportForTests = null;
+            ConfigOverrides.ResetToDefaults();
+            if (_written.Count > 0) Debug.Log("[CompassScreenshots] wrote " + _written.Count + " pictures:\n" + string.Join("\n", _written));
+            base.TearDown();
+        }
+
+        [UnityTest]
+        public IEnumerator HistoryAndPhotos_OnAQuest()
+        {
+            yield return StartCompass(CompanionDevice.Quest3);
+            yield return WalkTheHistoryPages("quest", CaptureQuest);
+        }
+
+        [UnityTest]
+        public IEnumerator HistoryAndPhotos_OnAPhone()
+        {
+            yield return StartCompass(CompanionDevice.AndroidPhone);
+            yield return WalkTheHistoryPages("phone", CapturePhone);
+        }
+
+        // ---- The walk ----------------------------------------------------------------------------------------------
+
+        private IEnumerator WalkTheHistoryPages(string device, Func<string, string, IEnumerator> capture)
+        {
+            yield return Press("Aim at a place");
+            yield return Press("I face north");
+            yield return capture(device, "01-home");
+
+            yield return Press("Settings");
+            _app.TypedMemoryKeyForTests(FakeMemoryServer.Key);
+            yield return null;
+            yield return capture(device, "02-settings-memory-key");
+            yield return Press("Back");
+
+            yield return Press("History");
+            yield return Until(() => ListButtons().Count > 0, 5f, "the days");
+            yield return capture(device, "03-history-days");
+
+            yield return Press(ListButtons()[0]);
+            yield return Until(() => ListButtons().Count > 0, 5f, "the day's events");
+            yield return capture(device, "04-history-day");
+
+            yield return Press(ListButtons()[0]);
+            yield return Until(() => _app.Ui.Picture.texture != null, 5f, "the thumbnail");
+            yield return capture(device, "05-event-card");
+
+            yield return Press("Photos");
+            yield return Until(() => _app.Ui.Picture.texture != null && !_app.Ui.Caption.text.StartsWith("Loading", StringComparison.Ordinal), 5f, "the photo");
+            yield return capture(device, "06-photo-viewer-memory");
+            yield return Press("Back");
+            yield return Press("Back");
+
+            yield return Press("Trail of the day");
+            yield return Until(() => _app.History.Ribbon.IsShown && Body().Contains("Showing your trail"), 5f, "the trail");
+            yield return capture(device, "07-history-day-trail");
+            yield return CaptureGround(device, "08-trail-ribbon-on-the-ground");
+
+            yield return Press("Back");
+            _app.Feed.Put("Wikipedia (test)", new List<Place>
+            {
+                new Place("wiki_1", "Palace of Fine Arts", PlaceSource.Wikipedia, PlaceCategories.Wikipedia, Palace.LatitudeDeg, Palace.LongitudeDeg)
+                {
+                    Description = "Wikipedia",
+                },
+            });
+            yield return Press("Here, before");
+            yield return Until(() => ListButtons().Count > 0, 5f, "the memories here");
+            yield return capture(device, "09-here-before");
+
+            yield return Press("Photos here");
+            yield return Until(() => Title().StartsWith("Photos here · 1 of ", StringComparison.Ordinal), 5f, "the viewer");
+            yield return Press("Previous");
+            yield return Until(() => _app.Ui.Caption.text.StartsWith(WikiSummary.Attribution, StringComparison.Ordinal), 5f, "Wikipedia's picture");
+            yield return capture(device, "10-photo-viewer-wikipedia");
+            yield return Press("Back");
+            yield return Press("Back");
+
+            yield return Press("Trail");
+            yield return capture(device, "11-trail-windows");
+        }
+
+        // ---- Pictures ----------------------------------------------------------------------------------------------
+
+        /// <summary>The headset's view of the panel: a camera at the viewer's eye, turned to the panel, over a dark room.</summary>
+        private IEnumerator CaptureQuest(string device, string name)
+        {
+            // Buttons fade in over 60 ms after a page is built: let them settle.
+            yield return new WaitForSecondsRealtime(0.25f);
+            Canvas.ForceUpdateCanvases();
+            Transform head = CompanionRig.Instance.Head;
+            Transform panel = _app.Ui.Panel.transform;
+            Texture2D picture = Render(1600, 1200, 62f, head.position, Quaternion.LookRotation(panel.position - head.position, Vector3.up));
+            Keep(device, name, picture);
+        }
+
+        /// <summary>The phone's own camera, drawing a 1080 x 2400 screen through core's test surface.</summary>
+        private IEnumerator CapturePhone(string device, string name)
+        {
+            yield return new WaitForSecondsRealtime(0.25f);
+            Canvas.ForceUpdateCanvases();
+            Camera camera = CompanionRig.Instance.Camera;
+            camera.Render();
+            Texture2D picture = Read(_surface.Texture);
+            Keep(device, name, picture);
+        }
+
+        /// <summary>
+        /// The trail from the viewer's eye, looking down the way it went (east-north-east, to Fort Mason) at the ground, with
+        /// the panel out of the way.
+        /// </summary>
+        private IEnumerator CaptureGround(string device, string name)
+        {
+            _app.Ui.Panel.SetContentVisible(false);
+            yield return null;
+            Transform head = CompanionRig.Instance.Head;
+            Transform root = _app.Session.ContentRoot;
+            Vector3 north = root.TransformDirection(Vector3.forward);
+            north.y = 0f;
+            Vector3 along = Quaternion.AngleAxis(70f, Vector3.up) * north.normalized;
+            Quaternion look = Quaternion.LookRotation(along, Vector3.up) * Quaternion.Euler(15f, 0f, 0f);
+            Texture2D picture = Render(device == "phone" ? 1080 : 1600, device == "phone" ? 2400 : 1200, device == "phone" ? 100f : 90f, head.position, look);
+            Keep(device, name, picture);
+            _app.Ui.Panel.SetContentVisible(true);
+        }
+
+        private static Texture2D Render(int width, int height, float fieldOfView, Vector3 position, Quaternion rotation)
+        {
+            var go = new GameObject("Screenshot camera");
+            try
+            {
+                var camera = go.AddComponent<Camera>();
+                camera.enabled = false;
+                camera.clearFlags = CameraClearFlags.SolidColor;
+                camera.backgroundColor = Background;
+                camera.fieldOfView = fieldOfView;
+                camera.nearClipPlane = 0.05f;
+                camera.farClipPlane = 200f;
+                go.transform.SetPositionAndRotation(position, rotation);
+                var target = new RenderTexture(width, height, 24) { antiAliasing = 4 };
+                camera.targetTexture = target;
+                camera.Render();
+                camera.targetTexture = null;
+                Texture2D picture = Read(target);
+                target.Release();
+                UnityEngine.Object.Destroy(target);
+                return picture;
+            }
+            finally
+            {
+                UnityEngine.Object.Destroy(go);
+            }
+        }
+
+        private static Texture2D Read(RenderTexture target)
+        {
+            RenderTexture previous = RenderTexture.active;
+            RenderTexture.active = target;
+            var picture = new Texture2D(target.width, target.height, TextureFormat.RGB24, false);
+            picture.ReadPixels(new Rect(0, 0, target.width, target.height), 0, 0);
+            picture.Apply();
+            RenderTexture.active = previous;
+            return picture;
+        }
+
+        /// <summary>Checks the picture shows something, and writes it when the directory is set.</summary>
+        private void Keep(string device, string name, Texture2D picture)
+        {
+            try
+            {
+                Color32[] pixels = picture.GetPixels32();
+                int differing = pixels.Count(p => Mathf.Abs(p.r - pixels[0].r) + Mathf.Abs(p.g - pixels[0].g) + Mathf.Abs(p.b - pixels[0].b) > 24);
+                Assert.Greater(differing, pixels.Length / 200, name + " on " + device + " shows nothing but one colour");
+                string directory = Environment.GetEnvironmentVariable(DirectoryVariable);
+                if (string.IsNullOrEmpty(directory)) return;
+                string folder = Path.Combine(directory, device);
+                Directory.CreateDirectory(folder);
+                string path = Path.Combine(folder, name + ".png");
+                File.WriteAllBytes(path, picture.EncodeToPNG());
+                _written.Add(path);
+            }
+            finally
+            {
+                UnityEngine.Object.Destroy(picture);
+            }
+        }
+
+        // ---- Helpers -----------------------------------------------------------------------------------------------
+
+        private IEnumerator StartCompass(CompanionDevice device)
+        {
+            _settings.SetString(LaunchOptions.PositionPrefsKey,
+                Palace.LatitudeDeg.ToString("R", CultureInfo.InvariantCulture) + "," + Palace.LongitudeDeg.ToString("R", CultureInfo.InvariantCulture) + ",20");
+            _settings.SetString(LaunchOptions.MemoryUrlPrefsKey, FakeMemoryServer.Origin);
+            QuestInputDriver.BuildRig(device, out _root);
+            if (device == CompanionDevice.AndroidPhone)
+            {
+                _surface = ScreenTestSurface.Phone(portrait: true);
+                WorldUi.ScreenForTests = _surface;
+                CompanionRig.Instance.Camera.targetTexture = _surface.Texture;
+                CompanionRig.Instance.Camera.backgroundColor = Background;
+            }
+            _compass = ScriptableObject.CreateInstance<CompassSettings>();
+            _compass.wikipedia = false;
+            _compass.openStreetMap = false;
+            _compass.memories = false;
+            _compass.endpoints = ServiceEndpoints.CreateEmpty();
+            _app = _root.AddComponent<CompassApp>();
+            _app.settings = _compass;
+            yield return Until(() => Find("Settings") != null && _app.Session != null && _app.Session.Estimate.HasPosition, 5f, "Compass's home screen");
+            _app.Memory.UtcNow = _server.Clock;
+            yield return null;
+        }
+
+        private string Title() => _app.Ui.Panel.Title.text;
+        private string Body() => _app.Ui.Panel.Body.text;
+
+        private static IEnumerator Until(Func<bool> condition, float seconds, string what)
+        {
+            float deadline = Time.realtimeSinceStartup + seconds;
+            while (!condition())
+            {
+                if (Time.realtimeSinceStartup > deadline) Assert.Fail("timed out waiting for " + what);
+                yield return null;
+            }
+            yield return null;
+        }
+
+        private static Button Find(string name)
+        {
+            GameObject go = GameObject.Find(name);
+            return go != null ? go.GetComponent<Button>() : null;
+        }
+
+        private IEnumerator Press(string name)
+        {
+            Button button = Find(name);
+            Assert.IsNotNull(button, name + " is not on the panel (" + Title() + ": " + Body() + ")");
+            yield return Press(button);
+        }
+
+        private static IEnumerator Press(Button button)
+        {
+            Assert.IsTrue(button.IsInteractable(), button.name + " is not interactable");
+            button.onClick.Invoke();
+            yield return null;
+            yield return null;
+        }
+
+        private List<Button> ListButtons() =>
+            _app.Ui.List.Cast<Transform>().Select(t => t.GetComponent<Button>()).Where(b => b != null && b.gameObject.activeInHierarchy).ToList();
+    }
+}

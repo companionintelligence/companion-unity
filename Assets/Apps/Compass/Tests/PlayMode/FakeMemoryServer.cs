@@ -1,0 +1,414 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
+using Companion.Core.Net;
+using Companion.Geo;
+using Companion.Geo.History;
+using Companion.Geo.Json;
+using UnityEngine;
+
+namespace Companion.Apps.Compass.Tests.PlayMode
+{
+    /// <summary>
+    /// A mock Companion Memory, in memory, as an <see cref="IHttpTransport"/> for <c>GeoWeb.TransportForTests</c>: nothing
+    /// is sent anywhere. It answers Compass's GraphQL operations by name with synthetic history around public San
+    /// Francisco landmarks, serves photos from <c>/static</c> as Memory does (signed links that last 300 s by
+    /// <see cref="Clock"/>, refused with 403 when a request carries any credentials), and stands in for Wikipedia's page
+    /// summary and Wikimedia's image server. It keeps every request it got (<see cref="Requests"/>) for tests to check.
+    /// </summary>
+    public sealed class FakeMemoryServer : IHttpTransport
+    {
+        public const string Origin = "https://memory.example.org";
+        public const string Key = "synthetic-read-key-7f3a";
+
+        /// <summary>The landmarks the synthetic history happens at: public places only.</summary>
+        public static readonly (string name, double lat, double lon)[] Landmarks =
+        {
+            ("Palace of Fine Arts", 37.8029, -122.4484),
+            ("Marina Green", 37.8047, -122.4430),
+            ("Fort Mason", 37.8065, -122.4318),
+            ("Crissy Field", 37.8039, -122.4645),
+            ("Exploratorium", 37.8016, -122.3975),
+            ("Ferry Building", 37.7955, -122.3937),
+        };
+
+        public sealed class Request
+        {
+            public string Method;
+            public string Url;
+            public string Host;
+            public string Path;
+            public string Query;
+            public Dictionary<string, string> Headers;
+            public string Body;
+            public string Operation;
+            public JsonNode Variables;
+            public DateTime AtUtc;
+
+            public string Header(string name) =>
+                Headers.Where(h => string.Equals(h.Key, name, StringComparison.OrdinalIgnoreCase)).Select(h => h.Value).FirstOrDefault();
+
+            public override string ToString() => Method + " " + Host + Path + (Operation != null ? " " + Operation : string.Empty);
+        }
+
+        public readonly List<Request> Requests = new List<Request>();
+
+        /// <summary>The server's clock: links are signed by it and expire 300 s later. Share it with the app's connection.</summary>
+        public DateTime NowUtc = DateTime.UtcNow;
+        public DateTime Clock() => NowUtc;
+
+        /// <summary>The key it takes; any other gets UNAUTHENTICATED.</summary>
+        public string AcceptedKey = Key;
+
+        /// <summary>Today as the app has it: the days of the synthetic history count back from it.</summary>
+        public DateTime Today = DateTime.Today;
+
+        /// <summary>How many points the trail has before the server's cut to maxPoints.</summary>
+        public int TrailPointsOnServer = 5000;
+
+        private readonly Dictionary<string, MemoryEventData> _events = new Dictionary<string, MemoryEventData>();
+        private readonly Dictionary<string, DateTime> _signedAt = new Dictionary<string, DateTime>();
+        private readonly Dictionary<string, byte[]> _pictures = new Dictionary<string, byte[]>();
+        private int _signatures;
+
+        private sealed class MemoryEventData
+        {
+            public string Id;
+            public string Title;
+            public DateTime StartUtc;
+            public DateTime EndUtc;
+            public string EventType;
+            public string Source;
+            public string LocationName;
+            public double Lat, Lon;
+            public string PreviewKey;
+            public string MediaKey;
+            public string MediaType;
+            public bool Ingest;
+        }
+
+        /// <summary>The synthetic days with events: (days before today, events that day, of which with a place).</summary>
+        public static readonly (int daysAgo, int count, int located)[] Days = { (0, 6, 5), (1, 3, 3), (3, 40, 40), (6, 2, 0), (10, 4, 4) };
+
+        public FakeMemoryServer()
+        {
+        }
+
+        public Task<HttpReply> SendAsync(HttpCall call, CancellationToken cancellationToken = default)
+        {
+            var uri = new Uri(call.Url);
+            var request = new Request
+            {
+                Method = call.Method,
+                Url = call.Url,
+                Host = uri.Host,
+                Path = uri.AbsolutePath,
+                Query = uri.Query,
+                Headers = new Dictionary<string, string>(call.Headers),
+                Body = call.Body != null ? Encoding.UTF8.GetString(call.Body) : null,
+                AtUtc = NowUtc,
+            };
+            Requests.Add(request);
+            HttpReply reply;
+            try
+            {
+                reply = Answer(request, uri);
+            }
+            catch (Exception e)
+            {
+                reply = Json(500, "{\"errors\":[{\"message\":\"fake server: " + e.GetType().Name + "\"}]}");
+                Debug.LogException(e);
+            }
+            return Task.FromResult(reply);
+        }
+
+        // ---- Routes -------------------------------------------------------------------------------------------------
+
+        private HttpReply Answer(Request request, Uri uri)
+        {
+            if (uri.Host == "memory.example.org")
+            {
+                if (request.Path == "/graphql" && request.Method == "POST") return Graphql(request);
+                if (request.Path.StartsWith("/static/", StringComparison.Ordinal) && request.Method == "GET") return Static(request);
+                return Json(404, "{\"message\":\"not found\"}");
+            }
+            if (uri.Host == "en.wikipedia.org" && request.Path.StartsWith("/api/rest_v1/page/summary/", StringComparison.Ordinal))
+                return WikipediaSummary(Uri.UnescapeDataString(request.Path.Substring("/api/rest_v1/page/summary/".Length)));
+            if (uri.Host == "upload.wikimedia.org") return Png(PictureFor(request.Path, 480, 320));
+            return new HttpReply { Status = 0, Error = "fake server: no route to " + uri.Host };
+        }
+
+        private HttpReply Graphql(Request request)
+        {
+            JsonNode body = JsonText.Parse(request.Body ?? "{}");
+            string query = body["query"].AsString() ?? string.Empty;
+            Match name = Regex.Match(query, @"query\s+(\w+)");
+            request.Operation = name.Success ? name.Groups[1].Value : null;
+            request.Variables = body["variables"];
+            if (request.Header("Authorization") != null && request.Header("x-api-key") == null)
+                return Json(401, "{\"errors\":[{\"message\":\"Unauthorized\",\"extensions\":{\"code\":\"UNAUTHENTICATED\"}}],\"data\":null}");
+            if (request.Header("x-api-key") != AcceptedKey)
+                return Json(401, "{\"errors\":[{\"message\":\"Unauthorized\",\"extensions\":{\"code\":\"UNAUTHENTICATED\"}}],\"data\":null}");
+            JsonNode v = request.Variables;
+            switch (request.Operation)
+            {
+                case "CompanionCompassActivityDays": return Json(200, ActivityDays(v));
+                case "CompanionCompassEvents": return Json(200, "{\"data\":{" + Search(v["input"]) + "}}");
+                case "CompanionCompassHereBefore": return Json(200, "{\"data\":{" + Search(v["input"]) + "," + PlacesNear(v) + "}}");
+                case "CompanionCompassEvent": return Json(200, EventById(v["id"].AsString()));
+                case "CompanionCompassTrail": return Json(200, Trail(v["input"]));
+                case "CompanionCompassRefreshMedia": return Json(200, Refresh(v["urls"]));
+                case "CompanionCompassMemories":
+                    return Json(200, "{\"data\":{\"places\":[],\"memories\":{\"pins\":[],\"totalCount\":0,\"truncated\":false}}}");
+                case "CompanionCompassLatestPosition": return Json(200, "{\"data\":{\"positionTrack\":{\"points\":[]}}}");
+                default: return Json(400, "{\"errors\":[{\"message\":\"unknown operation\",\"extensions\":{\"code\":\"BAD_REQUEST\"}}]}");
+            }
+        }
+
+        /// <summary>Memory's /static route: a signed link, fetched with no credentials, within its 300 s.</summary>
+        private HttpReply Static(Request request)
+        {
+            if (request.Header("Authorization") != null || request.Header("x-api-key") != null) return Json(403, "{\"message\":\"Forbidden\"}");
+            string key = request.Path.Substring("/static".Length);
+            string signature = Regex.Match(request.Query ?? string.Empty, @"sig=(\d+)").Groups[1].Value;
+            if (!_signedAt.TryGetValue(key + "#" + signature, out DateTime signedAt)) return Json(403, "{\"message\":\"bad signature\"}");
+            if ((NowUtc - signedAt).TotalSeconds > 300) return Json(403, "{\"message\":\"expired\"}");
+            return Png(PictureFor(key, 640, 480));
+        }
+
+        // ---- Answers ------------------------------------------------------------------------------------------------
+
+        private string ActivityDays(JsonNode v)
+        {
+            MemoryHistory.TryParseDay(v["start"].AsString(), out DateTime start);
+            MemoryHistory.TryParseDay(v["end"].AsString(), out DateTime end);
+            var buckets = new List<string>();
+            for (DateTime d = start; d <= end; d = d.AddDays(1))
+            {
+                int count = Days.Where(x => Today.AddDays(-x.daysAgo) == d).Select(x => x.count).FirstOrDefault();
+                buckets.Add("{\"date\":\"" + MemoryHistory.Day(d) + "\",\"count\":" + count + "}");
+            }
+            return "{\"data\":{\"activityTimeline\":[" + string.Join(",", buckets) + "]}}";
+        }
+
+        private string Search(JsonNode input)
+        {
+            IEnumerable<MemoryEventData> events = AllEvents();
+            DateTime? start = ParseIso(input["startTime"].AsString());
+            DateTime? end = ParseIso(input["endTime"].AsString());
+            if (start.HasValue) events = events.Where(e => e.EndUtc >= start.Value);
+            if (end.HasValue) events = events.Where(e => e.StartUtc < end.Value);
+            if (input["hasLocation"].AsBool()) events = events.Where(e => !double.IsNaN(e.Lat));
+            JsonNode box = input["bbox"];
+            if (box.Count == 4)
+                events = events.Where(e => e.Lon >= box[0].AsDouble() && e.Lat >= box[1].AsDouble() && e.Lon <= box[2].AsDouble() && e.Lat <= box[3].AsDouble());
+            events = input["sortOrder"].AsString() == "desc" ? events.OrderByDescending(e => e.StartUtc) : events.OrderBy(e => e.StartUtc);
+            List<MemoryEventData> all = events.ToList();
+            int offset = 0;
+            string after = input["after"].AsString();
+            if (after != null && after.StartsWith("offset-", StringComparison.Ordinal)) offset = int.Parse(after.Substring(7), CultureInfo.InvariantCulture);
+            int first = input["first"].AsInt(MemoryHistory.PageSize);
+            List<MemoryEventData> page = all.Skip(offset).Take(first).ToList();
+            bool more = offset + page.Count < all.Count;
+            string edges = string.Join(",", page.Select(e => "{\"cursor\":\"c\",\"node\":" + EventJson(e) + "}"));
+            return "\"search\":{\"totalCount\":" + all.Count + ",\"pageInfo\":{\"endCursor\":" +
+                   (page.Count > 0 ? JsonText.Quote("offset-" + (offset + page.Count)) : "null") + ",\"hasNextPage\":" + (more ? "true" : "false") +
+                   "},\"edges\":[" + edges + "]}";
+        }
+
+        private static string PlacesNear(JsonNode v)
+        {
+            double lat = v["lat"].AsDouble(), lon = v["lon"].AsDouble();
+            var near = Landmarks.Select(l => (l, d: Geodesy.HaversineDistanceM(lat, lon, l.lat, l.lon)))
+                .Where(x => x.d <= v["radiusMeters"].AsDouble() + 400).OrderBy(x => x.d).Take(2)
+                .Select(x => "{\"distanceMeters\":" + JsonText.Number(Math.Round(x.d)) + ",\"place\":{\"id\":\"place-" + x.l.name.Length + "\",\"name\":" +
+                             JsonText.Quote(x.l.name) + ",\"latitude\":" + JsonText.Number(x.l.lat) + ",\"longitude\":" + JsonText.Number(x.l.lon) +
+                             ",\"placeKind\":\"landmark\"}}");
+            return "\"places\":[" + string.Join(",", near) + "]";
+        }
+
+        private string EventById(string id)
+        {
+            AllEvents();
+            return _events.TryGetValue(id ?? string.Empty, out MemoryEventData e) ? "{\"data\":{\"event\":" + EventJson(e) + "}}" : "{\"data\":{\"event\":null}}";
+        }
+
+        private string Trail(JsonNode input)
+        {
+            DateTime start = ParseIso(input["startTime"].AsString()) ?? NowUtc.AddDays(-1);
+            DateTime end = ParseIso(input["endTime"].AsString()) ?? NowUtc;
+            int maxPoints = input["maxPoints"].AsInt(2000);
+            int count = Math.Min(TrailPointsOnServer, Math.Max(2, maxPoints));
+            double seconds = (end - start).TotalSeconds / count;
+            var points = new List<string>(count);
+            // A walk from the Palace of Fine Arts along the Marina to Fort Mason and back: about 2.5 km each way.
+            for (int i = 0; i < count; i++)
+            {
+                double t = i / (double)(count - 1);
+                double leg = t < 0.5 ? t * 2 : (1 - t) * 2;
+                double lat = Lerp(Landmarks[0].lat, Landmarks[2].lat, leg) + 0.0004 * Math.Sin(leg * 12);
+                double lon = Lerp(Landmarks[0].lon, Landmarks[2].lon, leg);
+                DateTime at = start.AddSeconds(i * seconds);
+                points.Add("{\"latitude\":" + JsonText.Number(lat) + ",\"longitude\":" + JsonText.Number(lon) + ",\"startTime\":" +
+                           JsonText.Quote(CiIso(at)) + ",\"endTime\":" + JsonText.Quote(CiIso(at.AddSeconds(seconds))) + "}");
+            }
+            int bucket = TrailPointsOnServer > maxPoints ? (int)Math.Round(seconds) : 0;
+            return "{\"data\":{\"positionTrack\":{\"points\":[" + string.Join(",", points) + "],\"totalCount\":" + count +
+                   ",\"hasNextPage\":false,\"bucketSeconds\":" + bucket + "}}}";
+        }
+
+        private string Refresh(JsonNode urls)
+        {
+            var fresh = new List<string>();
+            foreach (JsonNode u in urls.Items)
+            {
+                string key = MediaLinks.StorageKey(u.AsString());
+                fresh.Add(key != null && _pictures.ContainsKey(key) || key != null && key.StartsWith("/photos/", StringComparison.Ordinal)
+                    ? JsonText.Quote(Sign(key))
+                    : "null");
+            }
+            return "{\"data\":{\"refreshMediaUrls\":[" + string.Join(",", fresh) + "]}}";
+        }
+
+        private static HttpReply WikipediaSummary(string title)
+        {
+            string t = title.Replace('_', ' ');
+            if (!Landmarks.Any(l => l.name == t))
+                return Json(404, "{\"type\":\"https://mediawiki.org/wiki/HyperSwitch/errors/not_found\",\"title\":\"Not found.\",\"detail\":\"Page or revision not found.\"}");
+            string path = t.Replace(' ', '_');
+            return Json(200, "{\"type\":\"standard\",\"title\":" + JsonText.Quote(t) + ",\"extract\":" +
+                             JsonText.Quote(t + " is a public landmark in San Francisco. (Synthetic text for tests.)") +
+                             ",\"thumbnail\":{\"source\":\"https://upload.wikimedia.org/synthetic/" + path + ".png\",\"width\":480,\"height\":320}," +
+                             "\"content_urls\":{\"desktop\":{\"page\":\"https://en.wikipedia.org/wiki/" + path + "\"}}}");
+        }
+
+        // ---- Synthetic history --------------------------------------------------------------------------------------
+
+        private IEnumerable<MemoryEventData> AllEvents()
+        {
+            if (_events.Count > 0) return _events.Values;
+            foreach (var (daysAgo, count, located) in Days)
+            {
+                DateTime day = Today.AddDays(-daysAgo);
+                for (int i = 0; i < count; i++)
+                {
+                    var (name, lat, lon) = Landmarks[(i + daysAgo) % Landmarks.Length];
+                    DateTime start = day.AddHours(8).AddMinutes(17 * i).ToUniversalTime();
+                    bool hasPlace = i < located;
+                    bool photo = i % 3 != 2;
+                    var e = new MemoryEventData
+                    {
+                        Id = "ev-" + daysAgo + "-" + i,
+                        Title = (photo ? "Photo at " : "Visit to ") + name,
+                        StartUtc = start,
+                        EndUtc = start.AddMinutes(photo ? 0 : 40),
+                        EventType = photo ? "photo" : "visited",
+                        Source = photo ? "synthetic-photos" : "synthetic-places",
+                        LocationName = name,
+                        // A few metres apart (at most about 15 m) so the day's pins do not sit on one point.
+                        Lat = hasPlace ? lat + 0.00002 * (i % 8) : double.NaN,
+                        Lon = hasPlace ? lon + 0.00002 * (i % 8) : double.NaN,
+                        PreviewKey = photo ? "/photos/" + FileId(daysAgo, i, 1) : null,
+                        MediaKey = photo ? "/photos/" + FileId(daysAgo, i, 2) : null,
+                        MediaType = photo ? (i % 4 == 1 ? "image/heic" : "image/jpeg") : null,
+                    };
+                    _events[e.Id] = e;
+                }
+            }
+            return _events.Values;
+        }
+
+        private string EventJson(MemoryEventData e)
+        {
+            var sb = new StringBuilder("{");
+            sb.Append("\"id\":").Append(JsonText.Quote(e.Id));
+            sb.Append(",\"title\":").Append(JsonText.Quote(e.Title));
+            sb.Append(",\"startTime\":").Append(JsonText.Quote(CiIso(e.StartUtc)));
+            sb.Append(",\"endTime\":").Append(JsonText.Quote(CiIso(e.EndUtc)));
+            sb.Append(",\"eventType\":").Append(JsonText.Quote(e.EventType));
+            sb.Append(",\"sourceSystem\":").Append(JsonText.Quote(e.Source));
+            sb.Append(",\"locationName\":").Append(JsonText.Quote(e.LocationName));
+            sb.Append(",\"locationCoordinates\":").Append(double.IsNaN(e.Lat)
+                ? "null"
+                : "{\"type\":\"Point\",\"coordinates\":[" + JsonText.Number(e.Lon) + "," + JsonText.Number(e.Lat) + "]}");
+            sb.Append(",\"timeSource\":").Append(JsonText.Quote(e.Ingest ? "ingest" : "source"));
+            sb.Append(",\"previewUrl\":").Append(e.PreviewKey != null ? JsonText.Quote(Sign(e.PreviewKey)) : "null");
+            sb.Append(",\"mediaUrl\":").Append(e.MediaKey != null ? JsonText.Quote(Sign(e.MediaKey)) : "null");
+            sb.Append(",\"mediaContentType\":").Append(e.MediaType != null ? JsonText.Quote(e.MediaType) : "null");
+            sb.Append(",\"mediaWidth\":").Append(e.MediaKey != null ? "4032" : "null");
+            sb.Append(",\"mediaHeight\":").Append(e.MediaKey != null ? "3024" : "null");
+            return sb.Append('}').ToString();
+        }
+
+        /// <summary>A link to <paramref name="key"/> signed now: an object-store path with its signature, as Memory gives them.</summary>
+        private string Sign(string key)
+        {
+            int signature = ++_signatures;
+            _signedAt[key + "#" + signature.ToString(CultureInfo.InvariantCulture)] = NowUtc;
+            return key + "?sig=" + signature.ToString(CultureInfo.InvariantCulture);
+        }
+
+        /// <summary>A synthetic photo: a sky, a low sun and a bay, tinted by the file's name, so each looks its own.</summary>
+        private byte[] PictureFor(string key, int width, int height)
+        {
+            if (_pictures.TryGetValue(key, out byte[] png)) return png;
+            int hash = key.Aggregate(17, (h, c) => h * 31 + c);
+            float hue = Mathf.Abs(hash % 360) / 360f;
+            Color sky = Color.HSVToRGB(hue, 0.35f, 0.95f), sea = Color.HSVToRGB((hue + 0.5f) % 1f, 0.55f, 0.55f), sun = new Color(1f, 0.93f, 0.7f);
+            var texture = new Texture2D(width, height, TextureFormat.RGBA32, false);
+            var pixels = new Color32[width * height];
+            float sunX = width * (0.25f + 0.5f * Mathf.Abs(hash % 100) / 100f), sunY = height * 0.68f, sunR = height * 0.09f;
+            for (int y = 0; y < height; y++)
+            {
+                for (int x = 0; x < width; x++)
+                {
+                    float v = y / (float)height;
+                    Color c = v > 0.4f ? Color.Lerp(sky * 0.85f, sky, (v - 0.4f) / 0.6f) : Color.Lerp(sea * 0.7f, sea, v / 0.4f);
+                    float dx = x - sunX, dy = y - sunY;
+                    if (dx * dx + dy * dy < sunR * sunR) c = sun;
+                    c.a = 1f;
+                    pixels[y * width + x] = c;
+                }
+            }
+            texture.SetPixels32(pixels);
+            texture.Apply();
+            png = texture.EncodeToPNG();
+            UnityEngine.Object.Destroy(texture);
+            _pictures[key] = png;
+            return png;
+        }
+
+        // ---- Helpers ------------------------------------------------------------------------------------------------
+
+        /// <summary>The GraphQL requests of an operation, in order.</summary>
+        public List<Request> Operations(string name) => Requests.Where(r => r.Operation == name).ToList();
+
+        /// <summary>The photo requests to /static, in order.</summary>
+        public List<Request> StaticRequests() => Requests.Where(r => r.Host == "memory.example.org" && r.Path.StartsWith("/static/", StringComparison.Ordinal)).ToList();
+
+        private static string FileId(int day, int i, int kind) =>
+            string.Format(CultureInfo.InvariantCulture, "{0:x8}-{1:x4}-4{2:x3}-8000-{3:x12}", day * 1000 + i, kind, i, day * 7919 + i * 31 + kind);
+
+        private static HttpReply Json(long status, string json) =>
+            new HttpReply { Status = status, Text = json, Body = Encoding.UTF8.GetBytes(json) };
+
+        private static HttpReply Png(byte[] png) => new HttpReply { Status = 200, Body = png };
+
+        private static double Lerp(double a, double b, double t) => a + (b - a) * t;
+
+        private static string CiIso(DateTime utc) => utc.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture);
+
+        private static DateTime? ParseIso(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return null;
+            return DateTime.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out DateTime t)
+                ? DateTime.SpecifyKind(t, DateTimeKind.Utc)
+                : (DateTime?)null;
+        }
+    }
+}

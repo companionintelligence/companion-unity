@@ -15,7 +15,9 @@ namespace Companion.Apps.Compass
     /// The activity is the one the build uses: <c>UnityPlayerGameActivity</c> on the headsets, <c>UnityPlayerActivity</c>
     /// on phones; <c>adb shell cmd package resolve-activity --brief &lt;app id&gt;</c> prints it. Both set
     /// <c>UnityPlayer.currentActivity</c> (in <c>UnityPlayer</c>'s constructor), which is what the intent is read from.
-    /// The API key is never logged.
+    /// The Memory address and key can also be typed in Settings (stored under <see cref="MemoryUrlPrefsKey"/> and
+    /// <see cref="MemoryApiKeyPrefsKey"/> in the shared settings store); a launch option still wins over them. The API key
+    /// is never logged or shown.
     /// </summary>
     public sealed class LaunchOptions
     {
@@ -23,28 +25,55 @@ namespace Companion.Apps.Compass
         public const string MemoryUrlKey = "memoryUrl";
         public const string MemoryApiKeyKey = "memoryKey";
 
+        /// <summary>The settings-store keys the launch options read last, and Settings writes.</summary>
+        public const string PositionPrefsKey = "Companion.Compass.Position";
+        public const string MemoryUrlPrefsKey = "Companion.Compass.MemoryUrl";
+        public const string MemoryApiKeyPrefsKey = "Companion.Compass.MemoryApiKey";
+
+        /// <summary>Where a value came from, for Settings to say (never the value itself, for the key).</summary>
+        public const string FromLaunch = "given at launch";
+        public const string FromSettings = "set in Settings";
+        public const string FromEnvironment = "from the environment";
+
         /// <summary>"lat,lon" or "lat,lon,accuracy".</summary>
         public string Position { get; private set; }
         public string MemoryUrl { get; private set; }
         public string MemoryApiKey { get; private set; }
 
+        /// <summary>Where the address and the key came from (<see cref="FromLaunch"/> and so on), or null when unset.</summary>
+        public string MemoryUrlSource { get; private set; }
+        public string MemoryApiKeySource { get; private set; }
+
         public static LaunchOptions Read()
         {
             var options = new LaunchOptions
             {
-                Position = First(PositionKey, "-compassPosition", new CompanionSetting("Companion.Compass.Position", "COMPANION_COMPASS_POSITION", "")),
-                MemoryUrl = First(MemoryUrlKey, "-memoryUrl", new CompanionSetting("Companion.Compass.MemoryUrl", "COMPANION_MEMORY_URL", "")),
-                MemoryApiKey = First(MemoryApiKeyKey, "-memoryKey", new CompanionSetting("Companion.Compass.MemoryApiKey", "COMPANION_MEMORY_API_KEY", "")),
+                Position = First(PositionKey, "-compassPosition", new CompanionSetting(PositionPrefsKey, "COMPANION_COMPASS_POSITION", ""), out _),
             };
+            options.MemoryUrl = First(MemoryUrlKey, "-memoryUrl", new CompanionSetting(MemoryUrlPrefsKey, "COMPANION_MEMORY_URL", ""), out string urlSource);
+            options.MemoryUrlSource = urlSource;
+            options.MemoryApiKey = First(MemoryApiKeyKey, "-memoryKey", new CompanionSetting(MemoryApiKeyPrefsKey, "COMPANION_MEMORY_API_KEY", ""),
+                out string keySource);
+            options.MemoryApiKeySource = keySource;
             return options;
         }
 
-        private static string First(string intentKey, string argument, CompanionSetting setting)
+        private static string First(string intentKey, string argument, CompanionSetting setting, out string source)
         {
+            source = FromLaunch;
             string value = IntentExtra(intentKey);
             if (string.IsNullOrWhiteSpace(value)) value = CommandLine(Environment.GetCommandLineArgs(), argument);
-            if (string.IsNullOrWhiteSpace(value)) value = setting.Resolve();
-            return string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                value = setting.Resolve(out string from);
+                source = from == ConfigOverrides.SourcePlayerPrefs ? FromSettings : from == ConfigOverrides.SourceEnvironment ? FromEnvironment : null;
+            }
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                source = null;
+                return null;
+            }
+            return value.Trim();
         }
 
         /// <summary>The value after <paramref name="name"/> on a command line, or null.</summary>

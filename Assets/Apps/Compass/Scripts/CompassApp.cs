@@ -43,6 +43,12 @@ namespace Companion.Apps.Compass
                                                "OpenStreetMap, and memories from your CI-Server with its own key. Your sign-in is never " +
                                                "sent to them; signing in only links this device to your account on the Scan server.";
 
+        /// <summary>The settings-store key a typed Memory address is kept under (read again at the next launch).</summary>
+        public const string MemoryUrlPrefsKey = LaunchOptions.MemoryUrlPrefsKey;
+
+        /// <summary>The settings-store key a typed Memory key is kept under. The key is never logged or shown.</summary>
+        public const string MemoryKeyPrefsKey = LaunchOptions.MemoryApiKeyPrefsKey;
+
         private enum Mode
         {
             Home,
@@ -52,6 +58,7 @@ namespace Companion.Apps.Compass
             Position,
             Settings,
             Account,
+            History,
         }
 
         private CompanionAccount _account;
@@ -69,7 +76,15 @@ namespace Companion.Apps.Compass
         private string _message;
         // The same for the Your position page: a position typed, moved, or forgotten, or why not.
         private string _positionNote;
-        private TouchScreenKeyboard _keyboard;
+        // The same for Settings: a Memory address or key typed, or why not.
+        private string _settingsNote;
+        private readonly SystemKeyboard _keyboard = new SystemKeyboard();
+        private CompassMedia _media;
+        private PhotoViewer _viewer;
+        private TrailRibbon _ribbon;
+        private HistoryPages _history;
+        private string _memoryUrlSource;
+        private string _memoryKeySource;
         private float _nextStatus;
         private float _nextLayout;
         private bool _isHeadset;
@@ -98,6 +113,7 @@ namespace Companion.Apps.Compass
 
             _memory = CreateMemoryConnection(launch);
             AddSources(traits, launch);
+            EnsureTrailSource();
 
             _feed = new PlaceFeed
             {
@@ -111,6 +127,18 @@ namespace Companion.Apps.Compass
             _feed.Changed += () => Debug.Log("[Compass] Places refreshed: " + _feed.Describe() + "; " + _labels.Count + " labels.");
 
             _ui = CompassUi.Create(traits.Display, _rig.Camera);
+            _media = new CompassMedia();
+            _viewer = new PhotoViewer(_ui);
+            _ribbon = TrailRibbon.Create(_session, GroundY, _theme.Accent);
+            _history = new HistoryPages(_ui, _memory, _session, _feed, _media, _viewer, _ribbon, () =>
+            {
+                _message = null;
+                ShowHome();
+            }, () =>
+            {
+                _settingsNote = null;
+                ShowSettings();
+            });
             // The Companion Account on the Scan server (Settings > Companion Account). Compass sends the token nowhere: its
             // own servers do not take it. A kept sign-in is checked with whoami once the address is known.
             _account = CompanionAccount.Attach(gameObject, DeviceClientIds.Compass, AccountPurpose);
@@ -128,8 +156,20 @@ namespace Companion.Apps.Compass
         internal GeoSession Session => _session;
         internal PlaceFeed Feed => _feed;
 
+        /// <summary>The Memory connection, the pictures, the History pages and the photo viewer (tests read them).</summary>
+        internal MemoryConnection Memory => _memory;
+        internal CompassMedia Media => _media;
+        internal HistoryPages History => _history;
+        internal PhotoViewer Viewer => _viewer;
+
         /// <summary>Tests only: the system keyboard came back with <paramref name="text"/> for the position.</summary>
         internal void TypedPositionForTests(string text) => OnTypedPosition(text);
+
+        /// <summary>Tests only: the system keyboard came back with <paramref name="text"/> for the Memory key.</summary>
+        internal void TypedMemoryKeyForTests(string text) => OnTypedMemoryKey(text);
+
+        /// <summary>Tests only: the system keyboard came back with <paramref name="text"/> for the Memory address.</summary>
+        internal void TypedMemoryAddressForTests(string text) => OnTypedMemoryAddress(text);
 
         /// <summary>Tests only: the headset was recentred.</summary>
         internal void RecentredForTests() => OnRecentred(null);
@@ -158,15 +198,36 @@ namespace Companion.Apps.Compass
             foreach (XRInputSubsystem s in _inputSubsystems) s.trackingOriginUpdated -= OnRecentred;
         }
 
+        /// <summary>
+        /// The connection to the user's Memory: always made, so an address or key typed in Settings later reaches every
+        /// user of it (the place feed, the trail, History). Unconfigured until both an address and a key are known.
+        /// </summary>
         private MemoryConnection CreateMemoryConnection(LaunchOptions launch)
         {
             string url = launch.MemoryUrl;
+            _memoryUrlSource = launch.MemoryUrlSource;
             if (string.IsNullOrEmpty(url) && settings != null && settings.endpoints != null)
             {
                 EndpointCheck check = settings.endpoints.Resolve(CompanionService.Memory);
-                if (check.IsUsable) url = check.Url.ToString();
+                if (check.IsUsable)
+                {
+                    url = check.Url.ToString();
+                    _memoryUrlSource = "from the build";
+                }
             }
-            return string.IsNullOrEmpty(url) ? null : new MemoryConnection(url, launch.MemoryApiKey);
+            _memoryKeySource = launch.MemoryApiKeySource;
+            return new MemoryConnection(url, launch.MemoryApiKey);
+        }
+
+        /// <summary>
+        /// A headset's position from the user's phone's trail on their Memory: added once Memory is configured (at launch
+        /// or from Settings). A phone has its own GPS and does not need it.
+        /// </summary>
+        private void EnsureTrailSource()
+        {
+            if (_trail != null || _memory == null || !_memory.IsConfigured || !_isHeadset) return;
+            _trail = new TrailLocationSource(_memory);
+            _session.AddLocationSource(_trail);
         }
 
         private void AddSources(DeviceTraits traits, LaunchOptions launch)
@@ -198,13 +259,6 @@ namespace Companion.Apps.Compass
                     break;
             }
 
-            if (_memory != null && traits.IsHeadset)
-            {
-                // The phone in the user's pocket records the trail; a phone has its own GPS and does not need it.
-                _trail = new TrailLocationSource(_memory);
-                _session.AddLocationSource(_trail);
-            }
-
             if (FixedLocationSource.TryParse(launch.Position, out GeoPoint start, out double accuracy))
             {
                 var given = new FixedLocationSource("Launch position", FixKind.Manual);
@@ -216,7 +270,7 @@ namespace Companion.Apps.Compass
         private void Update()
         {
             if (_session == null) return;
-            UpdateKeyboard();
+            _keyboard.Update();
             GeoPoint? here = _session.DevicePosition;
             if (here.HasValue && _feed.NeedsRefresh(here.Value)) _ = _feed.RefreshAsync(here.Value);
 
@@ -337,6 +391,13 @@ namespace Companion.Apps.Compass
                 _positionNote = null;
                 ShowPosition();
             }));
+            screen.Actions.Add(("History", () =>
+            {
+                _message = null;
+                _mode = Mode.History;
+                _ui.ReticleVisible = false;
+                _history.ShowHistory();
+            }));
             screen.Actions.Add(("Refresh", () =>
             {
                 GeoPoint? here = _session.DevicePosition;
@@ -345,6 +406,7 @@ namespace Companion.Apps.Compass
             screen.Actions.Add(("Settings", () =>
             {
                 _message = null;
+                _settingsNote = null;
                 ShowSettings();
             }));
             _ui.Show(screen);
@@ -357,11 +419,18 @@ namespace Companion.Apps.Compass
             _mode = Mode.Settings;
             _ui.ReticleVisible = false;
             var screen = new CompassUi.Screen { Title = "Settings", Body = SettingsBody() };
+            screen.Actions.Add(("Memory address", TypeMemoryAddress));
+            screen.Actions.Add(("Memory key", TypeMemoryKey));
             screen.Actions.Add(("Companion Account", ShowAccount));
             screen.Actions.Add(("Back", ShowHome));
             _ui.Show(screen);
         }
 
+        /// <summary>
+        /// Settings' text: the Memory's address, whether there is a key and where it came from (never the key itself), how
+        /// Memory last answered, then the Scan server and the account. Until 2026-12-01 it said "with its own key" whenever
+        /// an address was set, key or no key (UI inventory F10).
+        /// </summary>
         private string SettingsBody()
         {
             DeviceSignIn signIn = _account != null ? _account.SignIn : null;
@@ -370,10 +439,117 @@ namespace Companion.Apps.Compass
             else if (signIn.State == DeviceSignInState.SignedIn) account = "signed in as " + signIn.Account;
             else if (signIn.Problem == DeviceSignInProblem.NoServer) account = "needs a Scan server address";
             else account = "not signed in";
-            return "Memories: " + (_memory != null ? "your CI-Server, with its own key" : "no CI-Server set") + "\n" +
+            string address = _memory.ServerUrl != null ? HostOf(_memory.ServerUrl) + (_memoryUrlSource != null ? " (" + _memoryUrlSource + ")" : "") : "none set";
+            string key = _memory.ApiKey != null ? _memoryKeySource ?? "set" : "none set";
+            string memories = !_memory.IsConfigured
+                ? "History and your memories need both, read-only (Memory address, Memory key)."
+                : "Your Memory: " + _memory.Status + ".";
+            return (string.IsNullOrEmpty(_settingsNote) ? string.Empty : _settingsNote + "\n") +
+                   "Memory address: " + address + "\n" +
+                   "Memory key: " + key + "\n" +
+                   memories + "\n" +
                    "Scan server: " + (_account != null && _account.Server.IsUsable ? _account.Origin : "none set") + "\n" +
                    "Companion Account: " + account + "\n" +
                    "Compass sends your sign-in nowhere yet.";
+        }
+
+        private static string HostOf(string url) =>
+            Uri.TryCreate(url, UriKind.Absolute, out Uri uri) ? uri.Host + (uri.IsDefaultPort ? string.Empty : ":" + uri.Port) : url;
+
+        /// <summary>The system keyboard for the Memory's address, such as https://memory.example.org.</summary>
+        private void TypeMemoryAddress()
+        {
+            if (!_keyboard.Open("memory address", _memory.ServerUrl ?? "https://", TouchScreenKeyboardType.URL, false, "Memory address",
+                    OnTypedMemoryAddress))
+            {
+                _settingsNote = "This device has no system keyboard here: give the address at launch (memoryUrl).";
+                ShowSettings();
+            }
+        }
+
+        /// <summary>The system keyboard for a read-only Memory key, typed in its secure mode. Empty removes the key.</summary>
+        private void TypeMemoryKey()
+        {
+            if (!_keyboard.Open("memory key", string.Empty, TouchScreenKeyboardType.Default, true, "Read-only Memory key", OnTypedMemoryKey))
+            {
+                _settingsNote = "This device has no system keyboard here: give the key at launch (memoryKey).";
+                ShowSettings();
+            }
+        }
+
+        /// <summary>
+        /// Keeps a typed address in the settings store and uses it at once. An address that is not an absolute http(s)
+        /// URL is refused with what to type; a blank one clears it.
+        /// </summary>
+        private void OnTypedMemoryAddress(string text)
+        {
+            string typed = text == null ? string.Empty : text.Trim();
+            if (typed.Length == 0 || typed == "https://")
+            {
+                ConfigOverrides.SetOverride(MemoryUrlPrefsKey, null);
+                _memory.Configure(null, _memory.ApiKey);
+                _memoryUrlSource = null;
+                _settingsNote = "The Memory address is cleared.";
+            }
+            else
+            {
+                string url = Companion.Geo.Places.CiServerMemories.NormalizeServerUrl(typed);
+                if (url == null)
+                {
+                    _settingsNote = "Not an address: type your Memory's, such as https://memory.example.org.";
+                }
+                else
+                {
+                    ConfigOverrides.SetOverride(MemoryUrlPrefsKey, url);
+                    _memory.Configure(url, _memory.ApiKey);
+                    _memoryUrlSource = LaunchOptions.FromSettings;
+                    _settingsNote = "Memory address saved.";
+                    MemoryChanged();
+                }
+            }
+            if (_mode == Mode.Settings) ShowSettings();
+        }
+
+        /// <summary>
+        /// Keeps a typed key in the settings store (PlayerPrefs on a device) and uses it at once. The key is never logged
+        /// or shown; a blank one removes it.
+        /// </summary>
+        private void OnTypedMemoryKey(string text)
+        {
+            string key = text == null ? string.Empty : text.Trim();
+            ConfigOverrides.SetOverride(MemoryKeyPrefsKey, key.Length > 0 ? key : null);
+            _memory.Configure(_memory.ServerUrl, key);
+            _memoryKeySource = key.Length > 0 ? LaunchOptions.FromSettings : null;
+            _settingsNote = key.Length > 0 ? "Memory key saved." : "The Memory key is removed.";
+            if (key.Length > 0) MemoryChanged();
+            if (_mode == Mode.Settings) ShowSettings();
+        }
+
+        /// <summary>A new address or key: the trail source where it applies, fresh history, and the memories asked again.</summary>
+        private void MemoryChanged()
+        {
+            EnsureTrailSource();
+            _history.ForgetAnswers();
+            GeoPoint? here = _session.DevicePosition;
+            if (here.HasValue && _memory.IsConfigured && settings != null && settings.memories) _ = _feed.RefreshAsync(here.Value);
+        }
+
+        /// <summary>
+        /// The ground's height in the geo session's content frame (east-up-north): the floor under the viewer. On a headset
+        /// tracked from the floor the viewer's own height above it; elsewhere the eye height the registration assumes.
+        /// </summary>
+        private float GroundY()
+        {
+            if (_session == null || _rig == null || _rig.Head == null) return 0f;
+            Transform root = _session.ContentRoot;
+            float eye = root.InverseTransformPoint(_rig.Head.position).y;
+            float aboveFloor = _session.eyeHeightM;
+            if (_isHeadset && _session.trackingSpace != null)
+            {
+                float tracked = _session.trackingSpace.InverseTransformPoint(_rig.Head.position).y;
+                if (tracked > 0.5f && tracked < 2.3f) aboveFloor = tracked;
+            }
+            return eye - aboveFloor;
         }
 
         /// <summary>Core's sign-in page on the panel, against the Scan server; Cancel or Back returns to Settings.</summary>
@@ -403,7 +579,7 @@ namespace Companion.Apps.Compass
             if (!e.HasPosition)
                 return _isHeadset
                     ? "This headset has no GPS. Set your position: Position > Type position" +
-                      (_trail != null ? ", your phone's trail on your CI-Server," : "") + " or a position given at launch."
+                      (_trail != null && _memory.IsConfigured ? ", your phone's trail on your CI-Server," : "") + " or a position given at launch."
                     : "Waiting for your position.";
             if (!e.HasYaw)
                 return _isHeadset
@@ -535,7 +711,7 @@ namespace Companion.Apps.Compass
                 }
             }
             if (!_isDesktop) screen.Actions.Add(("Type position", TypePosition));
-            if (_trail != null) screen.Actions.Add(("Phone's trail", () => _trail.PollNow()));
+            if (_trail != null && _memory.IsConfigured) screen.Actions.Add(("Phone's trail", () => _trail.PollNow()));
             screen.Actions.Add(("Forget set position", () =>
             {
                 _session.ForgetManualPosition();
@@ -552,34 +728,14 @@ namespace Companion.Apps.Compass
         /// </summary>
         private void TypePosition()
         {
-            if (!TouchScreenKeyboard.isSupported)
-            {
-                _positionNote = "This device has no system keyboard here: give the position at launch instead.";
-                ShowPosition();
-                return;
-            }
             GeoPoint? here = _session.DevicePosition;
             string current = here.HasValue
                 ? string.Format(CultureInfo.InvariantCulture, "{0:0.000000}, {1:0.000000}", here.Value.LatitudeDeg, here.Value.LongitudeDeg)
                 : string.Empty;
-            _keyboard = TouchScreenKeyboard.Open(current, TouchScreenKeyboardType.NumbersAndPunctuation, false, false, false, false,
-                "latitude, longitude");
-        }
-
-        private void UpdateKeyboard()
-        {
-            if (_keyboard == null) return;
-            switch (_keyboard.status)
+            if (!_keyboard.Open("position", current, TouchScreenKeyboardType.NumbersAndPunctuation, false, "latitude, longitude", OnTypedPosition))
             {
-                case TouchScreenKeyboard.Status.Done:
-                    string text = _keyboard.text;
-                    _keyboard = null;
-                    OnTypedPosition(text);
-                    break;
-                case TouchScreenKeyboard.Status.Canceled:
-                case TouchScreenKeyboard.Status.LostFocus:
-                    _keyboard = null;
-                    break;
+                _positionNote = "This device has no system keyboard here: give the position at launch instead.";
+                ShowPosition();
             }
         }
 

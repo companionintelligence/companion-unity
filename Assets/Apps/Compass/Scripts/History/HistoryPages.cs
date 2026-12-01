@@ -64,6 +64,8 @@ namespace Companion.Apps.Compass
         private readonly TrailRibbon _ribbon;
         private readonly Action _home;
         private readonly Action _settings;
+        private readonly Action<Place> _showOnGround;
+        private readonly Action<DateTime, DateTime> _onlyThisDay;
 
         private Page _page;
         private int _shownVersion = -1;
@@ -87,8 +89,10 @@ namespace Companion.Apps.Compass
         private bool _trailLoading;
 
         public HistoryPages(CompassUi ui, MemoryConnection memory, GeoSession session, PlaceFeed feed, CompassMedia media, PhotoViewer viewer,
-            TrailRibbon ribbon, Action home, Action settings)
+            TrailRibbon ribbon, Action home, Action settings, Action<Place> showOnGround = null, Action<DateTime, DateTime> onlyThisDay = null)
         {
+            _showOnGround = showOnGround;
+            _onlyThisDay = onlyThisDay;
             _ui = ui;
             _memory = memory;
             _session = session;
@@ -271,6 +275,13 @@ namespace Companion.Apps.Compass
             {
                 LoadDayAsync(_day, advance: true).Forget();
             }));
+            if (_onlyThisDay != null) screen.Actions.Add(("Only this day", () =>
+            {
+                // The Filters' memories, from local midnight to the next: the world shows this day's memories only.
+                _onlyThisDay(start.ToUniversalTime(), start.AddDays(1).ToUniversalTime());
+                _trailNote = "The world shows this day's memories only (Filters > Memories from).";
+                ShowDay(_day);
+            }));
             screen.Actions.Add(("Back", ShowHistory));
             Show(Page.Day, screen);
         }
@@ -327,6 +338,8 @@ namespace Companion.Apps.Compass
                 screen.PictureExpected = true;
                 screen.Actions.Add(("Photos", () => ShowEventPhotos(e, siblings, () => ShowEvent(e, back, siblings))));
             }
+            Place pin = e.ToPlace(_memory.ServerUrl);
+            if (pin != null && _showOnGround != null) screen.Actions.Add(("Show on the ground", () => _showOnGround(pin)));
             screen.Actions.Add(("Back", back));
             Show(Page.Event, screen);
             if (e.HasPicture) LoadThumbnailAsync(e, _ui.ScreenVersion).Forget();

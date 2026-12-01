@@ -60,6 +60,34 @@ namespace Companion.Apps.Compass
             };
         }
 
+        /// <summary>
+        /// A Wikipedia article's lead image by the article's title: the summary is asked when the picture is, and the
+        /// credit and link come from it.
+        /// </summary>
+        public static PhotoItem FromWikipediaTitle(string title, string language, CompassMedia media)
+        {
+            string lang = WikipediaGeoSearch.SafeLanguageCode(language);
+            string path = (title ?? string.Empty).Trim().Replace(' ', '_');
+            var item = new PhotoItem
+            {
+                Title = title,
+                Source = WikiSummary.Attribution + " · " + lang + ".wikipedia.org/wiki/" + path,
+                Link = "https://" + lang + ".wikipedia.org/wiki/" + Uri.EscapeDataString(path),
+            };
+            item.Load = async cancel =>
+            {
+                WikiSummary summary = await media.WikipediaSummaryAsync(title, language, cancel);
+                if (summary == null) return null;
+                PhotoItem full = FromWikipedia(summary, media);
+                item.Title = full.Title;
+                item.Source = full.Source;
+                item.Detail = full.Detail;
+                item.Link = full.Link ?? item.Link;
+                return await full.Load(cancel);
+            };
+            return item;
+        }
+
         internal static string Shorten(string text, int max)
         {
             if (string.IsNullOrEmpty(text) || text.Length <= max) return text;
@@ -161,6 +189,7 @@ namespace Companion.Apps.Compass
                 problem = "This photo could not be loaded (" + e.GetType().Name + ")";
             }
             if (cancel.IsCancellationRequested || _ui.ScreenVersion != version) return;
+            _ui.SetBody(item.Title + (string.IsNullOrEmpty(item.Detail) ? string.Empty : "\n" + item.Detail));
             _ui.SetPicture(picture);
             _ui.SetCaption(problem == null ? item.Source : problem + " · " + item.Source);
         }

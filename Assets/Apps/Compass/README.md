@@ -12,9 +12,10 @@ This folder holds only what the Compass app uses; the geodesy, placement and pla
 | `Scripts/` | `CompassApp` (per-device sources and the screens), `PlaceLabel`, `CompassUi`, `LaunchOptions`, `SystemKeyboard` |
 | `Scripts/History/` | `HistoryPages` (days, a day's events, an event's card, "Here, before", the trail's windows) and `TrailRibbon` (the trail on the ground) |
 | `Scripts/Photos/` | `CompassMedia` (Memory's and Wikipedia's pictures, scaled and kept in an LRU cache) and `PhotoViewer` |
+| `Scripts/Search/` | `CompassFilters` (what shows, kept between launches), `FiltersPages`, `SearchPages` (search and a place's card) and `GuideArrow` |
 | `Editor/` | Build hooks (Android location permissions and optional features; iOS CoreLocation, CoreMotion and usage string) and the scene maker. The geo package's iOS plug-in comes in by its own `COMPANION_PRODUCT_COMPASS` define constraint |
 | `Tests/Editor/` | Edit-mode tests for the build hooks, the launch options and the picture cache |
-| `Tests/PlayMode/` | Play-mode tests on a Quest rig pressed with a controller's ray: the sign-in page, and the position and north (the moves, Forget, a typed position, Home's messages, the list fitting the panel). History, photos and the typed key against `FakeMemoryServer`, a mock Companion Memory in memory (`CompassHistoryTests`), and pictures of the pages (`CompassScreenshotTests`, written as PNGs when `COMPASS_SCREENSHOT_DIR` is set) |
+| `Tests/PlayMode/` | Play-mode tests on a Quest rig pressed with a controller's ray: the sign-in page, and the position and north (the moves, Forget, a typed position, Home's messages, the list fitting the panel). History, photos and the typed key against `FakeMemoryServer`, a mock Companion Memory in memory (`CompassHistoryTests`), search, select and filter (`CompassSearchFilterTests`), and pictures of the pages (`CompassScreenshotTests`, written as PNGs when `COMPASS_SCREENSHOT_DIR` is set) |
 
 ## Per device
 
@@ -65,6 +66,35 @@ least-recently-used cache of about 50 MB, keyed by the file rather than its sign
 
 The GraphQL documents are in the geo package (`MemoryHistory`), built against Memory's committed schema; its tests
 check every field against a pinned slice of it and Memory's limits (complexity 150, depth 12).
+
+## Search, select and filter
+
+**Home > Filters:**
+- **Sources:** your memories, Wikipedia, and OpenStreetMap's nature, infrastructure and buildings (Overpass's three
+  parts).
+- **Categories:** `SelectionOptions.Categories`.
+- **Radius:** 0.5 to 20 km. It is how far labels go and how far the sources are asked.
+- **Memories from:** any time, the past year, month, week or day, or a day picked in History (Only this day).
+- **Kinds of memory:** the kinds of event your Memory has (`eventTypes`).
+
+A filter that is on shows a check mark. Each change applies at once and is kept in the shared settings store
+(`Companion.Compass.Filter.*`). Show everything puts them all back. The status line credits every source that is on.
+The memories' time range and kinds are asked of Memory too (`mapPins`' `startTime`, `endTime` and `eventTypes`). Places
+the user knows (not events) have no time and stay. The build's own switches in `CompassSettings` still turn a source off
+for good.
+
+**Home > Search** opens the system keyboard (a headset's or a phone's). It looks in two places:
+- the names of the places around, from every source fetched whatever the filters show, matching the starts of words
+  and ignoring accents;
+- your Memory (`search` with `prefix`, a location, and the filters' radius, time range and kinds).
+
+Results say how far and which way (16 points of the compass). Picking one selects it:
+- its pin is highlighted, and a memory that had no pin gets one;
+- the guide arrow below the line of sight turns to it;
+- its card opens: the source, the distance and bearing, a picture (an article's lead image, or the memory's photo by
+  `event(id)`), Photos, Aim here, and Clear.
+
+History's event card has Show on the ground, which selects the event the same way.
 
 ## Launch options
 

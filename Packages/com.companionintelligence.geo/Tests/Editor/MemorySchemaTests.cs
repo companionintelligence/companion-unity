@@ -57,6 +57,11 @@ namespace Companion.Geo.Tests
             yield return MemoryHistory.BuildTrailRequest(day.ToUniversalTime(), day.AddDays(1).ToUniversalTime());
             yield return MemoryHistory.BuildRefreshMediaRequest(new[] { "/photos/a?sig=1" });
             yield return CiServerMemories.BuildMemoriesRequest(37.8047, -122.443, 5000, null);
+            yield return CiServerMemories.BuildMemoriesRequest(37.8047, -122.443, 5000, day.ToUniversalTime(), CiServerMemories.PlaceLimit,
+                CiServerMemories.PinLimit, day.AddDays(1).ToUniversalTime(), new[] { "photo" });
+            yield return MemoryHistory.BuildSearchRequest("palace", 37.8029, -122.4484, 5000, day.ToUniversalTime(), day.AddDays(1).ToUniversalTime(),
+                new[] { "visited" });
+            yield return MemoryHistory.BuildEventTypesRequest();
             yield return CiServerMemories.BuildLatestPositionRequest(day.ToUniversalTime());
         }
 

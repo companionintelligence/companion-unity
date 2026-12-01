@@ -24,6 +24,9 @@ namespace Companion.Apps.Compass
             public readonly List<(string label, Action action)> List = new List<(string, Action)>();
             public readonly List<(string label, Action action)> Actions = new List<(string, Action)>();
 
+            /// <summary>The list entries that are on (a filter's choices): drawn filled, with a check mark.</summary>
+            public readonly HashSet<int> Checked = new HashSet<int>();
+
             /// <summary>A picture: beside the body as a thumbnail, or across the panel (<see cref="PictureLarge"/>).</summary>
             public Texture Picture;
 
@@ -172,8 +175,8 @@ namespace Companion.Apps.Compass
             _panel.SetTitleIcon(UiIcon.None);
             _panel.Title.text = screen.Title;
             _panel.Body.text = screen.Body ?? string.Empty;
-            Fill(_list, screen.List, 18);
-            Fill(_actions, screen.Actions, 22);
+            Fill(_list, screen.List, 18, screen.Checked);
+            Fill(_actions, screen.Actions, 22, null);
             _rows = (screen.List.Count + 1) / 2;
             _actionCount = screen.Actions.Count;
             _pictureShown = screen.HasPicture;
@@ -392,7 +395,7 @@ namespace Companion.Apps.Compass
         /// </summary>
         public const int ReticleSortingOrder = 50;
 
-        private void Fill(RectTransform parent, List<(string label, Action action)> buttons, int fontSize)
+        private void Fill(RectTransform parent, List<(string label, Action action)> buttons, int fontSize, HashSet<int> on)
         {
             for (int i = parent.childCount - 1; i >= 0; i--)
             {
@@ -401,9 +404,13 @@ namespace Companion.Apps.Compass
                 old.SetActive(false);
                 UnityEngine.Object.Destroy(old);
             }
-            foreach (var (label, action) in buttons)
+            for (int i = 0; i < buttons.Count; i++)
             {
-                Button button = WorldUi.AddButton(parent, label, label, _panel.Theme, fontSize);
+                var (label, action) = buttons[i];
+                bool isOn = on != null && on.Contains(i);
+                Button button = isOn
+                    ? WorldUi.AddButton(parent, label, label, _panel.Theme, fontSize, UiIcon.Check, ButtonTone.Primary)
+                    : WorldUi.AddButton(parent, label, label, _panel.Theme, fontSize);
                 Action captured = action;
                 button.onClick.AddListener(() => captured?.Invoke());
             }

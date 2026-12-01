@@ -95,6 +95,92 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             yield return WalkTheHistoryPages("phone", CapturePhone);
         }
 
+        [UnityTest]
+        public IEnumerator SearchAndFilters_OnAQuest()
+        {
+            yield return StartCompass(CompanionDevice.Quest3);
+            yield return WalkTheSearchAndFilterPages("quest", CaptureQuest);
+        }
+
+        [UnityTest]
+        public IEnumerator SearchAndFilters_OnAPhone()
+        {
+            yield return StartCompass(CompanionDevice.AndroidPhone);
+            yield return WalkTheSearchAndFilterPages("phone", CapturePhone);
+        }
+
+        /// <summary>Filters (each page), a search and its results, a place's card, and the guide arrow in the world.</summary>
+        private IEnumerator WalkTheSearchAndFilterPages(string device, Func<string, string, IEnumerator> capture)
+        {
+            yield return Press("Aim at a place");
+            yield return Press("I face north");
+            _app.TypedMemoryKeyForTests(FakeMemoryServer.Key);
+            var frame = new EnuFrame(Palace.LatitudeDeg, Palace.LongitudeDeg);
+            Place At(string id, string name, PlaceSource source, string category, double east, double north)
+            {
+                GeoPoint p = frame.ToGeodetic(east, north, 0);
+                return new Place(id, name, source, category, p.LatitudeDeg, p.LongitudeDeg) { Description = source == PlaceSource.Wikipedia ? "Wikipedia" : category };
+            }
+            _app.Feed.Put("Places (test)", new List<Place>
+            {
+                At("wiki_1", "Palace of Fine Arts", PlaceSource.Wikipedia, PlaceCategories.Wikipedia, 40, 60),
+                At("wiki_2", "Marina Green", PlaceSource.Wikipedia, PlaceCategories.Wikipedia, 480, 160),
+                At("osm_1", "Lyon Street Steps", PlaceSource.OpenStreetMap, PlaceCategories.History, -900, -700),
+                At("osm_2", "Crissy Field", PlaceSource.OpenStreetMap, PlaceCategories.Parks, -1400, 300),
+                At("osm_3", "Fort Mason", PlaceSource.OpenStreetMap, PlaceCategories.Buildings, 1500, 400),
+            });
+            yield return capture(device, "12-home-with-search-and-filters");
+
+            yield return Press("Filters");
+            yield return capture(device, "13-filters");
+            yield return Press("Sources");
+            yield return Press("OSM buildings");
+            yield return capture(device, "14-filters-sources");
+            yield return Press("OSM buildings");
+            yield return Press("Back");
+            yield return Press("Categories");
+            yield return Press("Airports");
+            yield return capture(device, "15-filters-categories");
+            yield return Press("All");
+            yield return Press("Back");
+            yield return Press("Radius: 5 km");
+            yield return capture(device, "16-filters-radius");
+            yield return Press("Back");
+            yield return Press("Memories from: any time");
+            yield return Press("The past month");
+            yield return capture(device, "17-filters-memories-from");
+            yield return Press("Any time");
+            yield return Press("Back");
+            yield return Press("Kinds of memory");
+            yield return Until(() => ListButtons().Count > 0, 5f, "the kinds");
+            yield return capture(device, "18-filters-kinds");
+            yield return Press("Back");
+            yield return Press("Back");
+
+            yield return Press("Search");
+            _app.TypedSearchForTests("palace");
+            yield return Until(() => ListButtons().Any(b => b.name.StartsWith("Photo at", StringComparison.Ordinal)), 5f, "the results");
+            yield return capture(device, "19-search-results");
+            yield return Press(ListButtons()[0]);
+            yield return Until(() => _app.Ui.Picture.texture != null, 5f, "the article's picture");
+            yield return capture(device, "20-place-card");
+            yield return CaptureArrow(device, "21-guide-arrow-and-selected-pin");
+        }
+
+        /// <summary>The viewer's view with the panel out of the way: the guide arrow below the line of sight, the selected pin.</summary>
+        private IEnumerator CaptureArrow(string device, string name)
+        {
+            _app.Ui.Panel.SetContentVisible(false);
+            yield return new WaitForSecondsRealtime(0.25f);
+            Transform head = CompanionRig.Instance.Head;
+            Vector3 forward = head.forward;
+            forward.y = 0f;
+            Quaternion look = Quaternion.LookRotation(forward.normalized, Vector3.up) * Quaternion.Euler(18f, 0f, 0f);
+            Texture2D picture = Render(device == "phone" ? 1080 : 1600, device == "phone" ? 2400 : 1200, device == "phone" ? 100f : 90f, head.position, look);
+            Keep(device, name, picture, 2000);
+            _app.Ui.Panel.SetContentVisible(true);
+        }
+
         // ---- The walk ----------------------------------------------------------------------------------------------
 
         private IEnumerator WalkTheHistoryPages(string device, Func<string, string, IEnumerator> capture)
@@ -196,7 +282,7 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             Vector3 along = Quaternion.AngleAxis(70f, Vector3.up) * north.normalized;
             Quaternion look = Quaternion.LookRotation(along, Vector3.up) * Quaternion.Euler(15f, 0f, 0f);
             Texture2D picture = Render(device == "phone" ? 1080 : 1600, device == "phone" ? 2400 : 1200, device == "phone" ? 100f : 90f, head.position, look);
-            Keep(device, name, picture);
+            Keep(device, name, picture, 2000);
             _app.Ui.Panel.SetContentVisible(true);
         }
 
@@ -239,14 +325,17 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             return picture;
         }
 
-        /// <summary>Checks the picture shows something, and writes it when the directory is set.</summary>
-        private void Keep(string device, string name, Texture2D picture)
+        /// <summary>
+        /// Checks the picture shows something (a page fills a 200th of it at least; a view of the world, with a few pins in
+        /// a dark room, a 2,000th), and writes it when the directory is set.
+        /// </summary>
+        private void Keep(string device, string name, Texture2D picture, int share = 200)
         {
             try
             {
                 Color32[] pixels = picture.GetPixels32();
                 int differing = pixels.Count(p => Mathf.Abs(p.r - pixels[0].r) + Mathf.Abs(p.g - pixels[0].g) + Mathf.Abs(p.b - pixels[0].b) > 24);
-                Assert.Greater(differing, pixels.Length / 200, name + " on " + device + " shows nothing but one colour");
+                Assert.Greater(differing, pixels.Length / share, name + " on " + device + " shows nothing but one colour");
                 string directory = Environment.GetEnvironmentVariable(DirectoryVariable);
                 if (string.IsNullOrEmpty(directory)) return;
                 string folder = Path.Combine(directory, device);

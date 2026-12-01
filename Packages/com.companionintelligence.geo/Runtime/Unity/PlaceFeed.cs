@@ -32,8 +32,17 @@ namespace Companion.Geo.Unity
         /// <summary>Memories newer than this; null for all of them.</summary>
         public DateTime? MemoriesSinceUtc { get; set; }
 
+        /// <summary>Memories older than this; null for up to now.</summary>
+        public DateTime? MemoriesUntilUtc { get; set; }
+
+        /// <summary>The kinds of memory to ask for ("photo", "visited"); null for every kind.</summary>
+        public IReadOnlyCollection<string> MemoryEventTypes { get; set; }
+
         public bool UseWikipedia { get; set; } = true;
         public bool UseOverpass { get; set; } = true;
+
+        /// <summary>The OpenStreetMap parts to ask for (all three unless a filter says otherwise).</summary>
+        public IReadOnlyCollection<Overpass.Part> OverpassParts { get; set; } = Overpass.Parts;
 
         /// <summary>Where the last refresh was centred.</summary>
         public GeoPoint? LastCentre { get; private set; }
@@ -93,7 +102,7 @@ namespace Companion.Geo.Unity
         {
             var tasks = new List<Task>();
             if (UseWikipedia) tasks.Add(WikipediaAsync(centre, cancel));
-            if (UseOverpass) tasks.Add(OverpassAsync(centre, cancel));
+            if (UseOverpass && OverpassParts != null && OverpassParts.Count > 0) tasks.Add(OverpassAsync(centre, cancel));
             if (Memory != null && Memory.IsConfigured) tasks.Add(MemoriesAsync(centre, cancel));
             await Task.WhenAll(tasks);
             Changed?.Invoke();
@@ -122,7 +131,7 @@ namespace Companion.Geo.Unity
                                       _backoff.BlockedUntilUtc.ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture));
                 return;
             }
-            var queue = new Queue<Overpass.Part>(Overpass.Parts);
+            var queue = new Queue<Overpass.Part>(Overpass.Parts.Where(p => OverpassParts.Contains(p)));
             int failed = 0;
             bool busy = false;
             var workers = new List<Task>();
@@ -165,7 +174,8 @@ namespace Companion.Geo.Unity
 
         private async Task MemoriesAsync(GeoPoint centre, CancellationToken cancel)
         {
-            MemoriesResult result = await Memory.MemoriesAsync(centre.LatitudeDeg, centre.LongitudeDeg, RadiusM, MemoriesSinceUtc, cancel);
+            MemoriesResult result = await Memory.MemoriesAsync(centre.LatitudeDeg, centre.LongitudeDeg, RadiusM, MemoriesSinceUtc, MemoriesUntilUtc,
+                MemoryEventTypes, cancel);
             if (!result.Ok && result.Places.Count == 0)
             {
                 Keep("Memories", result.Error);

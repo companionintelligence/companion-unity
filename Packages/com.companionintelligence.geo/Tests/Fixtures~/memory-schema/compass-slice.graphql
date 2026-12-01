@@ -6,6 +6,7 @@
 type Query {
   activityTimeline(end: String! filters: ActivityTimelineFiltersInput start: String!): [ActivityBucketType!]!
   event(id: ID!): EventType
+  eventTypes: [String!]!
   mapPins(input: SearchInput!, limit: Int): MapPinsType!
   placesNear(latitude: Float!, limit: Int, longitude: Float!, radiusMeters: Float): [PlaceNearType!]!
   positionTrack(input: PositionTrackInput): PositionTrackType!

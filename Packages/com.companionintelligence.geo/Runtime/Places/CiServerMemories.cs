@@ -52,14 +52,17 @@ namespace Companion.Geo.Places
         /// <summary>A memory link opens Companion Memory's map this far around the memory, metres.</summary>
         public const double MemoryLinkRadiusM = 300;
 
-        /// <summary>Compass's CompanionCompassMemories document, unchanged.</summary>
+        /// <summary>
+        /// Compass's CompanionCompassMemories document, with an end time and kinds of event for the Filters page (both null
+        /// for none).
+        /// </summary>
         public const string MemoriesQuery = @"
-  query CompanionCompassMemories($lat: Float!, $lon: Float!, $radiusMeters: Float!, $bbox: [Float!]!, $startTime: String, $placeLimit: Int!, $pinLimit: Int!) {
+  query CompanionCompassMemories($lat: Float!, $lon: Float!, $radiusMeters: Float!, $bbox: [Float!]!, $startTime: String, $endTime: String, $eventTypes: [String!], $placeLimit: Int!, $pinLimit: Int!) {
     places: placesNear(latitude: $lat, longitude: $lon, radiusMeters: $radiusMeters, limit: $placeLimit) {
       distanceMeters
       place { id name latitude longitude placeKind }
     }
-    memories: mapPins(input: { bbox: $bbox, hasLocation: true, startTime: $startTime }, limit: $pinLimit) {
+    memories: mapPins(input: { bbox: $bbox, hasLocation: true, startTime: $startTime, endTime: $endTime, eventTypes: $eventTypes }, limit: $pinLimit) {
       pins { id title latitude longitude startTime endTime eventType locationName timeSource }
       totalCount
       truncated
@@ -106,7 +109,7 @@ namespace Companion.Geo.Places
 
         /// <summary>The POST body for the memories around a point: a circle for places, its box for pins.</summary>
         public static string BuildMemoriesRequest(double latDeg, double lonDeg, double radiusM, DateTime? startTimeUtc,
-            int placeLimit = PlaceLimit, int pinLimit = PinLimit)
+            int placeLimit = PlaceLimit, int pinLimit = PinLimit, DateTime? endTimeUtc = null, IEnumerable<string> eventTypes = null)
         {
             GeoBox box = Geodesy.BoundingBox(latDeg, lonDeg, radiusM);
             var sb = new StringBuilder();
@@ -118,6 +121,8 @@ namespace Companion.Geo.Places
             sb.Append(",\"bbox\":[").Append(JsonText.Number(box.MinLon)).Append(',').Append(JsonText.Number(box.MinLat)).Append(',')
                 .Append(JsonText.Number(box.MaxLon)).Append(',').Append(JsonText.Number(box.MaxLat)).Append(']');
             sb.Append(",\"startTime\":").Append(startTimeUtc.HasValue ? JsonText.Quote(IsoUtc(startTimeUtc.Value)) : "null");
+            sb.Append(",\"endTime\":").Append(endTimeUtc.HasValue ? JsonText.Quote(IsoUtc(endTimeUtc.Value)) : "null");
+            sb.Append(",\"eventTypes\":").Append(StringList(eventTypes));
             sb.Append(",\"placeLimit\":").Append(Math.Max(1, Math.Min(200, placeLimit)).ToString(CultureInfo.InvariantCulture));
             sb.Append(",\"pinLimit\":").Append(Math.Max(1, Math.Min(20000, pinLimit)).ToString(CultureInfo.InvariantCulture));
             sb.Append("}}");
@@ -191,6 +196,7 @@ namespace Companion.Geo.Places
                 places.Add(new Place("ciserver_event_" + id, name, PlaceSource.Memory, PlaceCategories.Memories, lat, lon)
                 {
                     Description = parts.Count > 0 ? string.Join(" · ", parts) : "Memory",
+                    Kind = eventType,
                     WhenUtc = when,
                     LowConfidence = lowConfidence,
                     Url = server == null ? null : RecordHref(server, "events", id),
@@ -298,5 +304,17 @@ namespace Companion.Geo.Places
         }
 
         internal static string NonEmpty(string s) => string.IsNullOrWhiteSpace(s) ? null : s;
+
+        /// <summary>A JSON array of strings, or null for none (GraphQL then applies no filter).</summary>
+        internal static string StringList(IEnumerable<string> values)
+        {
+            if (values == null) return "null";
+            var quoted = new List<string>();
+            foreach (string v in values)
+            {
+                if (!string.IsNullOrEmpty(v)) quoted.Add(JsonText.Quote(v));
+            }
+            return "[" + string.Join(",", quoted) + "]";
+        }
     }
 }

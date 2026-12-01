@@ -74,6 +74,22 @@ namespace Companion.Geo.History
   }
 ";
 
+        public const string SearchQuery = @"
+  query CompanionCompassSearch($input: SearchInput!) {
+    search(input: $input) {
+      totalCount
+      pageInfo { endCursor hasNextPage }
+      edges { node { ... on EventType { " + EventFields + @" } } }
+    }
+  }
+";
+
+        public const string EventTypesQuery = @"
+  query CompanionCompassEventTypes {
+    eventTypes
+  }
+";
+
         public const string EventQuery = @"
   query CompanionCompassEvent($id: ID!) {
     event(id: $id) { " + EventFields + @" }
@@ -103,6 +119,8 @@ namespace Companion.Geo.History
             { "CompanionCompassActivityDays", ActivityDaysQuery },
             { "CompanionCompassEvents", EventsQuery },
             { "CompanionCompassHereBefore", HereBeforeQuery },
+            { "CompanionCompassSearch", SearchQuery },
+            { "CompanionCompassEventTypes", EventTypesQuery },
             { "CompanionCompassEvent", EventQuery },
             { "CompanionCompassTrail", TrailQuery },
             { "CompanionCompassRefreshMedia", RefreshMediaQuery },
@@ -164,6 +182,45 @@ namespace Companion.Geo.History
             sb.Append(",\"placeLimit\":").Append(Math.Max(1, Math.Min(200, placeLimit)).ToString(CultureInfo.InvariantCulture));
             sb.Append("}}");
             return sb.ToString();
+        }
+
+        /// <summary>
+        /// Events with a place matching <paramref name="query"/> (a word's start too: "pala" finds the Palace) within
+        /// <paramref name="radiusM"/> of a point, Memory's best matches first, within a time range and kinds when given.
+        /// </summary>
+        public static string BuildSearchRequest(string query, double latDeg, double lonDeg, double radiusM, DateTime? startUtc = null,
+            DateTime? endUtc = null, IEnumerable<string> eventTypes = null, int first = 20)
+        {
+            GeoBox box = Geodesy.BoundingBox(latDeg, lonDeg, radiusM);
+            var sb = new StringBuilder();
+            sb.Append("{\"query\":").Append(JsonText.Quote(SearchQuery));
+            sb.Append(",\"variables\":{\"input\":{");
+            sb.Append("\"query\":").Append(JsonText.Quote(query ?? string.Empty));
+            sb.Append(",\"prefix\":true,\"includeTypes\":[\"event\"],\"hasLocation\":true");
+            sb.Append(",\"bbox\":").Append(BoxJson(box));
+            if (startUtc.HasValue) sb.Append(",\"startTime\":").Append(JsonText.Quote(CiServerMemories.IsoUtc(startUtc.Value)));
+            if (endUtc.HasValue) sb.Append(",\"endTime\":").Append(JsonText.Quote(CiServerMemories.IsoUtc(endUtc.Value)));
+            if (eventTypes != null) sb.Append(",\"eventTypes\":").Append(CiServerMemories.StringList(eventTypes));
+            sb.Append(",\"sortBy\":\"relevance\"");
+            sb.Append(",\"first\":").Append(ClampPage(first).ToString(CultureInfo.InvariantCulture));
+            sb.Append("}}}");
+            return sb.ToString();
+        }
+
+        public static string BuildEventTypesRequest() => "{\"query\":" + JsonText.Quote(EventTypesQuery) + "}";
+
+        /// <summary>The user's kinds of event, sorted, without blanks.</summary>
+        public static MemoryAnswer<List<string>> ParseEventTypes(string json)
+        {
+            if (!TryRoot(json, out JsonNode root, out MemoryAnswer<List<string>> failed)) return failed;
+            var kinds = new List<string>();
+            foreach (JsonNode k in root["data"]["eventTypes"].Items)
+            {
+                string kind = CiServerMemories.NonEmpty(k.AsString());
+                if (kind != null && !kinds.Contains(kind)) kinds.Add(kind);
+            }
+            kinds.Sort(StringComparer.Ordinal);
+            return Partial(root, kinds);
         }
 
         public static string BuildEventRequest(string id) =>

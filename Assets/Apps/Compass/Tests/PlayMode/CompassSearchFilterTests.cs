@@ -1,0 +1,367 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using Companion.Core.Auth;
+using Companion.Core.Settings;
+using Companion.Core.Tests.PlayMode;
+using Companion.Geo;
+using Companion.Geo.Places;
+using Companion.Geo.Unity;
+using NUnit.Framework;
+using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.TestTools;
+using UnityEngine.UI;
+
+namespace Companion.Apps.Compass.Tests.PlayMode
+{
+    /// <summary>
+    /// Search, select and filter in Compass on a Quest rig: the Filters pages change the labels at once and last to the
+    /// next launch; the memories' time range and kinds are asked of Memory; a search finds the places around and the
+    /// user's memories with how far and which way, and picking one highlights its pin, turns the guide arrow and opens its
+    /// card. Against <see cref="FakeMemoryServer"/>, with Wikipedia and OpenStreetMap off (their places are put in).
+    /// </summary>
+    public class CompassSearchFilterTests : InputTestFixture
+    {
+        private static readonly GeoPoint Palace = new GeoPoint(37.8029, -122.4484);
+
+        private MemorySettingsStore _settings;
+        private FakeMemoryServer _server;
+        private GameObject _root;
+        private CompassSettings _compass;
+        private CompassApp _app;
+
+        public override void Setup()
+        {
+            base.Setup();
+            _settings = new MemorySettingsStore();
+            ConfigOverrides.Store = _settings;
+            ConfigOverrides.EnvironmentReader = _ => null;
+            CompanionAccount.TransportForTests = new FakeSignInServer();
+            _server = new FakeMemoryServer();
+            GeoWeb.TransportForTests = _server;
+            PhotoViewer.OpenUrl = _ => { };
+        }
+
+        public override void TearDown()
+        {
+            StopCompass();
+            QuestInputDriver.DestroyEventSystems();
+            GeoWeb.TransportForTests = null;
+            PhotoViewer.OpenUrl = Application.OpenURL;
+            CompanionAccount.TransportForTests = null;
+            ConfigOverrides.ResetToDefaults();
+            base.TearDown();
+        }
+
+        // ---- The flows ---------------------------------------------------------------------------------------------
+
+        [UnityTest]
+        public IEnumerator TurningSourcesAndCategoriesOff_TakesTheirLabelsAway_AndTheFiltersLast()
+        {
+            yield return StartCompass(memories: false);
+            PutPlaces();
+            yield return Labels(5, "every place labelled");
+
+            yield return Press("Filters");
+            StringAssert.Contains("Sources: all", Body());
+            yield return Press("Sources");
+            Assert.AreEqual(5, CheckedButtons().Count, "every source on");
+            yield return Press("Wikipedia");
+            Assert.AreEqual(4, CheckedButtons().Count);
+            yield return Labels(3, "the two Wikipedia labels gone");
+            Assert.IsFalse(LabelNames().Any(n => n.StartsWith("Wiki ", StringComparison.Ordinal)));
+            yield return new WaitForSecondsRealtime(0.6f); // the status line is refreshed twice a second
+            StringAssert.DoesNotContain("Wikipedia", Status(), "its credit goes with it");
+            StringAssert.Contains("© OpenStreetMap contributors", Status());
+
+            yield return Press("Back");
+            yield return Press("Categories");
+            yield return Press("Parks");
+            yield return Labels(2, "the park's label gone");
+            CollectionAssert.DoesNotContain(LabelNames(), "Marina Green");
+            Assert.IsNotNull(_settings.GetString(CompassFilters.SourcesKey), "kept");
+            Assert.IsNotNull(_settings.GetString(CompassFilters.CategoriesKey));
+
+            // The next launch reads them back.
+            StopCompass();
+            yield return StartCompass(memories: false);
+            PutPlaces();
+            yield return Labels(2, "the same two labels after a restart");
+            Assert.IsFalse(_app.Filters.Has(CompassFilters.Source.Wikipedia));
+            Assert.IsFalse(_app.Filters.ShowsCategory(PlaceCategories.Parks));
+
+            yield return Press("Filters");
+            yield return Press("Show everything");
+            yield return Labels(5, "everything back");
+            Assert.IsNull(_settings.GetString(CompassFilters.SourcesKey));
+        }
+
+        [UnityTest]
+        public IEnumerator TheRadius_LimitsTheLabels_AndHowFarTheSourcesAreAsked()
+        {
+            yield return StartCompass(memories: false);
+            PutPlaces();
+            _app.Feed.Put("Far (test)", new List<Place> { At("osm_far", "Far Hill", PlaceSource.OpenStreetMap, PlaceCategories.Mountains, 0, 3000) });
+            yield return Labels(6, "every place within 5 km");
+            yield return Press("Filters");
+            yield return Press("Radius: 5 km");
+            Assert.AreEqual("5 km", CheckedButtons().Single());
+            yield return Press("2 km");
+            yield return Labels(5, "the hill 3 km away left out");
+            CollectionAssert.DoesNotContain(LabelNames(), "Far Hill");
+            Assert.AreEqual(2000, _app.Feed.RadiusM, "and the sources asked 2 km around");
+            Assert.AreEqual("2", _settings.GetString(CompassFilters.RadiusKey));
+        }
+
+        [UnityTest]
+        public IEnumerator TheMemoriesTimeRangeAndKinds_AreAskedOfMemory_AndFilterItsPins()
+        {
+            yield return StartCompass(memories: true);
+            yield return Until(() => MemoryPins().Count > 0, 5f, "the memories' pins");
+            yield return Until(() => MemoryLabels().Count > 0, 5f, "their labels");
+            int all = MemoryPins().Count;
+            Assert.IsTrue(MemoryPins().Any(p => p.WhenUtc < DateTime.UtcNow.AddDays(-7)), "some older than a week");
+
+            yield return Press("Filters");
+            yield return Press("Memories from: any time");
+            yield return Press("The past week");
+            yield return Until(() => _server.Operations("CompanionCompassMemories").Last().Variables["startTime"].AsString() != null, 5f, "a new ask");
+            DateTime since = DateTime.Parse(_server.Operations("CompanionCompassMemories").Last().Variables["startTime"].AsString(), CultureInfo.InvariantCulture,
+                DateTimeStyles.AdjustToUniversal);
+            Assert.AreEqual(7, (DateTime.UtcNow - since).TotalDays, 0.01, "Memory is asked for the past week");
+            yield return Until(() => MemoryLabels().Count > 0 && MemoryLabels().All(l => !l.Place.WhenUtc.HasValue || l.Place.WhenUtc >= DateTime.UtcNow.AddDays(-7)),
+                5f, "the older labels gone");
+
+            yield return Press("Back");
+            yield return Press("Kinds of memory");
+            yield return Until(() => ListNames().Contains("visited"), 5f, "the kinds Memory has");
+            CollectionAssert.AreEquivalent(new[] { "photo", "visited" }, CheckedButtons(), "all on");
+            yield return Press("visited");
+            CollectionAssert.AreEqual(new[] { "photo" }, CheckedButtons());
+            yield return Until(() => _server.Operations("CompanionCompassMemories").Last().Variables["eventTypes"].Count == 1, 5f, "the kinds asked");
+            Assert.AreEqual("photo", _server.Operations("CompanionCompassMemories").Last().Variables["eventTypes"][0].AsString());
+            yield return Until(() => MemoryLabels().Count > 0 && MemoryLabels().All(l => l.Place.Kind != "visited"), 5f, "the visits' labels gone");
+            Assert.Less(MemoryPins().Count(p => _app.Filters.Accepts(p, DateTime.UtcNow)), all);
+        }
+
+        [UnityTest]
+        public IEnumerator ASearch_FindsPlacesAndMemories_WithHowFarAndWhichWay_AndPickingOneSelectsIt()
+        {
+            yield return StartCompass(memories: false);
+            PutPlaces();
+            yield return FaceNorth();
+            yield return Press("Search");
+            if (!SystemKeyboard.IsSupported) StringAssert.Contains("no system keyboard here", Body());
+
+            _app.TypedSearchForTests("east");
+            yield return null;
+            Assert.AreEqual("Search: east", Title());
+            List<string> results = ListNames();
+            StringAssert.StartsWith("East Pier · ", results[0], "the place");
+            StringAssert.EndsWith("m E", results[0], "how far, and which way");
+            double metres = double.Parse(results[0].Substring("East Pier · ".Length).Split('m')[0], CultureInfo.InvariantCulture);
+            Assert.AreEqual(600, metres, 2, "600 m east");
+
+            _app.TypedSearchForTests("palace");
+            yield return Until(() => ListNames().Any(n => n.StartsWith("Photo at Palac", StringComparison.Ordinal)), 5f, "Memory's results");
+            FakeMemoryServer.Request asked = _server.Operations("CompanionCompassSearch").Last();
+            Assert.AreEqual("palace", asked.Variables["input"]["query"].AsString());
+            Assert.AreEqual(4, asked.Variables["input"]["bbox"].Count, "around the user");
+            StringAssert.StartsWith("Wiki Palace · ", ListNames()[0], "the place around first");
+
+            yield return Press(ListButtons()[0]);
+            Assert.AreEqual("Wiki Palace", Title(), "its card");
+            StringAssert.Contains("Wikipedia", Body());
+            StringAssert.Contains(" to the ", Body());
+            Assert.AreEqual("wiki_palace", _app.Selected.Id);
+            yield return null;
+            PlaceLabel selected = UnityEngine.Object.FindObjectsByType<PlaceLabel>(FindObjectsInactive.Include, FindObjectsSortMode.None).Single(l => l.Place.Id == "wiki_palace");
+            Assert.IsTrue(selected.Selected, "its pin is highlighted");
+            Assert.IsTrue(UnityEngine.Object.FindObjectsByType<PlaceLabel>(FindObjectsInactive.Include, FindObjectsSortMode.None).Where(l => l != selected).All(l => !l.Selected), "and no other");
+            Assert.IsTrue(_app.Arrow.IsShown, "the guide arrow shows");
+            Assert.AreEqual("wiki_palace", _app.Arrow.Target.Id);
+
+            // A memory found by the search gets its own pin when picked.
+            yield return Press("Back");
+            yield return Press(ListButtons().First(b => b.name.StartsWith("Photo at Palac", StringComparison.Ordinal)));
+            StringAssert.StartsWith("ciserver_event_", _app.Selected.Id);
+            yield return null;
+            Assert.IsTrue(UnityEngine.Object.FindObjectsByType<PlaceLabel>(FindObjectsInactive.Include, FindObjectsSortMode.None).Any(l => l.Place.Id == _app.Selected.Id && l.Selected),
+                "a pin for the memory, highlighted");
+            yield return Until(() => _app.Ui.Picture.texture != null, 5f, "the memory's picture, by event(id)");
+            Assert.AreEqual(1, _server.Operations("CompanionCompassEvent").Count);
+
+            yield return Press("Clear");
+            Assert.IsNull(_app.Selected);
+            Assert.IsFalse(_app.Arrow.IsShown);
+        }
+
+        [UnityTest]
+        public IEnumerator TheGuideArrow_TurnsTowardsThePlace()
+        {
+            yield return StartCompass(memories: false);
+            PutPlaces();
+            yield return FaceNorth();
+            yield return Press("Search");
+            _app.TypedSearchForTests("east pier");
+            yield return null;
+            yield return Press(ListButtons()[0]);
+            yield return null;
+            yield return null;
+            Assert.AreEqual(90, _app.Arrow.TurnDeg, 3, "facing north, the pier 600 m east is a right turn of 90°");
+            _app.TypedSearchForTests("south gate");
+            yield return null;
+            yield return Press(ListButtons()[0]);
+            yield return null;
+            yield return null;
+            Assert.AreEqual(180, Mathf.Abs(_app.Arrow.TurnDeg), 3, "the gate behind");
+        }
+
+        [UnityTest]
+        public IEnumerator AnEventsCard_ShowsItOnTheGround_AndOnlyThisDay_FiltersTheMemories()
+        {
+            yield return StartCompass(memories: false);
+            yield return FaceNorth();
+            yield return Press("History");
+            yield return Until(() => ListButtons().Count > 0, 5f, "the days");
+            yield return Press(ListButtons()[0]);
+            yield return Until(() => ListButtons().Count > 0, 5f, "the day's events");
+            yield return Press("Only this day");
+            Assert.AreEqual(CompassFilters.TimeRange.Custom, _app.Filters.MemoriesFrom);
+            Assert.AreEqual(DateTime.Today.ToUniversalTime(), _app.Filters.CustomStartUtc);
+            StringAssert.Contains("this day's memories only", Body());
+
+            yield return Press(ListButtons()[1]);
+            yield return Press("Show on the ground");
+            StringAssert.StartsWith("ciserver_event_ev-0-1", _app.Selected.Id);
+            yield return null;
+            Assert.IsTrue(_app.Arrow.IsShown);
+        }
+
+        // ---- Helpers -----------------------------------------------------------------------------------------------
+
+        /// <summary>Five places 500 m to 1 km away: two Wikipedia articles, a park, a building and a memory.</summary>
+        private void PutPlaces()
+        {
+            _app.Feed.Put("Test", new List<Place>
+            {
+                At("wiki_palace", "Wiki Palace", PlaceSource.Wikipedia, PlaceCategories.Wikipedia, 0, 500),
+                At("wiki_pier", "East Pier", PlaceSource.Wikipedia, PlaceCategories.Wikipedia, 600, 0),
+                At("osm_park", "Marina Green", PlaceSource.OpenStreetMap, PlaceCategories.Parks, -700, 0),
+                At("osm_gate", "South Gate", PlaceSource.OpenStreetMap, PlaceCategories.Buildings, 0, -800),
+                At("ciserver_place_home", "A place I know", PlaceSource.Memory, PlaceCategories.Memories, 450, 450),
+            });
+        }
+
+        private static Place At(string id, string name, PlaceSource source, string category, double east, double north)
+        {
+            GeoPoint p = new EnuFrame(Palace.LatitudeDeg, Palace.LongitudeDeg).ToGeodetic(east, north, 0);
+            return new Place(id, name, source, category, p.LatitudeDeg, p.LongitudeDeg);
+        }
+
+        private IEnumerator StartCompass(bool memories)
+        {
+            _settings.SetString(LaunchOptions.PositionPrefsKey,
+                Palace.LatitudeDeg.ToString("R", CultureInfo.InvariantCulture) + "," + Palace.LongitudeDeg.ToString("R", CultureInfo.InvariantCulture) + ",20");
+            _settings.SetString(LaunchOptions.MemoryUrlPrefsKey, FakeMemoryServer.Origin);
+            _settings.SetString(LaunchOptions.MemoryApiKeyPrefsKey, FakeMemoryServer.Key);
+            QuestInputDriver.BuildQuestRig(out _root);
+            _compass = ScriptableObject.CreateInstance<CompassSettings>();
+            _compass.wikipedia = false;
+            _compass.openStreetMap = false;
+            _compass.memories = memories;
+            _compass.endpoints = ServiceEndpoints.CreateEmpty();
+            _app = _root.AddComponent<CompassApp>();
+            _app.settings = _compass;
+            yield return Until(() => Find("Settings") != null && _app.Session != null && _app.Session.Estimate.HasPosition, 5f, "Compass's home screen");
+            _app.Memory.UtcNow = _server.Clock;
+            yield return null;
+        }
+
+        private void StopCompass()
+        {
+            if (_root != null) UnityEngine.Object.DestroyImmediate(_root);
+            if (_compass != null)
+            {
+                UnityEngine.Object.DestroyImmediate(_compass.endpoints);
+                UnityEngine.Object.DestroyImmediate(_compass);
+            }
+            foreach (Canvas canvas in UnityEngine.Object.FindObjectsByType<Canvas>(FindObjectsInactive.Include))
+            {
+                if (canvas != null && canvas.isRootCanvas) UnityEngine.Object.DestroyImmediate(canvas.gameObject);
+            }
+            foreach (PlaceLabel label in UnityEngine.Object.FindObjectsByType<PlaceLabel>(FindObjectsInactive.Include, FindObjectsSortMode.None))
+                UnityEngine.Object.DestroyImmediate(label.gameObject);
+            _root = null;
+            _compass = null;
+        }
+
+        private IEnumerator FaceNorth()
+        {
+            yield return Press("Aim at a place");
+            yield return Press("I face north");
+            Assert.IsTrue(_app.Session.Estimate.HasYaw);
+        }
+
+        private IEnumerator Labels(int count, string what)
+        {
+            yield return Until(() => LabelNames().Count == count, 5f, what + " (labels: " + string.Join(", ", LabelNames()) + ")");
+        }
+
+        private static List<string> LabelNames() =>
+            UnityEngine.Object.FindObjectsByType<PlaceLabel>(FindObjectsInactive.Include, FindObjectsSortMode.None).Select(l => l.Place.Name).OrderBy(n => n).ToList();
+
+        private static List<PlaceLabel> MemoryLabels() =>
+            UnityEngine.Object.FindObjectsByType<PlaceLabel>(FindObjectsInactive.Include, FindObjectsSortMode.None).Where(l => l.Place.Id.StartsWith("ciserver_event_", StringComparison.Ordinal)).ToList();
+
+        private List<Place> MemoryPins() => _app.Feed.Places().Where(p => p.Id.StartsWith("ciserver_event_", StringComparison.Ordinal)).ToList();
+
+        private string Title() => _app.Ui.Panel.Title.text;
+        private string Body() => _app.Ui.Panel.Body.text;
+        private string Status() => _app.Ui.Status.text;
+
+        private static IEnumerator Until(Func<bool> condition, float seconds, string what)
+        {
+            float deadline = Time.realtimeSinceStartup + seconds;
+            while (!condition())
+            {
+                if (Time.realtimeSinceStartup > deadline) Assert.Fail("timed out waiting for " + what);
+                yield return null;
+            }
+            yield return null;
+        }
+
+        private static Button Find(string name)
+        {
+            GameObject go = GameObject.Find(name);
+            return go != null ? go.GetComponent<Button>() : null;
+        }
+
+        private IEnumerator Press(string name)
+        {
+            Button button = Find(name);
+            Assert.IsNotNull(button, name + " is not on the panel (" + Title() + ": " + Body() + ")");
+            yield return Press(button);
+        }
+
+        private static IEnumerator Press(Button button)
+        {
+            Assert.IsTrue(button.IsInteractable(), button.name + " is not interactable");
+            button.onClick.Invoke();
+            yield return null;
+            yield return null;
+        }
+
+        private List<Button> ListButtons() =>
+            _app.Ui.List.Cast<Transform>().Select(t => t.GetComponent<Button>()).Where(b => b != null && b.gameObject.activeInHierarchy).ToList();
+
+        private List<string> ListNames() => ListButtons().Select(b => b.name).ToList();
+
+        /// <summary>The list's entries drawn as on (with a check mark): their names.</summary>
+        private List<string> CheckedButtons() =>
+            ListButtons().Where(b => b.GetComponentsInChildren<Image>(true).Any(i => i.name == "Icon" && i.enabled)).Select(b => b.name).ToList();
+    }
+}

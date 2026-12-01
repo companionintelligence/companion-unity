@@ -160,11 +160,12 @@ namespace Companion.Apps.Compass.Tests.PlayMode
                 case "CompanionCompassActivityDays": return Json(200, ActivityDays(v));
                 case "CompanionCompassEvents": return Json(200, "{\"data\":{" + Search(v["input"]) + "}}");
                 case "CompanionCompassHereBefore": return Json(200, "{\"data\":{" + Search(v["input"]) + "," + PlacesNear(v) + "}}");
+                case "CompanionCompassSearch": return Json(200, "{\"data\":{" + Search(v["input"]) + "}}");
+                case "CompanionCompassEventTypes": return Json(200, "{\"data\":{\"eventTypes\":[\"visited\",\"photo\"]}}");
                 case "CompanionCompassEvent": return Json(200, EventById(v["id"].AsString()));
                 case "CompanionCompassTrail": return Json(200, Trail(v["input"]));
                 case "CompanionCompassRefreshMedia": return Json(200, Refresh(v["urls"]));
-                case "CompanionCompassMemories":
-                    return Json(200, "{\"data\":{\"places\":[],\"memories\":{\"pins\":[],\"totalCount\":0,\"truncated\":false}}}");
+                case "CompanionCompassMemories": return Json(200, Memories(v));
                 case "CompanionCompassLatestPosition": return Json(200, "{\"data\":{\"positionTrack\":{\"points\":[]}}}");
                 default: return Json(400, "{\"errors\":[{\"message\":\"unknown operation\",\"extensions\":{\"code\":\"BAD_REQUEST\"}}]}");
             }
@@ -204,6 +205,17 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             if (start.HasValue) events = events.Where(e => e.EndUtc >= start.Value);
             if (end.HasValue) events = events.Where(e => e.StartUtc < end.Value);
             if (input["hasLocation"].AsBool()) events = events.Where(e => !double.IsNaN(e.Lat));
+            if (input["eventTypes"].Kind == JsonKind.Array)
+            {
+                var kinds = new HashSet<string>(input["eventTypes"].Items.Select(k => k.AsString()));
+                events = events.Where(e => kinds.Contains(e.EventType));
+            }
+            string query = input["query"].AsString();
+            if (!string.IsNullOrWhiteSpace(query))
+            {
+                string[] words = query.ToLowerInvariant().Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+                events = events.Where(e => words.All(w => (e.Title + " " + e.LocationName).ToLowerInvariant().Split(' ').Any(t => t.StartsWith(w, StringComparison.Ordinal))));
+            }
             JsonNode box = input["bbox"];
             if (box.Count == 4)
                 events = events.Where(e => e.Lon >= box[0].AsDouble() && e.Lat >= box[1].AsDouble() && e.Lon <= box[2].AsDouble() && e.Lat <= box[3].AsDouble());
@@ -219,6 +231,32 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             return "\"search\":{\"totalCount\":" + all.Count + ",\"pageInfo\":{\"endCursor\":" +
                    (page.Count > 0 ? JsonText.Quote("offset-" + (offset + page.Count)) : "null") + ",\"hasNextPage\":" + (more ? "true" : "false") +
                    "},\"edges\":[" + edges + "]}";
+        }
+
+        /// <summary>Compass's own memories query: the places near, and the map pins in the box, time range and kinds asked.</summary>
+        private string Memories(JsonNode v)
+        {
+            IEnumerable<MemoryEventData> events = AllEvents().Where(e => !double.IsNaN(e.Lat));
+            JsonNode box = v["bbox"];
+            if (box.Count == 4)
+                events = events.Where(e => e.Lon >= box[0].AsDouble() && e.Lat >= box[1].AsDouble() && e.Lon <= box[2].AsDouble() && e.Lat <= box[3].AsDouble());
+            DateTime? start = ParseIso(v["startTime"].AsString());
+            DateTime? end = ParseIso(v["endTime"].AsString());
+            if (start.HasValue) events = events.Where(e => e.StartUtc >= start.Value);
+            if (end.HasValue) events = events.Where(e => e.StartUtc < end.Value);
+            if (v["eventTypes"].Kind == JsonKind.Array)
+            {
+                var kinds = new HashSet<string>(v["eventTypes"].Items.Select(k => k.AsString()));
+                events = events.Where(e => kinds.Contains(e.EventType));
+            }
+            List<MemoryEventData> pins = events.OrderByDescending(e => e.StartUtc).ToList();
+            string pinsJson = string.Join(",", pins.Select(e =>
+                "{\"id\":" + JsonText.Quote(e.Id) + ",\"title\":" + JsonText.Quote(e.Title) + ",\"latitude\":" + JsonText.Number(e.Lat) +
+                ",\"longitude\":" + JsonText.Number(e.Lon) + ",\"startTime\":" + JsonText.Quote(CiIso(e.StartUtc)) + ",\"endTime\":" +
+                JsonText.Quote(CiIso(e.EndUtc)) + ",\"eventType\":" + JsonText.Quote(e.EventType) + ",\"locationName\":" +
+                JsonText.Quote(e.LocationName) + ",\"timeSource\":\"source\"}"));
+            return "{\"data\":{" + PlacesNear(v).Replace("\"places\":", "\"places\":") + ",\"memories\":{\"pins\":[" + pinsJson +
+                   "],\"totalCount\":" + pins.Count + ",\"truncated\":false}}}";
         }
 
         private static string PlacesNear(JsonNode v)

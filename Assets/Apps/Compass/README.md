@@ -13,6 +13,7 @@ This folder holds only what the Compass app uses; the geodesy, placement and pla
 | `Scripts/History/` | `HistoryPages` (days, a day's events, an event's card, "Here, before", the trail's windows) and `TrailRibbon` (the trail on the ground) |
 | `Scripts/Photos/` | `CompassMedia` (Memory's and Wikipedia's pictures, scaled and kept in an LRU cache) and `PhotoViewer` |
 | `Scripts/Search/` | `CompassFilters` (what shows, kept between launches), `FiltersPages`, `SearchPages` (search and a place's card) and `GuideArrow` |
+| `Scripts/Pins/` | `GroundModel` (where the ground is), `EnvironmentDepthSource` and `DepthSnapshot` (environment depth for near pins), `OffscreenArrow` |
 | `Editor/` | Build hooks (Android location permissions and optional features; iOS CoreLocation, CoreMotion and usage string) and the scene maker. The geo package's iOS plug-in comes in by its own `COMPANION_PRODUCT_COMPASS` define constraint |
 | `Tests/Editor/` | Edit-mode tests for the build hooks, the launch options and the picture cache |
 | `Tests/PlayMode/` | Play-mode tests on a Quest rig pressed with a controller's ray: the sign-in page, and the position and north (the moves, Forget, a typed position, Home's messages, the list fitting the panel). History, photos and the typed key against `FakeMemoryServer`, a mock Companion Memory in memory (`CompassHistoryTests`), search, select and filter (`CompassSearchFilterTests`), and pictures of the pages (`CompassScreenshotTests`, written as PNGs when `COMPASS_SCREENSHOT_DIR` is set) |
@@ -95,6 +96,41 @@ Results say how far and which way (16 points of the compass). Picking one select
   `event(id)`), Photos, Aim here, and Clear.
 
 History's event card has Show on the ground, which selects the event the same way.
+
+## Pins and depth
+
+Each place is drawn by its distance along the ground (`PlaceLabel`):
+
+| Band | Distance | Drawn as |
+| --- | --- | --- |
+| Near | up to 50 m | A 3D pin at the place: a ring on the ground, a stem, and the card on top, 0.3 m above the eyes |
+| Mid | up to 2 km | The card pulled in to 60 m on its true bearing, scaled to the size it would look there, with a short stem |
+| Far | beyond 2 km | A compact label on the horizon: smaller, at eye level, with the distance only |
+
+**Bearings:** places on one bearing still stack within 6°, three deep. A crowded bearing keeps the selected place first,
+then memories, then Wikipedia, then OpenStreetMap, nearest first (`SelectionOptions.PreferredId`). A stacked card has a
+leader line down to its place's line of sight.
+
+**The ground** (`GroundModel`, also under the trail):
+- on a headset tracked from the floor, the tracking space's floor;
+- on a phone, the lowest horizontal AR plane, at least 0.6 m below the camera (Compass adds plane detection, without
+  visuals, on phones);
+- otherwise the registration's eye height, 1.6 m, below the eyes.
+
+A place with OpenStreetMap's `ele` keeps its own height where the vertical fix is trusted.
+
+**Occlusion:** a near pin behind a real surface fades to 30 %. Environment depth comes through AR Foundation's occlusion
+manager (`EnvironmentDepthSource`), as Scan reads it, and runs only while a near pin shows:
+- **Quest 3 and Android XR:** the left eye's depth view is read back a few times a second, with its pose and field of
+  view.
+- **ARCore phones:** the CPU depth image is resampled onto the screen through the camera frame's display matrix.
+
+Compass's Quest build doesn't turn on Meta's occlusion feature, which would add the scene permission. Until it does, a
+Quest gives no depth and pins are never faded there. Pulled-in cards are never hidden by depth: they stand in for places
+far beyond any surface. Position shows which ground and which depth are in use.
+
+**Off-screen arrow:** while the selected place's pin is out of view, an arrow on the panel's edge points the way to turn
+(`OffscreenArrow`). The guide arrow below the line of sight stays as well.
 
 ## Launch options
 

@@ -167,6 +167,93 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             yield return CaptureArrow(device, "21-guide-arrow-and-selected-pin");
         }
 
+        [UnityTest]
+        public IEnumerator Pins_OnAQuest()
+        {
+            yield return StartCompass(CompanionDevice.Quest3);
+            yield return WalkThePins("quest");
+        }
+
+        [UnityTest]
+        public IEnumerator Pins_OnAPhone()
+        {
+            yield return StartCompass(CompanionDevice.AndroidPhone);
+            yield return WalkThePins("phone");
+        }
+
+        /// <summary>
+        /// Near pins (a ring, a stem, the card), a mid card with its stem, a far label on the horizon, a crowded bearing
+        /// with leader lines, near pins behind a wall (environment depth standing in), and the off-screen arrow.
+        /// </summary>
+        private IEnumerator WalkThePins(string device)
+        {
+            yield return Press("Aim at a place");
+            yield return Press("I face north");
+            var frame = new EnuFrame(Palace.LatitudeDeg, Palace.LongitudeDeg);
+            Place At(string id, string name, PlaceSource source, string category, double east, double north)
+            {
+                GeoPoint p = frame.ToGeodetic(east, north, 0);
+                return new Place(id, name, source, category, p.LatitudeDeg, p.LongitudeDeg)
+                {
+                    Description = source == PlaceSource.Wikipedia ? "Wikipedia" : source == PlaceSource.Memory ? "A place you know" : CompassFilters.CategoryName(category),
+                };
+            }
+            _app.Filters.SetRadius(10);
+            _app.Feed.Put("Places (test)", new List<Place>
+            {
+                At("osm_fountain", "Fountain", PlaceSource.OpenStreetMap, PlaceCategories.Parks, 3, 15),
+                At("ciserver_place_bench", "The bench", PlaceSource.Memory, PlaceCategories.Memories, -14, 26),
+                At("wiki_tower", "North Tower", PlaceSource.Wikipedia, PlaceCategories.Wikipedia, 260, 300),
+                At("osm_hill", "Far Hill", PlaceSource.OpenStreetMap, PlaceCategories.Mountains, -2600, 3000),
+                At("ciserver_place_cafe", "Our café", PlaceSource.Memory, PlaceCategories.Memories, -300, 520),
+                At("wiki_steps", "Lyon Street Steps", PlaceSource.Wikipedia, PlaceCategories.Wikipedia, -480, 830),
+                At("osm_mill", "Old Mill", PlaceSource.OpenStreetMap, PlaceCategories.History, -640, 1110),
+                At("osm_gate", "South Gate", PlaceSource.OpenStreetMap, PlaceCategories.Buildings, 60, -500),
+            });
+            yield return new WaitForSecondsRealtime(0.7f);
+            yield return CaptureWorld(device, "22-pins-near-mid-and-far", 0f, 6f);
+            yield return CaptureWorld(device, "23-crowded-bearing-with-leader-lines", -30f, 2f);
+
+            // A wall 8 m ahead, filling the view: the near pins behind it fade.
+            Transform head = CompanionRig.Instance.Head;
+            Vector3 north = _app.Session.ContentRoot.TransformDirection(Vector3.forward);
+            north.y = 0f;
+            float[] wall = Enumerable.Repeat(8f, 48 * 36).ToArray();
+            _app.DepthForTests = new FixedDepthSource(new DepthSnapshot(48, 36, wall, head.position, Quaternion.LookRotation(north.normalized, Vector3.up),
+                -1.5f, 1.5f, 1.2f, -1.2f, Time.realtimeSinceStartup));
+            yield return new WaitForSecondsRealtime(0.5f);
+            yield return CaptureWorld(device, "24-near-pins-behind-a-wall", 0f, 6f);
+            _app.DepthForTests = null;
+
+            _app.TypedSearchForTests("south gate");
+            yield return null;
+            yield return Press(ListButtons()[0]);
+            yield return Until(() => _app.Offscreen.IsShown, 5f, "the off-screen arrow");
+            yield return CaptureShown(device, "25-off-screen-arrow-on-the-panel");
+            yield return Press("Back");
+            yield return Press("Back");
+            yield return Press("Position");
+            yield return CaptureShown(device, "26-position-with-ground-and-depth");
+        }
+
+        private IEnumerator CaptureShown(string device, string name) =>
+            device == "phone" ? CapturePhone(device, name) : CaptureQuest(device, name);
+
+        /// <summary>The world from the viewer's eye, turned <paramref name="turnDeg"/> from north and <paramref name="downDeg"/> down, panel hidden.</summary>
+        private IEnumerator CaptureWorld(string device, string name, float turnDeg, float downDeg)
+        {
+            _app.Ui.Panel.SetContentVisible(false);
+            yield return new WaitForSecondsRealtime(0.25f);
+            Transform head = CompanionRig.Instance.Head;
+            Vector3 north = _app.Session.ContentRoot.TransformDirection(Vector3.forward);
+            north.y = 0f;
+            Vector3 along = Quaternion.AngleAxis(turnDeg, Vector3.up) * north.normalized;
+            Quaternion look = Quaternion.LookRotation(along, Vector3.up) * Quaternion.Euler(downDeg, 0f, 0f);
+            Texture2D picture = Render(device == "phone" ? 1080 : 1600, device == "phone" ? 2400 : 1200, device == "phone" ? 100f : 90f, head.position, look);
+            Keep(device, name, picture, 2000);
+            _app.Ui.Panel.SetContentVisible(true);
+        }
+
         /// <summary>The viewer's view with the panel out of the way: the guide arrow below the line of sight, the selected pin.</summary>
         private IEnumerator CaptureArrow(string device, string name)
         {

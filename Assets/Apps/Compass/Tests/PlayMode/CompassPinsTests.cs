@@ -1,0 +1,305 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using Companion.Core.Auth;
+using Companion.Core.Settings;
+using Companion.Core.Tests.PlayMode;
+using Companion.Core.XR;
+using Companion.Geo;
+using Companion.Geo.Places;
+using Companion.Geo.Unity;
+using NUnit.Framework;
+using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.TestTools;
+using UnityEngine.UI;
+
+namespace Companion.Apps.Compass.Tests.PlayMode
+{
+    /// <summary>
+    /// Compass's pins on a Quest rig facing north: a near place is a 3D pin (a ring on the ground, a stem, the card at the
+    /// place), a mid one a card pulled in with a stem, a far one a compact label on the horizon; a near pin behind a real
+    /// surface fades (environment depth stands in as a fixed snapshot); crowded bearings keep the selected place, then
+    /// memories, then Wikipedia, then OpenStreetMap, with leader lines; and an arrow on the panel's edge points to a selected
+    /// place out of view.
+    /// </summary>
+    public class CompassPinsTests : InputTestFixture
+    {
+        private static readonly GeoPoint Palace = new GeoPoint(37.8029, -122.4484);
+
+        private MemorySettingsStore _settings;
+        private GameObject _root;
+        private CompassSettings _compass;
+        private CompassApp _app;
+
+        public override void Setup()
+        {
+            base.Setup();
+            _settings = new MemorySettingsStore();
+            ConfigOverrides.Store = _settings;
+            ConfigOverrides.EnvironmentReader = _ => null;
+            CompanionAccount.TransportForTests = new FakeSignInServer();
+            GeoWeb.TransportForTests = new FakeMemoryServer();
+        }
+
+        public override void TearDown()
+        {
+            if (_root != null) UnityEngine.Object.DestroyImmediate(_root);
+            if (_compass != null)
+            {
+                UnityEngine.Object.DestroyImmediate(_compass.endpoints);
+                UnityEngine.Object.DestroyImmediate(_compass);
+            }
+            foreach (Canvas canvas in UnityEngine.Object.FindObjectsByType<Canvas>(FindObjectsInactive.Include))
+            {
+                if (canvas != null && canvas.isRootCanvas) UnityEngine.Object.DestroyImmediate(canvas.gameObject);
+            }
+            QuestInputDriver.DestroyEventSystems();
+            GeoWeb.TransportForTests = null;
+            CompanionAccount.TransportForTests = null;
+            ConfigOverrides.ResetToDefaults();
+            base.TearDown();
+        }
+
+        // ---- The flows ---------------------------------------------------------------------------------------------
+
+        [UnityTest]
+        public IEnumerator NearMidAndFar_AreAPin_ACardWithAStem_AndACompactLabelOnTheHorizon()
+        {
+            yield return StartCompass();
+            _app.Feed.Put("Test", new List<Place>
+            {
+                At("near", "Fountain", PlaceSource.OpenStreetMap, PlaceCategories.Parks, 0, 20),
+                At("mid", "East Pier", PlaceSource.Wikipedia, PlaceCategories.Wikipedia, 500, 0),
+                At("far", "Far Hill", PlaceSource.OpenStreetMap, PlaceCategories.Mountains, -4800, 0),
+            });
+            _app.Filters.SetRadius(10);
+            yield return Frames(3);
+            Vector3 eye = Head().position;
+
+            PlaceLabel near = Label("near");
+            Assert.AreEqual(PinBand.Near, near.Band);
+            Assert.IsTrue(near.Ring.enabled && near.Stem.enabled, "a ring and a stem");
+            Assert.AreEqual(20, Flat(near.Card.position - eye).magnitude, 0.5, "the card stands at the place itself");
+            float ground = GroundInWorld();
+            Assert.AreEqual(ground, near.Ring.GetPosition(0).y, 0.05, "the ring lies on the ground");
+            Assert.AreEqual(ground, near.Stem.GetPosition(0).y, 0.05, "the stem rises from it");
+            Assert.Greater(near.Card.position.y, eye.y, "the card above the eyes, like a sign");
+
+            PlaceLabel mid = Label("mid");
+            Assert.AreEqual(PinBand.Mid, mid.Band);
+            Assert.AreEqual(60, Vector3.Distance(mid.Card.position, eye), 0.5, "pulled in to the render distance");
+            Assert.IsTrue(mid.Stem.enabled && !mid.Ring.enabled, "a short stem, no ring");
+            Assert.Less(mid.Stem.GetPosition(1).y, mid.Stem.GetPosition(0).y, "below the card");
+            Assert.Less(Vector3.Angle(Flat(mid.Card.position - eye), Flat(_app.Session.ContentRoot.TransformDirection(Vector3.right))), 1f,
+                "on its true bearing, east");
+
+            PlaceLabel far = Label("far");
+            Assert.AreEqual(PinBand.Far, far.Band);
+            Assert.AreEqual(eye.y, far.Card.position.y, 0.05, "on the horizon, at eye level");
+            Assert.IsFalse(far.Stem.enabled || far.Ring.enabled);
+            Assert.Less(far.Card.lossyScale.x, mid.Card.lossyScale.x, "compact");
+            yield return new WaitForSecondsRealtime(0.6f);
+            Assert.AreEqual("4.8km", far.GetComponentsInChildren<Text>().First(t => t.name == "Detail").text, "its distance only");
+        }
+
+        [UnityTest]
+        public IEnumerator ANearPinBehindARealSurface_Fades_AndOthersDoNot()
+        {
+            yield return StartCompass();
+            _app.Feed.Put("Test", new List<Place>
+            {
+                At("near", "Fountain", PlaceSource.OpenStreetMap, PlaceCategories.Parks, 0, 20),
+                At("mid", "North Tower", PlaceSource.Wikipedia, PlaceCategories.Wikipedia, 0, 500),
+            });
+            yield return Frames(3);
+            Assert.IsFalse(Label("near").Hidden, "no depth: never hidden");
+
+            // A wall 4 m in front of the viewer, filling the view.
+            Transform head = Head();
+            var metres = Enumerable.Repeat(4f, 32 * 24).ToArray();
+            var wall = new DepthSnapshot(32, 24, metres, head.position, Quaternion.LookRotation(Flat(head.forward), Vector3.up), -1.2f, 1.2f, 0.9f, -0.9f,
+                Time.realtimeSinceStartup);
+            _app.DepthForTests = new FixedDepthSource(wall);
+            yield return new WaitForSecondsRealtime(0.5f);
+            PlaceLabel near = Label("near");
+            Assert.IsTrue(near.Hidden, "20 m away, behind a wall 4 m away");
+            Assert.AreEqual(PlaceLabel.HiddenAlpha, near.Card.GetComponent<CanvasGroup>().alpha, 1e-4);
+            Assert.AreEqual(PlaceLabel.HiddenAlpha, near.Stem.startColor.a, 0.01, "lines keep their colours in 8 bits");
+            Assert.IsFalse(Label("mid").Hidden, "a pulled-in card is never hidden by depth");
+
+            // The wall moves 30 m away: the pin is in front of it again.
+            for (int i = 0; i < metres.Length; i++) metres[i] = 30f;
+            yield return new WaitForSecondsRealtime(0.5f);
+            Assert.IsFalse(near.Hidden);
+            Assert.AreEqual(1f, near.Card.GetComponent<CanvasGroup>().alpha, 1e-4);
+        }
+
+        [UnityTest]
+        public IEnumerator ACrowdedBearing_KeepsTheSelectedThenMemoriesThenWikipediaThenOsm_WithLeaderLines()
+        {
+            yield return StartCompass();
+            // Five places within 3° of each other, north: only three stack there.
+            _app.Feed.Put("Test", new List<Place>
+            {
+                At("osm_near", "Nearest OSM", PlaceSource.OpenStreetMap, PlaceCategories.Buildings, 2, 300),
+                At("osm_next", "Next OSM", PlaceSource.OpenStreetMap, PlaceCategories.Buildings, -3, 320),
+                At("wiki", "An article", PlaceSource.Wikipedia, PlaceCategories.Wikipedia, 5, 600),
+                At("ciserver_place_mem", "A place I know", PlaceSource.Memory, PlaceCategories.Memories, -5, 900),
+                At("osm_far", "Far OSM", PlaceSource.OpenStreetMap, PlaceCategories.Buildings, 8, 1000),
+            });
+            yield return Frames(3);
+            Assert.AreEqual(0, Label("ciserver_place_mem").Stack, "memories first");
+            Assert.AreEqual(1, Label("wiki").Stack, "then Wikipedia");
+            Assert.AreEqual(2, Label("osm_near").Stack, "then the nearest OpenStreetMap place");
+            Assert.IsNull(LabelOrNull("osm_next"), "the rest are left out of the stack");
+            Assert.IsFalse(Label("ciserver_place_mem").Leader.enabled, "the base card needs no leader");
+            Assert.IsTrue(Label("wiki").Leader.enabled && Label("osm_near").Leader.enabled, "stacked cards have leader lines");
+
+            // The selected place goes first, whatever it is.
+            yield return Press("Search");
+            _app.TypedSearchForTests("far osm");
+            yield return Frames(2);
+            yield return Press(ListButtons()[0]);
+            yield return Frames(3);
+            Assert.AreEqual("osm_far", _app.Selected.Id);
+            Assert.AreEqual(0, Label("osm_far").Stack, "the selected place first");
+            Assert.AreEqual(1, Label("ciserver_place_mem").Stack);
+        }
+
+        [UnityTest]
+        public IEnumerator ASelectedPlaceOutOfView_GetsAnArrowOnThePanelsEdge()
+        {
+            yield return StartCompass();
+            _app.Feed.Put("Test", new List<Place>
+            {
+                At("ahead", "North Tower", PlaceSource.Wikipedia, PlaceCategories.Wikipedia, 0, 500),
+                At("behind", "South Gate", PlaceSource.Wikipedia, PlaceCategories.Wikipedia, 100, -500),
+                At("right", "East Pier", PlaceSource.Wikipedia, PlaceCategories.Wikipedia, 600, 0),
+            });
+            yield return Frames(2);
+            Assert.IsFalse(_app.Offscreen.IsShown, "nothing selected");
+
+            yield return SelectBySearch("north tower");
+            Assert.IsFalse(_app.Offscreen.IsShown, "ahead: in view");
+
+            yield return SelectBySearch("east pier");
+            Assert.IsTrue(_app.Offscreen.IsShown, "90° to the right: out of view");
+            Assert.AreEqual(0, _app.Offscreen.AngleDeg, 10, "pointing right");
+
+            yield return SelectBySearch("south gate");
+            Assert.IsTrue(_app.Offscreen.IsShown, "behind");
+            Assert.AreEqual(0, _app.Offscreen.AngleDeg, 10, "the shorter way round: right, as the gate is a little east");
+        }
+
+        [UnityTest]
+        public IEnumerator TheGround_IsTheFloorOfAHeadsetsTracking_ElseEyeHeight()
+        {
+            yield return StartCompass();
+            float eyeHeight = _app.Ground.GroundY();
+            Assert.AreEqual("eye height", _app.Ground.Source, "the test rig's head is at the tracking origin, not on a floor");
+            Assert.AreEqual(_app.Session.ContentRoot.InverseTransformPoint(Head().position).y - _app.Session.eyeHeightM, eyeHeight, 1e-3);
+
+            // Stand the head 1.7 m above the tracking origin, as a Quest tracked from the floor has it.
+            Transform offset = CompanionRig.Instance.Origin.CameraFloorOffsetObject.transform;
+            offset.localPosition = new Vector3(0, 1.7f, 0);
+            yield return Frames(2);
+            float floor = _app.Ground.GroundY();
+            Assert.AreEqual("the floor", _app.Ground.Source);
+            Assert.AreEqual(_app.Session.ContentRoot.InverseTransformPoint(_app.Session.trackingSpace.position).y, floor, 0.01, "the tracking space's y = 0");
+        }
+
+        // ---- Helpers -----------------------------------------------------------------------------------------------
+
+        private IEnumerator SelectBySearch(string query)
+        {
+            // The search's results show from any page, as the keyboard hands its words back.
+            _app.TypedSearchForTests(query);
+            yield return Frames(2);
+            yield return Press(ListButtons()[0]);
+            yield return Frames(3);
+        }
+
+        private static Place At(string id, string name, PlaceSource source, string category, double east, double north)
+        {
+            GeoPoint p = new EnuFrame(Palace.LatitudeDeg, Palace.LongitudeDeg).ToGeodetic(east, north, 0);
+            return new Place(id, name, source, category, p.LatitudeDeg, p.LongitudeDeg);
+        }
+
+        private IEnumerator StartCompass()
+        {
+            _settings.SetString(LaunchOptions.PositionPrefsKey,
+                Palace.LatitudeDeg.ToString("R", CultureInfo.InvariantCulture) + "," + Palace.LongitudeDeg.ToString("R", CultureInfo.InvariantCulture) + ",20");
+            QuestInputDriver.BuildQuestRig(out _root);
+            _compass = ScriptableObject.CreateInstance<CompassSettings>();
+            _compass.wikipedia = false;
+            _compass.openStreetMap = false;
+            _compass.memories = false;
+            _compass.endpoints = ServiceEndpoints.CreateEmpty();
+            _app = _root.AddComponent<CompassApp>();
+            _app.settings = _compass;
+            yield return Until(() => Find("Settings") != null && _app.Session != null && _app.Session.Estimate.HasPosition, 5f, "Compass's home screen");
+            yield return Press("Aim at a place");
+            yield return Press("I face north");
+            Assert.IsTrue(_app.Session.Estimate.IsPlaced);
+        }
+
+        private static Transform Head() => CompanionRig.Instance.Head;
+
+        private float GroundInWorld() => _app.Session.ContentRoot.TransformPoint(new Vector3(0, _app.Ground.GroundY(), 0)).y;
+
+        private static Vector3 Flat(Vector3 v) => new Vector3(v.x, 0f, v.z);
+
+        private PlaceLabel Label(string id)
+        {
+            PlaceLabel label = LabelOrNull(id);
+            Assert.IsNotNull(label, "no label for " + id);
+            return label;
+        }
+
+        private static PlaceLabel LabelOrNull(string id) =>
+            UnityEngine.Object.FindObjectsByType<PlaceLabel>(FindObjectsSortMode.None).FirstOrDefault(l => l.Place.Id == id);
+
+        private static IEnumerator Frames(int n)
+        {
+            for (int i = 0; i < n; i++) yield return null;
+        }
+
+        private static IEnumerator Until(Func<bool> condition, float seconds, string what)
+        {
+            float deadline = Time.realtimeSinceStartup + seconds;
+            while (!condition())
+            {
+                if (Time.realtimeSinceStartup > deadline) Assert.Fail("timed out waiting for " + what);
+                yield return null;
+            }
+            yield return null;
+        }
+
+        private static Button Find(string name)
+        {
+            GameObject go = GameObject.Find(name);
+            return go != null ? go.GetComponent<Button>() : null;
+        }
+
+        private IEnumerator Press(string name)
+        {
+            Button button = Find(name);
+            Assert.IsNotNull(button, name + " is not on the panel (" + _app.Ui.Panel.Title.text + ")");
+            yield return Press(button);
+        }
+
+        private static IEnumerator Press(Button button)
+        {
+            Assert.IsTrue(button.IsInteractable(), button.name + " is not interactable");
+            button.onClick.Invoke();
+            yield return null;
+            yield return null;
+        }
+
+        private List<Button> ListButtons() =>
+            _app.Ui.List.Cast<Transform>().Select(t => t.GetComponent<Button>()).Where(b => b != null && b.gameObject.activeInHierarchy).ToList();
+    }
+}

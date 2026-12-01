@@ -58,6 +58,10 @@ namespace Companion.Capture
         /// SCENE_UNDERSTANDING_FINE covers. Android XR's occlusion frame has the same parts as Meta's: a depth texture
         /// array, each view's pose and field of view, and the near and far planes. This is not yet checked on an Aura.
         public bool EnvironmentDepth { get; private set; }
+        /// The permission without which the camera gives no frames (null where none is asked for): a scan that would send
+        /// frames does not start when it is refused. A phone with the camera refused recorded a scan that sent nothing,
+        /// under "walk slowly, look around" (phone emulator, 2026-12-01).
+        public string CameraPermission { get; private set; }
         /// True when frames go to the Scan server's session routes. False where there are no frames: the server's
         /// keyframe route needs an image, so poses and scene data are kept on the device.
         public bool UploadsKeyframes { get; }
@@ -107,6 +111,7 @@ namespace Companion.Capture
                     {
                         ScenePermissions = new[] { MetaUseScene },
                         EnvironmentDepth = true,
+                        CameraPermission = HorizonHeadsetCamera,
                     };
                 case "pico4pro":
                     return new CaptureProfile("pico4pro", FrameSourceKind.None, PoseSourceKind.XrHead, false,
@@ -123,11 +128,15 @@ namespace Companion.Capture
                     {
                         ScenePermissions = new[] { AndroidXrSceneUnderstandingCoarse, AndroidXrSceneUnderstandingFine, AndroidXrHandTracking },
                         EnvironmentDepth = true,
+                        CameraPermission = AndroidCamera,
                     };
                 case "android":
                     return new CaptureProfile("android", FrameSourceKind.ArCpuImage, PoseSourceKind.ArCamera, false,
                         PoseSource.Camera, IntrinsicsSource.Runtime, new[] { AndroidCamera }, true,
-                        "Android: ARCore's CPU image and camera pose through AR Foundation");
+                        "Android: ARCore's CPU image and camera pose through AR Foundation")
+                    {
+                        CameraPermission = AndroidCamera,
+                    };
                 case "ios":
                     return new CaptureProfile("ios", FrameSourceKind.ArCpuImage, PoseSourceKind.ArCamera, false,
                         PoseSource.Camera, IntrinsicsSource.Runtime, new string[0], true,

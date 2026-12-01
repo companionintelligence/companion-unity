@@ -33,6 +33,15 @@ namespace Companion.Core.XR
 #endif
         private Quaternion _offset = Quaternion.identity;
 
+        /// <summary>
+        /// Tests only: the mode as the start-up check would leave it, without switching the camera (no camera image starts).
+        /// </summary>
+        internal void SetModeForTests(Mode mode, string reason)
+        {
+            Current = mode;
+            Reason = reason ?? string.Empty;
+        }
+
         /// <summary>Whether an AR session in <paramref name="state"/> means the phone has no 6DoF tracking.</summary>
         public static bool NeedsFallback(ARSessionState state) =>
             state == ARSessionState.Unsupported || state == ARSessionState.None;

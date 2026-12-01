@@ -171,6 +171,12 @@ namespace Companion.Geo.Registration
 
         public IReadOnlyList<PositionFix> Fixes => _fixes;
 
+        /// <summary>
+        /// True after <see cref="Solve"/> while a position set by hand is kept but not used, because a better automatic
+        /// fix is recent (a phone's GPS): the position is the automatic fix's, not the one set by hand.
+        /// </summary>
+        public bool ManualSetAside { get; private set; }
+
         private double? _groundHeightM;
 
         /// <summary>
@@ -257,6 +263,7 @@ namespace Companion.Geo.Registration
             Prune(nowS);
             if (_fixes.Count == 0 || _origin == null)
             {
+                ManualSetAside = false;
                 _estimate = new RegistrationEstimate(false, false, _origin?.Origin ?? default, 0, double.PositiveInfinity, YawSource.None,
                     Vec3d.Zero, double.PositiveInfinity, FixKind.Manual, false);
                 return _estimate;
@@ -320,6 +327,7 @@ namespace Companion.Geo.Registration
             double sumW = 0, sumX = 0, sumZ = 0, info = 0;
             FixKind dominant = latest.Kind;
             double best = 0;
+            double bestSigma = double.PositiveInfinity;
             foreach (var (fix, enu, weight) in used)
             {
                 Vec3d turned = r.Rotate(fix.TrackingPosition);
@@ -327,6 +335,7 @@ namespace Companion.Geo.Registration
                 sumX += weight * (enu.X - turned.X);
                 sumZ += weight * (enu.Z - turned.Z);
                 info += weight;
+                bestSigma = Math.Min(bestSigma, Math.Max(_settings.AccuracyFloorM, fix.HorizontalAccuracyM));
                 if (weight > best)
                 {
                     best = weight;
@@ -336,8 +345,12 @@ namespace Companion.Geo.Registration
 
             double ty = VerticalTranslation(used, latest, out bool heightKnown);
             var translation = new Vec3d(sumX / sumW, ty, sumZ / sumW);
+            // Consecutive fixes share most of their error (the same satellites, multipath, a phone's fused location), so
+            // many of them are worth no more than the best one: the accuracy never reads better than that. Taken as
+            // independent, a minute of 1 Hz GPS fixes read "±0 m" (phone emulator, 2026-12-01).
+            double positionSigma = Math.Max(Math.Sqrt(1 / info), bestSigma);
             _estimate = new RegistrationEstimate(true, hasYaw, _origin.Origin, yaw, yawSigma, source, translation,
-                Math.Sqrt(1 / info), dominant, heightKnown);
+                positionSigma, dominant, heightKnown);
             return _estimate;
         }
 
@@ -404,15 +417,21 @@ namespace Companion.Geo.Registration
             }
 
             var used = new List<(PositionFix, Vec3d, double)>(_fixes.Count);
+            ManualSetAside = false;
             foreach (PositionFix f in _fixes)
             {
-                if (f.Kind == FixKind.Manual && betterRecent) continue;
+                if (f.Kind == FixKind.Manual && betterRecent)
+                {
+                    ManualSetAside = true;
+                    continue;
+                }
                 double sigma = Math.Max(_settings.AccuracyFloorM, f.HorizontalAccuracyM);
                 double decay = f.Kind == FixKind.Manual ? 1 : Math.Pow(0.5, Math.Max(0, nowS - f.TimeS) / _settings.FixHalfLifeS);
                 used.Add((f, _origin.ToLocal(f.Position), decay / (sigma * sigma)));
             }
             if (used.Count == 0)
             {
+                ManualSetAside = false;
                 // Only a manual fix with a better one about: keep the manual one rather than nothing.
                 foreach (PositionFix f in _fixes)
                 {

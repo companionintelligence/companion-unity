@@ -48,9 +48,17 @@ namespace Companion.Capture
                 while (!answered && Time.realtimeSinceStartup < deadline) yield return null;
                 if (!granted && !Permission.HasUserAuthorizedPermission(permission)) refused.Add(permission);
             }
+#else
+            foreach (string permission in permissions)
+            {
+                if (!string.IsNullOrEmpty(permission) && RefusedForTests.Contains(permission)) refused.Add(permission);
+            }
 #endif
             done(refused);
             yield break;
         }
+
+        /// Tests only: outside an Android player these are refused when asked for, as a person tapping "Don't allow" would.
+        internal static readonly HashSet<string> RefusedForTests = new HashSet<string>();
     }
 }

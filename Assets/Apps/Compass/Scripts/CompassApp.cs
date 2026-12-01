@@ -519,7 +519,7 @@ namespace Companion.Apps.Compass
                     screen.List.Add(("I am at " + Short(place.Name), () =>
                     {
                         _session.SetManualPosition(new GeoPoint(place.LatitudeDeg, place.LongitudeDeg), 15);
-                        _positionNote = "Set at " + place.Name + ".";
+                        _positionNote = HandSetNote("Set at " + place.Name + ".");
                         ShowPosition();
                     }));
                 }
@@ -529,7 +529,7 @@ namespace Companion.Apps.Compass
                     string moved = "Moved " + label + ".";
                     screen.List.Add(("Move " + label, () =>
                     {
-                        _positionNote = _session.NudgeManualPosition(e, n) ? moved : "There is no position to move yet.";
+                        _positionNote = _session.NudgeManualPosition(e, n) ? HandSetNote(moved) : "There is no position to move yet.";
                         ShowPosition();
                     }));
                 }
@@ -590,8 +590,8 @@ namespace Companion.Apps.Compass
             if (FixedLocationSource.TryParse(text, out GeoPoint point, out double accuracy))
             {
                 _session.SetManualPosition(point, accuracy);
-                _positionNote = string.Format(CultureInfo.InvariantCulture, "Set by hand at {0:0.00000}, {1:0.00000} (±{2:0} m).",
-                    point.LatitudeDeg, point.LongitudeDeg, accuracy);
+                _positionNote = HandSetNote(string.Format(CultureInfo.InvariantCulture, "Set by hand at {0:0.00000}, {1:0.00000} (±{2:0} m).",
+                    point.LatitudeDeg, point.LongitudeDeg, accuracy));
             }
             else
             {
@@ -599,6 +599,25 @@ namespace Companion.Apps.Compass
                                 "(a third number is the accuracy in metres).";
             }
             if (_mode == Mode.Position) ShowPosition();
+        }
+
+        /// <summary>
+        /// What a position set by hand came to: <paramref name="done"/>, and, when a better automatic fix (a phone's GPS)
+        /// outweighs it, that the better one is used. A phone's "Move 10 m east" left the position as it was and said
+        /// nothing (phone emulator, 2026-12-01).
+        /// </summary>
+        private string HandSetNote(string done)
+        {
+            if (!_session.ManualPositionSetAside) return done;
+            string better;
+            switch (_session.Estimate.PositionKind)
+            {
+                case FixKind.Gnss: better = "GPS"; break;
+                case FixKind.Network: better = "The network location"; break;
+                case FixKind.Paired: better = "Your phone's trail"; break;
+                default: better = "Another fix"; break;
+            }
+            return done + " " + better + " is more accurate here, so it is used while it lasts.";
         }
 
         private static string Short(string name) => name.Length <= 24 ? name : name.Substring(0, 23) + "…";
@@ -615,7 +634,10 @@ namespace Companion.Apps.Compass
         private void OnRecentred(XRInputSubsystem subsystem)
         {
             _session.OnTrackingReset(userStayedPut: true);
-            _message = "The view was recentred, so north has to be found again.";
+            // Said only where north comes from an aim alone (a headset). A phone's compass finds north again by itself, and
+            // a phone's AR session reports a new tracking origin as it starts, so every phone launch said the view was
+            // recentred (phone emulator, 2026-12-01).
+            _message = _session.HeadingSources.Count == 0 ? "The view was recentred, so north has to be found again." : null;
             ShowHome();
         }
     }

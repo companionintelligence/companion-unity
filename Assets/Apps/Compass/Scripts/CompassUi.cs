@@ -166,12 +166,14 @@ namespace Companion.Apps.Compass
             {
                 _account = AccountPage.Create(_panel.Content, _panel.Theme, AccountMetrics, account);
                 _account.Closed += () => _accountClosed?.Invoke();
+                // "Companion Account" once signed in, "Sign in to Companion" until then, as the page changes.
+                _account.TitleTarget = _panel.Title;
             }
             _accountClosed = closed;
             ShowScreenParts(false);
             // The page is measured for the panel's own size (its 288 mm content), whatever the last screen needed.
             SetHeight(PanelMm.y);
-            _panel.Title.text = AccountPage.Title;
+            _panel.Title.text = _account.PageTitle;
             _panel.SetTitleIcon(UiIcon.Account);
             _account.Open();
             return _account;
@@ -205,6 +207,16 @@ namespace Companion.Apps.Compass
             set => _reticle.SetActive(value);
         }
 
+        /// <summary>The ring's canvas (tests check that it shows and that it is drawn over the panel).</summary>
+        public Canvas Reticle => _reticle.GetComponent<Canvas>();
+
+        /// <summary>
+        /// The ring's order among the world canvases: after the panel and the place labels, so neither hides it. On a
+        /// phone the card covers the middle of the view, where the ring is, and it hid the ring (phone emulator, 2026-12-01).
+        /// UI writes no depth, so the later canvas shows on top although the ring is farther away.
+        /// </summary>
+        public const int ReticleSortingOrder = 50;
+
         private void Fill(RectTransform parent, List<(string label, Action action)> buttons, int fontSize)
         {
             for (int i = parent.childCount - 1; i >= 0; i--) UnityEngine.Object.Destroy(parent.GetChild(i).gameObject);
@@ -219,6 +231,7 @@ namespace Companion.Apps.Compass
         private static GameObject CreateReticle(Camera viewer, UiTheme theme)
         {
             Canvas canvas = WorldUi.CreateCanvas("Aiming ring", new Vector2(70, 70), viewer, viewer != null ? viewer.transform : null);
+            canvas.sortingOrder = ReticleSortingOrder;
             canvas.transform.localPosition = new Vector3(0, 0, 2f);
             canvas.transform.localRotation = Quaternion.identity;
             // 70 mm at 2 m: about 2 degrees across, the size of an aim worth taking.

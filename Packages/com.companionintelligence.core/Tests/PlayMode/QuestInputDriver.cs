@@ -76,14 +76,17 @@ namespace Companion.Core.Tests.PlayMode
         }
 
         /// <summary>Builds the Quest rig through its own Awake, as the headset does when the scene loads.</summary>
-        public static CompanionRig BuildQuestRig(out GameObject root)
+        public static CompanionRig BuildQuestRig(out GameObject root) => BuildRig(CompanionDevice.Quest3, out root);
+
+        /// <summary>Builds the rig for <paramref name="device"/> (a phone's, say) through its own Awake.</summary>
+        public static CompanionRig BuildRig(CompanionDevice device, out GameObject root)
         {
             // A rig left by an earlier test would make this one remove itself as the scene's second rig.
             if (CompanionRig.Instance != null) Object.DestroyImmediate(CompanionRig.Instance.gameObject);
-            CompanionRig.TraitsOverrideForTests = DeviceCatalog.Traits(CompanionDevice.Quest3);
+            CompanionRig.TraitsOverrideForTests = DeviceCatalog.Traits(device);
             try
             {
-                root = new GameObject("Quest rig under test");
+                root = new GameObject((device == CompanionDevice.Quest3 ? "Quest" : device.ToString()) + " rig under test");
                 return root.AddComponent<CompanionRig>();
             }
             finally

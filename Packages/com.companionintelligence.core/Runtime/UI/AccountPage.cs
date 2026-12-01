@@ -27,6 +27,8 @@ namespace Companion.Core.UI
     public sealed class AccountPage : MonoBehaviour
     {
         public const string Title = "Sign in to Companion";
+        /// <summary>The page's title once signed in (it kept "Sign in to Companion" before 2026-12-01).</summary>
+        public const string SignedInTitle = "Companion Account";
         public const string CancelName = "AccountCancel";
         public const string NewCodeName = "AccountNewCode";
         public const string SignOutName = "AccountSignOut";
@@ -102,6 +104,13 @@ namespace Companion.Core.UI
 
         /// <summary>True while the page is shown.</summary>
         public bool Visible => gameObject.activeSelf;
+
+        /// <summary>The title for the sign-in as it stands: <see cref="SignedInTitle"/> once signed in, else <see cref="Title"/>.</summary>
+        public string PageTitle =>
+            Account != null && Account.SignIn != null && Account.SignIn.State == DeviceSignInState.SignedIn ? SignedInTitle : Title;
+
+        /// <summary>The host panel's title, kept to <see cref="PageTitle"/> while the page shows (null: the host keeps its own).</summary>
+        public Text TitleTarget { get; set; }
 
         /// <summary>Cancel or Back was pressed: the host closes the page.</summary>
         public event Action Closed;
@@ -286,6 +295,7 @@ namespace Companion.Core.UI
             NewCodeButton.interactable = offerCode && signIn.CanAskForCode;
             _waitingToAsk = offerCode && !signIn.CanAskForCode;
             SignOutButton.gameObject.SetActive(signIn != null && signIn.HasToken && state != DeviceSignInState.Checking);
+            if (TitleTarget != null && gameObject.activeInHierarchy) TitleTarget.text = PageTitle;
             _shownSeconds = -1;
             UpdateCountdown();
             Layout();

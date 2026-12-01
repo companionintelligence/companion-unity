@@ -142,7 +142,8 @@ no browser opens on it. The server's routes, which the client follows as a contr
   headset's hand panel, on a phone's screen card and on a desktop panel. With a code: the code grouped `XXXX-XXXX` in
   large letters; the QR code of `verification_uri_complete` with the code again beside it, the short
   `verification_uri` and the time left; "Approve this code on your phone" and what signing in does in that app.
-  Signed in: the account and Sign out. Buttons: Cancel (Back when nothing is under way), New code, Sign out.
+  Signed in: the account and Sign out, and the page is titled "Companion Account" (`PageTitle`; a host that sets
+  `TitleTarget` has its panel's title kept to it). Buttons: Cancel (Back when nothing is under way), New code, Sign out.
 - **`QrCode`** encodes the address (byte mode, level M or the boost above it) and **`QrTexture`** draws it one pixel
   per module, point filtered, with the 4-module quiet zone.
 - Never logged or shown: the device code and the token. There is no server-side revocation: Sign out discards the

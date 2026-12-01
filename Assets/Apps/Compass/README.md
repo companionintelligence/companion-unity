@@ -30,8 +30,10 @@ system keyboard for `latitude, longitude` and an optional accuracy in metres, as
 it is the one way to set a position in the app when there is none yet. Once there is one, "I am at" the four nearest
 places and the moves of 10 m set it by hand too. A position set by hand is remembered for the next launch (the
 `Companion.Geo.ManualPosition` setting). Forget set position drops it and the remembered one; a position given at
-launch stays, and applies again. The panel grows to fit the screen's list and text, so no button is drawn under
-another.
+launch stays, and applies again. On a phone with GPS, a position set by hand is set aside while a GPS fix is better
+and recent; the page names the source in use and says so. The accuracy shown is never better than the best single fix,
+since consecutive fixes share their error. The panel grows to fit the screen's list and text, so no button is drawn under
+another, and the aiming ring is drawn over it (on a phone the card covers the middle of the view).
 
 ## Launch options
 

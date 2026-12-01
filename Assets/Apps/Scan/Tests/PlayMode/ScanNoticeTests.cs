@@ -1,6 +1,7 @@
 using System.Collections;
 using System.Linq;
 using Companion.Core.Devices;
+using Companion.Core.XR;
 using NUnit.Framework;
 using UnityEngine.InputSystem;
 using UnityEngine.TestTools;
@@ -40,6 +41,46 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             StringAssert.DoesNotContain(TagNotice, app.Status.Notice, "the withdrawal's own message, not the tag's");
             StringAssert.StartsWith("withdrawn|", ScanTestScene.Settings.GetString("Companion.Scan.Consent"),
                                     "the withdrawal is kept, in the test's settings rather than the Editor's PlayerPrefs");
+        }
+
+        [UnityTest]
+        public IEnumerator OnAPhone_WithdrawOnSettings_GoesBackToTheDock_WithoutTheTagNotice()
+        {
+            // A phone's Withdraw is on Settings, where the emulator run of 2026-12-01 saw nothing confirm the withdrawal,
+            // the old tag message stay, and the badge freeze at "REC 00:41".
+            yield return ScanTestScene.Load(CompanionDevice.AndroidPhone, ScanTestScene.TestServer);
+            yield return ScanTestScene.WaitForButton("Settings");
+            ScanApp app = ScanTestScene.App();
+            app.NoticeForTests(TagNotice);
+            StringAssert.Contains(TagNotice, app.Dock.MessageText, "the dock shows the tag's notice first");
+            ScanTestScene.FindButton("Settings").onClick.Invoke();
+            yield return null;
+            Assert.AreEqual("Settings", app.Page);
+
+            app.ButtonsByPage()["Settings"].Single(b => b.name == "Withdraw").onClick.Invoke();
+            yield return null;
+            Assert.AreEqual("Main", app.Page, "back on the dock, whose chip and message show the withdrawal");
+            StringAssert.DoesNotContain(TagNotice, app.Dock.MessageText);
+            StringAssert.StartsWith("withdrawn|", ScanTestScene.Settings.GetString("Companion.Scan.Consent"));
+        }
+
+        [UnityTest]
+        public IEnumerator OnAPhoneWithoutArTracking_TheStatusSaysSo_NotTheArPath()
+        {
+            // The emulator's Status page said "ARCore's CPU image and camera pose through AR Foundation" on the 3DoF
+            // fallback, with ARCore failed (2026-12-01).
+            yield return ScanTestScene.Load(CompanionDevice.AndroidPhone, ScanTestScene.TestServer);
+            yield return ScanTestScene.WaitForButton("Settings");
+            ScanApp app = ScanTestScene.App();
+            CompanionRig.Instance.Fallback.SetModeForTests(PhoneTrackingFallback.Mode.ThreeDof, "AR tracking unavailable (Unsupported)");
+            app.NoticeForTests(null);
+            StringAssert.Contains("No AR tracking on this phone", app.Status.Notice);
+            StringAssert.DoesNotContain("ARCore's CPU image", app.Status.Notice, "not the AR path that is not running");
+            StringAssert.Contains("No AR tracking on this phone", app.Dock.MessageText, "the dock's message too");
+
+            CompanionRig.Instance.Fallback.SetModeForTests(PhoneTrackingFallback.Mode.SixDof, "AR tracking available (SessionTracking)");
+            app.NoticeForTests(null);
+            StringAssert.DoesNotContain("No AR tracking", app.Status.Notice, "with ARCore tracking, nothing about it");
         }
 
         [UnityTest]

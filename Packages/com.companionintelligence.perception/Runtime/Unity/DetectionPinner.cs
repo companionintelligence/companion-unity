@@ -600,7 +600,7 @@ namespace Companion.Perception
             try
             {
                 DateTimeOffset now = DateTimeOffset.UtcNow;
-                fileName = ScanExport.FileName(now);
+                fileName = ScanExport.FileName(now, _capture != null && _capture.Profile != null ? _capture.Profile.DeviceId : null);
                 var path = new List<PoseF>();
                 if (_capture != null)
                 {

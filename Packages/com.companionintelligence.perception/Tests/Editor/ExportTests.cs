@@ -529,6 +529,12 @@ namespace Companion.Perception.Tests
             Assert.AreEqual("Object", ScanExport.SafeName("!!"));
             Assert.AreEqual("plant_012", ScanExport.ObjectId("plant", 12));
             Assert.AreEqual("quest-scan-2026-11-28T10-15-30.glb", ScanExport.FileName(new DateTimeOffset(2026, 11, 28, 10, 15, 30, TimeSpan.Zero)));
+            // Each device names its scans; a Quest 3's keep their name (the phone emulator's scan was "quest-scan", 2026-12-01).
+            var at = new DateTimeOffset(2026, 12, 1, 15, 18, 29, TimeSpan.Zero);
+            Assert.AreEqual("quest-scan-2026-12-01T15-18-29.glb", ScanExport.FileName(at, "quest3"));
+            Assert.AreEqual("android-scan-2026-12-01T15-18-29.glb", ScanExport.FileName(at, "android"));
+            Assert.AreEqual("aura-scan-2026-12-01T15-18-29.glb", ScanExport.FileName(at, "aura"));
+            Assert.AreEqual("editor-scan-2026-12-01T15-18-29.glb", ScanExport.FileName(at, "Editor"));
             Assert.AreEqual("opening", ScanExport.InferClass("door"));
             Assert.AreEqual("electronics", ScanExport.InferClass("tv"));
             Assert.AreEqual("fire_extinguisher", ScanExport.TagOf("Fire  Extinguisher"));

@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Text;
 using System.Threading;
@@ -20,6 +21,24 @@ namespace Companion.Core.Net
         {
             var call = new HttpCall { Method = "POST", Url = url, Body = Encoding.UTF8.GetBytes(json ?? "{}") };
             call.Headers["Content-Type"] = "application/json";
+            return call;
+        }
+
+        /// <summary>
+        /// A POST with an <c>application/x-www-form-urlencoded</c> body, as an OAuth token endpoint takes it:
+        /// <c>name=value</c> pairs, each name and value percent-encoded, joined with <c>&amp;</c>. A null value is sent empty.
+        /// Secrets go in the body this way, never in the URL.
+        /// </summary>
+        public static HttpCall PostForm(string url, params (string name, string value)[] fields)
+        {
+            var body = new StringBuilder();
+            foreach ((string name, string value) in fields ?? Array.Empty<(string, string)>())
+            {
+                if (body.Length > 0) body.Append('&');
+                body.Append(Uri.EscapeDataString(name ?? string.Empty)).Append('=').Append(Uri.EscapeDataString(value ?? string.Empty));
+            }
+            var call = new HttpCall { Method = "POST", Url = url, Body = Encoding.UTF8.GetBytes(body.ToString()) };
+            call.Headers["Content-Type"] = "application/x-www-form-urlencoded";
             return call;
         }
 

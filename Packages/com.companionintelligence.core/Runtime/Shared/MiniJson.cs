@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
 
@@ -6,8 +7,8 @@ namespace Companion.Core
 {
     /// <summary>
     /// Just enough JSON for small request bodies and flat replies, without Unity's JsonUtility: write an object of
-    /// string fields, and read one top-level string, number or boolean field from an object. Nested values are skipped,
-    /// not read.
+    /// string fields, and read one top-level string, number or boolean field (or a list of strings) from an object.
+    /// Other nested values are skipped, not read.
     /// </summary>
     internal static class MiniJson
     {
@@ -88,6 +89,51 @@ namespace Companion.Core
             catch (FormatException)
             {
                 value = null;
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// A top-level field that is a string or an array (a JWT's <c>aud</c> is either): the string as a list of one, or
+        /// the array's strings in order, its other values skipped. False when the field is absent, another type, or the
+        /// text unparsable.
+        /// </summary>
+        public static bool TryGetStrings(string json, string key, out List<string> values)
+        {
+            values = null;
+            try
+            {
+                if (!TryFind(json, key, out int i)) return false;
+                if (i < json.Length && json[i] == '"')
+                {
+                    values = new List<string> { ReadString(json, ref i) };
+                    return true;
+                }
+                if (i >= json.Length || json[i] != '[') return false;
+                i++;
+                var found = new List<string>();
+                while (true)
+                {
+                    SkipSpace(json, ref i);
+                    if (i >= json.Length) throw new FormatException("unterminated array");
+                    if (json[i] == ']') break;
+                    if (json[i] == '"') found.Add(ReadString(json, ref i));
+                    else SkipValue(json, ref i);
+                    SkipSpace(json, ref i);
+                    if (i < json.Length && json[i] == ',')
+                    {
+                        i++;
+                        continue;
+                    }
+                    if (i < json.Length && json[i] == ']') break;
+                    throw new FormatException("expected ',' or ']'");
+                }
+                values = found;
+                return true;
+            }
+            catch (FormatException)
+            {
+                values = null;
                 return false;
             }
         }

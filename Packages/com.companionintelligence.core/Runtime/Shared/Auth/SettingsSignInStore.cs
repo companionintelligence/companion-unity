@@ -12,6 +12,9 @@ namespace Companion.Core.Auth
     /// <see cref="MemorySettingsStore"/> in tests. Each app (its sign-in client id) and each server origin
     /// (<c>https://host:port</c>, no path) has its own keys, so a token is only ever sent to the server that issued it:
     /// <c>Companion.Account.&lt;client id&gt;.&lt;escaped origin&gt;.Session</c>, <c>.Pending</c> and <c>.SeenCodes</c>.
+    /// <para>The session is <c>{"token","email","name"}</c>, plus <c>refresh_token</c>, <c>expires_at_ms</c> (Unix ms) and
+    /// <c>scope</c> when the session has them (a CI Portal sign-in). A session kept before those existed reads back as
+    /// it was.</para>
     /// <para>PlayerPrefs is plain text in the app's private storage, not a secure store; see the package README.</para>
     /// </summary>
     public sealed class SettingsSignInStore : ISignInStore
@@ -72,15 +75,38 @@ namespace Companion.Core.Auth
                 if (string.IsNullOrEmpty(json) || !MiniJson.TryGetString(json, "token", out string token) || string.IsNullOrEmpty(token)) return null;
                 MiniJson.TryGetString(json, "email", out string email);
                 MiniJson.TryGetString(json, "name", out string name);
-                return new ShellSession { token = token, server = Origin, email = email, name = name };
+                MiniJson.TryGetString(json, "refresh_token", out string refreshToken);
+                MiniJson.TryGetString(json, "expires_at_ms", out string expiresAt);
+                MiniJson.TryGetString(json, "scope", out string scope);
+                long.TryParse(expiresAt, NumberStyles.Integer, CultureInfo.InvariantCulture, out long expiresAtUnixMs);
+                return new ShellSession
+                {
+                    token = token,
+                    server = Origin,
+                    email = email,
+                    name = name,
+                    refreshToken = string.IsNullOrEmpty(refreshToken) ? null : refreshToken,
+                    expiresAtUnixMs = Math.Max(0, expiresAtUnixMs),
+                    scope = string.IsNullOrEmpty(scope) ? null : scope,
+                };
             }
             set
             {
                 ISettingsStore settings = Settings;
                 if (value == null || string.IsNullOrEmpty(value.token)) settings.DeleteKey(Key + ".Session");
-                else settings.SetString(Key + ".Session", MiniJson.Object(("token", value.token), ("email", value.email), ("name", value.name)));
+                else settings.SetString(Key + ".Session", SessionJson(value));
                 settings.Save();
             }
+        }
+
+        /// <summary>A session as kept: token, email and name always; refresh token, expiry and scope only when it has them.</summary>
+        internal static string SessionJson(ShellSession session)
+        {
+            var fields = new List<(string key, string value)> { ("token", session.token), ("email", session.email), ("name", session.name) };
+            if (!string.IsNullOrEmpty(session.refreshToken)) fields.Add(("refresh_token", session.refreshToken));
+            if (session.expiresAtUnixMs > 0) fields.Add(("expires_at_ms", session.expiresAtUnixMs.ToString(CultureInfo.InvariantCulture)));
+            if (!string.IsNullOrEmpty(session.scope)) fields.Add(("scope", session.scope));
+            return MiniJson.Object(fields.ToArray());
         }
 
         public PendingSignIn Pending

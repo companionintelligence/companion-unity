@@ -139,8 +139,24 @@ namespace Companion.Capture.Tests
         public void TheQuest_AsksForItsHeadsetCameraPermission()
         {
             CollectionAssert.Contains(CaptureProfile.ForDeviceId("quest3").Permissions, "horizonos.permission.HEADSET_CAMERA");
-            CollectionAssert.Contains(CaptureProfile.ForDeviceId("aura").Permissions, "android.permission.CAMERA");
-            CollectionAssert.Contains(CaptureProfile.ForDeviceId("aura").Permissions, "android.permission.SCENE_UNDERSTANDING_COARSE");
+            CollectionAssert.AreEqual(new[] { "android.permission.CAMERA" }, CaptureProfile.ForDeviceId("aura").Permissions,
+                                      "the Aura asks for the camera at Start scan; scene understanding is asked for at start");
+            CollectionAssert.AreEqual(new[] { "android.permission.CAMERA" }, CaptureProfile.ForDeviceId("android").Permissions);
+        }
+
+        [Test]
+        public void TheAura_AsksForSceneUnderstandingAndHands_BeforeItsSceneManagersStart()
+        {
+            // Unity's Android XR docs: start the plane, raycast and occlusion managers only after the grant; XR Hands'
+            // subsystem starts with OpenXR, and the runtime logs an error every frame until HAND_TRACKING is granted.
+            CollectionAssert.AreEqual(new[]
+            {
+                "android.permission.SCENE_UNDERSTANDING_COARSE",
+                "android.permission.SCENE_UNDERSTANDING_FINE",
+                "android.permission.HAND_TRACKING",
+            }, CaptureProfile.ForDeviceId("aura").ScenePermissions);
+            CollectionAssert.DoesNotContain(CaptureProfile.ForDeviceId("aura").ScenePermissions, "android.permission.HEAD_TRACKING",
+                                            "OpenXR's head pose needs no permission; HEAD_TRACKING is Jetpack XR's");
         }
 
         [Test]

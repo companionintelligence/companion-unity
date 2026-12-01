@@ -234,10 +234,11 @@ namespace Companion.Capture.Tests
         }
 
         [Test]
-        public void OnlyTheQuest_ReadsEnvironmentDepth()
+        public void TheQuestAndTheAura_ReadEnvironmentDepth()
         {
             Assert.IsTrue(CaptureProfile.ForDeviceId("quest3").EnvironmentDepth);
-            foreach (string id in new[] { "pico4pro", "aura", "android", "ios", "macos", "editor" })
+            Assert.IsTrue(CaptureProfile.ForDeviceId("aura").EnvironmentDepth, "Android XR's occlusion frame has the parts Meta's has");
+            foreach (string id in new[] { "pico4pro", "android", "ios", "macos", "editor" })
             {
                 Assert.IsFalse(CaptureProfile.ForDeviceId(id).EnvironmentDepth, id);
             }

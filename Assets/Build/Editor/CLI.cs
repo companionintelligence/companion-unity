@@ -164,6 +164,7 @@ namespace Companion.Build
                     record.CheckXrOperator(location, development);
                     record.permissions = ApkContents.Permissions(location).ToArray();
                     record.CheckOverrides(location, overrides.Count > 0);
+                    record.CheckManifest(ApkContents.Manifest(location), ManifestExpectations.For(profile));
                 }
                 if (profile.Target == BuildTarget.iOS && record.result == "Succeeded")
                     record.CheckProductPlugins(location, profile.Product);
@@ -301,6 +302,13 @@ namespace Companion.Build
             public string[] overrides = new string[0];
             /// <summary>Android builds: whether the APK carries build addresses in its streaming assets.</summary>
             public bool overridesInApk;
+            /// <summary>Android builds: the manifest's SDK levels (0 when unknown) and features (aapt2 dump badging).</summary>
+            public int minSdk;
+            public int targetSdk;
+            public string[] requiredFeatures = new string[0];
+            public string[] optionalFeatures = new string[0];
+            /// <summary>Android builds: what the manifest misses of the profile's <see cref="ManifestExpectations"/>.</summary>
+            public string[] manifestProblems = new string[0];
             public string finishedUtc;
 
             public BuildRecord(BuildProfile profile, bool isDevelopment)
@@ -349,6 +357,28 @@ namespace Companion.Build
                         ? "The build was given its addresses but the APK has no " + entry + "."
                         : "The APK carries " + entry + " but the build was given no addresses (an earlier build's file?).",
                 }).ToArray();
+            }
+
+            /// <summary>
+            /// Records the APK's SDK levels and features, and fails the build when the manifest misses what this profile
+            /// needs on its device (<see cref="ManifestExpectations"/>): a permission the app asks for but did not declare is
+            /// refused without a prompt, and a required feature the device lacks keeps a store from offering the app.
+            /// </summary>
+            public void CheckManifest(ApkManifest manifest, ManifestExpectations expected)
+            {
+                if (manifest != null && manifest.IsRead)
+                {
+                    minSdk = manifest.MinSdk ?? 0;
+                    targetSdk = manifest.TargetSdk ?? 0;
+                    requiredFeatures = manifest.RequiredFeatures.ToArray();
+                    optionalFeatures = manifest.OptionalFeatures.ToArray();
+                    Debug.Log("[Companion.Build] Manifest: " + manifest.Describe());
+                }
+                manifestProblems = (expected ?? ManifestExpectations.None).Check(manifest).ToArray();
+                if (manifestProblems.Length == 0) return;
+                foreach (var problem in manifestProblems) Debug.LogError("[Companion.Build] Manifest: " + problem);
+                result = "Failed";
+                errors = errors.Concat(manifestProblems.Select(p => "Manifest: " + p)).ToArray();
             }
 
             /// <summary>
@@ -426,11 +456,26 @@ namespace Companion.Build
         /// <summary>The APK's permissions, from the Android SDK's aapt2; empty when aapt2 is not found.</summary>
         public static IEnumerable<string> Permissions(string apkPath)
         {
+            string output = RunAapt2("dump permissions \"" + apkPath + "\"", "permissions");
+            if (output == null) return Enumerable.Empty<string>();
+            return output.Split('\n')
+                .Select(l => l.Trim())
+                .Where(l => l.StartsWith("uses-permission", StringComparison.Ordinal))
+                .Select(l => l.Replace("uses-permission: name=", string.Empty).Trim('\'', '"'))
+                .ToArray();
+        }
+
+        /// <summary>The APK's manifest as <c>aapt2 dump badging</c> gives it; an unread one when aapt2 is not found.</summary>
+        public static ApkManifest Manifest(string apkPath) =>
+            ApkManifest.ParseBadging(RunAapt2("dump badging \"" + apkPath + "\"", "manifest") ?? string.Empty);
+
+        static string RunAapt2(string arguments, string what)
+        {
             string aapt2 = FindAapt2();
-            if (aapt2 == null) return Enumerable.Empty<string>();
+            if (aapt2 == null) return null;
             try
             {
-                var info = new ProcessStartInfo(aapt2, "dump permissions \"" + apkPath + "\"")
+                var info = new ProcessStartInfo(aapt2, arguments)
                 {
                     RedirectStandardOutput = true,
                     RedirectStandardError = true,
@@ -441,17 +486,13 @@ namespace Companion.Build
                 {
                     string output = process.StandardOutput.ReadToEnd();
                     process.WaitForExit(60000);
-                    return output.Split('\n')
-                        .Select(l => l.Trim())
-                        .Where(l => l.StartsWith("uses-permission", StringComparison.Ordinal))
-                        .Select(l => l.Replace("uses-permission: name=", string.Empty).Trim('\'', '"'))
-                        .ToArray();
+                    return output;
                 }
             }
             catch (Exception e)
             {
-                Debug.LogWarning("[Companion.Build] Could not read the APK's permissions: " + e.Message);
-                return Enumerable.Empty<string>();
+                Debug.LogWarning("[Companion.Build] Could not read the APK's " + what + ": " + e.Message);
+                return null;
             }
         }
 
@@ -511,12 +552,26 @@ namespace Companion.Build
                     yield return "PICO SDK licence forbids reproducing it; the APK ships PICO's compiled code. Owner to confirm.";
                     break;
                 case XrRoute.AndroidXR:
-                    yield return "Camera frames: Unity's Android XR camera feature has no image capture; the scanner needs another route.";
-                    yield return "HEAD_TRACKING and hand permissions are not requested at runtime yet.";
+                    yield return "Unity's Android XR camera feature has no image capture. Scan reads camera 0 through WebCamTexture " +
+                                 "(Camera2) instead. Google documents no camera access for Android XR apps. A Companion-Scan probe " +
+                                 "opened camera 0 with the ordinary CAMERA permission, in Home Space, with nobody wearing the glasses. " +
+                                 "Nobody has checked it in a Full Space Unity app.";
+                    yield return "Head pose from OpenXR: no permission. Scene understanding (coarse, fine) and HAND_TRACKING are asked for at start.";
+                    if (profile.Product == CompanionProduct.Scan)
+                    {
+                        yield return "Scan: keyframe intrinsics are a focal-length estimate (camera 0 reports no calibration), and the pose is the head's (no lens pose).";
+                        yield return "Scan: each keyframe tries to carry Android XR's environment depth (left view); not yet checked on a device.";
+                    }
+                    yield return "Display: the build asks for the additive blend mode (see-through); without it the Aura opens the app as VR, with dimmed lenses.";
                     break;
                 case XrRoute.ARCore:
                 case XrRoute.ARKit:
                     yield return "Camera permission prompt comes from AR Foundation; no in-app explanation screen.";
+                    if (profile.Product == CompanionProduct.Scan)
+                    {
+                        yield return "Scan: on a phone the consent text still speaks of a headset and Space Setup, and Android's back button does not close an open page.";
+                        yield return "Scan: keyframes carry no depth on phones (ARCore Depth is optional in the ARCore settings and not read yet).";
+                    }
                     break;
                 case XrRoute.None:
                     yield return "Desktop test build: no XR, unsigned, Mono.";

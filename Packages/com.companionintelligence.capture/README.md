@@ -59,7 +59,7 @@ Camera frames with poses on each device, keyframe selection, and Scan server ses
 | --- | --- | --- | --- | --- | --- |
 | `quest3` | AR Foundation CPU image from Meta OpenXR 2.7 (the left passthrough camera; "Camera Image Support" on, API 32+) | OpenXR head pose with the lens offset from Camera2 `LENS_POSE_*` | Meta OpenXR's `TryGetIntrinsics` | environment depth through "Meta Quest: Occlusion", hands removed | yes |
 | `pico4pro` | none: PICO gives a consumer app no camera frames (Camera Pack is for its enterprise headsets) | OpenXR head pose | none | none | no: poses and scene data stay on the headset |
-| `aura` | `WebCamTexture` on camera 0 (Unity's Android XR camera subsystem has no image capture) | OpenXR head pose; the HAL reports no lens pose | Camera2 focal-length estimate | none | yes |
+| `aura` | `WebCamTexture` on camera 0 (Unity's Android XR camera subsystem has no image capture) | OpenXR head pose; the HAL reports no lens pose | Camera2 focal-length estimate | environment depth through "Android XR: Occlusion" (not checked on a device) | yes |
 | `android` | ARCore CPU image | the AR camera's pose | ARCore's | none | yes |
 | `ios` | ARKit CPU image | the AR camera's pose | ARKit's | none | yes |
 | `macos` | none: the viewer | none | none | none | no |
@@ -67,7 +67,8 @@ Camera frames with poses on each device, keyframe selection, and Scan server ses
 ## The engine layer (`Runtime/Unity`)
 
 - **`EnvironmentDepthCapture`** reads the depth map a keyframe carries where the profile says the device has one
-  (`CaptureProfile.EnvironmentDepth`). It runs an `AROcclusionManager` on the rig camera only while a scan records,
+  (`CaptureProfile.EnvironmentDepth`: the Quest 3, and the Aura, whose Android XR occlusion frames carry the same parts,
+  read in the package source on 2026-11-30). It runs an `AROcclusionManager` on the rig camera only while a scan records,
   keeps the newest occlusion frame (the depth texture array, each eye's pose and field of view, the near and far
   planes), and on each keyframe reads the left eye's slice back from the GPU. The view's pose is taken into world space
   by the camera's parent, as the camera's own pose is. A device without depth, a frame not yet received or a readback
@@ -97,8 +98,13 @@ Camera frames with poses on each device, keyframe selection, and Scan server ses
   (`Companion.Capture.Quest`: Android and the Editor, Quest Scan builds only) fills it with Meta OpenXR's scene capture
   (Space Setup, `MetaOpenXRSessionSubsystem.TryRequestSceneCapture`) and display refresh rates, so the iOS and other
   Android builds compile without Meta's assembly.
-- **`CaptureProfile.ScenePermissions`** is what the room's scene model needs (Quest: `com.oculus.permission.USE_SCENE`);
-  the app asks for it before it starts the scene managers.
+- **`CaptureProfile.ScenePermissions`** is what the room's scene model needs:
+  - Quest: `com.oculus.permission.USE_SCENE`;
+  - Aura: `android.permission.SCENE_UNDERSTANDING_COARSE` and `_FINE`, and `HAND_TRACKING`, whose subsystem starts with
+    OpenXR.
+
+  The app asks for them before it starts the scene managers. The Aura asks for `CAMERA` at Start scan, as the other
+  devices do.
 - **Frame sources** (`IFrameSource`):
   - `ArCpuImageFrameSource`: AR Foundation's CPU image, converted to RGBA at a 1280 px long edge, turned upright for a
     phone's orientation, intrinsics from `ARCameraManager.TryGetIntrinsics`. It asks once for the camera

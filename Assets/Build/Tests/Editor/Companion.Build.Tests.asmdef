@@ -5,6 +5,8 @@
         "Companion.Build",
         "Companion.Core",
         "Companion.Core.Shared",
+        "Companion.Core.OpenXR",
+        "Unity.XR.OpenXR",
         "Unity.XR.MetaOpenXR",
         "Unity.XR.Hands",
         "Unity.RenderPipelines.Core.Runtime",

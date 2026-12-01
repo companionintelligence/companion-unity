@@ -49,6 +49,28 @@ MonoBehaviour:
   defaultFoveaRadius: 2
   defaultEnableUpscaling: 0
   defaultUpscalingQuality: 2
+--- !u!114 &-8987787416519407945
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: eb2f614cd2be63145b059bd4666f6a67, type: 3}
+  m_Name: SeeThroughDisplayFeature Android
+  m_EditorClassIdentifier: Companion.Core.OpenXR::Companion.Core.OpenXR.SeeThroughDisplayFeature
+  m_enabled: 0
+  nameUi: 'Companion: See-through display'
+  version: 1.0.0
+  featureIdInternal: com.companionintelligence.openxr.feature.see-through
+  openxrExtensionStrings: 
+  company: Companion Intelligence
+  priority: 0
+  targetOpenXRApiVersion: 
+  required: 0
+  customRuntimeLoaderName: 
 --- !u!114 &-8977088217432049977
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -2322,6 +2344,7 @@ MonoBehaviour:
   - {fileID: 1481235305321198051}
   - {fileID: -6811947054291397987}
   - {fileID: 3135279813972958357}
+  - {fileID: -8987787416519407945}
   customLoaderName: 
   m_renderMode: 1
   m_latencyOptimization: 0

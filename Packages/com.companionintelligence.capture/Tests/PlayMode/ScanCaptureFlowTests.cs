@@ -289,6 +289,43 @@ namespace Companion.Capture.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator ARefusedCamera_OpensNoSession_AndSaysWhy()
+        {
+            // A phone's profile, with the Editor's generated frames standing in for ARCore's. The phone emulator run of
+            // 2026-12-01 recorded a scan that sent nothing with the camera refused.
+            _capture.Configure(CaptureProfile.ForDeviceId("android"), ClientFor(_server), _camera, null);
+            RuntimePermissions.RefusedForTests.Add(CaptureProfile.AndroidCamera);
+            try
+            {
+                _capture.StartScan();
+                yield return Until(() => _capture.CurrentPhase == ScanCapture.Phase.Idle && _capture.Status == ScanCapture.CameraRefusedStatus,
+                                   10f, "the refusal");
+                Assert.IsEmpty(_server.Sessions, "no session is opened");
+                Assert.IsFalse(_capture.CanWithdraw, "and there is nothing to withdraw");
+            }
+            finally
+            {
+                RuntimePermissions.RefusedForTests.Clear();
+            }
+
+            // Allowed again, the next Start records.
+            _capture.StartScan();
+            yield return Until(() => _capture.CurrentPhase == ScanCapture.Phase.Recording, 10f, "the session to open");
+            Assert.AreEqual(1, _server.Sessions.Length);
+        }
+
+        [Test]
+        public void TheCameraEachDeviceNeeds_IsNamed()
+        {
+            Assert.AreEqual(CaptureProfile.HorizonHeadsetCamera, CaptureProfile.ForDeviceId("quest3").CameraPermission);
+            Assert.AreEqual(CaptureProfile.AndroidCamera, CaptureProfile.ForDeviceId("android").CameraPermission);
+            Assert.AreEqual(CaptureProfile.AndroidCamera, CaptureProfile.ForDeviceId("aura").CameraPermission);
+            Assert.IsNull(CaptureProfile.ForDeviceId("editor").CameraPermission, "generated frames need no camera");
+            Assert.IsFalse(ScanCapture.CameraRefused(CaptureProfile.ForDeviceId("quest3"), new[] { CaptureProfile.AndroidCamera }),
+                           "the Quest's frames come with its headset camera permission");
+        }
+
+        [UnityTest]
         public IEnumerator Withdrawing_DeletesTheSessionsFrames()
         {
             _capture.StartScan();

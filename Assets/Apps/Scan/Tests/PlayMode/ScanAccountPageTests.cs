@@ -132,6 +132,7 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             yield return Until(() => app.Account.SignIn.State == DeviceSignInState.SignedIn, 5f, "the approved sign-in");
             Assert.AreEqual(server.LastToken, StoredToken(), "the token is kept for Scan on this server");
             Assert.AreEqual("Signed in", app.AccountPage.HeadlineText.text);
+            Assert.AreEqual(AccountPage.SignedInTitle, app.Panel.Title.text, "signed in, the page is the account's, not a sign-in");
             StringAssert.Contains("Signed in as Someone Example (someone@example.org)", app.AccountPage.StatusText.text);
             Assert.IsFalse(app.AccountPage.CodeText.gameObject.activeInHierarchy, "no code once signed in");
             Assert.AreEqual(server.LastToken, app.Account.TokenFor(app.Account.Server), "the Scan client's token now");
@@ -140,6 +141,7 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             Assert.IsNull(StoredToken(), "Sign out drops the token");
             Assert.IsFalse(ScanTestScene.Settings.Keys.Any(k => k.EndsWith(".Session")));
             Assert.AreEqual("Signed out", app.AccountPage.HeadlineText.text);
+            Assert.AreEqual(AccountPage.Title, app.Panel.Title.text, "signed out, it asks to sign in again");
             Assert.IsNull(app.Account.TokenFor(app.Account.Server));
 
             Assert.AreEqual("Back", ScanTestScene.FindButton(AccountPage.CancelName).GetComponent<IconButton>().Label.text);

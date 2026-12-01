@@ -202,6 +202,15 @@ namespace Companion.Capture
             Changed?.Invoke();
         }
 
+        /// What the capture says when Start found the camera permission refused.
+        public const string CameraRefusedStatus =
+            "the camera permission was refused, so there are no camera frames to send: allow the camera for this app in " +
+            "the system settings, then start again";
+
+        /// Whether the permission the profile's camera needs is among the refused ones.
+        public static bool CameraRefused(CaptureProfile profile, ICollection<string> refused) =>
+            profile != null && !string.IsNullOrEmpty(profile.CameraPermission) && refused != null && refused.Contains(profile.CameraPermission);
+
         private IEnumerator Setup(int run)
         {
             SetStatus("asking for permissions");
@@ -213,12 +222,20 @@ namespace Companion.Capture
             {
                 Debug.LogWarning("[scan] refused: " + string.Join(", ", refused));
             }
+            bool uploads = _profile.UploadsKeyframes || placeholderFrames;
+            if (uploads && CameraRefused(_profile, refused))
+            {
+                // No frames can come, so no session is opened: the person learns why rather than recording a scan that
+                // sends nothing.
+                _phase = Phase.Idle;
+                SetStatus(CameraRefusedStatus);
+                yield break;
+            }
             // Meta's camera provider checks the headset camera permission once, when it starts, and the rig started it
             // before anyone asked. Granted just now, it gives no frames until it starts again.
             if (!cameraBefore && RuntimePermissions.IsGranted(CaptureProfile.HorizonHeadsetCamera)) RestartCamera();
 
             bool started = PrepareFrames(refused ?? new List<string>());
-            bool uploads = _profile.UploadsKeyframes || placeholderFrames;
             if (uploads && (_frames == null || !started))
             {
                 string why = _frames != null ? _frames.Status : "this device gives no camera frames";

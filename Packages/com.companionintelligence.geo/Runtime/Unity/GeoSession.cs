@@ -55,7 +55,10 @@ namespace Companion.Geo.Unity
         private GeoPoint? _declinationAt;
         private DateTime _declinationTimeUtc;
         private bool _wasPlaced;
+        // Where the last automatic fix came from, and where the position set by hand came from: the page names the one in
+        // use (before 2026-12-01 it named the last one set, so a nudge GPS outweighed still read "set by hand").
         private string _lastFixSource = "none";
+        private string _manualSource = "none";
         private LocationReading? _lastReading;
         // The last position a source gave as set by hand (a launch option), as it was added: Forget puts it back.
         private PositionFix? _givenFix;
@@ -159,12 +162,14 @@ namespace Companion.Geo.Unity
                     var fix = new PositionFix(reading.Position, reading.HorizontalAccuracyM, reading.VerticalAccuracyM,
                         viewerPosition, now, reading.Kind);
                     registration.AddFix(fix);
-                    _lastFixSource = source.Name + " (" + reading.Provider + ")";
+                    string name = source.Name + " (" + reading.Provider + ")";
+                    if (reading.Kind == FixKind.Manual) _manualSource = name;
+                    else _lastFixSource = name;
                     _lastReading = reading;
                     if (reading.Kind == FixKind.Manual && TrackingRegistration.IsUsable(fix))
                     {
                         _givenFix = fix;
-                        _givenFixSource = _lastFixSource;
+                        _givenFixSource = name;
                     }
                 }
             }
@@ -281,7 +286,7 @@ namespace Companion.Geo.Unity
         {
             ViewerPose(out Vec3d p, out _);
             Registration.SetManualPosition(position, accuracyM, p, Now);
-            _lastFixSource = "set by hand";
+            _manualSource = "set by hand";
             if (rememberManualPosition)
             {
                 ISettingsStore store = ConfigOverrides.Store;
@@ -311,14 +316,11 @@ namespace Companion.Geo.Unity
         public void ForgetManualPosition()
         {
             Registration.ClearManualPosition();
+            _manualSource = "none";
             if (_givenFix.HasValue)
             {
                 Registration.AddFix(_givenFix.Value);
-                _lastFixSource = _givenFixSource;
-            }
-            else if (Registration.Fixes.Count == 0)
-            {
-                _lastFixSource = "none";
+                _manualSource = _givenFixSource;
             }
             if (rememberManualPosition)
             {
@@ -337,7 +339,7 @@ namespace Companion.Geo.Unity
                 // A remembered position is where the user was last time: weaker than it was when set.
                 ViewerPose(out Vec3d p, out _);
                 Registration.SetManualPosition(position, Math.Max(accuracy, 50), p, Now);
-                _lastFixSource = "remembered from last time";
+                _manualSource = "remembered from last time";
             }
         }
 
@@ -361,6 +363,11 @@ namespace Companion.Geo.Unity
             Registration.Solve(Now);
         }
 
+        /// <summary>
+        /// True while a position set by hand is kept but not used, because a better automatic fix (a phone's GPS) is recent.
+        /// </summary>
+        public bool ManualPositionSetAside => Registration.ManualSetAside;
+
         /// <summary>A few lines for a diagnostics panel: what each source says and what the registration found.</summary>
         public string Describe()
         {
@@ -370,8 +377,11 @@ namespace Companion.Geo.Unity
             if (e.HasPosition)
             {
                 GeoPoint? here = DevicePosition;
+                string from = e.PositionKind == FixKind.Manual ? _manualSource : _lastFixSource;
                 sb.AppendFormat(CultureInfo.InvariantCulture, "{0:0.00000}, {1:0.00000} ±{2:0} m, from {3}", here?.LatitudeDeg, here?.LongitudeDeg,
-                    e.PositionSigmaM, _lastFixSource);
+                    e.PositionSigmaM, from);
+                if (Registration.ManualSetAside)
+                    sb.Append('\n').Append("The position set by hand is set aside while ").Append(from).Append(" is better.");
             }
             else
             {

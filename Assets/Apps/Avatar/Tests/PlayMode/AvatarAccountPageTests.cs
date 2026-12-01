@@ -136,9 +136,11 @@ namespace Companion.Avatar.Tests.PlayMode
             _server.Approve();
             yield return Until(() => _panel.Account.SignIn.State == DeviceSignInState.SignedIn, 5f, "the approved sign-in");
             Assert.AreEqual(_server.LastToken, StoredToken(), "kept for the avatar on this Scan server");
+            Assert.AreEqual(AccountPage.SignedInTitle, _panel.Panel.Title.text, "signed in, the page is the account's, not a sign-in");
 
             yield return Press(controller, AccountPage.SignOutName);
             Assert.IsNull(StoredToken(), "Sign out drops the token");
+            Assert.AreEqual(AccountPage.Title, _panel.Panel.Title.text, "signed out, it asks to sign in again");
             Assert.IsFalse(_settings.Keys.Any(k => k.EndsWith(".Session")));
 
             yield return Press(controller, AccountPage.CancelName);

@@ -142,7 +142,8 @@ the URP asset for the build only): before this the URP mobile asset's 0.8 and no
    the next scan.
 5. Stop waits for the vision model's reply still in flight (at most its 75 s timeout), then builds the scan's GLB and
    sidecar in the web exporter's shape (detections with facts, `scene-planes`, `scene-meshes`, the camera path),
-   uploads them with `POST /upload-scan`, then finalizes the session naming that GLB. A copy stays on the headset.
+   uploads them with `POST /upload-scan`, then finalizes the session naming that GLB. A copy stays on the headset. The
+   file is named for the device and the time: `quest-scan-<time>.glb` from a Quest 3, `android-scan-…`, `aura-scan-…`.
    Withdraw deletes the uploaded scan and the session's frames on the server the scan ran on (Settings may point at
    another one by then), and the Space Setup objects forget what the vision model said of them.
 6. Space Setup (only while idle: it pauses the app, which ends a scan) runs Meta's scene capture; the scene managers

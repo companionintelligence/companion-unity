@@ -142,9 +142,11 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             yield return Until(() => _app.Account.SignIn.State == DeviceSignInState.SignedIn, 5f, "the approved sign-in");
             Assert.AreEqual(_server.LastToken, StoredToken(), "kept for Compass on this Scan server");
             Assert.AreEqual("Signed in", page.HeadlineText.text);
+            Assert.AreEqual(AccountPage.SignedInTitle, _app.Ui.Panel.Title.text, "signed in, the page is the account's, not a sign-in");
 
             yield return Press(controller, AccountPage.SignOutName);
             Assert.IsNull(StoredToken(), "Sign out drops the token");
+            Assert.AreEqual(AccountPage.Title, _app.Ui.Panel.Title.text, "signed out, it asks to sign in again");
             Assert.IsFalse(_settings.Keys.Any(k => k.EndsWith(".Session")));
 
             yield return Press(controller, AccountPage.CancelName);

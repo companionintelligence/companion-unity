@@ -229,9 +229,11 @@ namespace Companion.Avatar
                     : new AccountPage.Metrics(64f, 12f, 26, 36f, 12f, 26, 44, 88);
                 _accountPage = AccountPage.Create(_panel.Content, _panel.Theme, metrics, Account);
                 _accountPage.Closed += CloseAccount;
+                // "Companion Account" once signed in, "Sign in to Companion" until then, as the page changes.
+                _accountPage.TitleTarget = _panel.Title;
             }
             ShowRows(false);
-            _panel.Title.text = AccountPage.Title;
+            _panel.Title.text = _accountPage.PageTitle;
             _panel.SetTitleIcon(UiIcon.Account);
             _accountPage.Open();
         }

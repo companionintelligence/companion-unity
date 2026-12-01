@@ -414,6 +414,8 @@ namespace Companion.Apps.Scan
             Add(Mode.Settings, "Account", "Companion Account", UiIcon.Account, ButtonTone.Normal, theme, 2, 0, 3, OpenAccount, 3);
             var metrics = AccountPage.Metrics.For(_panel.Style, _layout.Button, _layout.Gap, _layout.Font, _layout.Icon, _layout.Corner);
             _accountPage = AccountPage.Create(_panel.Content, theme, metrics, _account);
+            // "Companion Account" once signed in, "Sign in to Companion" until then, as the page changes.
+            _accountPage.TitleTarget = _panel.Title;
             _accountPage.Closed += () =>
             {
                 // A sign-in asked for after a 401 is done once signed in: its notice would only mislead in Settings now.
@@ -691,7 +693,10 @@ namespace Companion.Apps.Scan
             _notice = "";
             ScanConsent.Withdraw(_capture.ServerAddress);
             _capture.WithdrawConsent();
-            Refresh();
+            // A phone's Withdraw is on Settings, where nothing showed the withdrawal (phone emulator, 2026-12-01): back on
+            // the main view the dock's chip and message say what happens.
+            if (_dock != null && _mode != Mode.Main) Show(Mode.Main);
+            else Refresh();
         }
 
         /// Stop starts the upload, whose result ("finalized: …" or why not) is the next thing to say; an older notice (a
@@ -1041,6 +1046,8 @@ namespace Companion.Apps.Scan
                     RefreshConsent();
                     break;
                 case Mode.Settings:
+                    // The badge is in the title band on every page: without this it froze on Settings ("REC 00:41").
+                    RefreshBadge(Phase, PosesOnly);
                     RefreshSettings();
                     break;
                 case Mode.Tag:
@@ -1065,7 +1072,7 @@ namespace Companion.Apps.Scan
                 case Mode.Account:
                     // The page keeps itself up to date (AccountPage). Not RefreshMain: on headsets it would show the main
                     // page's buttons over this one. The scan's cues still play (Observe, above).
-                    _panel.Title.text = AccountPage.Title;
+                    _panel.Title.text = _accountPage.PageTitle;
                     break;
                 default:
                     RefreshMain();
@@ -1180,7 +1187,7 @@ namespace Companion.Apps.Scan
             int objects = _pinner.Book.Listed().Count();
             if (phase == ScanCapture.Phase.Recording && objects > 0) line += " · " + objects + (objects == 1 ? " object" : " objects");
             _dock.SetState(_status.Badge, _status.BadgeTone, line, _status.Tone(row));
-            _dock.ShowMessage(!string.IsNullOrEmpty(_notice) ? _notice : _capture.Status, Time.unscaledTime);
+            _dock.ShowMessage(LatestMessage(), Time.unscaledTime);
         }
 
         private static string StartLabel(ScanCapture.Phase phase)
@@ -1385,12 +1392,34 @@ namespace Companion.Apps.Scan
             _status.SetRow(ScanStatusView.Upload, phase == ScanCapture.Phase.Recording ? "built and uploaded when you stop" : "nothing sent yet", StatusTone.Idle);
         }
 
+        /// The latest message: the app's own notice, else the capture's. On a phone's 3DoF fallback the capture's first
+        /// line names the AR path it would use, which is not running (the Status page said "ARCore's CPU image and camera
+        /// pose through AR Foundation" with ARCore failed, phone emulator 2026-12-01): the fallback's line stands in for it.
+        private string LatestMessage()
+        {
+            if (!string.IsNullOrEmpty(_notice)) return _notice;
+            string fallback = TrackingFallbackLine();
+            if (fallback != null && (string.IsNullOrEmpty(_capture.Status) || (_profile != null && _capture.Status == _profile.Summary))) return fallback;
+            return _capture.Status;
+        }
+
+        /// On a phone without AR tracking (the rig's 3DoF fallback), what that means for a scan; null otherwise.
+        internal static string TrackingFallbackLine()
+        {
+            PhoneTrackingFallback fallback = CompanionRig.Instance != null ? CompanionRig.Instance.Fallback : null;
+            return fallback != null && fallback.Current == PhoneTrackingFallback.Mode.ThreeDof
+                ? "No AR tracking on this phone: the view only turns with it, and a scan gets no camera frames."
+                : null;
+        }
+
         /// The latest message under the rows: the app's own notice, else the capture's, then the rules that apply now.
         private string NoticeText(bool posesOnly, ScanCapture.Phase phase)
         {
             var sb = new StringBuilder();
-            if (!string.IsNullOrEmpty(_notice)) sb.AppendLine(_notice);
-            else if (!string.IsNullOrEmpty(_capture.Status)) sb.AppendLine(_capture.Status);
+            string latest = LatestMessage();
+            if (!string.IsNullOrEmpty(latest)) sb.AppendLine(latest);
+            string fallback = TrackingFallbackLine();
+            if (fallback != null && latest != fallback) sb.AppendLine(fallback);
             if (!posesOnly && phase != ScanCapture.Phase.Recording) sb.AppendLine(TagRule);
             if (_anchor != null && _anchor.Toggles == 0)
                 sb.AppendLine("Touch a button, or point and pinch. Squeeze a grip to move this panel, again to hide it; hands: palm up, then pinch.");

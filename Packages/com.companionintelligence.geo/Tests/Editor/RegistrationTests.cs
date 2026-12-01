@@ -215,12 +215,32 @@ namespace Companion.Geo.Tests
             r.SetAim(0, 2, 0);
             RegistrationEstimate manual = r.Solve(1);
             Assert.AreEqual(FixKind.Manual, manual.PositionKind);
+            Assert.IsFalse(r.ManualSetAside, "the manual position is the one in use");
             Assert.AreEqual(40, Geodesy.HaversineDistanceM(r.TrackingToGeodetic(device), w.ToGeodetic(device)), 0.5);
             r.AddFix(Fix(w, device, 2, 4));
             RegistrationEstimate gnss = r.Solve(3);
             Assert.AreEqual(FixKind.Gnss, gnss.PositionKind);
             Assert.Less(Geodesy.HaversineDistanceM(r.TrackingToGeodetic(device), w.ToGeodetic(device)), 0.5);
             Assert.AreEqual(1, CountManual(r), "the manual fix is kept, only set aside");
+            Assert.IsTrue(r.ManualSetAside, "and the registration says so, for a page that names the source in use");
+            r.Solve(100);
+            Assert.IsFalse(r.ManualSetAside, "once the better fix is a minute old, the manual position counts again");
+        }
+
+        [Test]
+        public void AMinuteOfGpsFixes_ReadsNoMoreAccurateThanOneOfThem()
+        {
+            // Consecutive fixes share most of their error, so sixty of them are not sixty independent measurements: taken
+            // as independent they read "±0 m" on a phone (phone emulator, 2026-12-01).
+            var w = new World { YawDeg = 0, TrackingOriginEnu = Vec3d.Zero };
+            var r = new TrackingRegistration();
+            var device = new Vec3d(0, 1.6, 0);
+            for (int i = 0; i < 60; i++) r.AddFix(Fix(w, device, i, 3));
+            RegistrationEstimate e = r.Solve(60);
+            Assert.IsTrue(e.HasPosition);
+            Assert.AreEqual(3, e.PositionSigmaM, 1e-9, "as accurate as the best fix, no more");
+            r.AddFix(Fix(w, device, 61, 8));
+            Assert.AreEqual(3, r.Solve(61).PositionSigmaM, 1e-9, "a worse fix does not make it worse either");
         }
 
         private static int CountManual(TrackingRegistration r)

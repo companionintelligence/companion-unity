@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Text;
 using System.Text.RegularExpressions;
 using Companion.Capture;
 using Companion.Perception.Facts;
@@ -181,10 +182,26 @@ namespace Companion.Perception.Export
             return ids;
         }
 
-        /// <summary>The upload's file name: "quest-scan-" and the time to the second, as the web names its files.</summary>
-        public static string FileName(DateTimeOffset at)
+        /// <summary>
+        /// The upload's file name: the device, "-scan-" and the time to the second. A Quest 3's keeps the name Quest scans
+        /// always had ("quest-scan-2026-11-28T10-15-30.glb"); another device names itself by its Companion Core id
+        /// ("android-scan-…", "aura-scan-…"). Every device was "quest-scan" before 2026-12-01.
+        /// </summary>
+        public static string FileName(DateTimeOffset at, string deviceId = null)
         {
-            return "quest-scan-" + at.UtcDateTime.ToString("yyyy-MM-ddTHH-mm-ss", CultureInfo.InvariantCulture) + ".glb";
+            return DevicePrefix(deviceId) + "-scan-" + at.UtcDateTime.ToString("yyyy-MM-ddTHH-mm-ss", CultureInfo.InvariantCulture) + ".glb";
+        }
+
+        private static string DevicePrefix(string deviceId)
+        {
+            string id = (deviceId ?? string.Empty).Trim().ToLowerInvariant();
+            if (id.Length == 0 || id == "quest3") return "quest";
+            var letters = new StringBuilder(id.Length);
+            foreach (char c in id)
+            {
+                if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) letters.Append(c);
+            }
+            return letters.Length > 0 ? letters.ToString() : "quest";
         }
 
         /// <summary>The label with every character that is not a letter or digit as <c>_</c>, leading ones dropped, or "Object" (gltf.ts).</summary>

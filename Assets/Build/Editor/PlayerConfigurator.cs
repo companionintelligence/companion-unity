@@ -89,12 +89,21 @@ namespace Companion.Build
                     SetSdk(29, 34);
                     break;
                 case CompanionDevice.XrealAura:
-                    // Android XR devices run Android 14; the Aura scaffold used 30 as the minimum.
+                    // The Aura's puck runs Android 14 (API 34, read over adb on 2026-11-24). Android XR's validation wants at
+                    // least 26 on Unity 6.5 and later, and Google's Unity set-up page asks for 24, for the OpenXR loader.
+                    // XREAL's Android Studio guide says minSdk 35, which would not install on an API 34 puck, so the
+                    // minimum stays at 30, as in the Aura scaffold. The target is the newest installed SDK.
                     SetSdk(30, 0);
+                    // Unity's Android XR set-up: a resizeable activity, so system dialogs such as permission prompts can
+                    // show. Run Without Focus is needed too: without it, a Tracked Pose Driver (the rig's head and hands)
+                    // can lock content to the head when the app loses focus.
+                    PlayerSettings.Android.resizeableActivity = true;
+                    PlayerSettings.runInBackground = true;
                     break;
                 default:
-                    // ARCore needs API 24.
-                    SetSdk(24, 0);
+                    // ARCore itself needs API 24, but Unity 6.5 and later build for API 26 and up and raise a lower value
+                    // ("Minimum supported Android API level is 26", seen in a 6000.6.10f1 build on 2026-11-30).
+                    SetSdk(26, 0);
                     break;
             }
 

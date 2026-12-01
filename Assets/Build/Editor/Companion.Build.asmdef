@@ -5,6 +5,7 @@
         "Companion.Core",
         "Companion.Core.Shared",
         "Companion.Core.XR",
+        "Companion.Core.OpenXR",
         "Unity.XR.Management",
         "Unity.XR.Management.Editor",
         "Unity.XR.OpenXR",

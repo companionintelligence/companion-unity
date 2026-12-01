@@ -1,0 +1,104 @@
+using System.Collections;
+using Companion.Core.Devices;
+using Companion.Core.Tests.PlayMode;
+using Companion.Core.UI;
+using Companion.Core.XR;
+using NUnit.Framework;
+using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.TestTools;
+using UnityEngine.UI;
+
+namespace Companion.Apps.Scan.Tests.PlayMode
+{
+    /// <summary>
+    /// The scan app's own scene, started as on an XREAL Aura (see-through glasses, Android XR, hands only), and driven by a
+    /// simulated hand through the Hand Interaction profile. That is the profile the Aura build enables for each hand's ray
+    /// and pinch.
+    /// <para>
+    /// Google's Android XR emulator does not run Unity or OpenXR apps ("The Android XR emulator is not supported for Unity
+    /// or OpenXR apps", developer.android.com/develop/xr/openxr, read 2026-11-30). These tests are therefore what runs of
+    /// the Aura build without the glasses: its rig, its panel and a pinch. Only panel buttons are pressed, so nothing is
+    /// sent to a server.
+    /// </para>
+    /// </summary>
+    public class ScanPanelAuraInputTests : InputTestFixture
+    {
+        private QuestInputDriver _driver;
+
+        public override void Setup()
+        {
+            base.Setup();
+            _driver = new QuestInputDriver(this);
+            _driver.RegisterOpenXrLayouts();
+        }
+
+        public override void TearDown()
+        {
+            ScanTestScene.Unload();
+            base.TearDown();
+        }
+
+        private IEnumerator Press(QuestInputDriver.Hand hand, string button)
+        {
+            Button target = ScanTestScene.FindButton(button);
+            Assert.IsNotNull(target, button + " is not on the panel");
+            Assert.IsTrue(target.interactable, button + " is not interactable");
+            yield return _driver.AimAt(hand, target.transform.position);
+            yield return _driver.Click(hand);
+        }
+
+        [UnityTest]
+        public IEnumerator TheAura_GetsTheSeeThroughRig_AndAHandPanel()
+        {
+            yield return ScanTestScene.Load(CompanionDevice.XrealAura);
+            yield return ScanTestScene.WaitForButton("Settings");
+            CompanionRig rig = CompanionRig.Instance;
+            Assert.AreEqual(DisplayKind.OpticalSeeThrough, rig.Traits.Display);
+            Assert.AreEqual(XrStack.OpenXR, rig.Traits.Stack);
+            Assert.AreEqual(0f, rig.Camera.backgroundColor.a, "black clears to see-through on an additive display");
+            // By name: this test assembly does not reference AR Foundation.
+            Assert.IsNull(rig.Camera.GetComponent("ARCameraManager"),
+                          "no AR Camera Manager: with one, Android XR's camera feature would switch the blend mode to opaque or alpha");
+            Assert.IsNotNull(rig.LeftRay, "a ray from each hand");
+            Assert.IsNotNull(rig.RightRay, "a ray from each hand");
+
+            ScanApp app = ScanTestScene.App();
+            Assert.IsNotNull(app.Anchor, "on the Aura, as on Quest, the panel is held above a hand");
+            Assert.AreEqual(PanelHand.Left, app.Anchor.Hand, "the left hand holds it; the right one points");
+            Assert.AreEqual(UiTheme.Additive.Frame, app.Panel.Theme.Frame, "the additive display's theme: dark reads as clear");
+            Assert.AreEqual("READY", app.Status.Badge);
+        }
+
+        [UnityTest]
+        public IEnumerator APinch_OpensSettings_AndComesBack()
+        {
+            yield return ScanTestScene.Load(CompanionDevice.XrealAura);
+            yield return ScanTestScene.WaitForButton("Settings");
+            var hand = _driver.AddHand(right: true);
+            yield return Press(hand, "Settings");
+            Assert.IsNotNull(ScanTestScene.FindButton("Back"), "a pinch on Settings did not open it: " + QuestInputDriver.Describe(CompanionRig.Instance, hand));
+            Assert.IsNull(ScanTestScene.FindButton("Start"), "the main buttons should be hidden in Settings");
+            yield return Press(hand, "Back");
+            Assert.IsNotNull(ScanTestScene.FindButton("Start"), "a pinch on Back did not return to the main panel: " + QuestInputDriver.Describe(CompanionRig.Instance, hand));
+        }
+
+        [UnityTest]
+        public IEnumerator TheLeftHand_HoldsThePanel_AndTheRightHandPresses()
+        {
+            yield return ScanTestScene.Load(CompanionDevice.XrealAura);
+            yield return ScanTestScene.WaitForButton("Settings");
+            ScanApp app = ScanTestScene.App();
+            app.Anchor.followTime = 0f;
+            CompanionRig rig = CompanionRig.Instance;
+            // A hand has no grip button: the Hand Interaction profile's grip pose is the palm, and the panel follows it.
+            var left = _driver.AddHand(right: false);
+            yield return _driver.AimAt(left, rig.Head.position + new Vector3(-0.15f, -0.45f, 0.6f));
+            var right = _driver.AddHand(right: true);
+            yield return Press(right, "Settings");
+            Assert.IsNotNull(ScanTestScene.FindButton("Back"), "Settings did not open: " + QuestInputDriver.Describe(rig, right));
+            yield return Press(right, "Back");
+            Assert.IsNotNull(ScanTestScene.FindButton("Start"));
+        }
+    }
+}

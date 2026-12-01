@@ -47,11 +47,16 @@ namespace Companion.Capture
         public string[] Permissions { get; }
         /// Android runtime permissions the room's scene model needs, asked for when the app starts, before the scene
         /// managers run: Meta's providers check theirs once, when they start (Quest: USE_SCENE for planes, boxes, the
-        /// room mesh, depth and environment raycasts).
+        /// room mesh, depth and environment raycasts). On the Aura: Android XR's scene understanding (coarse for planes,
+        /// fine for depth raycasts and environment depth; Unity's Android XR docs say to start those managers only after
+        /// the grant), and HAND_TRACKING, because XR Hands' subsystem starts with OpenXR and the runtime logs an error
+        /// every frame until it is granted.
         public string[] ScenePermissions { get; private set; } = new string[0];
-        /// True where the headset measures environment depth for the scan to read (Quest 3 and 3S, through the "Meta Quest:
-        /// Occlusion" feature): each keyframe then carries the depth map of the moment it was taken
-        /// (Companion-Scan docs/pipelines/keyframe-depth.md). USE_SCENE covers it.
+        /// True where the headset measures environment depth for the scan to read: each keyframe then carries the depth
+        /// map of the moment it was taken (Companion-Scan docs/pipelines/keyframe-depth.md). Quest 3 and 3S do this through
+        /// "Meta Quest: Occlusion", which USE_SCENE covers. The Aura does it through "Android XR: Occlusion", which
+        /// SCENE_UNDERSTANDING_FINE covers. Android XR's occlusion frame has the same parts as Meta's: a depth texture
+        /// array, each view's pose and field of view, and the near and far planes. This is not yet checked on an Aura.
         public bool EnvironmentDepth { get; private set; }
         /// True when frames go to the Scan server's session routes. False where there are no frames: the server's
         /// keyframe route needs an image, so poses and scene data are kept on the device.
@@ -80,10 +85,15 @@ namespace Companion.Capture
         /// Meta's permission for Space Setup data: planes, bounding boxes, the room mesh, depth and environment raycasts
         /// (Meta OpenXR adds it to the manifest with those features; the app must still ask for it).
         public const string MetaUseScene = "com.oculus.permission.USE_SCENE";
-        /// Android XR's scene-understanding permission, for planes. (The Aura probe also asked for
-        /// android.permission.HEAD_TRACKING, which ARCore for Jetpack XR needs for its device pose; OpenXR's head pose,
-        /// which this app reads, needs no permission.)
+        /// Android XR's scene-understanding permission for planes, anchors and raycasts against trackables (Google's
+        /// Android XR permissions page). The Aura probe also asked for android.permission.HEAD_TRACKING, which ARCore for
+        /// Jetpack XR needs for its device pose. Google's list of Android XR permissions does not name HEAD_TRACKING, and
+        /// OpenXR's head pose, which this app reads, needs no permission.
         public const string AndroidXrSceneUnderstandingCoarse = "android.permission.SCENE_UNDERSTANDING_COARSE";
+        /// Android XR's finer scene understanding: depth textures (the keyframe's depth) and depth raycasts.
+        public const string AndroidXrSceneUnderstandingFine = "android.permission.SCENE_UNDERSTANDING_FINE";
+        /// Android XR's hand joints (XR Hands). The hand interaction profile's aim and pinch need no permission.
+        public const string AndroidXrHandTracking = "android.permission.HAND_TRACKING";
 
         /// The profile for a Companion Core device id; the Editor's (placeholder frames) for an unknown id.
         public static CaptureProfile ForDeviceId(string deviceId)
@@ -103,10 +113,17 @@ namespace Companion.Capture
                         PoseSource.Head, IntrinsicsSource.None, new string[0], false,
                         "PICO 4 Pro: no camera frames (Camera Pack is for PICO's enterprise headsets), so poses and scene data only, kept on the headset");
                 case "aura":
+                    // The camera is asked for at Start scan. Scene understanding and hand tracking are asked for when the
+                    // app starts, before the plane and raycast managers run.
                     return new CaptureProfile("aura", FrameSourceKind.WebCam, PoseSourceKind.XrHead, true,
                         PoseSource.HeadAndLens, IntrinsicsSource.FocalLengthEstimate,
-                        new[] { AndroidCamera, AndroidXrSceneUnderstandingCoarse }, true,
-                        "XREAL Aura: camera 0 through WebCamTexture (Camera2), the head pose; the HAL reports no lens pose, so the pose is the head's");
+                        new[] { AndroidCamera }, true,
+                        "XREAL Aura: camera 0 through WebCamTexture (Camera2) and the head pose (the HAL reports no lens pose, " +
+                        "so the pose is the head's), with Android XR's environment depth when the runtime gives it")
+                    {
+                        ScenePermissions = new[] { AndroidXrSceneUnderstandingCoarse, AndroidXrSceneUnderstandingFine, AndroidXrHandTracking },
+                        EnvironmentDepth = true,
+                    };
                 case "android":
                     return new CaptureProfile("android", FrameSourceKind.ArCpuImage, PoseSourceKind.ArCamera, false,
                         PoseSource.Camera, IntrinsicsSource.Runtime, new[] { AndroidCamera }, true,

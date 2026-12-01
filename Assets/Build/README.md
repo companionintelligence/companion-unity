@@ -33,15 +33,15 @@ SDK levels, graphics API and activity; per product: the app id `com.companionint
 | quest3 | Meta OpenXR | OpenXR | Meta Quest feature group: session and passthrough only; Touch, Touch Plus, hands. minSdk 32, target 34. |
 | pico4pro | Khronos OpenXR (default) | OpenXR | No PICO code. Unity OpenXR's Khronos loader; the builder adds the immersive-HMD category and `pvr.app.type`. |
 | pico4pro | PICO Integration | PXR_Loader | `COMPANION_PICO_ROUTE=integration`: PICO's Integration SDK 3.4.0 is installed for this build only. |
-| aura | Android XR | OpenXR | Android XR feature group: support and session only. |
-| android | ARCore | ARCore | OpenGL ES 3, classic activity, minSdk 24. |
+| aura | Android XR | OpenXR | Android XR feature group: support and session; hand interaction, XR Hands joints, Meta hand aim; the project's see-through feature. Resizeable activity, Run Without Focus. minSdk 30. |
+| android | ARCore | ARCore | OpenGL ES 3, classic activity, minSdk 26 (Unity 6.5 and later refuse lower; ARCore alone needs 24). ARCore required, its depth optional. |
 | ios | ARKit | ARKit | Unity writes an Xcode project; `COMPANION_IOS_TEAM_ID` sets the signing team. |
 | macos | none | none | Mono desktop test build. |
 
 **Quest hands.** The Quest profile enables XR Hands' joint subsystem, `com.unity.openxr.feature.input.handtrackingsubsystem`.
 Since OpenXR 1.19 the old id `com.unity.openxr.feature.input.handtracking` is the OpenXR package's Microsoft Hand
-Interaction profile, so the list got no hand joints, no Meta hand aim and no HAND_TRACKING permission. The Aura and
-Khronos (PICO) lists still name the old id; their devices are not part of the 0.2.2 test and need their own check.
+Interaction profile, so the list got no hand joints, no Meta hand aim and no HAND_TRACKING permission. The Aura's list
+uses the joint subsystem since 2026-11-30. The Khronos (PICO) list still names the old id and needs its own check.
 Quest development builds also carry the Meta XR Core SDK (for XR Operator), whose own manifest step
 (`OVRGradleGeneration`, callback order 99999) removes the hand-tracking permission and feature, and the overlay
 keyboard, unless the SDK's project config asks for them: a development build installed on 2026-11-26 had no hands for
@@ -54,6 +54,35 @@ after it (order 100000) and put them back.
 `m_PlaneProviderType = XrFbScene` (Space Setup's planes, with furniture and door and window frames). Meta OpenXR 2.7
 decides depth timestamps itself from the extension's version, so there is no setting for them. Quest Scan builds also
 declare `oculus.software.overlay_keyboard` (not required) for the system keyboard.
+
+**The Aura.**
+- **What every Aura build carries.**
+  - The project's own OpenXR feature, `com.companionintelligence.openxr.feature.see-through`
+    (`Companion.Core.OpenXR.SeeThroughDisplayFeature`). When the runtime reports the opaque blend mode, the feature asks
+    for additive.
+  - Without it, Unity OpenXR takes the Aura runtime's first mode, opaque, and the Aura opens the app as VR, with dimmed
+    lenses.
+  - Android XR's camera feature stays off. Its only uses are passthrough, light estimation and dimming. It has no image
+    capture. While no AR Camera Manager runs, it sets opaque.
+- **What Scan adds.**
+  - Android XR's planes, raycasts and occlusion. The occlusion is the environment depth each keyframe carries, read as on
+    Quest.
+  - The app asks for SCENE_UNDERSTANDING_COARSE and _FINE, and for HAND_TRACKING, when it starts. It asks for CAMERA at
+    Start scan.
+  - Camera 0's frames come through WebCamTexture (Companion.Capture).
+- `tools/android/README.md` has the Aura and phone builds, what they capture, and their first-run checklists.
+
+**The manifest check.**
+- Every Android build records the APK's SDK levels and features beside its permissions (`aapt2 dump badging`):
+  `minSdk`, `targetSdk`, `requiredFeatures`, `optionalFeatures`.
+- Scan on the Aura and on phones also has `ManifestExpectations`, which name:
+  - the permissions the build must declare, and the ones it must not;
+  - the features it must require, and the ones it must not require (the Aura has no XR controllers and no ARCore);
+  - the highest minSdk its device installs (the Aura's puck runs API 34).
+- A miss fails the build and is listed in `manifestProblems`.
+
+On Windows, `tools/build.ps1 -Product <p> -Device <d> -Out <dir> [-Development] [-ScanServerUrl <url>]` does what
+`tools/build.sh` does.
 
 **A build's own server.** `-scanServerUrl https://<host>:<port>` (or `COMPANION_BUILD_SCAN_SERVER_URL` in the builder's
 environment) writes `companion-build.json` into the Android Gradle project's assets, so the APK's streaming assets

@@ -61,14 +61,42 @@ namespace Companion.Build
             "com.unity.openxr.feature.input.metahandtrackingaim",
         };
 
+        /// <summary>
+        /// The Aura: Android XR's support and session features, and hands. The Hand Interaction profile gives each hand its
+        /// aim and pinch (the rig's rays), and Google's permission list asks no permission for it. XR Hands' joint
+        /// subsystem and Meta's hand aim (the palm-up menu pinch) need HAND_TRACKING, which Android XR's manifest step adds
+        /// for the joint subsystem and the app asks for at start (Companion.Capture's CaptureProfile). Hand features make
+        /// <c>android.hardware.xr.input.hand_tracking</c> a required feature, which the Aura's puck reports. The Khronos
+        /// Simple profile names no extension, so it adds no controller requirement. The see-through feature keeps the
+        /// glasses from opening the app as VR with dimmed lenses (<see cref="SeeThroughFeature"/>).
+        /// </summary>
         static readonly string[] AuraFeatures =
         {
             "com.unity.openxr.feature.androidxr-support",
             "com.unity.openxr.feature.arfoundation-androidxr-session",
             "com.unity.openxr.feature.input.handinteraction",
             "com.unity.openxr.feature.input.khrsimpleprofile",
-            "com.unity.openxr.feature.input.handtracking",
+            HandTrackingSubsystemFeature,
+            "com.unity.openxr.feature.input.metahandtrackingaim",
+            SeeThroughFeature,
         };
+
+        /// <summary>
+        /// The project's own OpenXR feature that asks for the additive blend mode on see-through glasses
+        /// (Companion.Core.OpenXR's <c>SeeThroughDisplayFeature</c>). Without it Unity OpenXR takes the Aura runtime's first
+        /// mode, opaque, and the Aura dims its lenses as for VR.
+        /// </summary>
+        public const string SeeThroughFeature = Companion.Core.OpenXR.SeeThroughDisplayFeature.FeatureId;
+
+        public const string AndroidXrPlaneFeature = "com.unity.openxr.feature.arfoundation-androidxr-plane";
+        public const string AndroidXrRaycastFeature = "com.unity.openxr.feature.arfoundation-androidxr-raycast";
+        public const string AndroidXrOcclusionFeature = "com.unity.openxr.feature.arfoundation-androidxr-occlusion";
+        /// <summary>
+        /// Android XR's camera feature. The Aura build leaves it off. With it on and no AR Camera Manager running, it sets
+        /// the opaque blend mode, which dims the Aura's lenses. Its only uses are passthrough, light estimation and
+        /// dimming; it has no camera images (Unity's Android XR docs: no image capture).
+        /// </summary>
+        public const string AndroidXrCameraFeature = "com.unity.openxr.feature.arfoundation-androidxr-camera";
 
         /// <summary>
         /// Meta XR Core's own OpenXR feature. With the Meta SDK installed it supplies the OpenXR loader (OVRPlugin's), and
@@ -103,9 +131,13 @@ namespace Companion.Build
                     yield return "com.unity.openxr.feature.extension.performance_settings";
                     break;
                 case CompanionDevice.XrealAura:
-                    // Adds SCENE_UNDERSTANDING_COARSE, which the app requests at run time. Never Android XR: Faces.
-                    yield return "com.unity.openxr.feature.arfoundation-androidxr-plane";
-                    yield return "com.unity.openxr.feature.arfoundation-androidxr-raycast";
+                    // Planes add SCENE_UNDERSTANDING_COARSE. Raycasts (depth hits as well as planes) and occlusion add
+                    // SCENE_UNDERSTANDING_FINE. Occlusion is the environment depth that a keyframe carries, as on Quest. The
+                    // app asks for all of them before its scene managers start. Never Android XR: Faces, which asks for
+                    // eye and face tracking.
+                    yield return AndroidXrPlaneFeature;
+                    yield return AndroidXrRaycastFeature;
+                    yield return AndroidXrOcclusionFeature;
                     break;
             }
         }
@@ -181,7 +213,8 @@ namespace Companion.Build
                 case CompanionDevice.XrealAura:
                     return new BuildProfile(product, device, XrRoute.AndroidXR, new[] { OpenXRLoader }, new[] { AndroidXRFeatureSet },
                         AuraFeatures.Concat(ProductFeatures(product, device)), null,
-                        "Android XR feature group: support and session (never Faces, which can crash the Aura).");
+                        "Android XR feature group: support and session, hand interaction and joints, the additive blend mode " +
+                        "(never Faces, which can crash the Aura).");
                 case CompanionDevice.AndroidPhone:
                     return new BuildProfile(product, device, XrRoute.ARCore, new[] { ARCoreLoader }, null, null, null,
                         "AR Foundation with ARCore.");

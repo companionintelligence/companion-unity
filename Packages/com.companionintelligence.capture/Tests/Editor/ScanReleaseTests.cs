@@ -177,11 +177,12 @@ namespace Companion.Capture.Tests
         }
 
         [Test]
-        public void TheQuest_AsksForTheRoomsLayout_AndNoOtherDeviceDoes()
+        public void TheQuestAndTheAura_AskForTheRoomsLayout_AndNoOtherDeviceDoes()
         {
             CollectionAssert.AreEqual(new[] { CaptureProfile.MetaUseScene }, CaptureProfile.ForDeviceId("quest3").ScenePermissions);
             Assert.AreEqual("com.oculus.permission.USE_SCENE", CaptureProfile.MetaUseScene);
-            foreach (string device in new[] { "pico4pro", "aura", "android", "ios", "macos", "editor" })
+            CollectionAssert.Contains(CaptureProfile.ForDeviceId("aura").ScenePermissions, CaptureProfile.AndroidXrSceneUnderstandingCoarse);
+            foreach (string device in new[] { "pico4pro", "android", "ios", "macos", "editor" })
             {
                 CollectionAssert.IsEmpty(CaptureProfile.ForDeviceId(device).ScenePermissions, device);
             }

@@ -33,11 +33,14 @@ namespace Companion.Core.Auth
     public enum DeviceSignInProblem
     {
         None,
-        /// <summary>The app has no usable Scan server address.</summary>
+        /// <summary>The app has no usable address for the server (the Scan server, or CI Portal).</summary>
         NoServer,
         /// <summary>No answer, or a status other than 200: the server could not be reached.</summary>
         Unreachable,
-        /// <summary>The server answered 200 with something other than a sign-in status (a web page): no code sign-in there.</summary>
+        /// <summary>
+        /// No code sign-in there: the server answered 200 with something other than a sign-in status (a web page), or a
+        /// server that always signs in (no status route, as CI Portal) answered 404 for the code.
+        /// </summary>
         NotSupported,
         /// <summary>429: too many sign-in attempts; <see cref="DeviceSignIn.RetryAtMs"/> says when to try again.</summary>
         TooManyRequests,
@@ -59,7 +62,7 @@ namespace Companion.Core.Auth
         SignedOut,
     }
 
-    /// <summary>The sign-in client ids of the Unity apps, as the Scan server knows them.</summary>
+    /// <summary>The sign-in client ids of the Unity apps, as the Scan server and CI Portal know them.</summary>
     public static class DeviceClientIds
     {
         public const string Scan = "companion-unity-scan";
@@ -89,6 +92,11 @@ namespace Companion.Core.Auth
     /// <para>The token is kept in the <see cref="ISignInStore"/> given (one per app and server origin); signing out drops it.
     /// The server keeps no list to revoke. <see cref="ValidateStoredSession"/> checks a kept token with whoami at start.
     /// Neither the device code nor the token is ever logged or put in <see cref="Message"/>.</para>
+    /// <para><b>Other servers.</b> The routes above and the wording ("Scan server") are <see cref="DeviceSignInEndpoints.ScanServer"/>,
+    /// the default. <see cref="DeviceSignInEndpoints.Portal"/> signs in to CI Portal instead (<see cref="PortalSignIn"/> wraps
+    /// it): no status request, a scope in the code request, no whoami. A token reply's <c>refresh_token</c>,
+    /// <c>expires_in</c> (kept as a time on the wall clock) and <c>scope</c> are kept when it has them, and the email and
+    /// name come from the access token's claims when the reply has neither field.</para>
     /// </summary>
     public sealed class DeviceSignIn
     {
@@ -114,6 +122,8 @@ namespace Companion.Core.Auth
         private readonly IHttpTransport _transport;
         private readonly ISignInStore _store;
         private readonly Func<long> _clockMs;
+        private readonly Func<long> _unixTimeMs;
+        private readonly string _logPrefix;
         private CancellationTokenSource _cancel = new CancellationTokenSource();
         // Bumped by Cancel, NewCode, SignOut and every new flow: a reply to an older request is dropped.
         private int _generation;
@@ -127,10 +137,14 @@ namespace Companion.Core.Auth
         /// <summary>
         /// A client for <paramref name="clientId"/> on <paramref name="server"/>, keeping its token in <paramref name="store"/>
         /// (one for this app and server; null keeps it in memory only, as for an app with no server address).
-        /// <paramref name="clockMs"/> is a monotonic clock in milliseconds (a Stopwatch's by default).
+        /// <paramref name="clockMs"/> is a monotonic clock in milliseconds (a Stopwatch's by default), for polls and the
+        /// code's expiry. <paramref name="endpoints"/> are the server's routes and name (null: a Companion Scan server's,
+        /// <see cref="DeviceSignInEndpoints.ScanServer"/>). <paramref name="unixTimeMs"/> is the wall clock in Unix
+        /// milliseconds (the system's by default), for the token's expiry, which is kept across restarts.
         /// </summary>
         public DeviceSignIn(IHttpTransport transport, ISignInStore store, string clientId, EndpointUrl server,
-                            string deviceName, string devicePlatform, Func<long> clockMs = null)
+                            string deviceName, string devicePlatform, Func<long> clockMs = null,
+                            DeviceSignInEndpoints endpoints = null, Func<long> unixTimeMs = null)
         {
             _transport = transport ?? throw new ArgumentNullException(nameof(transport));
             _store = store ?? new MemorySignInStore();
@@ -140,6 +154,11 @@ namespace Companion.Core.Auth
             DeviceName = Field(deviceName);
             DevicePlatform = Field(devicePlatform);
             _clockMs = clockMs ?? MonotonicMs;
+            _unixTimeMs = unixTimeMs ?? UnixTimeMs;
+            Endpoints = endpoints ?? DeviceSignInEndpoints.ScanServer;
+            _logPrefix = "[sign-in] " + ClientId + (Endpoints == DeviceSignInEndpoints.ScanServer ? string.Empty : " (" + Endpoints.ServerLabel + ")") + ": ";
+            // A server without a status route always signs in.
+            if (Endpoints.StatusPath == null) _enabled = true;
             if (!server.IsValid)
             {
                 // Said quietly: an app without a Scan server address is not an error until someone opens the page.
@@ -154,8 +173,10 @@ namespace Companion.Core.Auth
         }
 
         public string ClientId { get; }
-        /// <summary>The Scan server this signs in to. Invalid when the app has no usable address.</summary>
+        /// <summary>The server this signs in to (the Scan server, or CI Portal). Invalid when the app has no usable address.</summary>
         public EndpointUrl Server { get; }
+        /// <summary>The server's routes and what the messages call it: <see cref="DeviceSignInEndpoints.ScanServer"/> by default.</summary>
+        public DeviceSignInEndpoints Endpoints { get; }
         /// <summary>The server's origin (<c>https://host:port</c>), which the token is kept for.</summary>
         public string Origin => SettingsSignInStore.OriginOf(Server);
         /// <summary>What the code request names the device as, trimmed to 64 characters.</summary>
@@ -188,7 +209,10 @@ namespace Companion.Core.Auth
         /// <summary>True once whoami (or a sign-in in this run) confirmed the kept token.</summary>
         public bool Verified { get; private set; }
 
-        /// <summary>The server's answer to its sign-in status, once asked: true, false, or null (not asked, or no answer).</summary>
+        /// <summary>
+        /// The server's answer to its sign-in status, once asked: true, false, or null (not asked, or no answer). Always
+        /// true for a server without a status route (<see cref="DeviceSignInEndpoints.StatusPath"/> null).
+        /// </summary>
         public bool? Enabled => _enabled;
 
         /// <summary>True while a token is kept for this server.</summary>
@@ -242,7 +266,8 @@ namespace Companion.Core.Auth
 
         /// <summary>
         /// The page opened: signed in already, it stays so (checking the token first if that has not been done in this
-        /// run); a code already shown stays shown; otherwise it asks the server whether sign-in is on, and for a code.
+        /// run and the server has whoami); a code already shown stays shown; otherwise it asks the server whether sign-in
+        /// is on (when it has a status route), and for a code.
         /// </summary>
         public void Begin()
         {
@@ -254,7 +279,7 @@ namespace Companion.Core.Auth
             if (State == DeviceSignInState.Checking || State == DeviceSignInState.ShowingCode) return;
             if (HasToken)
             {
-                if (!Verified) ValidateStoredSession();
+                if (!Verified && Endpoints.WhoAmIPath != null) ValidateStoredSession();
                 else SetState(DeviceSignInState.SignedIn, string.Empty);
                 return;
             }
@@ -313,15 +338,16 @@ namespace Companion.Core.Auth
         /// <summary>
         /// Checks a kept token with whoami (the app does this at start): 200 keeps it, and the account's name and email are
         /// brought up to date; 401 or 403 drops it (Idle, <see cref="DeviceSignInProblem.SessionEnded"/>); no answer keeps it
-        /// unverified, since the server may only be out of reach.
+        /// unverified, since the server may only be out of reach. A server without whoami
+        /// (<see cref="DeviceSignInEndpoints.WhoAmIPath"/> null) has nothing to check it with: the token stays as it is.
         /// </summary>
         public void ValidateStoredSession()
         {
-            if (!Server.IsValid || !HasToken) return;
+            if (!Server.IsValid || !HasToken || Endpoints.WhoAmIPath == null) return;
             int generation = NextFlow();
             string token = AccessToken;
             SetState(DeviceSignInState.Checking, "Checking your sign-in…");
-            Send(HttpCall.Get(Server.Combine(WhoAmIPath)).WithBearer(token), reply =>
+            Send(HttpCall.Get(Server.Combine(Endpoints.WhoAmIPath)).WithBearer(token), reply =>
             {
                 if (generation != _generation) return;
                 switch (ReadWhoAmI(reply, token))
@@ -347,6 +373,9 @@ namespace Companion.Core.Auth
         /// A Scan-server request came back 401. Says through <paramref name="needsSignIn"/> whether to show the sign-in page:
         /// with a token kept, whoami decides (a refused token is dropped, and then yes); without one, yes when the server
         /// says sign-in is on. No while another such check is out, or when the server cannot be asked.
+        /// <para>A server without whoami cannot check a kept token: the answer is no, at once (CI Portal's tokens are renewed
+        /// instead, <see cref="PortalSignIn.RenewAfterUnauthorizedAsync(string, CancellationToken)"/>). A server without a status
+        /// route always signs in: with no token kept, the answer is yes, at once.</para>
         /// </summary>
         public void HandleUnauthorized(Action<bool> needsSignIn)
         {
@@ -356,11 +385,16 @@ namespace Companion.Core.Auth
                 needsSignIn(false);
                 return;
             }
+            if (HasToken ? Endpoints.WhoAmIPath == null : Endpoints.StatusPath == null)
+            {
+                needsSignIn(!HasToken);
+                return;
+            }
             _unauthorizedInFlight = true;
             if (HasToken)
             {
                 string token = AccessToken;
-                Send(HttpCall.Get(Server.Combine(WhoAmIPath)).WithBearer(token), reply =>
+                Send(HttpCall.Get(Server.Combine(Endpoints.WhoAmIPath)).WithBearer(token), reply =>
                 {
                     _unauthorizedInFlight = false;
                     bool wasCurrent = AccessToken == token;
@@ -377,7 +411,7 @@ namespace Companion.Core.Auth
                 }, cancellable: false);
                 return;
             }
-            Send(HttpCall.Get(Server.Combine(StatusPath)), reply =>
+            Send(HttpCall.Get(Server.Combine(Endpoints.StatusPath)), reply =>
             {
                 _unauthorizedInFlight = false;
                 bool known = TryReadStatus(reply, out bool enabled, out _, out _);
@@ -391,13 +425,13 @@ namespace Companion.Core.Auth
         private void StartFlow(bool skipStatus)
         {
             int generation = NextFlow();
-            if (skipStatus)
+            if (skipStatus || Endpoints.StatusPath == null)
             {
                 RequestCode(generation);
                 return;
             }
-            SetState(DeviceSignInState.Checking, "Checking the Scan server…");
-            Send(HttpCall.Get(Server.Combine(StatusPath)), reply =>
+            SetState(DeviceSignInState.Checking, "Checking the " + Label + "…");
+            Send(HttpCall.Get(Server.Combine(Endpoints.StatusPath)), reply =>
             {
                 if (generation != _generation) return;
                 if (!TryReadStatus(reply, out bool enabled, out DeviceSignInProblem problem, out string why))
@@ -410,7 +444,7 @@ namespace Companion.Core.Auth
                 if (!enabled)
                 {
                     Log("the server needs no sign-in");
-                    SetProblem(DeviceSignInState.NotNeeded, DeviceSignInProblem.None, "This Scan server needs no sign-in.");
+                    SetProblem(DeviceSignInState.NotNeeded, DeviceSignInProblem.None, "This " + Label + " needs no sign-in.");
                     return;
                 }
                 RequestCode(generation);
@@ -420,8 +454,10 @@ namespace Companion.Core.Auth
         private void RequestCode(int generation)
         {
             SetState(DeviceSignInState.Checking, "Getting a code…");
-            string body = MiniJson.Object(("client_id", ClientId), ("device_name", DeviceName), ("device_platform", DevicePlatform));
-            Send(HttpCall.PostJson(Server.Combine(CodePath), body), reply =>
+            string body = Endpoints.Scope == null
+                ? MiniJson.Object(("client_id", ClientId), ("device_name", DeviceName), ("device_platform", DevicePlatform))
+                : MiniJson.Object(("client_id", ClientId), ("scope", Endpoints.Scope), ("device_name", DeviceName), ("device_platform", DevicePlatform));
+            Send(HttpCall.PostJson(Server.Combine(Endpoints.CodePath), body), reply =>
             {
                 if (generation != _generation) return;
                 long now = _clockMs();
@@ -434,26 +470,32 @@ namespace Companion.Core.Auth
                 switch (reply.Status)
                 {
                     case 404:
+                        if (Endpoints.StatusPath == null)
+                        {
+                            // A server that always signs in has the route: a 404 is another server at this address.
+                            SetProblem(DeviceSignInState.Failed, DeviceSignInProblem.NotSupported, "The " + Label + " has no sign-in with a code at this address: is the address right?");
+                            return;
+                        }
                         _enabled = false;
-                        SetProblem(DeviceSignInState.NotNeeded, DeviceSignInProblem.None, "This Scan server needs no sign-in.");
+                        SetProblem(DeviceSignInState.NotNeeded, DeviceSignInProblem.None, "This " + Label + " needs no sign-in.");
                         return;
                     case 429:
                         RetryAtMs = now + RetryAfterSeconds(reply) * 1000L;
                         SetProblem(DeviceSignInState.Failed, DeviceSignInProblem.TooManyRequests, TooManyMessage(RetryAtMs - now));
                         return;
                     case 503:
-                        SetProblem(DeviceSignInState.Failed, DeviceSignInProblem.Unavailable, "Sign-in is not available on the Scan server right now. Try again later.");
+                        SetProblem(DeviceSignInState.Failed, DeviceSignInProblem.Unavailable, "Sign-in is not available on the " + Label + " right now. Try again later.");
                         return;
                     case 400:
                         if (error == "invalid_client")
-                            SetProblem(DeviceSignInState.Failed, DeviceSignInProblem.InvalidClient, "The Scan server does not know this app (" + ClientId + ").");
+                            SetProblem(DeviceSignInState.Failed, DeviceSignInProblem.InvalidClient, "The " + Label + " does not know this app (" + ClientId + ").");
                         else if (error == "invalid_request")
-                            SetProblem(DeviceSignInState.Failed, DeviceSignInProblem.InvalidRequest, "The Scan server refused the request for a code (invalid_request).");
+                            SetProblem(DeviceSignInState.Failed, DeviceSignInProblem.InvalidRequest, "The " + Label + " refused the request for a code (invalid_request).");
                         else
-                            SetProblem(DeviceSignInState.Failed, DeviceSignInProblem.Refused, "The Scan server refused to give a code (" + Describe(reply) + ").");
+                            SetProblem(DeviceSignInState.Failed, DeviceSignInProblem.Refused, "The " + Label + " refused to give a code (" + Describe(reply) + ").");
                         return;
                 }
-                SetProblem(DeviceSignInState.Failed, DeviceSignInProblem.Unreachable, "Couldn't get a code from the Scan server (" + Describe(reply) + ").");
+                SetProblem(DeviceSignInState.Failed, DeviceSignInProblem.Unreachable, "Couldn't get a code from the " + Label + " (" + Describe(reply) + ").");
             });
         }
 
@@ -468,7 +510,7 @@ namespace Companion.Core.Auth
             if (string.IsNullOrEmpty(deviceCode) || string.IsNullOrWhiteSpace(userCode) || userCode.Length > 32 ||
                 !IsWebAddress(uri) || !hasExpiry || expiresIn < 1)
             {
-                SetProblem(DeviceSignInState.Failed, DeviceSignInProblem.BadReply, "The Scan server's code was not usable.");
+                SetProblem(DeviceSignInState.Failed, DeviceSignInProblem.BadReply, "The " + Label + "'s code was not usable.");
                 return;
             }
             _deviceCode = deviceCode;
@@ -488,7 +530,7 @@ namespace Companion.Core.Auth
             _pollInFlight = true;
             Polls++;
             string body = MiniJson.Object(("grant_type", DeviceCodeGrantType), ("device_code", _deviceCode), ("client_id", ClientId));
-            Send(HttpCall.PostJson(Server.Combine(TokenPath), body), reply =>
+            Send(HttpCall.PostJson(Server.Combine(Endpoints.TokenPath), body), reply =>
             {
                 if (generation != _generation) return;
                 _pollInFlight = false;
@@ -523,16 +565,16 @@ namespace Companion.Core.Auth
                             return;
                         case "invalid_grant":
                             EndCode();
-                            SetProblem(DeviceSignInState.Failed, DeviceSignInProblem.InvalidGrant, "The Scan server no longer takes this code. Get a new code to try again.");
+                            SetProblem(DeviceSignInState.Failed, DeviceSignInProblem.InvalidGrant, "The " + Label + " no longer takes this code. Get a new code to try again.");
                             return;
                         case "invalid_client":
                             EndCode();
-                            SetProblem(DeviceSignInState.Failed, DeviceSignInProblem.InvalidClient, "The Scan server does not know this app (" + ClientId + ").");
+                            SetProblem(DeviceSignInState.Failed, DeviceSignInProblem.InvalidClient, "The " + Label + " does not know this app (" + ClientId + ").");
                             return;
                         case "invalid_request":
                         case "unsupported_grant_type":
                             EndCode();
-                            SetProblem(DeviceSignInState.Failed, DeviceSignInProblem.InvalidRequest, "The Scan server refused the sign-in request (" + error + ").");
+                            SetProblem(DeviceSignInState.Failed, DeviceSignInProblem.InvalidRequest, "The " + Label + " refused the sign-in request (" + error + ").");
                             return;
                     }
                 }
@@ -550,20 +592,35 @@ namespace Companion.Core.Auth
 
         private void TakeToken(string json)
         {
-            MiniJson.TryGetString(json, "access_token", out string token);
-            MiniJson.TryGetString(json, "token_type", out string type);
-            if (string.IsNullOrEmpty(token) || (type != null && !string.Equals(type, "Bearer", StringComparison.OrdinalIgnoreCase)))
+            if (!TokenReply.TryRead(json, _unixTimeMs(), out string token, out string refreshToken, out long expiresAtUnixMs, out string scope))
             {
                 EndCode();
-                SetProblem(DeviceSignInState.Failed, DeviceSignInProblem.BadReply, "The Scan server's sign-in reply was not usable.");
+                SetProblem(DeviceSignInState.Failed, DeviceSignInProblem.BadReply, "The " + Label + "'s sign-in reply was not usable.");
                 return;
             }
-            MiniJson.TryGetString(json, "email", out string email);
-            MiniJson.TryGetString(json, "name", out string name);
+            // The reply's email and name when it has the fields (a null too, as a Scan server sends it); else the access
+            // token's claims (CI Portal's reply has neither, its JWT has both).
+            bool hasEmail = MiniJson.TryGetStringOrNull(json, "email", out string email);
+            bool hasName = MiniJson.TryGetStringOrNull(json, "name", out string name);
+            if (!hasEmail || !hasName)
+            {
+                string claims = JwtClaims.PayloadJson(token);
+                if (!hasEmail) MiniJson.TryGetString(claims, "email", out email);
+                if (!hasName) MiniJson.TryGetString(claims, "name", out name);
+            }
             EndCode();
-            _store.Session = new ShellSession { token = token, server = Origin, email = email, name = name };
+            _store.Session = new ShellSession
+            {
+                token = token,
+                server = Origin,
+                email = email,
+                name = name,
+                refreshToken = refreshToken,
+                expiresAtUnixMs = expiresAtUnixMs,
+                scope = scope,
+            };
             Verified = true;
-            Log("signed in");
+            Log("signed in" + (refreshToken != null ? " (with a refresh token)" : string.Empty));
             SetProblem(DeviceSignInState.SignedIn, DeviceSignInProblem.None, string.Empty);
         }
 
@@ -627,7 +684,8 @@ namespace Companion.Core.Auth
                     bool hasName = MiniJson.TryGetStringOrNull(reply.Text, "name", out string name);
                     if ((hasEmail && email != session.email) || (hasName && name != session.name))
                     {
-                        _store.Session = new ShellSession { token = token, server = Origin, email = hasEmail ? email : session.email, name = hasName ? name : session.name };
+                        // Only the account changes: a refresh token, expiry and scope kept with the token stay.
+                        _store.Session = session.WithAccount(hasEmail ? email : session.email, hasName ? name : session.name);
                     }
                 }
                 return WhoAmI.Valid;
@@ -648,13 +706,13 @@ namespace Companion.Core.Auth
             if (reply.Status != 200 || reply.Cancelled || reply.TimedOut)
             {
                 problem = DeviceSignInProblem.Unreachable;
-                why = "Couldn't reach the Scan server (" + Describe(reply) + ").";
+                why = "Couldn't reach the " + Label + " (" + Describe(reply) + ").";
                 return false;
             }
             if (!MiniJson.TryGetBool(reply.Text, "enabled", out enabled))
             {
                 problem = DeviceSignInProblem.NotSupported;
-                why = "The Scan server did not say whether it signs in with a code: is the address right, and the server up to date?";
+                why = "The " + Label + " did not say whether it signs in with a code: is the address right, and the server up to date?";
                 return false;
             }
             problem = DeviceSignInProblem.None;
@@ -671,7 +729,7 @@ namespace Companion.Core.Auth
         }
 
         /// <summary>What a failed reply was, for a message: "HTTP 503", "HTTP 400: invalid_request", or the transport's error.</summary>
-        private static string Describe(HttpReply reply)
+        internal static string Describe(HttpReply reply)
         {
             if (reply.Cancelled) return "cancelled";
             if (reply.TimedOut) return "no answer in time";
@@ -711,7 +769,7 @@ namespace Companion.Core.Auth
             task.ContinueWith(t => handle(ReplyOf(t)), CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
         }
 
-        private static HttpReply ReplyOf(Task<HttpReply> task)
+        internal static HttpReply ReplyOf(Task<HttpReply> task)
         {
             if (task.Status == TaskStatus.RanToCompletion && task.Result != null) return task.Result;
             if (task.IsCanceled) return new HttpReply { Status = 0, Error = "Cancelled.", Cancelled = true };
@@ -737,7 +795,10 @@ namespace Companion.Core.Auth
             Changed?.Invoke();
         }
 
-        private const string NoServerMessage = "Sign-in needs a Scan server address, and this app has none set.";
+        /// <summary>What the messages call the server: "Scan server", "CI Portal".</summary>
+        private string Label => Endpoints.ServerLabel;
+
+        private string NoServerMessage => "Sign-in needs a " + Label + " address, and this app has none set.";
 
         private static string TooManyMessage(long waitMs)
         {
@@ -745,7 +806,31 @@ namespace Companion.Core.Auth
             return "Too many sign-in attempts. Try again in " + seconds.ToString(CultureInfo.InvariantCulture) + " s.";
         }
 
-        private void Log(string what) => CoreLog.Info("[sign-in] " + ClientId + ": " + what);
+        private void Log(string what) => CoreLog.Info(_logPrefix + what);
+
+        // ── For PortalSignIn ─────────────────────────────────────────────────────────────────────────────────────────
+
+        /// <summary>
+        /// The kept sign-in was refused where it is renewed (CI Portal said <c>invalid_grant</c>): drops it, both tokens, and
+        /// goes Idle with <see cref="DeviceSignInProblem.SessionEnded"/>, as a refused whoami does. A code being asked for or
+        /// shown for a new sign-in carries on.
+        /// </summary>
+        internal void EndSession()
+        {
+            _store.Session = null;
+            Verified = false;
+            Log("the kept sign-in was refused; it is dropped");
+            if (State == DeviceSignInState.ShowingCode || State == DeviceSignInState.Checking)
+            {
+                Changed?.Invoke();
+                return;
+            }
+            Abandon();
+            SetProblem(DeviceSignInState.Idle, DeviceSignInProblem.SessionEnded, "Your sign-in has ended. Sign in again.");
+        }
+
+        /// <summary>The server took the kept sign-in again (CI Portal renewed its token): it is <see cref="Verified"/>.</summary>
+        internal void MarkVerified() => Verified = true;
 
         // ── Helpers ──────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -789,5 +874,7 @@ namespace Companion.Core.Auth
         private static readonly double TicksToMs = 1000.0 / Stopwatch.Frequency;
 
         private static long MonotonicMs() => (long)(Stopwatch.GetTimestamp() * TicksToMs);
+
+        private static long UnixTimeMs() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
     }
 }

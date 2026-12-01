@@ -7,7 +7,7 @@ Account's sign-in with a code and a world-space UI kit. Owned by the core sessio
 
 | Assembly | Folder | What it holds |
 | --- | --- | --- |
-| `Companion.Core.Shared` | `Runtime/Shared/` | Engine-free (`noEngineReferences`), so a plain .NET harness can compile it: `ConfigOverrides`, `ISettingsStore`, `MemorySettingsStore`, `CompanionSetting`; `EndpointUrl`, `EndpointCheck`, `CleartextPolicy`; the HTTP seam `IHttpTransport`, `HttpCall`, `HttpReply`; `Pkce`, `SignInReturn`, `ShellSignIn`; the sign-in with a code, `DeviceSignIn` and `SettingsSignInStore`; the QR encoder `QrCode`; `DeviceCatalog`. |
+| `Companion.Core.Shared` | `Runtime/Shared/` | Engine-free (`noEngineReferences`), so a plain .NET harness can compile it: `ConfigOverrides`, `ISettingsStore`, `MemorySettingsStore`, `CompanionSetting`; `EndpointUrl`, `EndpointCheck`, `CleartextPolicy`; the HTTP seam `IHttpTransport`, `HttpCall`, `HttpReply`; `Pkce`, `SignInReturn`, `ShellSignIn`; the sign-in with a code, `DeviceSignIn`, `DeviceSignInEndpoints` and `SettingsSignInStore`; the CI Portal sign-in for Companion Memory, `PortalSignIn` and `IBearerTokenSource`; the QR encoder `QrCode`; `DeviceCatalog`. |
 | `Companion.Core` | `Runtime/` | The engine side: `PlayerPrefsSettingsStore`, `ServiceEndpoints`, `HttpsRequests`, `UnityHttpTransport`, `BuildIdentity`, `CompanionAccount` (an app's Companion Account on its Scan server), and `CoreRuntime`, which at start makes PlayerPrefs the settings store and `Debug.isDebugBuild` the development flag. |
 | `Companion.Core.UI` | `Runtime/UI/` | World-space uGUI: `WorldUi`, `WorldPanel` (with `PanelStyle.Wide` and `.Handheld`), `UiTheme`, `UiSounds`; the sign-in page `AccountPage` and `QrTexture`. |
 | `Companion.Core.XR` | `Runtime/XR/` | `CompanionRig`, `RigInput`, `HandDeviceSelector`, `HandPanelAnchor`, `RigHaptics`, `UiFeedback`, `XrInputDiagnostics`, `PhoneTrackingFallback`, `DesktopLook`, `XrRuntimeInfo`, `ProductInfoPanel`. |
@@ -101,7 +101,7 @@ buffers. On additive see-through displays (`DisplayKind.OpticalSeeThrough`) `UiT
 text over a fill the glasses show as nearly clear. Text uses Unity's built-in runtime font, so no font assets are
 needed yet; Manrope (the CI canon) is a follow-up.
 
-## Portal sign-in
+## Portal sign-in through a browser (PKCE)
 
 `ShellSignIn` is the client half of the sign-in Companion-Scan's Quest app uses: PKCE (S256), the system browser,
 a one-time code handed back through the app's URL scheme, and an exchange for a bearer token. It is client code with
@@ -163,6 +163,48 @@ Compass and Avatar sign in against the Scan server's address in `ServiceEndpoint
 **Tests.** `DeviceSignInTests` (the client against an in-memory server, `Tests/PlayMode/FakeSignInServer.cs`, on a test
 clock), `SignInStoreTests`, `QrCodeTests` (the golden matrices in `Tests/Fixtures~/qr-golden`) and `AccountPageTests`
 in EditMode; each app's PlayMode tests press the page's buttons with the rig's ray, a pinch or a tap.
+
+## Sign in with CI Portal (Companion Memory)
+
+Companion Memory takes CI Portal's access tokens only, so Memory calls need a Portal sign-in. `PortalSignIn`
+(engine-free) is that sign-in: the same code and QR flow as above, run against the Portal's device grant, and the
+access token's renewal with its refresh token. It is client code with tests against an in-memory Portal; no app uses
+it yet (Compass's `MemoryConnection` taking an `IBearerTokenSource` is the next step, and `AccountPage` shows a
+`CompanionAccount`, not this). The Portal's routes, under its origin:
+
+| Route | Sends | Answers |
+| --- | --- | --- |
+| `POST /api/auth/device/code` | `{client_id, scope: "openid profile email", device_name, device_platform}` | `{device_code, user_code, verification_uri, verification_uri_complete, expires_in, interval}`; 400 `invalid_client` or `invalid_scope`, 429 with `Retry-After`. No status route: the Portal always signs in. |
+| `POST /api/auth/device/token` | `{grant_type: "urn:ietf:params:oauth:grant-type:device_code", device_code, client_id}` | 200 `{access_token (a JWT), token_type: "Bearer", expires_in, refresh_token, scope}`; 400 `authorization_pending`, `slow_down`, `access_denied`, `expired_token` or `invalid_grant` |
+| `POST /api/auth/oauth2/token` | form-encoded `grant_type=refresh_token&refresh_token=…&client_id=…` (a public client: no secret) | 200 with a new access token and a new refresh token; 401 `invalid_grant` or `invalid_client` once the refresh token was used, ran out or was revoked, or the Memory picked for it is no longer the person's |
+
+- **`DeviceSignInEndpoints`** says where a `DeviceSignIn` sends its requests and what its messages call the server.
+  `ScanServer`, the default, is the Scan server's table above, unchanged. `Portal` has no status route (so a 404 for a
+  code means a wrong address, not "no sign-in needed"), no whoami, and asks for the scope. A token reply's
+  `refresh_token`, `expires_in` (kept as a time on the wall clock, `ShellSession.expiresAtUnixMs`) and `scope` are kept
+  when it has them; the email and name come from the JWT's claims when the reply has neither field.
+- **`PortalSignIn`** wraps a `DeviceSignIn` set up for the Portal (`SignIn`, for the page; `Tick` each frame) with a
+  `SettingsSignInStore` per Portal origin and client id, under the same keys as above. The session JSON gains
+  `refresh_token`, `expires_at_ms` and `scope`, written only when present, so sessions kept before load as they were.
+  - `GetAccessTokenAsync` hands out the access token, renewing it first when it has 60 s or less left.
+  - `RenewAfterUnauthorizedAsync(refusedToken)` renews once after a Memory 401; true means retry once with the new token.
+  - Each refresh token works once. The new pair is kept before the new access token is handed out, only one renewal
+    runs at a time (callers who need one meanwhile get the same answer), and a caller who stops waiting does not abort it.
+  - `invalid_grant` or `invalid_client` drops both tokens: `SignIn` goes Idle with `SessionEnded`, and `LastRenewal` is
+    `SignInNeeded`. No answer, 408, 429 or 5xx keeps them (`Unreachable`), and the next try waits 10 s.
+  - `MemoryAudience` is the token's `urn:ci:device:<id>` audience, there when the person picked one of their Memories
+    while approving; null otherwise, and a Memory refuses a token addressed to none.
+  - The JWT's signature is not checked on the device: Memory checks it.
+  - `SignOut` drops both tokens. No revocation route is called.
+- **`IBearerTokenSource`** is what a Memory client needs: `GetAccessTokenAsync` and
+  `RenewAfterUnauthorizedAsync(refusedToken)`. Call both from the main thread.
+- The client ids are the same three (`companion-unity-compass`, `companion-unity-scan`, `companion-unity-avatar`). The
+  tokens are in PlayerPrefs, plain text, as the Scan server's are; the Android Keystore and the iOS Keychain are a
+  follow-up.
+
+**Tests.** `PortalSignInTests` (against `Tests/PlayMode/FakePortal.cs`, which issues JWTs with the Portal's claims and
+spends each refresh token once) and `SignInTokensTests` (the profiles, the kept session, token replies and JWTs, the
+form body) in EditMode.
 
 ## Third-party code
 

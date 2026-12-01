@@ -15,7 +15,8 @@ namespace Companion.Core.Auth
 
     /// <summary>
     /// The session a finished sign-in gives: a bearer token for one server's origin, and the account it belongs to.
-    /// Never log or show <see cref="token"/>.
+    /// A CI Portal sign-in (<see cref="PortalSignIn"/>) also keeps the refresh token that renews it, and when it runs out.
+    /// Never log or show <see cref="token"/> or <see cref="refreshToken"/>.
     /// </summary>
     [Serializable]
     public sealed class ShellSession
@@ -25,6 +26,24 @@ namespace Companion.Core.Auth
         public string email;
         /// <summary>The account's display name, or null when the server has none.</summary>
         public string name;
+        /// <summary>The refresh token that renews <see cref="token"/>, or null when the server gave none. CI Portal's work once each.</summary>
+        public string refreshToken;
+        /// <summary>When <see cref="token"/> runs out, in Unix milliseconds on this device's clock; 0 when the server did not say.</summary>
+        public long expiresAtUnixMs;
+        /// <summary>The scope the token was granted (space-separated, such as <c>openid profile email</c>), or null.</summary>
+        public string scope;
+
+        /// <summary>A copy with another email and name: everything else, the tokens too, stays.</summary>
+        internal ShellSession WithAccount(string newEmail, string newName) => new ShellSession
+        {
+            token = token,
+            server = server,
+            email = newEmail,
+            name = newName,
+            refreshToken = refreshToken,
+            expiresAtUnixMs = expiresAtUnixMs,
+            scope = scope,
+        };
     }
 
     /// <summary>

@@ -43,18 +43,34 @@ namespace Companion.Capture
     /// The Scan server's capture-session routes (ScanServer has the table), as coroutines on the main thread. The
     /// address is an EndpointCheck from Companion Core's ServiceEndpoints (CompanionService.ScanServer), so a release
     /// build only ever sends to an https address. From the Aura scaffold's CompanionClient.
+    ///
+    /// Every request but /health carries `Authorization: Bearer <token>` while there is a token: the app's Companion
+    /// Account session on this server (core's CompanionAccount), read at each request, so a sign-in during a scan reaches
+    /// its next keyframe. A 401 is reported through Unauthorized, so the app can offer the sign-in.
     public sealed class ScanServerClient
     {
         private readonly EndpointCheck _endpoint;
-        private readonly string _bearerToken;
+        private readonly Func<string> _bearerToken;
         private UnityWebRequest _inflight;
         private int _cancelGeneration;
 
+        /// A client that sends <paramref name="bearerToken"/> (when not empty) with each request.
         public ScanServerClient(EndpointCheck endpoint, string bearerToken)
         {
             _endpoint = endpoint;
-            _bearerToken = bearerToken ?? "";
+            string token = bearerToken ?? "";
+            _bearerToken = () => token;
         }
+
+        /// A client that asks <paramref name="bearerToken"/> for the token at each request (null or empty: none is sent).
+        public ScanServerClient(EndpointCheck endpoint, Func<string> bearerToken)
+        {
+            _endpoint = endpoint;
+            _bearerToken = bearerToken ?? (() => "");
+        }
+
+        /// Raised when the server answers a request with 401 (on the main thread), before the request's own callback.
+        public event Action<ApiResult> Unauthorized;
 
         public bool IsUsable => _endpoint.IsUsable;
         public string Address => _endpoint.UrlOrUnavailable("Scan server");
@@ -77,7 +93,7 @@ namespace Companion.Capture
                 Authorize(request);
                 yield return request.SendWebRequest();
 
-                ApiResult result = ApiResult.From(request);
+                ApiResult result = Seen(ApiResult.From(request));
                 string sessionId = null;
                 if (result.Ok && !ScanServer.TryParseSessionId(result.Body, out sessionId))
                 {
@@ -118,7 +134,7 @@ namespace Companion.Capture
                     _inflight = request;
                     yield return request.SendWebRequest();
                     _inflight = null;
-                    result = ApiResult.From(request);
+                    result = Seen(ApiResult.From(request));
                 }
 
                 if (result.Ok || generation != _cancelGeneration || !UploadPolicy.IsRetryable(result.Status)) break;
@@ -150,7 +166,7 @@ namespace Companion.Capture
                 request.timeout = UploadPolicy.ControlTimeoutSeconds;
                 Authorize(request);
                 yield return request.SendWebRequest();
-                done(ApiResult.From(request));
+                done(Seen(ApiResult.From(request)));
             }
         }
 
@@ -192,7 +208,7 @@ namespace Companion.Capture
                     _inflight = request;
                     yield return request.SendWebRequest();
                     _inflight = null;
-                    result = ApiResult.From(request);
+                    result = Seen(ApiResult.From(request));
                 }
                 if (result.Ok || generation != _cancelGeneration || !UploadPolicy.IsRetryable(result.Status)) break;
                 yield return new WaitForSecondsRealtime(UploadPolicy.BackoffSeconds(attempt));
@@ -221,7 +237,7 @@ namespace Companion.Capture
                 request.timeout = UploadPolicy.ControlTimeoutSeconds;
                 Authorize(request);
                 yield return request.SendWebRequest();
-                done(ApiResult.From(request));
+                done(Seen(ApiResult.From(request)));
             }
         }
 
@@ -254,7 +270,7 @@ namespace Companion.Capture
                 request.timeout = timeoutSeconds;
                 Authorize(request);
                 yield return request.SendWebRequest();
-                done(ApiResult.From(request));
+                done(Seen(ApiResult.From(request)));
             }
         }
 
@@ -272,7 +288,7 @@ namespace Companion.Capture
                 request.timeout = UploadPolicy.ControlTimeoutSeconds;
                 Authorize(request);
                 yield return request.SendWebRequest();
-                done(ApiResult.From(request));
+                done(Seen(ApiResult.From(request)));
             }
         }
 
@@ -295,7 +311,7 @@ namespace Companion.Capture
                 request.timeout = UploadPolicy.ControlTimeoutSeconds;
                 Authorize(request);
                 yield return request.SendWebRequest();
-                ApiResult result = ApiResult.From(request);
+                ApiResult result = Seen(ApiResult.From(request));
                 result.Body = null;
                 done(result, result.Ok ? request.downloadHandler.data : null);
             }
@@ -336,7 +352,7 @@ namespace Companion.Capture
                 request.timeout = UploadPolicy.ControlTimeoutSeconds;
                 Authorize(request);
                 yield return request.SendWebRequest();
-                done(ApiResult.From(request));
+                done(Seen(ApiResult.From(request)));
             }
         }
 
@@ -358,7 +374,15 @@ namespace Companion.Capture
 
         private void Authorize(UnityWebRequest request)
         {
-            if (_bearerToken.Length > 0) request.SetRequestHeader("Authorization", "Bearer " + _bearerToken);
+            string token = _bearerToken();
+            if (!string.IsNullOrEmpty(token)) request.SetRequestHeader("Authorization", "Bearer " + token);
+        }
+
+        /// Reports a 401 before the request's own callback sees it.
+        private ApiResult Seen(ApiResult result)
+        {
+            if (result.Status == 401) Unauthorized?.Invoke(result);
+            return result;
         }
     }
 }

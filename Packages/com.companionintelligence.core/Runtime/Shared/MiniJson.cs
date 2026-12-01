@@ -6,7 +6,8 @@ namespace Companion.Core
 {
     /// <summary>
     /// Just enough JSON for small request bodies and flat replies, without Unity's JsonUtility: write an object of
-    /// string fields, and read one top-level string field from an object. Nested values are skipped, not read.
+    /// string fields, and read one top-level string, number or boolean field from an object. Nested values are skipped,
+    /// not read.
     /// </summary>
     internal static class MiniJson
     {
@@ -58,38 +59,115 @@ namespace Companion.Core
         public static bool TryGetString(string json, string key, out string value)
         {
             value = null;
-            if (string.IsNullOrEmpty(json)) return false;
-            int i = 0;
             try
             {
-                SkipSpace(json, ref i);
-                if (i >= json.Length || json[i] != '{') return false;
-                i++;
-                while (true)
-                {
-                    SkipSpace(json, ref i);
-                    if (i < json.Length && json[i] == '}') return false;
-                    string name = ReadString(json, ref i);
-                    SkipSpace(json, ref i);
-                    if (i >= json.Length || json[i] != ':') return false;
-                    i++;
-                    SkipSpace(json, ref i);
-                    if (name == key)
-                    {
-                        if (i < json.Length && json[i] == '"') { value = ReadString(json, ref i); return true; }
-                        return false;
-                    }
-                    SkipValue(json, ref i);
-                    SkipSpace(json, ref i);
-                    if (i < json.Length && json[i] == ',') { i++; continue; }
-                    return false;
-                }
+                if (!TryFind(json, key, out int i)) return false;
+                if (i < json.Length && json[i] == '"') { value = ReadString(json, ref i); return true; }
+                return false;
             }
             catch (FormatException)
             {
                 value = null;
                 return false;
             }
+        }
+
+        /// <summary>
+        /// A top-level field that may be a string or null: true with the string, or true with null for a JSON null; false
+        /// when the field is absent, another type, or the text unparsable.
+        /// </summary>
+        public static bool TryGetStringOrNull(string json, string key, out string value)
+        {
+            value = null;
+            try
+            {
+                if (!TryFind(json, key, out int i)) return false;
+                if (i < json.Length && json[i] == '"') { value = ReadString(json, ref i); return true; }
+                return ReadBare(json, i) == "null";
+            }
+            catch (FormatException)
+            {
+                value = null;
+                return false;
+            }
+        }
+
+        /// <summary>The number value of a top-level field of a JSON object; false when absent, not a number or unparsable.</summary>
+        public static bool TryGetNumber(string json, string key, out double value)
+        {
+            value = 0;
+            try
+            {
+                if (!TryFind(json, key, out int i)) return false;
+                string token = ReadBare(json, i);
+                return token.Length > 0 && (token[0] == '-' || char.IsDigit(token[0])) &&
+                       double.TryParse(token, NumberStyles.Float, CultureInfo.InvariantCulture, out value) &&
+                       !double.IsNaN(value) && !double.IsInfinity(value);
+            }
+            catch (FormatException)
+            {
+                value = 0;
+                return false;
+            }
+        }
+
+        /// <summary>The boolean value of a top-level field of a JSON object; false when absent, not true or false, or unparsable.</summary>
+        public static bool TryGetBool(string json, string key, out bool value)
+        {
+            value = false;
+            try
+            {
+                if (!TryFind(json, key, out int i)) return false;
+                string token = ReadBare(json, i);
+                if (token == "true") { value = true; return true; }
+                return token == "false";
+            }
+            catch (FormatException)
+            {
+                value = false;
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Finds a top-level field of a JSON object and gives the index where its value starts; false when the text is
+        /// not an object or has no such field (the first one counts). Throws FormatException for broken JSON before it.
+        /// </summary>
+        private static bool TryFind(string json, string key, out int index)
+        {
+            index = 0;
+            if (string.IsNullOrEmpty(json)) return false;
+            int i = 0;
+            SkipSpace(json, ref i);
+            if (i >= json.Length || json[i] != '{') return false;
+            i++;
+            while (true)
+            {
+                SkipSpace(json, ref i);
+                if (i < json.Length && json[i] == '}') return false;
+                string name = ReadString(json, ref i);
+                SkipSpace(json, ref i);
+                if (i >= json.Length || json[i] != ':') return false;
+                i++;
+                SkipSpace(json, ref i);
+                if (name == key)
+                {
+                    index = i;
+                    return true;
+                }
+                SkipValue(json, ref i);
+                SkipSpace(json, ref i);
+                if (i < json.Length && json[i] == ',') { i++; continue; }
+                return false;
+            }
+        }
+
+        /// <summary>A number, true, false or null from <paramref name="i"/>: the text up to the next delimiter.</summary>
+        private static string ReadBare(string s, int i)
+        {
+            int start = i;
+            while (i < s.Length && s[i] != ',' && s[i] != '}' && s[i] != ']' && !char.IsWhiteSpace(s[i])) i++;
+            return s.Substring(start, i - start);
         }
 
         private static void SkipSpace(string s, ref int i)

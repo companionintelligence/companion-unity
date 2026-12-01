@@ -10,7 +10,7 @@ folder holds only what the Avatar app uses: its scene, app UI and config. The in
 | `build-scenes.txt` | The scenes the builder ships (the first is the start scene). |
 | `Config/` | `AvatarLlm` (Ollama at `https://beta-red.capybara-ulmer.ts.net:11443`, llava:7b, `num_ctx` 4096, reply check `granite3-guardian:2b`), `AvatarVoice` (Speaches at `https://beta-red.capybara-ulmer.ts.net:18000`, self-hosted), `AvatarAi` (both, the model names offered before the server's list is read, the report address). |
 | `Scripts/AvatarApp.cs` | Start-up: the transport policy, the first-run AI notice, the avatar placed in front of the user, push-to-talk, the main panel. |
-| `Scripts/AvatarSettingsPanel.cs` | The settings, on core's world-space UI: the avatar row (`AvatarStylePreference`), then the rows of `AiSettingsModel`. |
+| `Scripts/AvatarSettingsPanel.cs` | The settings, on core's world-space UI: the avatar row (`AvatarStylePreference`), the Companion Account row (core's sign-in page), then the rows of `AiSettingsModel`. |
 | `Editor/OrbPreviewCapture.cs` | Renders the Green Orb at rest, listening, thinking and speaking to PNG files (Companion > Avatar > Capture orb preview). |
 | `Tests/Editor` | The scene's wiring and the config's presets. |
 
@@ -33,6 +33,10 @@ Build for a device with the core builder, for example `tools/build.sh avatar que
   signal.
 - **Settings:** the panel's Settings button, the left controller's menu button, or F1. It opens by itself while the LLM
   or speech server is not usable. The addresses typed there are PlayerPrefs overrides, and Reset removes them.
+- **Companion Account:** the second row of Settings opens core's sign-in page (`AccountPage`; see the core package's
+  README) in the panel, against the Scan server's address (`Companion.Url.ScanServer`, `COMPANION_SCAN_SERVER_URL`, or a
+  build's `-scanServerUrl`); without one, the page says sign-in needs one. The client id is `companion-unity-avatar`. The
+  avatar sends the token nowhere: its LLM and speech servers do not take it and keep their own settings.
 - **First launch:** the AI notice comes first, whatever the server settings are, and Understood closes it for good.
 - Every reply passes the reply check before it is spoken. A withheld reply is replaced by a fixed line, and the
   settings panel's Reply safety check row says why when the check could not run.

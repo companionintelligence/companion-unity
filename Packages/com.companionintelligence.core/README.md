@@ -1,15 +1,15 @@
 # Companion Core (`com.companionintelligence.core`)
 
-What every Companion Unity app shares: the device layer, settings, HTTPS-only networking, Portal sign-in and a
-world-space UI kit. Owned by the core session (see the repo README).
+What every Companion Unity app shares: the device layer, settings, HTTPS-only networking, Portal sign-in, the Companion
+Account's sign-in with a code and a world-space UI kit. Owned by the core session (see the repo README).
 
 ## Assemblies
 
 | Assembly | Folder | What it holds |
 | --- | --- | --- |
-| `Companion.Core.Shared` | `Runtime/Shared/` | Engine-free (`noEngineReferences`), so a plain .NET harness can compile it: `ConfigOverrides`, `ISettingsStore`, `MemorySettingsStore`, `CompanionSetting`; `EndpointUrl`, `EndpointCheck`, `CleartextPolicy`; the HTTP seam `IHttpTransport`, `HttpCall`, `HttpReply`; `Pkce`, `SignInReturn`, `ShellSignIn`; `DeviceCatalog`. |
-| `Companion.Core` | `Runtime/` | The engine side: `PlayerPrefsSettingsStore`, `ServiceEndpoints`, `HttpsRequests`, `UnityHttpTransport`, `BuildIdentity`, and `CoreRuntime`, which at start makes PlayerPrefs the settings store and `Debug.isDebugBuild` the development flag. |
-| `Companion.Core.UI` | `Runtime/UI/` | World-space uGUI: `WorldUi`, `WorldPanel` (with `PanelStyle.Wide` and `.Handheld`), `UiTheme`, `UiSounds`. |
+| `Companion.Core.Shared` | `Runtime/Shared/` | Engine-free (`noEngineReferences`), so a plain .NET harness can compile it: `ConfigOverrides`, `ISettingsStore`, `MemorySettingsStore`, `CompanionSetting`; `EndpointUrl`, `EndpointCheck`, `CleartextPolicy`; the HTTP seam `IHttpTransport`, `HttpCall`, `HttpReply`; `Pkce`, `SignInReturn`, `ShellSignIn`; the sign-in with a code, `DeviceSignIn` and `SettingsSignInStore`; the QR encoder `QrCode`; `DeviceCatalog`. |
+| `Companion.Core` | `Runtime/` | The engine side: `PlayerPrefsSettingsStore`, `ServiceEndpoints`, `HttpsRequests`, `UnityHttpTransport`, `BuildIdentity`, `CompanionAccount` (an app's Companion Account on its Scan server), and `CoreRuntime`, which at start makes PlayerPrefs the settings store and `Debug.isDebugBuild` the development flag. |
+| `Companion.Core.UI` | `Runtime/UI/` | World-space uGUI: `WorldUi`, `WorldPanel` (with `PanelStyle.Wide` and `.Handheld`), `UiTheme`, `UiSounds`; the sign-in page `AccountPage` and `QrTexture`. |
 | `Companion.Core.XR` | `Runtime/XR/` | `CompanionRig`, `RigInput`, `HandDeviceSelector`, `HandPanelAnchor`, `RigHaptics`, `UiFeedback`, `XrInputDiagnostics`, `PhoneTrackingFallback`, `DesktopLook`, `XrRuntimeInfo`, `ProductInfoPanel`. |
 | `Companion.Core.XrOperator` | `Runtime/XrOperator/` | Quest development builds only (compiles when the Meta XR Core SDK is installed): Meta XR Operator's Unity scene tools plus `Companion_InputState`, `Companion_Buttons` and `Companion_Panel`, for agents and `tools/quest/quest-ui-test.ps1`. |
 | `Companion.Core.Tests.Editor` | `Tests/Editor/` | EditMode tests. |
@@ -107,3 +107,68 @@ needed yet; Manrope (the CI canon) is a follow-up.
 a one-time code handed back through the app's URL scheme, and an exchange for a bearer token. It is client code with
 tests only: the server must know each Unity app's shell value and return scheme, the deep-link wiring is not done,
 and `PlayerPrefs` is not a secure token store.
+
+## Sign in with a code (Companion Account)
+
+The apps sign in to a Companion Account through their Companion Scan server, with the OAuth device authorization grant
+(RFC 8628): the app shows a short code, and the person approves it on their phone. Nothing is typed on the headset, and
+no browser opens on it. The server's routes, which the client follows as a contract:
+
+| Route | Sends | Answers |
+| --- | --- | --- |
+| `GET /authenticate/status` | | `{"enabled": bool}`. False: this server needs no sign-in, and none is offered. No answer or not 200: "couldn't reach the server". |
+| `POST /authenticate/device/code` | `{client_id, device_name, device_platform}` | `{device_code, user_code, verification_uri, verification_uri_complete, expires_in, interval}`; 400 `invalid_client` or `invalid_request`, 429 with `Retry-After`, 503 `temporarily_unavailable`, 404 when sign-in is off |
+| `POST /authenticate/device/token` | `{grant_type: "urn:ietf:params:oauth:grant-type:device_code", device_code, client_id}` | 200 `{access_token, token_type: "Bearer", expires_in, email, name}`; 400 `authorization_pending`, `slow_down`, `access_denied`, `expired_token` or `invalid_grant` |
+| `GET /authenticate/whoami` | `Authorization: Bearer <token>` | 200 `{sub, email, name, via}` while the token is valid; 401 or 403 once it is not |
+
+- **Client ids** (`DeviceClientIds`): `companion-unity-scan`, `companion-unity-compass` and `companion-unity-avatar`. The
+  device name and platform are `SystemInfo.deviceModel` and `SystemInfo.operatingSystem`, trimmed to 64 characters.
+- **`DeviceSignIn`** (engine-free) is the client, a state machine: Idle, Checking, NotNeeded, ShowingCode, SignedIn,
+  Failed (with a `DeviceSignInProblem`), Expired and Denied. The page calls `Begin`, `NewCode`, `Cancel` and `SignOut`;
+  `Tick` runs each frame. Polls go no faster than the interval, measured from the previous poll's reply; `slow_down`
+  adds 5 s for the rest of that code; a poll with no answer is tried again on the same interval while the code lives;
+  `access_denied`, `expired_token` and `invalid_grant` stop the polls and offer a new code; the code ends once
+  `expires_in` has passed. `ValidateStoredSession` checks a kept token with whoami (401 or 403 drops it; no answer
+  keeps it), and `HandleUnauthorized` says whether a 401 from another request should open the sign-in page.
+- **`SettingsSignInStore`** is an `ISignInStore` per app and server origin (scheme, host and port), on the settings
+  store: PlayerPrefs on a device, under `Companion.Account.<client id>.<escaped origin>.Session` (the token, email and
+  name). A token is only read back for the origin that issued it. PlayerPrefs is plain text in the app's private
+  storage, as for the Portal sign-in; the Android Keystore and the iOS Keychain are a follow-up.
+- **`CompanionAccount`** (engine) is one app's account: it sits on the app's own object, ticks the sign-in (so polls go
+  on while a hand panel is put away), checks a kept token with whoami when the app starts or the Scan server changes, and
+  gives `TokenFor(server)`, the token for that server only. `UseScanServerOf` reads the build's addresses for apps whose
+  start-up does not.
+- **`AccountPage`** (UI) is the page, "Sign in to Companion", built into a panel's content, so the same page works in a
+  headset's hand panel, on a phone's screen card and on a desktop panel. With a code: the code grouped `XXXX-XXXX` in
+  large letters; the QR code of `verification_uri_complete` with the code again beside it, the short
+  `verification_uri` and the time left; "Approve this code on your phone" and what signing in does in that app.
+  Signed in: the account and Sign out. Buttons: Cancel (Back when nothing is under way), New code, Sign out.
+- **`QrCode`** encodes the address (byte mode, level M or the boost above it) and **`QrTexture`** draws it one pixel
+  per module, point filtered, with the 4-module quiet zone.
+- Never logged or shown: the device code and the token. There is no server-side revocation: Sign out discards the
+  token on the device.
+
+What each app does with it:
+
+| App | Where | The token goes |
+| --- | --- | --- |
+| Scan | Settings > Companion Account (and by itself after a 401 when the server has sign-in on) | as `Authorization: Bearer` on every request to that Scan server: sessions, keyframes, finalize, the scan upload, `/infer`, the session list and keyframe images, deletes. Not to `/health`, and never to the detection service. With sign-in off, nothing is sent, as before. |
+| Compass | Settings > Companion Account | nowhere yet: places come from Wikipedia and OpenStreetMap, memories from the person's CI-Server with its own key |
+| Avatar | Settings, the Companion Account row | nowhere yet: the LLM and speech servers keep their own settings |
+
+Compass and Avatar sign in against the Scan server's address in `ServiceEndpoints` (`Companion.Url.ScanServer`,
+`COMPANION_SCAN_SERVER_URL`, or a build's `-scanServerUrl`); without one, the page says sign-in needs one.
+
+**Tests.** `DeviceSignInTests` (the client against an in-memory server, `Tests/PlayMode/FakeSignInServer.cs`, on a test
+clock), `SignInStoreTests`, `QrCodeTests` (the golden matrices in `Tests/Fixtures~/qr-golden`) and `AccountPageTests`
+in EditMode; each app's PlayMode tests press the page's buttons with the rig's ray, a pinch or a tap.
+
+## Third-party code
+
+| Code | Where | Licence |
+| --- | --- | --- |
+| Project Nayuki's QR Code generator, ported from its TypeScript version (as Companion-Scan vendors it in `src/third-party/qrcodegen/`) | `Runtime/Shared/Qr/QrCode.cs` (the notice is in its header) | MIT |
+
+The repository's list is `THIRD_PARTY_NOTICES.md` at its root. The port keeps byte mode, all four levels, versions 1 to
+40, the masks and the format and version bits, and is checked bit for bit against matrices the TypeScript makes
+(`Tests/Fixtures~/qr-golden/SOURCE.md` says how they were made).

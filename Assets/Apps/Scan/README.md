@@ -6,7 +6,7 @@ its addresses and its UI. The capture and the detection are in `com.companionint
 
 | Path | What |
 | --- | --- |
-| `Scripts/ScanApp.cs` | The app: reads the build's server address, asks for the room's scene permission, then adds the scene managers to the rig (planes and raycasts; on Quest also Space Setup's bounding boxes and room mesh), the capture (`ScanCapture`), tagging and pins (`DetectionPinner`), the scene recorder, and a world-space panel (Start scan or Stop scan, Add tag, Detect, Space Setup, Settings, Withdraw), every button with an icon: above a hand on headsets, in front on phones |
+| `Scripts/ScanApp.cs` | The app: reads the build's server address, asks for the room's scene permission, then adds the scene managers to the rig (planes and raycasts; on Quest also Space Setup's bounding boxes and room mesh), the capture (`ScanCapture`), tagging and pins (`DetectionPinner`), the scene recorder, the Companion Account (core's `CompanionAccount`, whose token goes with each Scan-server request), and a world-space panel (Start scan or Stop scan, Add tag, Detect, Space Setup, Settings, Withdraw), every button with an icon: above a hand on headsets, in front on phones |
 | `Scripts/ScanStatusView.cs` | The panel's main page: a state badge (READY, CONNECTING, REC 01:23, SAVING, SAVED, NOT FINALIZED, OFFLINE) and a row for the server, keyframes, tagging, the room and the scan's upload, each with its icon in the colour of its state |
 | `Scripts/ScanFeedback.cs` | The scan's cues (`ScanCues`: started, stopped, keyframe sent or failed, objects found, uploaded, finalize failed, server lost or back) as sounds and controller pulses |
 | `Scripts/ScanConsent.cs` | The yes to sending camera frames and the room's layout, asked before the first scan and kept per server, in the web client's words (`src/capture/keyframe-consent.ts`). Version 2 of the words covers Space Setup's layout, the device details and depth |
@@ -30,8 +30,9 @@ PlayerPrefs, then the environment, then the asset, and release builds refuse pla
 
 Tokens are never in an asset: `Companion.Token.ScanServer` / `COMPANION_SCAN_SERVER_TOKEN` and
 `Companion.Token.Detection` / `COMPANION_DETECTION_TOKEN`, sent as `Authorization: Bearer` when set. Sign-in is off on
-beta-glass's Scan server, and the detection service runs without a token. Portal sign-in for the Scan server (the Quest
-app's `shell=quest` route) is not wired in yet.
+beta-glass's Scan server, and the detection service runs without a token. A Companion Account signed in with a code
+(below) comes before the configured Scan-server token. Portal sign-in for the Scan server (the Quest app's
+`shell=quest` route) is not wired in.
 
 **A test build's server.** `Companion.Build.CLI.Build ... -scanServerUrl https://<host>:<port>` (or the builder's
 environment variable `COMPANION_BUILD_SCAN_SERVER_URL`) writes the address into the APK's streaming assets as
@@ -43,6 +44,32 @@ committed file changes, a release build still refuses plain http, and the build 
 system keyboard (Quest builds declare `oculus.software.overlay_keyboard`) and stores the address as the PlayerPrefs
 override, "Use build's" clears it. Tagging goes to the Scan server's vision model (`POST /infer`, as the web
 scanner) by default; Settings can switch to the Grounding DINO service (`POST /detect`).
+
+## Companion Account (sign in with a code)
+
+Settings > Companion Account opens core's sign-in page, "Sign in to Companion" (`AccountPage`; the core package's README
+has the details): in the hand panel on headsets, full screen on phones. It asks the Scan server whether it signs in
+(`GET /authenticate/status`), then for a code (`POST /authenticate/device/code`, client id `companion-unity-scan`), and
+shows the code grouped `XXXX-XXXX` in large letters, the QR code of the approval address with the code again beside it,
+the short address, the time left, and "Approve this code on your phone". Approved on the phone (the address, or the QR
+code), the polls (`POST /authenticate/device/token`) bring the token, and the page shows the account and Sign out.
+Cancel stops it and goes back to Settings; New code asks for another; Sign out forgets the token (the server keeps no
+list to revoke). Settings shows the account's state in a line.
+
+- **Where the token goes:** as `Authorization: Bearer` on every request to that Scan server: sessions, keyframes,
+  finalize, the scan upload, `/infer`, the session list and keyframe images (the macOS viewer), and deletes. It is read
+  at each request, so a sign-in during a scan reaches its next keyframe. Not to `/health`, which is open, and never to the
+  detection service.
+- **A 401:** when a Scan-server request comes back 401 and the server says sign-in is on (and a kept sign-in, if any, no
+  longer holds at whoami), the sign-in page opens in place of the plain error.
+- **Sign-in off** (`{"enabled": false}`): the page says the server needs no sign-in, and requests go without a token,
+  as before.
+- **Kept per server:** the token is kept in PlayerPrefs for this app and the server's origin, so it never goes to
+  another server; changing the address in Settings switches to that server's sign-in. At start a kept token is checked
+  with `GET /authenticate/whoami`, and a 401 or 403 drops it.
+
+Compass and Avatar have the same page in their settings, against this Scan server's address, but send the token
+nowhere: their own servers (Companion Memory, the LLM and speech) do not take it.
 
 ## The panel on Quest 3
 
@@ -76,7 +103,8 @@ way back in the bottom-left corner:
 | --- | --- |
 | Main | Start scan / Stop scan, Add tag, Detect; Space Setup, Settings, Withdraw |
 | Consent | Allow, Not now |
-| Settings | Back, Type address, Use build's; Tagging: /infer or /detect |
+| Settings | Back, Type address, Use build's; Tagging: /infer or /detect; Companion Account |
+| Companion Account | Cancel (Back when nothing is under way), New code, Sign out |
 | Tag | Done, Type, Confirm, Delete; the twelve quick labels, each with its object's icon |
 | Placing | Cancel |
 

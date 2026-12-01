@@ -261,7 +261,7 @@ namespace Companion.Geo.Places
         public static string IsoUtc(DateTime time) =>
             time.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture);
 
-        private static DateTime? ParseIso(string text)
+        internal static DateTime? ParseIso(string text)
         {
             if (string.IsNullOrEmpty(text)) return null;
             if (DateTime.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal,
@@ -272,7 +272,7 @@ namespace Companion.Geo.Places
             return null;
         }
 
-        private static bool TryReadErrors(JsonNode root, out string message, out string code)
+        internal static bool TryReadErrors(JsonNode root, out string message, out string code)
         {
             message = null;
             code = null;
@@ -297,6 +297,6 @@ namespace Companion.Geo.Places
             return value != null;
         }
 
-        private static string NonEmpty(string s) => string.IsNullOrWhiteSpace(s) ? null : s;
+        internal static string NonEmpty(string s) => string.IsNullOrWhiteSpace(s) ? null : s;
     }
 }

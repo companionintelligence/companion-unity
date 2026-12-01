@@ -9,10 +9,12 @@ This folder holds only what the Compass app uses; the geodesy, placement and pla
 | `Scenes/Compass.unity` | The start scene: one GameObject with core's `CompanionRig` and `CompassApp` (made by `Editor/CompassSceneMaker.cs`) |
 | `build-scenes.txt` | The builder's scene list |
 | `Settings/` | `CompassSettings` (sources, radius, simulated position) and the app's `ServiceEndpoints` (CI-Server address) |
-| `Scripts/` | `CompassApp` (per-device sources and the screens), `PlaceLabel`, `CompassUi`, `LaunchOptions` |
+| `Scripts/` | `CompassApp` (per-device sources and the screens), `PlaceLabel`, `CompassUi`, `LaunchOptions`, `SystemKeyboard` |
+| `Scripts/History/` | `HistoryPages` (days, a day's events, an event's card, "Here, before", the trail's windows) and `TrailRibbon` (the trail on the ground) |
+| `Scripts/Photos/` | `CompassMedia` (Memory's and Wikipedia's pictures, scaled and kept in an LRU cache) and `PhotoViewer` |
 | `Editor/` | Build hooks (Android location permissions and optional features; iOS CoreLocation, CoreMotion and usage string) and the scene maker. The geo package's iOS plug-in comes in by its own `COMPANION_PRODUCT_COMPASS` define constraint |
-| `Tests/Editor/` | Edit-mode tests for the build hooks and the launch options |
-| `Tests/PlayMode/` | Play-mode tests on a Quest rig pressed with a controller's ray: the sign-in page, and the position and north (the moves, Forget, a typed position, Home's messages, the list fitting the panel) |
+| `Tests/Editor/` | Edit-mode tests for the build hooks, the launch options and the picture cache |
+| `Tests/PlayMode/` | Play-mode tests on a Quest rig pressed with a controller's ray: the sign-in page, and the position and north (the moves, Forget, a typed position, Home's messages, the list fitting the panel). History, photos and the typed key against `FakeMemoryServer`, a mock Companion Memory in memory (`CompassHistoryTests`), and pictures of the pages (`CompassScreenshotTests`, written as PNGs when `COMPASS_SCREENSHOT_DIR` is set) |
 
 ## Per device
 
@@ -35,6 +37,35 @@ and recent; the page names the source in use and says so. The accuracy shown is 
 since consecutive fixes share their error. The panel grows to fit the screen's list and text, so no button is drawn under
 another, and the aiming ring is drawn over it (on a phone the card covers the middle of the view).
 
+## History and photos
+
+Home > History reads the user's own Companion Memory (CI-Server) with the read-only key (Settings or a launch option):
+
+- **The days:** the days with events in the last 30 (`activityTimeline`, events only), newest first, eight to a page.
+  The timeline cannot filter by place, so a day may have no event with one.
+- **A day:** its events with a place (`search` with `hasLocation`, from local midnight to the next, in time order, 30 at
+  a time; More asks for the next 30 with Memory's cursor). Each day is kept until Refresh.
+- **An event's card:** its title, time, place (and how far from here), source and type, with its thumbnail. Photos opens
+  the viewer on its picture, with the day's other pictures before and after it.
+- **Here, before:** the memories within 200 m of the user, newest first, and the places they know there (`search` with a
+  box, and `placesNear`). Photos here shows their pictures, then the lead images of the nearest Wikipedia articles within
+  1 km.
+- **The trail:** Trail of the day, or Trail > the last hour, 24 hours, 7 or 30 days, draws `positionTrack` (at most 2,000
+  points: the server merges points into longer buckets to stay under it) as a ribbon on the ground, faint at the
+  window's start and bright at its end, and puts the window's events with a place in the world as pins. A jump over
+  300 m or a gap over 30 minutes starts a new strip. Hide trail takes both away. Never `/position/range`, which has no
+  limit.
+
+**Pictures:** Memory's `previewUrl` on cards and `mediaUrl` in the viewer (an iPhone's HEIC and a video show their JPEG
+preview). They are fetched from the server's origin under `/static` (never `/api`) with no `Authorization` header and no
+key, as Memory requires; a link older than 270 s (Memory's last 300 s) is re-signed with `refreshMediaUrls` first, and
+a refused one once more. Wikipedia's pictures are the page summary's thumbnail, shown with "Wikipedia, CC BY-SA" and the
+article's link (Open article opens it). Pictures are cut to 256 px for cards and 1,024 px for the viewer and kept in a
+least-recently-used cache of about 50 MB, keyed by the file rather than its signature.
+
+The GraphQL documents are in the geo package (`MemoryHistory`), built against Memory's committed schema; its tests
+check every field against a pinned slice of it and Memory's limits (complexity 150, depth 12).
+
 ## Launch options
 
 Android intent extras, command-line arguments, environment variables or PlayerPrefs (core's `CompanionSetting`):
@@ -50,6 +81,12 @@ prints it.
 
 `memoryKey` (or `COMPANION_MEMORY_API_KEY`, or PlayerPrefs `Companion.Compass.MemoryApiKey`) is a CI-Server API key with
 the Read-only capability and no scopes. Keys never go in an asset.
+
+Settings > Memory address and Memory key type them with the system keyboard instead (the key in its secure mode). They
+are kept in the shared settings store (`ConfigOverrides.Store`: PlayerPrefs on a device) under
+`Companion.Compass.MemoryUrl` and `Companion.Compass.MemoryApiKey`, used at once, and read again at the next launch; a
+launch option still wins over them. Settings says whether there is a key and where it came from, never the key, and the
+key is never logged. An empty key removes it.
 
 ## Companion Account
 

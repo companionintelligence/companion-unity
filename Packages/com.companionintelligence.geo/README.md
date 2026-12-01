@@ -7,11 +7,13 @@ any app here that needs to know where on earth it is.
 
 | Folder | Assembly | What |
 | --- | --- | --- |
-| `Runtime/` | `Companion.Geo` (no engine references) | WGS-84, ECEF and east-north-up, haversine distance and tangent-frame bearing, WMM2025 declination, the sun's position, heading maths, the tracking-frame registration, a JSON reader, and the place sources' requests and parsers (Wikipedia GeoSearch, Overpass, CI-Server memories and position trail) |
-| `Runtime/Unity/` | `Companion.Geo.Unity` | The session that ties a tracking frame to the earth each frame, anchors, the location and compass sources per platform, the place feed, and the CI-Server connection |
+| `Runtime/` | `Companion.Geo` (no engine references) | WGS-84, ECEF and east-north-up, haversine distance and tangent-frame bearing, WMM2025 declination, the sun's position, heading maths, the tracking-frame registration, a JSON reader, and the place sources' requests and parsers (Wikipedia GeoSearch and page summaries, Overpass, CI-Server memories and position trail) |
+| `Runtime/History/` | `Companion.Geo` | The user's history in Companion Memory: the GraphQL documents (days, a day's events, "Here, before", one event, the trail, re-signing media links), their parsing, and Memory's media-link rules (`MediaLinks`) |
+| `Runtime/Unity/` | `Companion.Geo.Unity` | The session that ties a tracking frame to the earth each frame, anchors, the location and compass sources per platform, the place feed, and the CI-Server connection (history, and photos fetched without credentials) |
 | `Plugins/iOS/` | | CoreLocation and CoreMotion for iPhones (double-precision fixes, calibrated magnetometer) |
 | `Tests/Editor/` | `Companion.Geo.Tests` | NUnit tests for `Runtime/`, run by Unity's Test Runner and by the .NET runner below |
 | `Tests/Fixtures~/geo-vectors/` | | The shared geo test vectors, copied from companion-compass at a known commit (`SOURCE.md`) |
+| `Tests/Fixtures~/memory-schema/` | | The slice of Companion Memory's committed GraphQL schema that Compass uses (no descriptions), cut at a named commit: `MemorySchemaTests` checks every document against it |
 | `Tests~/DotNet/` | | A .NET 8 runner for the engine-free tests, and the WMM table generator |
 
 `Runtime/` is a port of Companion Compass's `src/utils/geo.ts`, `enu.ts`, `declination.ts` (WMM2025) and `sun.ts`,
@@ -65,3 +67,6 @@ Unity editor (`-p:UnityEditor=<Unity.app>` picks another editor). In Unity, the 
   CI-AR-Common's `Assets/LAR`) was read for its feature list only: it carries no licence, so none of its code is here.
 - Places come from Wikipedia (CC BY-SA text; the app shows titles and links to the articles) and OpenStreetMap through
   Overpass (ODbL: the app must show "© OpenStreetMap contributors"). Memories come from the user's own CI-Server.
+- A Wikipedia article's lead image (its page summary's thumbnail, from Wikimedia Commons) is shown with "Wikipedia,
+  CC BY-SA" and the article's link. Each Commons file has its own licence on its file page.
+- `GeoWeb` names the app and its public repository in its User-Agent, as Wikimedia's policy asks of clients.

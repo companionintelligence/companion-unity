@@ -62,6 +62,8 @@ namespace Companion.Geo.Places
         }
 
         /// <summary>A language code is letters and hyphens only; anything else falls back to English.</summary>
+        public static string SafeLanguageCode(string language) => SafeLanguage(language);
+
         private static string SafeLanguage(string language)
         {
             if (string.IsNullOrEmpty(language) || language.Length > 12) return "en";

@@ -32,6 +32,8 @@ Put `CompanionRig` in a scene and it builds the rig for the device at start:
 - **Headsets (OpenXR):** XR Origin at floor level, head pose from `<XRHMD>`, a ray interactor on each hand aimed by a
   controller or a tracked hand (OpenXR pointer pose). Passthrough headsets clear to transparent black and have an AR
   Camera Manager, which turns Meta passthrough on. See-through glasses clear to black, which they show as clear.
+  The rays reach 20 m (`CompanionRig.DefaultRayReach`). An app that draws something to press farther away sets
+  `RayReach` to cover it, as Compass does for its place labels up to 60 m away; the drawn ray keeps its own length.
 - **macOS and the Editor:** a camera at eye height; right mouse button to look, WASD to walk.
 
 Input bindings are made in code (`RigInput`), so the package needs no input action asset. A phone without AR tracking
@@ -81,7 +83,12 @@ an app references from its scene (not from `Resources`, which would put every ap
 ## Networking
 
 `CleartextPolicy` (ported from companion-agent-unity) allows https always, and plain http only to an allow-listed LAN
-host in a development build. Send requests through `IHttpTransport` (`UnityHttpTransport` in Unity), which checks every
+host in a development build. The address a development build was built with (`-scanServerUrl`, read back through
+`ServiceEndpoints.WithBuildValues`) counts as allow-listed when it is on the local network, so a build no longer refuses
+the very test server it was made for; another local address someone types still needs the list, and a release build
+refuses plain http whatever the list says. A missing or refused endpoint gets a stand-in address that never resolves
+(`EndpointCheck.UnavailableUrl`, such as `https://scan-server.endpoint-unavailable.invalid`); show "not set" or "not
+usable" for it, not the address. Send requests through `IHttpTransport` (`UnityHttpTransport` in Unity), which checks every
 URL again with `CleartextPolicy.CheckRequestUrl`, or make them with `HttpsRequests`, which refuses an endpoint the
 policy refused.
 The builder sets Player Settings > Allow downloads over HTTP to "Not allowed" for release builds, and its
@@ -98,7 +105,21 @@ Canvases are world space with both a `TrackedDeviceGraphicRaycaster` (controller
 (`<Pointer>/position`, `<Pointer>/press`): on its built-in fallback actions, XR Interaction Toolkit 3.7 reads a
 touch's position but takes "pressed" only from a mouse, so a phone's taps pressed nothing. There is no screen-space overlay and no IMGUI: neither reaches a headset's eye
 buffers. On additive see-through displays (`DisplayKind.OpticalSeeThrough`) `UiTheme.Additive` draws a bright frame and
-text over a fill the glasses show as nearly clear. Text uses Unity's built-in runtime font, so no font assets are
+text over a fill the glasses show as nearly clear.
+
+Rules the simulator and headset tests keep finding broken (`tools/quest/README.md` has the test set-up):
+- **Reach:** whatever can be pressed must be within the rays' reach (`CompanionRig.RayReach`), wherever it is drawn.
+- **Don't block the world:** a panel in front of the person sits between their hand and what they point at. If the app
+  has things to press in the world behind it, let rays through the panel's own frame, fill and text and stop them only
+  at its buttons (Compass does). A hand panel avoids the problem by sitting over a hand.
+- **No overlaps:** labels that can be pressed must not cover each other, or the ray takes the front one. Space them by
+  angle, as seen from the eyes, not by metres: cards at different distances on one bearing overlapped when each stood
+  0.3 m above the eyes.
+- **Fit the text:** a part of a panel grows to fit its text, or the end is cut, and the end is often what matters, such
+  as a data source's credit. `Text` truncates silently (`VerticalWrapMode.Truncate`).
+- **Say why:** a page shows "not set" or why an address was refused, never a stand-in address.
+- **Start quietly:** an event at start-up (a new tracking origin, a first focus) must not read as something the person
+  did. Text uses Unity's built-in runtime font, so no font assets are
 needed yet; Manrope (the CI canon) is a follow-up.
 
 ## Portal sign-in through a browser (PKCE)

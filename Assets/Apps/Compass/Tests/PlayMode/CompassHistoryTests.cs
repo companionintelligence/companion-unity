@@ -280,6 +280,10 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             yield return Until(() => ListButtons().Count > 0, 5f, "the memories here");
             StringAssert.Contains("Memories within " + Geodesy.FormatDistance(200) + " of here, newest first", Body());
             StringAssert.Contains("Places you know here: Palace of Fine Arts", Body());
+            // Memory may answer with a place beyond the 200 m (the fake adds 400 m, as a place's own area would): it is
+            // nearby, not here.
+            StringAssert.Contains("Nearby: Marina Green", Body());
+            StringAssert.DoesNotContain("Palace of Fine Arts (0m), Marina Green", Body());
             StringAssert.StartsWith(DateTime.Today.ToString("d MMM yyyy", CultureInfo.InvariantCulture), ListButtons()[0].name, "today's first");
             FakeMemoryServer.Request asked = _server.Operations("CompanionCompassHereBefore").Single();
             Assert.AreEqual("desc", asked.Variables["input"]["sortOrder"].AsString());

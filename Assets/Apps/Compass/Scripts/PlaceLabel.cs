@@ -23,7 +23,7 @@ namespace Companion.Apps.Compass
     /// A place in the world, drawn by its distance (<see cref="PinBand"/>):
     /// <list type="bullet">
     /// <item><b>Near (up to 50 m):</b> a 3D pin at the place itself. A ring lies on the ground there, a stem rises from it, and
-    /// the card stands on the stem a little above eye height. Where environment depth shows a real surface in front of
+    /// the card stands on the stem just above eye level. Where environment depth shows a real surface in front of
     /// the pin, the pin fades.</item>
     /// <item><b>Mid (up to 2 km):</b> the card pulled in to the render distance on its true bearing, scaled to look the size
     /// it would there, with a short stem below it.</item>
@@ -43,8 +43,26 @@ namespace Companion.Apps.Compass
         private const float StackSpacing = 1.15f;
         /// <summary>A far label is this much smaller.</summary>
         private const float FarScale = 0.6f;
-        /// <summary>A near card's middle above the eyes, metres, so it stands on its stem like a sign.</summary>
-        private const float NearCardAboveEyeM = 0.3f;
+
+        /// <summary>
+        /// How far apart in bearing two labels can be and still overlap: a card's width (230 mm at 1 m, about 13°).
+        /// Compass stacks labels closer than this; at 6° the 2026-12-01 simulator test found cards beside each other
+        /// covering half of one another.
+        /// </summary>
+        public static readonly float CardWidthDeg = 2f * Mathf.Atan(SizeMm.x / 2000f) * Mathf.Rad2Deg;
+
+        /// <summary>
+        /// A near or mid card's middle, in degrees above eye level, so it stands on its stem like a sign. It is an angle
+        /// rather than a height in metres, so cards stacked on one bearing at different distances (memories 3 m and 6 m
+        /// away) sit one above the other instead of covering each other, as 0.3 m above the eyes made them do.
+        /// </summary>
+        public const float CardAboveEyeDeg = 1f;
+
+        /// <summary>
+        /// Degrees between stacked cards: a little more than a card's height (64 mm at 1 m). With far labels at eye level
+        /// and the others <see cref="CardAboveEyeDeg"/> higher, no two levels of one stack overlap, whatever their bands.
+        /// </summary>
+        public static readonly float StackStepDeg = StackSpacing * Mathf.Atan(SizeMm.y / 1000f) * Mathf.Rad2Deg;
         /// <summary>A near pin's card is never drawn nearer than this, so it is never larger than about 1 m across.</summary>
         private const float NearestCardM = 2f;
         public const float RingRadiusM = 0.35f;
@@ -106,6 +124,15 @@ namespace Companion.Apps.Compass
         }
 
         public static PinBand BandFor(float distanceM) => distanceM <= NearM ? PinBand.Near : distanceM <= FarM ? PinBand.Mid : PinBand.Far;
+
+        private static float TanDeg(float degrees) => Mathf.Tan(degrees * Mathf.Deg2Rad);
+
+        /// <summary>A level bearing turned up by <paramref name="degrees"/>: a unit direction.</summary>
+        private static Vector3 Raised(Vector3 bearing, float degrees)
+        {
+            float r = degrees * Mathf.Deg2Rad;
+            return (bearing * Mathf.Cos(r) + Vector3.up * Mathf.Sin(r)).normalized;
+        }
 
         public static PlaceLabel Create(GeoSession session, Place place, int stack, UiTheme theme, Camera viewer, float renderDistanceM,
             Func<float> groundY = null, IDepthSource depth = null)
@@ -185,12 +212,17 @@ namespace Companion.Apps.Compass
             flat.y = 0f;
             float distance = flat.magnitude;
             DistanceM = distance;
-            if (distance < 0.01f) flat = _viewer.forward;
+            // A place where the person stands has no bearing of its own: its card goes north (the content's +z), not where
+            // the head turns, which would make it follow the eyes.
+            if (distance < 0.01f) flat = _session.ContentRoot.TransformDirection(Vector3.forward);
             flat.y = 0f;
             Vector3 bearing = flat.sqrMagnitude < 1e-8f ? Vector3.forward : flat.normalized;
             Band = BandFor(distance);
 
+            // Every card is placed by angle: its stack's level is a fixed number of degrees above the level below, so cards on
+            // one bearing never cover each other whatever their distances or bands (see StackStepDeg).
             Vector3 position;
+            Vector3 basePosition;
             float scale;
             float cardHeightM;
             switch (Band)
@@ -201,10 +233,13 @@ namespace Companion.Apps.Compass
                     scale = shown;
                     cardHeightM = SizeMm.y * WorldUi.MetresPerUnit * scale;
                     Vector3 ground = GroundUnder(place);
-                    Vector3 cardBase = new Vector3(place.x, eye.y + NearCardAboveEyeM, place.z);
-                    position = cardBase + Vector3.up * (_stack * cardHeightM * StackSpacing);
+                    // Never nearer than NearestCardM: a pin closer than that, such as one where the person stands, has its card
+                    // that far out on its bearing; at the place itself the card stood in their face once cards went by angle.
+                    Vector3 foot = distance >= NearestCardM ? place : eye + bearing * shown;
+                    basePosition = new Vector3(foot.x, eye.y + shown * TanDeg(CardAboveEyeDeg), foot.z);
+                    position = new Vector3(foot.x, eye.y + shown * TanDeg(CardAboveEyeDeg + _stack * StackStepDeg), foot.z);
                     DrawRing(ground, shown);
-                    DrawLine(_stem, ground, position - Vector3.up * (cardHeightM * 0.5f), shown);
+                    DrawLine(_stem, new Vector3(foot.x, ground.y, foot.z), position - Vector3.up * (cardHeightM * 0.5f), shown);
                     break;
                 }
                 case PinBand.Mid:
@@ -214,8 +249,9 @@ namespace Companion.Apps.Compass
                     float far = Mathf.Clamp01(Mathf.Log10(Mathf.Max(1f, distance / 100f)) / 2f);
                     scale = shown * Mathf.Lerp(1f, FarScale, far);
                     cardHeightM = SizeMm.y * WorldUi.MetresPerUnit * scale;
-                    Vector3 onBearing = eye + (place - eye).normalized * shown;
-                    position = onBearing + Vector3.up * (_stack * cardHeightM * StackSpacing);
+                    // On the true bearing, pulled in to the render distance, just above the horizon like the near cards.
+                    basePosition = eye + Raised(bearing, CardAboveEyeDeg) * shown;
+                    position = eye + Raised(bearing, CardAboveEyeDeg + _stack * StackStepDeg) * shown;
                     _ring.enabled = false;
                     // A short stem under the card: half the card's height.
                     Vector3 bottom = position - Vector3.up * (cardHeightM * 0.5f);
@@ -228,7 +264,8 @@ namespace Companion.Apps.Compass
                     float shown = _renderDistance;
                     scale = shown * FarScale;
                     cardHeightM = SizeMm.y * WorldUi.MetresPerUnit * scale;
-                    position = eye + bearing * shown + Vector3.up * (_stack * cardHeightM * StackSpacing);
+                    basePosition = eye + bearing * shown;
+                    position = eye + Raised(bearing, _stack * StackStepDeg) * shown;
                     _ring.enabled = false;
                     _stem.enabled = false;
                     break;
@@ -244,8 +281,8 @@ namespace Companion.Apps.Compass
             if (_stack > 0)
             {
                 Vector3 bottom = position - Vector3.up * (cardHeightM * 0.5f);
-                Vector3 baseCentre = position - Vector3.up * (_stack * cardHeightM * StackSpacing) + Vector3.up * (cardHeightM * 0.5f);
-                DrawLine(_leader, bottom, Vector3.Lerp(bottom, baseCentre, 0.85f), Vector3.Distance(eye, position));
+                Vector3 baseTop = basePosition + Vector3.up * (cardHeightM * 0.5f);
+                DrawLine(_leader, bottom, Vector3.Lerp(bottom, baseTop, 0.85f), Vector3.Distance(eye, position));
             }
             else
             {

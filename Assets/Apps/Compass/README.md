@@ -15,8 +15,8 @@ This folder holds only what the Compass app uses; the geodesy, placement and pla
 | `Scripts/Search/` | `CompassFilters` (what shows, kept between launches), `FiltersPages`, `SearchPages` (search and a place's card) and `GuideArrow` |
 | `Scripts/Pins/` | `GroundModel` (where the ground is), `EnvironmentDepthSource` and `DepthSnapshot` (environment depth for near pins), `OffscreenArrow` |
 | `Editor/` | Build hooks (Android location permissions and optional features; iOS CoreLocation, CoreMotion and usage string) and the scene maker. The geo package's iOS plug-in comes in by its own `COMPANION_PRODUCT_COMPASS` define constraint |
-| `Tests/Editor/` | Edit-mode tests for the build hooks, the launch options and the picture cache |
-| `Tests/PlayMode/` | Play-mode tests on a Quest rig pressed with a controller's ray: the sign-in page, and the position and north (the moves, Forget, a typed position, Home's messages, the list fitting the panel). History, photos and the typed key against `FakeMemoryServer`, a mock Companion Memory in memory (`CompassHistoryTests`), search, select and filter (`CompassSearchFilterTests`), and pictures of the pages (`CompassScreenshotTests`, written as PNGs when `COMPASS_SCREENSHOT_DIR` is set) |
+| `Tests/Editor/` | Edit-mode tests for the build hooks, the launch options, the picture cache, the filters (`CompassFiltersTests`), and the pins' bands, stacking, depth reading and short status line (`CompassPinsEditTests`) |
+| `Tests/PlayMode/` | Play-mode tests on a Quest rig pressed with a controller's ray: the sign-in page, and the position and north (the moves, Forget, a typed position, Home's messages, a recentre, the list fitting the panel). The pins' bands, stacking without overlaps, a pin underfoot, a label 60 m away pressed through the panel, and the status band fitting its text (`CompassPinsTests`). A phone's layout, sources and start (`CompassOnAPhoneTests`). History, photos and the typed key against `FakeMemoryServer`, a mock Companion Memory in memory (`CompassHistoryTests`), search, select and filter (`CompassSearchFilterTests`), and pictures of the pages (`CompassScreenshotTests`, written as PNGs when `COMPASS_SCREENSHOT_DIR` is set) |
 
 ## Per device
 
@@ -39,6 +39,12 @@ and recent; the page names the source in use and says so. The accuracy shown is 
 since consecutive fixes share their error. The panel grows to fit the screen's list and text, so no button is drawn under
 another, and the aiming ring is drawn over it (on a phone the card covers the middle of the view).
 
+**A recentre** (the headset's own, or a new tracking origin) turns the tracking frame, so north from an aim is lost; the
+position stays. Before north is found there is nothing to lose, so it says nothing: the XR start-up reports a new
+tracking origin just after Compass starts, and every headset launch used to say "The view was recentred". After north
+is found, Home says it has to be found again. A page that doesn't aim (Position, Settings, the sign-in, History, Search,
+Filters) stays open, so a sign-in in progress isn't hidden; back on Home, its next step asks for north.
+
 ## History and photos
 
 Home > History reads the user's own Companion Memory (CI-Server) with the read-only key (Settings or a launch option):
@@ -50,8 +56,9 @@ Home > History reads the user's own Companion Memory (CI-Server) with the read-o
 - **An event's card:** its title, time, place (and how far from here), source and type, with its thumbnail. Photos opens
   the viewer on its picture, with the day's other pictures before and after it.
 - **Here, before:** the memories within 200 m of the user, newest first, and the places they know there (`search` with a
-  box, and `placesNear`). Photos here shows their pictures, then the lead images of the nearest Wikipedia articles within
-  1 km.
+  box, and `placesNear`). A place Memory names that is farther than 200 m (its own area can reach here) is listed as
+  Nearby, with its distance, not as here. Photos here shows their pictures, then the lead images of the nearest
+  Wikipedia articles within 1 km.
 - **The trail:** Trail of the day, or Trail > the last hour, 24 hours, 7 or 30 days, draws `positionTrack` (at most 2,000
   points: the server merges points into longer buckets to stay under it) as a ribbon on the ground, faint at the
   window's start and bright at its end, and puts the window's events with a place in the world as pins. A jump over
@@ -74,12 +81,15 @@ check every field against a pinned slice of it and Memory's limits (complexity 1
 - **Sources:** your memories, Wikipedia, and OpenStreetMap's nature, infrastructure and buildings (Overpass's three
   parts).
 - **Categories:** `SelectionOptions.Categories`.
-- **Radius:** 0.5 to 20 km. It is how far labels go and how far the sources are asked.
+- **Radius:** 0.5 to 20 km. It is how far labels go and how far the sources are asked; Wikipedia's geosearch is asked
+  twice as far, up to its 10 km limit.
 - **Memories from:** any time, the past year, month, week or day, or a day picked in History (Only this day).
 - **Kinds of memory:** the kinds of event your Memory has (`eventTypes`).
 
 A filter that is on shows a check mark. Each change applies at once and is kept in the shared settings store
 (`Companion.Compass.Filter.*`). Show everything puts them all back. The status line credits every source that is on.
+It says each source shortly, a count or why it failed, with OpenStreetMap's three layers as one
+(`PlaceFeed.DescribeShort`), and its band grows to fit, up to seven lines, so the credit on its last line always shows.
 The memories' time range and kinds are asked of Memory too (`mapPins`' `startTime`, `endTime` and `eventTypes`). Places
 the user knows (not events) have no time and stay. The build's own switches in `CompassSettings` still turn a source off
 for good.
@@ -103,13 +113,22 @@ Each place is drawn by its distance along the ground (`PlaceLabel`):
 
 | Band | Distance | Drawn as |
 | --- | --- | --- |
-| Near | up to 50 m | A 3D pin at the place: a ring on the ground, a stem, and the card on top, 0.3 m above the eyes |
-| Mid | up to 2 km | The card pulled in to 60 m on its true bearing, scaled to the size it would look there, with a short stem |
+| Near | up to 50 m | A 3D pin at the place: a ring on the ground, a stem, and the card on top, 1° above eye level. A card is never nearer than 2 m: a pin within 2 m, such as one where the person stands, has its card 2 m out on its bearing (north for one exactly underfoot) |
+| Mid | up to 2 km | The card pulled in to 60 m on its true bearing, 1° above eye level, scaled to the size it would look there, with a short stem |
 | Far | beyond 2 km | A compact label on the horizon: smaller, at eye level, with the distance only |
 
-**Bearings:** places on one bearing still stack within 6°, three deep. A crowded bearing keeps the selected place first,
-then memories, then Wikipedia, then OpenStreetMap, nearest first (`SelectionOptions.PreferredId`). A stacked card has a
-leader line down to its place's line of sight.
+**Bearings:** a card is about 13° wide (230 mm at 1 m), so labels closer in bearing than that stack, three deep
+(`PlaceLabel.CardWidthDeg`). Each level of a stack stands 4.2° above the one below (`StackStepDeg`), measured as an
+angle rather than in metres, so cards at different distances and in different bands never cover each other. A label
+takes the lowest level that no label close to it holds. A crowded bearing keeps the selected place first, then
+memories, then Wikipedia, then OpenStreetMap, nearest first (`SelectionOptions.PreferredId`). A stacked card has a
+leader line down to where its own card would stand.
+
+**Pressing a label:** on Home, Aim at a place and an aim page, pressing a label or a pin's card aims at that place (a
+place too close for the position's accuracy is refused, and Home says why). The hands' rays reach 70 m in Compass (the
+render distance and 10 m, `CompanionRig.RayReach`), so every label can be pressed; the rig's own 20 m stopped short of
+every far one. On a headset the panel stands in front of what the person looks at, so only its buttons stop a ray:
+its frame, fill and text let a ray through to a label behind them. A phone's tap still stops on the panel.
 
 **The ground** (`GroundModel`, also under the trail):
 - on a headset tracked from the floor, the tracking space's floor;
@@ -150,8 +169,9 @@ the Read-only capability and no scopes. Keys never go in an asset.
 
 Settings > Memory address and Memory key type them with the system keyboard instead (the key in its secure mode). They
 are kept in the shared settings store (`ConfigOverrides.Store`: PlayerPrefs on a device) under
-`Companion.Compass.MemoryUrl` and `Companion.Compass.MemoryApiKey`, used at once, and read again at the next launch; a
-launch option still wins over them. Settings says whether there is a key and where it came from, never the key, and the
+`Companion.Compass.MemoryUrl` and `Companion.Compass.MemoryApiKey`, used at once, and read again at the next launch. An
+intent extra or a command-line argument still wins over them; an environment variable does not (the order is the intent
+extra, the command line, then the shared settings store, then the environment). Settings says whether there is a key and where it came from, never the key, and the
 key is never logged. An empty key removes it.
 
 ## Companion Account

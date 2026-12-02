@@ -173,6 +173,27 @@ namespace Companion.Apps.Compass.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator ARecentreBeforeNorth_SaysNothing_AndOneOnSettings_LeavesSettingsOpen()
+        {
+            yield return StartCompass(Launch, withPlaces: false);
+            // The XR start-up reports a new tracking origin just after Compass starts: every headset launch said "The view
+            // was recentred" before anything had happened (Meta XR Simulator, 2026-12-01).
+            _app.RecentredForTests();
+            yield return null;
+            StringAssert.DoesNotContain("recentred", _app.Ui.Panel.Body.text, "nothing was lost");
+            StringAssert.Contains("Now find north", _app.Ui.Panel.Body.text);
+
+            yield return FaceNorth();
+            yield return Press("Settings");
+            _app.RecentredForTests();
+            yield return null;
+            Assert.AreEqual("Settings", _app.Ui.Panel.Title.text, "a page that does not aim stays open");
+            Assert.IsFalse(_app.Session.Estimate.HasYaw, "north is void all the same");
+            yield return Press("Back");
+            StringAssert.Contains("Now find north", _app.Ui.Panel.Body.text, "Home asks for north again");
+        }
+
+        [UnityTest]
         public IEnumerator ARecentre_SaysSo_WhileNorthIsFoundAgain()
         {
             yield return StartCompass(Launch, withPlaces: false);

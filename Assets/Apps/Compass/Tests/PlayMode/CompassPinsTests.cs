@@ -170,6 +170,99 @@ namespace Companion.Apps.Compass.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator ALabel60mAway_IsPressedByTheRay_ThroughThePanelsEmptyParts()
+        {
+            yield return StartCompass();
+            // 1 km north: the card is pulled in to 60 m, straight ahead and just above the horizon, so a ray from the
+            // hand to it crosses the panel (simulator, 2026-12-01: the 20 m ray stopped short, or hit the panel's fill).
+            _app.Feed.Put("Test", new List<Place> { At("ahead", "North Tower", PlaceSource.Wikipedia, PlaceCategories.Wikipedia, 0, 1000) });
+            yield return Frames(3);
+            PlaceLabel label = Label("ahead");
+            CompanionRig rig = CompanionRig.Instance;
+            float distance = Vector3.Distance(Head().position, label.Card.position);
+            Assert.AreEqual(60f, distance, 1f);
+            Assert.Greater(rig.RightRay.maxRaycastDistance, distance, "the ray reaches the farthest label");
+            Assert.IsFalse(_app.Ui.Panel.Fill.raycastTarget, "the panel's fill lets a ray through");
+            Assert.IsTrue(Find("Settings").targetGraphic.raycastTarget, "its buttons still stop one");
+
+            var driver = new QuestInputDriver(this);
+            driver.RegisterOpenXrLayouts();
+            QuestInputDriver.Hand hand = driver.AddTouchPlusController(right: true);
+            yield return driver.AimAt(hand, label.Card.position);
+            yield return driver.Click(hand);
+            yield return Frames(2);
+            StringAssert.StartsWith("Aim at North Tower", _app.Ui.Panel.Title.text, QuestInputDriver.Describe(rig, hand));
+        }
+
+        [UnityTest]
+        public IEnumerator PinsOnOneBearing_AtDifferentDistances_StackWithoutCoveringEachOther()
+        {
+            yield return StartCompass();
+            // Two memories 3 m and 6 m away and a far hill, all within 3° of north. With the cards 0.3 m above the eyes,
+            // the memory 3 m away covered the one above it (simulator, 2026-12-01).
+            _app.Feed.Put("Test", new List<Place>
+            {
+                At("m3", "Photo here", PlaceSource.Memory, PlaceCategories.Memories, 0.3, 3),
+                At("m6", "Visit here", PlaceSource.Memory, PlaceCategories.Memories, 0.6, 6),
+                At("hill", "Far Hill", PlaceSource.OpenStreetMap, PlaceCategories.Mountains, 200, 4000),
+            });
+            _app.Filters.SetRadius(10);
+            yield return Frames(3);
+            var labels = new[] { "m3", "m6", "hill" }.Select(Label).ToList();
+            CollectionAssert.AreEquivalent(new[] { 0, 1, 2 }, labels.Select(l => l.Stack));
+            Vector3 eye = Head().position;
+            var corners = new Vector3[4];
+            var spans = labels.Select(l =>
+            {
+                ((RectTransform)l.Card).GetWorldCorners(corners);
+                float[] up = corners.Select(c => Mathf.Atan2(c.y - eye.y, Flat(c - eye).magnitude) * Mathf.Rad2Deg).ToArray();
+                return (name: l.Place.Name, low: up.Min(), high: up.Max());
+            }).OrderBy(s => s.low).ToList();
+            for (int i = 1; i < spans.Count; i++)
+                Assert.GreaterOrEqual(spans[i].low, spans[i - 1].high, $"{spans[i].name} starts above {spans[i - 1].name}");
+            Assert.Greater(Label("m3").Card.position.y, eye.y, "the lowest card still stands above the eyes");
+        }
+
+        [UnityTest]
+        public IEnumerator APinWhereYouStand_KeepsItsCard2mOut_NotInYourFace()
+        {
+            yield return StartCompass();
+            // A memory where the person stands: with its card at the place itself and cards placed by angle, the card
+            // stood at the eyes and filled the view (simulator, 2026-12-01).
+            _app.Feed.Put("Test", new List<Place>
+            {
+                At("underfoot", "Where I stand", PlaceSource.Memory, PlaceCategories.Memories, 0, 0),
+                At("step", "One step north", PlaceSource.Memory, PlaceCategories.Memories, 0, 0.5),
+            });
+            yield return Frames(3);
+            Vector3 eye = Head().position;
+            foreach (string id in new[] { "underfoot", "step" })
+            {
+                PlaceLabel label = Label(id);
+                Assert.AreEqual(PinBand.Near, label.Band);
+                Assert.GreaterOrEqual(Flat(label.Card.position - eye).magnitude, 1.99f, id + ": never nearer than 2 m");
+                Assert.Greater(label.Card.position.y, eye.y, id + ": above the eyes");
+            }
+            Vector3 north = _app.Session.ContentRoot.TransformDirection(Vector3.forward);
+            Assert.Less(Vector3.Angle(Flat(Label("step").Card.position - eye), Flat(north)), 2f, "out on its own bearing");
+        }
+
+        [UnityTest]
+        public IEnumerator TheStatusBand_GrowsToFitItsText_SoTheCreditAlwaysShows()
+        {
+            yield return StartCompass();
+            const string credit = "Places from Wikipedia, © OpenStreetMap contributors and your Memory";
+            string status = "Position ±20 m (set by hand) · north ±20° (aimed) · declination 12.8°E\n30 labels · Memories 54 · Wikipedia 50 · " +
+                            "OpenStreetMap nature failed (Request timeout), infrastructure failed (HTTP 502), buildings failed (HTTP 429)\n" + credit;
+            float before = _app.Ui.Panel.Card.rect.height;
+            // Checked at once: Compass writes its own status every half second.
+            _app.Ui.SetStatus(status);
+            Text text = _app.Ui.Status;
+            Assert.LessOrEqual(text.preferredHeight, text.rectTransform.rect.height + 0.5f, "every line fits in the band");
+            Assert.Greater(_app.Ui.Panel.Card.rect.height, before, "the panel grew to hold it");
+        }
+
+        [UnityTest]
         public IEnumerator ASelectedPlaceOutOfView_GetsAnArrowOnThePanelsEdge()
         {
             yield return StartCompass();

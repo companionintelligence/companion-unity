@@ -1558,13 +1558,16 @@ namespace Companion.Apps.Scan
             _panel.Title.text = "Settings";
             EndpointCheck check = _endpoints.Resolve(CompanionService.ScanServer);
             string source = check.Source == ConfigOverrides.SourceAsset && _serverFromBuild ? "this build" : check.Source == ConfigOverrides.SourcePlayerPrefs ? "typed in this app" : check.Source;
-            sb.AppendLine("Scan server: " + _capture.ServerAddress);
+            // Never the stand-in address a refused or missing server gets: the lines below say why there is none.
+            sb.AppendLine("Scan server: " + (check.IsUsable ? _capture.ServerAddress : check.Status == EndpointStatus.NotConfigured ? "not set" : "not usable (see below)"));
             sb.AppendLine("From: " + source);
             sb.AppendLine("Connection: " + _health.Describe());
             if (!check.IsUsable) sb.AppendLine(check.ToString());
             if (_buildProblem != null) sb.AppendLine(_buildProblem);
             sb.AppendLine("Companion Account: " + AccountLine());
-            sb.AppendLine("Tagging: " + _pinner.BackendAddress + (_pinner.BackendUsable ? "" : " (not usable)"));
+            string tagging = _pinner.BackendAddress;
+            string noTagging = _pinner.backend == DetectionPinner.Backend.Infer ? "needs a usable Scan server" : "needs a usable detection service";
+            sb.AppendLine("Tagging: " + (EndpointCheck.IsUnavailableUrl(tagging) ? noTagging : tagging + (_pinner.BackendUsable ? "" : " (not usable)")));
             if (!string.IsNullOrEmpty(_notice)) sb.AppendLine(_notice);
             SetLabel(_buttons[Mode.Settings].First(b => b.name == "Backend"),
                      "Tagging: " + (_pinner.backend == DetectionPinner.Backend.Infer ? "/infer (vision model)" : "/detect (Grounding DINO)"));

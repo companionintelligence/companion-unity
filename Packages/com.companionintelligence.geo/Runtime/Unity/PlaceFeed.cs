@@ -79,6 +79,70 @@ namespace Companion.Geo.Unity
         /// <summary>One line per source: how many places, or why none.</summary>
         public string Describe() => string.Join("; ", _status.Select(kv => kv.Key + ": " + kv.Value));
 
+        /// <summary>
+        /// The short form for a status line: each source's count or why it failed, the OpenStreetMap layers as one source,
+        /// and none of the sources named in <paramref name="leaveOut"/> (an app's own entries, such as a selected place).
+        /// </summary>
+        public string DescribeShort(params string[] leaveOut) => Summarize(_status, leaveOut);
+
+        private const string OpenStreetMap = "OpenStreetMap";
+
+        /// <summary>
+        /// <see cref="DescribeShort"/> over any status entries (source name → a count, or "failed (why)…"):
+        /// "Memories 54 · Wikipedia 50 · OpenStreetMap failed (Request timeout)". Layers that failed alike are named once;
+        /// "OpenStreetMap 12, buildings failed (…)" when some answered.
+        /// </summary>
+        public static string Summarize(IEnumerable<KeyValuePair<string, string>> status, ICollection<string> leaveOut = null)
+        {
+            var order = new List<string>();
+            var families = new Dictionary<string, List<(string layer, string value)>>();
+            foreach (KeyValuePair<string, string> kv in status)
+            {
+                if (leaveOut != null && leaveOut.Contains(kv.Key)) continue;
+                bool layer = kv.Key.StartsWith(OpenStreetMap + " ", StringComparison.Ordinal);
+                string family = layer ? OpenStreetMap : kv.Key;
+                if (!families.TryGetValue(family, out List<(string, string)> members))
+                {
+                    families[family] = members = new List<(string, string)>();
+                    order.Add(family);
+                }
+                members.Add((layer ? kv.Key.Substring(OpenStreetMap.Length + 1) : kv.Key, kv.Value ?? string.Empty));
+            }
+
+            var parts = new List<string>();
+            foreach (string family in order)
+            {
+                List<(string layer, string value)> members = families[family];
+                if (members.Count == 1 && members[0].layer == family)
+                {
+                    parts.Add(family + " " + members[0].value);
+                    continue;
+                }
+                var answered = members.Where(m => !IsFailure(m.value)).ToList();
+                var segments = new List<string>();
+                if (answered.Count > 0) segments.Add(answered.Sum(m => LeadingCount(m.value)).ToString(CultureInfo.InvariantCulture));
+                foreach (IGrouping<string, (string layer, string value)> failure in members.Where(m => IsFailure(m.value)).GroupBy(m => m.value))
+                {
+                    List<string> layers = failure.Select(m => m.layer).ToList();
+                    segments.Add(layers.Count == members.Count ? failure.Key : JoinAnd(layers) + " " + failure.Key);
+                }
+                parts.Add(family + " " + string.Join(", ", segments));
+            }
+            return string.Join(" · ", parts);
+        }
+
+        private static bool IsFailure(string value) => value.StartsWith("failed", StringComparison.Ordinal);
+
+        private static int LeadingCount(string value)
+        {
+            int n = 0, i = 0;
+            while (i < value.Length && char.IsDigit(value[i])) n = n * 10 + (value[i++] - '0');
+            return n;
+        }
+
+        private static string JoinAnd(List<string> parts) =>
+            parts.Count == 1 ? parts[0] : string.Join(", ", parts.Take(parts.Count - 1)) + " and " + parts[parts.Count - 1];
+
         /// <summary>Whether the user has moved far enough, or long enough has passed, for a new refresh.</summary>
         public bool NeedsRefresh(GeoPoint here, double moveM = 500, double maxAgeMinutes = 15)
         {

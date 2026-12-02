@@ -48,7 +48,9 @@ namespace Companion.Apps.Compass
         // The parts of a screen, in canvas units (mm, read from 1.1 m), stacked from the bottom: the actions, the list's
         // rows, the status, a large picture and its caption, and the body above them.
         private const float ActionsHeight = 46f;
+        /// <summary>The status band's least height (three lines) and most (seven): it grows to fit its text.</summary>
         private const float StatusHeight = 62f;
+        private const float MaxStatusHeight = 140f;
         private const float RowHeight = 38f;
         private const float RowGap = 6f;
         private const float ColumnGap = 8f;
@@ -82,6 +84,7 @@ namespace Companion.Apps.Compass
         private AccountPage _account;
         private int _rows;
         private int _actionCount;
+        private float _statusHeight = StatusHeight;
         private bool _pictureShown;
         private bool _pictureLarge;
 
@@ -161,6 +164,18 @@ namespace Companion.Apps.Compass
             frame.gameObject.SetActive(false);
             caption.gameObject.SetActive(false);
 
+            // On a headset only the panel's buttons stop a ray: its frame, fill and title let a ray through to a label or pin
+            // behind them. The panel stands in front of what the person looks at, and a ray from the hand to a pin straight
+            // ahead crosses it; it hit the empty fill and pressed nothing (simulator, 2026-12-01). A phone's tap still stops
+            // on the panel, which covers the labels behind it.
+            if (display != DisplayKind.Screen)
+            {
+                foreach (Image image in panel.GetComponentsInChildren<Image>(true))
+                {
+                    if (image.GetComponentInParent<Selectable>(true) == null) image.raycastTarget = false;
+                }
+            }
+
             var ui = new CompassUi(panel, list, actions, status, CreateReticle(viewer, panel.Theme), frame, picture, caption);
             ui.LayOut();
             return ui;
@@ -235,7 +250,8 @@ namespace Companion.Apps.Compass
             float bodyText = Mathf.Clamp(_panel.Body.preferredHeight, MinBodyHeight, MaxBodyHeight);
             float body = thumbnail ? Mathf.Max(bodyText, ThumbnailMm) : bodyText;
 
-            float content = actionsHeight + PartGap + (listHeight > 0f ? listHeight + PartGap : 0f) + StatusHeight + PartGap + pictureBlock + body;
+            _statusHeight = StatusHeightFor(_status.text);
+            float content = actionsHeight + PartGap + (listHeight > 0f ? listHeight + PartGap : 0f) + _statusHeight + PartGap + pictureBlock + body;
             PanelStyle style = _panel.Style;
             float chrome = 2f * style.Frame + style.TitleBand + style.ContentBottom;
             SetHeight(Mathf.Max(PanelMm.y, Mathf.Ceil(content + chrome)));
@@ -245,8 +261,8 @@ namespace Companion.Apps.Compass
             y += actionsHeight + PartGap;
             Place(_list, y, listHeight);
             if (listHeight > 0f) y += listHeight + PartGap;
-            Place(_status.rectTransform, y, StatusHeight);
-            y += StatusHeight + PartGap;
+            Place(_status.rectTransform, y, _statusHeight);
+            y += _statusHeight + PartGap;
 
             _pictureFrame.gameObject.SetActive(_pictureShown);
             _caption.gameObject.SetActive(large);
@@ -368,7 +384,29 @@ namespace Companion.Apps.Compass
             }
         }
 
-        public void SetStatus(string text) => _status.text = text;
+        /// <summary>
+        /// Sets the status line. Its band grows to fit the text, so the last line, the sources' credit, always shows: a
+        /// fixed three-line band cut the credit off whenever a source failed (simulator, 2026-12-01: 133 of 346 characters
+        /// drawn). The panel is laid out again only when the band's height changes.
+        /// </summary>
+        public void SetStatus(string text)
+        {
+            string value = text ?? string.Empty;
+            if (_status.text == value) return;
+            _status.text = value;
+            if (!Mathf.Approximately(StatusHeightFor(value), _statusHeight)) LayOut();
+        }
+
+        /// <summary>How tall the status band must be for this text at the content's width.</summary>
+        private float StatusHeightFor(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return StatusHeight;
+            var settings = _status.GetGenerationSettings(new Vector2(_panel.Content.rect.width, 0f));
+            float needed = _status.cachedTextGeneratorForLayout.GetPreferredHeight(text, settings) / Mathf.Max(0.0001f, _status.pixelsPerUnit);
+            // Whole lines only, so a status that changes by a few characters does not move the panel.
+            float line = Mathf.Max(1f, _status.fontSize * _status.lineSpacing * 1.15f);
+            return Mathf.Clamp(Mathf.Ceil(needed / line) * line + 2f, StatusHeight, MaxStatusHeight);
+        }
 
         /// <summary>Changes the body text alone, leaving the buttons as they are (the panel grows if the text needs it).</summary>
         public void SetBody(string text)

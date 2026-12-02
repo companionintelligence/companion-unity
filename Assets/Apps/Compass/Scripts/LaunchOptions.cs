@@ -5,8 +5,8 @@ using UnityEngine;
 namespace Companion.Apps.Compass
 {
     /// <summary>
-    /// What the app was started with: an Android intent extra, a command-line argument (macOS, the Editor), an environment
-    /// variable or a PlayerPrefs override, in that order. They set a starting position on a device with no GPS and a
+    /// What the app was started with: an Android intent extra, a command-line argument (macOS, the Editor), a PlayerPrefs
+    /// override or an environment variable, in that order (the last two in ConfigOverrides' order). They set a starting position on a device with no GPS and a
     /// CI-Server for the memories, without typing in a headset:
     /// <code>
     /// adb shell am start -n com.companionintelligence.compass.unity/com.unity3d.player.UnityPlayerGameActivity \
@@ -16,7 +16,8 @@ namespace Companion.Apps.Compass
     /// on phones; <c>adb shell cmd package resolve-activity --brief &lt;app id&gt;</c> prints it. Both set
     /// <c>UnityPlayer.currentActivity</c> (in <c>UnityPlayer</c>'s constructor), which is what the intent is read from.
     /// The Memory address and key can also be typed in Settings (stored under <see cref="MemoryUrlPrefsKey"/> and
-    /// <see cref="MemoryApiKeyPrefsKey"/> in the shared settings store); a launch option still wins over them. The API key
+    /// <see cref="MemoryApiKeyPrefsKey"/> in the shared settings store); an intent extra or a command-line argument still wins
+    /// over them, an environment variable does not. The API key
     /// is never logged or shown.
     /// </summary>
     public sealed class LaunchOptions

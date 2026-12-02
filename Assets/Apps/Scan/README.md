@@ -39,11 +39,14 @@ environment variable `COMPANION_BUILD_SCAN_SERVER_URL`) writes the address into 
 `companion-build.json`; the app reads it at start and uses it in place of the committed asset's value. The order is
 PlayerPrefs (what a person types in Settings), then the environment, then the build's address, then the asset. No
 committed file changes, a release build still refuses plain http, and the build record names only the scheme and port.
+A development build's own plain-http address counts as allow-listed when it is on the local network (a test server on
+the same Wi-Fi, or `127.0.0.1` through `adb reverse`); before, the build refused the very address it was made for.
 
 **Settings in the headset.** Settings shows where the Scan server's address comes from; "Type address" opens the
 system keyboard (Quest builds declare `oculus.software.overlay_keyboard`) and stores the address as the PlayerPrefs
-override, "Use build's" clears it. Tagging goes to the Scan server's vision model (`POST /infer`, as the web
-scanner) by default; Settings can switch to the Grounding DINO service (`POST /detect`).
+override, "Use build's" clears it. With no usable address it says "not set", or "not usable (see below)" followed by
+the reason, and never the stand-in address a missing server gets. Tagging goes to the Scan server's vision model
+(`POST /infer`, as the web scanner) by default; Settings can switch to the Grounding DINO service (`POST /detect`).
 
 ## Companion Account (sign in with a code)
 

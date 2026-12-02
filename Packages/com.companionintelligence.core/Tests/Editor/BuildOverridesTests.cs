@@ -71,6 +71,40 @@ namespace Companion.Core.Tests
             }
         }
 
+        [TestCase("http://127.0.0.1:47920")]
+        [TestCase("http://192.168.1.20:8000")]
+        [TestCase("http://scan.local:8000")]
+        public void ADevelopmentBuild_UsesItsOwnPlainHttpAddress_OnTheLocalNetwork(string url)
+        {
+            using (new OverrideSandbox())
+            {
+                ServiceEndpoints built = _asset.WithBuildValues(new Dictionary<string, string> { ["ScanServer"] = url });
+                var check = built.Resolve(CompanionService.ScanServer, true);
+                Assert.IsTrue(check.IsUsable, check.Message);
+                StringAssert.StartsWith(url, check.Url.ToString());
+                Assert.IsEmpty(_asset.devCleartextHosts, "the committed asset's list is not changed");
+                Object.DestroyImmediate(built);
+            }
+        }
+
+        [Test]
+        public void ADevelopmentBuild_StillRefusesPlainHttp_OffTheLocalNetwork_OrToAnotherLocalHost()
+        {
+            using (var sandbox = new OverrideSandbox())
+            {
+                ServiceEndpoints offLan = _asset.WithBuildValues(new Dictionary<string, string> { ["ScanServer"] = "http://scan.example.org:8000" });
+                Assert.IsFalse(offLan.Resolve(CompanionService.ScanServer, true).IsUsable, "off the local network");
+                Assert.IsEmpty(offLan.devCleartextHosts);
+                Object.DestroyImmediate(offLan);
+
+                ServiceEndpoints built = _asset.WithBuildValues(new Dictionary<string, string> { ["ScanServer"] = "http://127.0.0.1:47920" });
+                sandbox.Store.SetString(ServiceEndpoints.PrefsKey(CompanionService.ScanServer), "http://192.168.1.30:8000");
+                Assert.IsFalse(built.Resolve(CompanionService.ScanServer, true).IsUsable,
+                    "only the build's own host is allowed, not another local address someone types");
+                Object.DestroyImmediate(built);
+            }
+        }
+
         [Test]
         public void ARelease_StillRefusesPlainHttp_WhateverTheBuildSays()
         {

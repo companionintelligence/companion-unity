@@ -293,6 +293,23 @@ namespace Companion.Geo.Tests
         }
 
         [Test]
+        public void ALabelTakesTheLowestLevelThatNoLabelCloseInBearingHolds()
+        {
+            // Compass's cards are 13° wide: b overlaps a and c, but a and c (20° apart) do not overlap each other, so c
+            // goes back to the ground level instead of climbing above b (which left the third crowded label out).
+            var places = new List<Place>
+            {
+                At("a", "First", PlaceSource.Wikipedia, 0, 500, PlaceCategories.Wikipedia),
+                At("b", "Second", PlaceSource.Wikipedia, 10, 600, PlaceCategories.Wikipedia),
+                At("c", "Third", PlaceSource.Wikipedia, 20, 700, PlaceCategories.Wikipedia),
+                At("d", "Fourth", PlaceSource.Wikipedia, 15, 800, PlaceCategories.Wikipedia),
+            };
+            List<LabelledPlace> chosen = PlaceSelection.Select(places, new GeoPoint(37.8047, -122.443), new SelectionOptions { MinSeparationDeg = 13 });
+            CollectionAssert.AreEqual(new[] { "a", "b", "c", "d" }, chosen.Select(l => l.Place.Id));
+            CollectionAssert.AreEqual(new[] { 0, 1, 0, 2 }, chosen.Select(l => l.Stack), "d is close to b and c");
+        }
+
+        [Test]
         public void SelectionPutsMemoriesFirstThenWikipediaThenTheNearestAndStacksCrowdedBearings()
         {
             var places = new List<Place>

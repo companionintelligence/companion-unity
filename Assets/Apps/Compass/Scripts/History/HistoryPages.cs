@@ -403,6 +403,9 @@ namespace Companion.Apps.Compass
 
         // ---- Here, before ----------------------------------------------------------------------------------------------------
 
+        private static string KnownPlaces(List<NearPlace> places) => string.Join(", ", places.Select(p =>
+            p.Name + (double.IsNaN(p.DistanceM) ? string.Empty : " (" + Geodesy.FormatDistance(p.DistanceM) + ")")));
+
         public void ShowHereBefore()
         {
             if (!_memory.IsConfigured)
@@ -435,9 +438,12 @@ namespace Companion.Apps.Compass
                     ? "No memories within " + Geodesy.FormatDistance(MemoryHistory.HereBeforeRadiusM) + " of here."
                     : "Memories within " + Geodesy.FormatDistance(MemoryHistory.HereBeforeRadiusM) + " of here, newest first" +
                       (_here.Events.TotalCount > events.Count ? " (the newest " + events.Count + " of " + _here.Events.TotalCount + ")" : "") + ".");
-                if (_here.Places.Count > 0)
-                    lines.Add("Places you know here: " + string.Join(", ", _here.Places.Take(3).Select(p =>
-                        p.Name + (double.IsNaN(p.DistanceM) ? string.Empty : " (" + Geodesy.FormatDistance(p.DistanceM) + ")"))) + ".");
+                // Memory's placesNear can answer with a place farther than the radius (its own area reaches here): such a
+                // place is "nearby", not "here", or the page said "within 200m" and listed Marina Green 515 m away.
+                var knownHere = _here.Places.Where(p => double.IsNaN(p.DistanceM) || p.DistanceM <= MemoryHistory.HereBeforeRadiusM).Take(3).ToList();
+                var knownNearby = _here.Places.Where(p => !double.IsNaN(p.DistanceM) && p.DistanceM > MemoryHistory.HereBeforeRadiusM).Take(3).ToList();
+                if (knownHere.Count > 0) lines.Add("Places you know here: " + KnownPlaces(knownHere) + ".");
+                if (knownNearby.Count > 0) lines.Add((knownHere.Count > 0 ? "Nearby: " : "Places you know nearby: ") + KnownPlaces(knownNearby) + ".");
                 if (_hereError != null) lines.Add("Part of the answer failed: " + _hereError);
                 int pages = PageCount(events.Count);
                 _herePage = Mathf.Clamp(_herePage, 0, pages - 1);

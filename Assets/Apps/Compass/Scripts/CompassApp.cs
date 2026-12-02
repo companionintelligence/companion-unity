@@ -94,8 +94,8 @@ namespace Companion.Apps.Compass
         private readonly DepthSwitch _depth = new DepthSwitch();
         private OffscreenArrow _offscreen;
         private float _nextDepthCheck;
-        // The place picked from search, an event's card or (from slice 3) a label: its pin is highlighted and the guide
-        // arrow points to it until it is cleared.
+        // The place picked from search or an event's card (pressing a label aims at it instead): its pin is highlighted and
+        // the guide arrow points to it until it is cleared.
         private Place _selected;
         private string _memoryUrlSource;
         private string _memoryKeySource;
@@ -108,6 +108,9 @@ namespace Companion.Apps.Compass
 
         private float RenderDistance => settings != null ? settings.labelRenderDistanceM : 60f;
 
+        /// <summary>How much farther than the render distance the rays reach: a stacked or raised card is a little farther away.</summary>
+        private const float LabelReachMarginM = 10f;
+
         private void Start()
         {
             _rig = CompanionRig.Instance != null ? CompanionRig.Instance : GetComponent<CompanionRig>();
@@ -115,6 +118,9 @@ namespace Companion.Apps.Compass
             _isHeadset = traits.IsHeadset;
             _isDesktop = traits.Stack == XrStack.None;
             _theme = UiTheme.For(traits.Display);
+            // The rays reach the farthest label (drawn up to the render distance away), so a label can be pointed at and
+            // pressed wherever it stands; the rig's 20 m stopped short of every far one.
+            _rig.RayReach = Mathf.Max(_rig.RayReach, RenderDistance + LabelReachMarginM);
             LaunchOptions launch = LaunchOptions.Read();
 
             var sessionGo = new GameObject("Geo Session");
@@ -356,9 +362,11 @@ namespace Companion.Apps.Compass
                 ? string.Format(CultureInfo.InvariantCulture, "declination {0:0.0}°{1}", Math.Abs(_session.Declination.DeclinationDeg),
                     _session.Declination.DeclinationDeg >= 0 ? "E" : "W")
                 : string.Empty;
-            string places = _labels.Count + " labels · " + _feed.Describe();
+            // Short: a source's count or why it failed, the OpenStreetMap layers as one, and not the selected place's own
+            // entry. The full list ran to 346 characters with three failed layers, and the band showed 133 of them.
+            string places = _labels.Count + " labels · " + _feed.DescribeShort(SelectedFeedSource);
             // ODbL asks for the attribution wherever OpenStreetMap data is shown, and Wikipedia for its own: every source
-            // that is on is credited, whatever else is filtered.
+            // that is on is credited, whatever else is filtered. The status band grows to fit, so this last line shows.
             return position + " · " + north + (declination.Length > 0 ? " · " + declination : string.Empty) + "\n" + places +
                    "\n" + _filters.Attribution();
         }
@@ -396,6 +404,8 @@ namespace Companion.Apps.Compass
             {
                 MaxLabels = settings != null ? settings.maxLabels : 30,
                 MaxDistanceM = Math.Min(_filters.RadiusM, settings != null ? settings.maxLabelDistanceM : 20000),
+                // Labels closer in bearing than a card is wide would cover each other side by side: they stack instead.
+                MinSeparationDeg = PlaceLabel.CardWidthDeg,
                 // Crowded bearings keep the selected place, then memories, then Wikipedia, then OpenStreetMap.
                 PreferredId = _selected != null ? _selected.Id : null,
             };
@@ -922,12 +932,20 @@ namespace Companion.Apps.Compass
         /// <summary>A headset recentre turns the tracking frame: north from an aim is void, the position may stay.</summary>
         private void OnRecentred(XRInputSubsystem subsystem)
         {
+            bool hadNorth = _session.Estimate.HasYaw;
             _session.OnTrackingReset(userStayedPut: true);
+            // With no north yet a recentre loses nothing, so it says nothing. The XR start-up reports a new tracking origin
+            // just after Compass starts, and every headset launch read "The view was recentred" before anything was done
+            // (Meta XR Simulator, 2026-12-01).
+            if (!hadNorth) return;
             // Said only where north comes from an aim alone (a headset). A phone's compass finds north again by itself, and
             // a phone's AR session reports a new tracking origin as it starts, so every phone launch said the view was
             // recentred (phone emulator, 2026-12-01).
             _message = _session.HeadingSources.Count == 0 ? "The view was recentred, so north has to be found again." : null;
-            ShowHome();
+            // Home says so above the next step. A page that does not aim (Position, Settings, the sign-in, History, Search,
+            // Filters) stays open: a recentre took the person off the sign-in page while it went on unseen (simulator, 2026-12-01).
+            // Back on Home, its next step asks for north again.
+            if (_mode == Mode.Home || _mode == Mode.AimSun || _mode == Mode.PickPlace || _mode == Mode.AimPlace) ShowHome();
         }
     }
 }

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using Companion.Perception.Facts;
 using Companion.Perception.Scene;
+using Newtonsoft.Json.Linq;
 
 namespace Companion.Perception.Tagging
 {
@@ -84,11 +85,15 @@ namespace Companion.Perception.Tagging
         public string AiLabel { get; internal set; }
         /// <summary>The scene model's own label, for an object from the scene.</summary>
         public string SceneLabel { get; internal set; }
-        /// <summary>A person confirmed, renamed or placed it.</summary>
+        /// <summary>A person confirmed, renamed, placed or moved it.</summary>
         public bool Reviewed { get; internal set; }
         /// <summary>A person deleted it: it is not shown or exported, and later sightings do not bring it back.</summary>
         public bool Deleted { get; internal set; }
+        /// <summary>A person moved it (<see cref="TagBook.Move"/>): its place is theirs, and later sightings leave it there.</summary>
+        public bool Moved { get; internal set; }
         public string Description { get; internal set; }
+        /// <summary>A person wrote the description (<see cref="TagBook.SetDescription"/>): later sightings leave it.</summary>
+        public bool DescriptionByUser { get; internal set; }
         public SourcedFacts Facts { get; internal set; }
         /// <summary>Where it is, in Unity's world.</summary>
         public Vec3 Position { get; internal set; }
@@ -112,12 +117,16 @@ namespace Companion.Perception.Tagging
         /// <summary>The runtime no longer reports this scene volume.</summary>
         public bool Gone { get; internal set; }
         internal double BestScore { get; set; } = -1;
+        internal readonly List<TagField> FieldList = new List<TagField>();
+
+        /// <summary>The fields a person added beyond Memory's (<see cref="TagBook.SetField"/>), in the order added.</summary>
+        public IReadOnlyList<TagField> Fields => FieldList;
 
         /// <summary>Shown as a pin and exported: not deleted, not merged into a volume, still reported.</summary>
         public bool IsListed => !Deleted && MergedInto == null && !Gone;
 
         /// <summary>Some field came from a person.</summary>
-        public bool ReviewedByUser => Reviewed || LabelSource == LabelSource.User || Facts.AnyFromUser;
+        public bool ReviewedByUser => Reviewed || LabelSource == LabelSource.User || Facts.AnyFromUser || DescriptionByUser || FieldList.Count > 0;
 
         /// <summary>Where the label card goes: on top of a box, else at the object.</summary>
         public Vec3 PinPosition => Box.HasValue && (BoxBasis == "scene-volume" || BoxBasis == "scene-mesh") ? Box.Value.TopCenter() : Position;
@@ -127,25 +136,41 @@ namespace Companion.Perception.Tagging
     public sealed class TagEdit
     {
         public string ObjectKey { get; set; }
-        /// <summary>"confirm", "relabel", "delete" or "add".</summary>
+        /// <summary>"confirm", "relabel", "delete", "add", "move", "fact" (one of Memory's fields) or "field" (a person's own).</summary>
         public string Action { get; set; }
+        /// <summary>The label before and after; a move, a fact and a field keep it, so both are the label.</summary>
         public string Before { get; set; }
         public string After { get; set; }
+        /// <summary>A fact's name (<see cref="ObjectFacts.Keys"/> or "description") or a person's own field's name; null for the other changes.</summary>
+        public string Field { get; set; }
+        /// <summary>A field change's type before and after: "string", "float", "integer", "date" or "boolean"; null when it had none or is gone.</summary>
+        public string FieldTypeBefore { get; set; }
+        public string FieldTypeAfter { get; set; }
+        /// <summary>A fact's or field's value before and after, as JSON; null when it had none or was cleared.</summary>
+        public JToken ValueBefore { get; set; }
+        public JToken ValueAfter { get; set; }
+        /// <summary>A move's places, from and to (Unity's world, as the object's place); null for the other changes.</summary>
+        public Vec3? From { get; set; }
+        public Vec3? To { get; set; }
         public string AtUtc { get; set; }
     }
 
     /// <summary>
     /// Every object of one scan, from the three places objects come from: vision tracks (the track table's tracks, with
     /// the model's facts), the room's scene volumes (Space Setup's boxes, with measured sizes), and tags a person places.
-    /// A person can rename, confirm or delete any of them (see <see cref="Recording"/> for when); a person's label is
-    /// never replaced by a later detection, a deleted object stays deleted, and a vision track whose hits fall inside a
-    /// scene volume of the same kind is adopted onto it, so one table is one object. Engine-free: the scanner feeds it and
-    /// reads it back for pins and the export.
+    /// A person can rename, confirm or delete any of them (see <see cref="Recording"/> and <see cref="Resavable"/> for when),
+    /// and move the scan's own tags while it records (<see cref="Move"/>); a person's label and place are never replaced
+    /// by a later detection, a deleted object stays deleted, and a vision track whose hits fall inside a scene volume of
+    /// the same kind is adopted onto it, so one table is one object. Engine-free: the scanner feeds it and reads it back
+    /// for pins and the export.
     /// </summary>
     public sealed class TagBook
     {
         /// <summary>The longest label a person may give.</summary>
         public const int MaxLabelChars = 80;
+
+        /// <summary>The longest description a person may write.</summary>
+        public const int MaxDescriptionChars = 500;
 
         private readonly Dictionary<string, TaggedObject> _byKey = new Dictionary<string, TaggedObject>(StringComparer.Ordinal);
         private readonly List<TaggedObject> _ordered = new List<TaggedObject>();
@@ -163,17 +188,37 @@ namespace Companion.Perception.Tagging
 
         /// <summary>
         /// Whether the scan is recording. The scan's own objects, its vision tracks and the tags a person places, are
-        /// uploaded at Stop and dropped at the next Start, so a person may add, rename, confirm or delete them only while
-        /// it records: a change at any other time would never reach the server. The room's scene volumes stay from scan
-        /// to scan, so they can be changed at any time; a change made while no scan records goes into the next one. True
-        /// until the scanner says otherwise.
+        /// uploaded at Stop and dropped at the next Start, so a person may add them only while it records, and change
+        /// them while it records or while the stopped scan can be sent again (<see cref="Resavable"/>): a change at any
+        /// other time would never reach the server. The room's scene volumes stay from scan to scan, so they can be
+        /// changed at any time; a change made while no scan can take it goes into the next one. True until the scanner
+        /// says otherwise.
         /// </summary>
         public bool Recording { get; set; } = true;
 
-        /// <summary>Whether a person may rename, confirm or delete this object now (see <see cref="Recording"/>).</summary>
+        /// <summary>
+        /// Whether a scan that has stopped can be sent again with changes: the scanner says so from Stop until the next
+        /// Start or a withdrawal, while the scan's tags are still held and its server has the scan. A change after Stop
+        /// reaches the server by sending the scan again, so while this is true a person may rename, confirm or delete
+        /// the scan's objects after Stop too. Adding a tag still takes a recording scan: it needs the camera.
+        /// </summary>
+        public bool Resavable { get; set; }
+
+        /// <summary>Whether a person may rename, confirm or delete this object now (see <see cref="Recording"/> and <see cref="Resavable"/>).</summary>
         public bool CanEdit(TaggedObject item)
         {
-            return item != null && !item.Deleted && (Recording || item.Origin == ObjectOrigin.Scene);
+            return item != null && !item.Deleted && (Recording || Resavable || item.Origin == ObjectOrigin.Scene);
+        }
+
+        /// <summary>
+        /// Whether a person may move this object now: one of the scan's own tags (a vision track or a person's tag) that is
+        /// shown, while the scan records. A tag is moved with the camera, as one is added, so not after Stop: the depth is
+        /// off by then, and nothing watches for the tracking to start over. A Space Setup volume never moves: the headset
+        /// measured it, and reports it again in every scan.
+        /// </summary>
+        public bool CanMove(TaggedObject item)
+        {
+            return item != null && item.IsListed && item.Origin != ObjectOrigin.Scene && Recording;
         }
 
         public static string TrackKey(int trackId)
@@ -208,7 +253,8 @@ namespace Companion.Perception.Tagging
         /// <summary>
         /// One sighting of a vision track: its label (the track's winning spelling), its fused confidence and position.
         /// A new track becomes an object; a known one moves and takes the sighting's facts (a more confident sighting
-        /// replaces the model's earlier values, never a measured or a person's). A track adopted onto a scene volume
+        /// replaces the model's earlier values, never a measured or a person's). One a person moved stays where they put
+        /// it: it still takes the words, facts and a better box, set at their place. A track adopted onto a scene volume
         /// passes its words and facts to that volume. Returns the object that holds the sighting.
         /// </summary>
         public TaggedObject ObserveTrack(int trackId, string label, double confidence, Vec3 position, Vec3? normal, VisionSighting sighting)
@@ -229,13 +275,17 @@ namespace Companion.Perception.Tagging
                 if (item.LabelSource == LabelSource.Vision) item.Label = text;
             }
             item.Confidence = Clamp01(confidence);
-            if (position.IsFinite) item.Position = position;
-            if (normal.HasValue && normal.Value.IsFinite) item.Normal = normal;
+            // A place a person chose (Move) stays: the sighting says where the model sees the object, not where it is.
+            if (!item.Moved)
+            {
+                if (position.IsFinite) item.Position = position;
+                if (normal.HasValue && normal.Value.IsFinite) item.Normal = normal;
+            }
 
             bool best = sighting != null && sighting.Score > item.BestScore;
             if (sighting != null)
             {
-                if (sighting.Placement != null && (best || item.Placement == null)) item.Placement = sighting.Placement;
+                if (!item.Moved && sighting.Placement != null && (best || item.Placement == null)) item.Placement = sighting.Placement;
                 if (best)
                 {
                     item.BestScore = sighting.Score;
@@ -243,7 +293,10 @@ namespace Companion.Perception.Tagging
                     if (sighting.FrameId != null) item.FrameId = sighting.FrameId;
                     if (sighting.EstimatedBox.HasValue)
                     {
-                        item.Box = sighting.EstimatedBox;
+                        OrientedBox box = sighting.EstimatedBox.Value;
+                        // Moved: the better box keeps its size, set as far from the person's place as it lay from the track's.
+                        if (item.Moved && position.IsFinite) box = new OrientedBox(box.Center + (item.Position - position), box.Rotation, box.Size);
+                        item.Box = box;
                         item.BoxBasis = "bbox-at-distance";
                     }
                 }
@@ -312,13 +365,14 @@ namespace Companion.Perception.Tagging
         /// <summary>
         /// Adopts a vision track onto a scene volume: the volume takes the track's words and facts (its measured size
         /// and category stay), a person's label on the track moves to the volume, and the track is no longer listed on
-        /// its own. False when either is unknown, the track is deleted or already adopted.
+        /// its own. False when either is unknown, the track is deleted or already adopted, or a person moved it: they put
+        /// it somewhere else, so it stays an object of its own.
         /// </summary>
         public bool Adopt(int trackId, string volumeId)
         {
             if (!_byKey.TryGetValue(TrackKey(trackId), out TaggedObject track)) return false;
             if (!_byKey.TryGetValue(VolumeKey(volumeId), out TaggedObject volume)) return false;
-            if (track.Deleted || track.MergedInto != null || volume.Gone) return false;
+            if (track.Deleted || track.MergedInto != null || track.Moved || volume.Gone) return false;
             track.MergedInto = volume.Key;
             track.SceneObjectId = volumeId;
             if (track.AiLabel != null) volume.AiLabel = track.AiLabel;
@@ -329,7 +383,16 @@ namespace Companion.Perception.Tagging
             }
             volume.Reviewed |= track.Reviewed;
             volume.Facts = volume.Facts.MergedWith(track.Facts, false);
-            if (string.IsNullOrEmpty(volume.Description)) volume.Description = track.Description;
+            if (track.DescriptionByUser && !volume.DescriptionByUser)
+            {
+                volume.Description = track.Description;
+                volume.DescriptionByUser = true;
+            }
+            else if (string.IsNullOrEmpty(volume.Description)) volume.Description = track.Description;
+            foreach (TagField field in track.FieldList)
+            {
+                if (TagFields.IndexOf(volume.FieldList, field.Key) < 0 && volume.FieldList.Count < TagFields.MaxFields) volume.FieldList.Add(field);
+            }
             if (!volume.ImageBox.HasValue)
             {
                 volume.ImageBox = track.ImageBox;
@@ -426,6 +489,146 @@ namespace Companion.Perception.Tagging
         }
 
         /// <summary>
+        /// A person moves the object to <paramref name="position"/> (Unity's frame), where their finger's ray met the
+        /// room. The place becomes theirs: later sightings of a vision track leave it there (the track still fuses them
+        /// where the model sees the object, so they join this object rather than make another), its estimated box moves
+        /// with it, its placement becomes "manual", and the move is logged with both places. Its label and who chose it
+        /// stay. False when it cannot be moved now (<see cref="CanMove"/>) or the place is not finite.
+        /// </summary>
+        public bool Move(string key, Vec3 position, Vec3? normal, string atUtc)
+        {
+            if (!position.IsFinite || !_byKey.TryGetValue(key ?? string.Empty, out TaggedObject item) || !CanMove(item)) return false;
+            Vec3 from = item.Position;
+            if (item.Box.HasValue)
+            {
+                OrientedBox box = item.Box.Value;
+                item.Box = new OrientedBox(box.Center + (position - from), box.Rotation, box.Size);
+            }
+            item.Position = position;
+            if (normal.HasValue && normal.Value.IsFinite) item.Normal = normal;
+            item.Placement = "manual";
+            item.Moved = true;
+            item.Reviewed = true;
+            _edits.Add(new TagEdit { ObjectKey = key, Action = "move", Before = item.Label, After = item.Label, From = from, To = position, AtUtc = atUtc });
+            Version++;
+            return true;
+        }
+
+        /// <summary>
+        /// A person sets some of the object's facts (<see cref="ObjectFacts.Keys"/>): each of <paramref name="factKeys"/>
+        /// takes its value in <paramref name="values"/>, or is cleared when that has none. The values become theirs, so a
+        /// later sighting or measurement leaves them, and a cleared fact stays empty. Each fact that changed, in value or in
+        /// whose it is, is logged as a "fact" edit with its value before and after; its label stays. False when the object
+        /// cannot be changed now (<see cref="CanEdit"/>), a key is not a fact, or nothing changed.
+        /// </summary>
+        public bool SetFacts(string key, ObjectFacts values, IEnumerable<string> factKeys, string atUtc)
+        {
+            if (factKeys == null || !_byKey.TryGetValue(key ?? string.Empty, out TaggedObject item) || !CanEdit(item)) return false;
+            var keys = new List<string>();
+            foreach (string factKey in factKeys)
+            {
+                if (factKey == null || !IsFactKey(factKey)) return false;
+                if (!keys.Contains(factKey)) keys.Add(factKey);
+            }
+            SourcedFacts facts = item.Facts;
+            var changes = new List<TagEdit>();
+            foreach (string factKey in keys)
+            {
+                JToken before = facts.Facts.ValueJson(factKey);
+                JToken after = values?.ValueJson(factKey);
+                bool theirs = facts.SourceOf(factKey) == FactSource.User && (before != null || facts.ClearedByUser(factKey));
+                // Unchanged: the same value, already theirs, or still none (clearing what nobody set says nothing).
+                if (JToken.DeepEquals(before, after) && (theirs || before == null)) continue;
+                facts = facts.WithUser(factKey, values);
+                changes.Add(new TagEdit { ObjectKey = key, Action = "fact", Before = item.Label, After = item.Label, Field = factKey, ValueBefore = before, ValueAfter = after, AtUtc = atUtc });
+            }
+            if (changes.Count == 0) return false;
+            item.Facts = facts;
+            _edits.AddRange(changes);
+            Version++;
+            return true;
+        }
+
+        /// <summary>
+        /// A person writes the object's description (white space squeezed, at most <see cref="MaxDescriptionChars"/>; empty
+        /// clears it). It becomes theirs, so later sightings leave it. Logged as a "fact" edit of "description". False when
+        /// the object cannot be changed now or nothing changed.
+        /// </summary>
+        public bool SetDescription(string key, string text, string atUtc)
+        {
+            if (!_byKey.TryGetValue(key ?? string.Empty, out TaggedObject item) || !CanEdit(item)) return false;
+            string after = TagFields.Squeeze(text, MaxDescriptionChars);
+            string before = item.Description ?? string.Empty;
+            if (item.DescriptionByUser && before == after) return false;
+            item.Description = after.Length > 0 ? after : null;
+            item.DescriptionByUser = true;
+            _edits.Add(new TagEdit
+            {
+                ObjectKey = key, Action = "fact", Before = item.Label, After = item.Label, Field = "description",
+                ValueBefore = before.Length > 0 ? new JValue(before) : null, ValueAfter = after.Length > 0 ? new JValue(after) : null, AtUtc = atUtc,
+            });
+            Version++;
+            return true;
+        }
+
+        /// <summary>
+        /// A person sets one of their own fields (<see cref="TaggedObject.Fields"/>): a new name is added at the end, a known
+        /// one (case ignored) takes the new spelling, type and value in its place. The value must fit the type
+        /// (<see cref="TagFields.Normalize"/>). Logged as a "field" edit with the type and value before and after. False
+        /// when the object cannot be changed now, the name is blank or one of Memory's own fields (those are set with
+        /// <see cref="SetFacts"/> and <see cref="SetDescription"/>), the value does not fit, the object already holds
+        /// <see cref="TagFields.MaxFields"/> fields, or nothing changed.
+        /// </summary>
+        public bool SetField(string key, string fieldKey, FieldType type, object value, string atUtc)
+        {
+            if (!_byKey.TryGetValue(key ?? string.Empty, out TaggedObject item) || !CanEdit(item)) return false;
+            string name = TagFields.CleanKey(fieldKey);
+            object normalized = TagFields.Normalize(type, value);
+            if (name.Length == 0 || TagFields.IsMemoryKey(name) || normalized == null) return false;
+            int index = TagFields.IndexOf(item.FieldList, name);
+            TagField old = index >= 0 ? item.FieldList[index] : null;
+            if (old == null && item.FieldList.Count >= TagFields.MaxFields) return false;
+            var field = new TagField(name, type, normalized);
+            if (old != null && old.Key == name && old.Type == type && JToken.DeepEquals(old.ValueJson(), field.ValueJson())) return false;
+            if (old != null) item.FieldList[index] = field;
+            else item.FieldList.Add(field);
+            _edits.Add(new TagEdit
+            {
+                ObjectKey = key, Action = "field", Before = item.Label, After = item.Label, Field = name,
+                FieldTypeBefore = old != null ? TagFields.TypeName(old.Type) : null, FieldTypeAfter = TagFields.TypeName(type),
+                ValueBefore = old?.ValueJson(), ValueAfter = field.ValueJson(), AtUtc = atUtc,
+            });
+            Version++;
+            return true;
+        }
+
+        /// <summary>A person removes one of their own fields (case ignored). Logged as a "field" edit with nothing after. False when the object cannot be changed now or has no such field.</summary>
+        public bool RemoveField(string key, string fieldKey, string atUtc)
+        {
+            if (!_byKey.TryGetValue(key ?? string.Empty, out TaggedObject item) || !CanEdit(item)) return false;
+            int index = TagFields.IndexOf(item.FieldList, TagFields.CleanKey(fieldKey));
+            if (index < 0) return false;
+            TagField old = item.FieldList[index];
+            item.FieldList.RemoveAt(index);
+            _edits.Add(new TagEdit
+            {
+                ObjectKey = key, Action = "field", Before = item.Label, After = item.Label, Field = old.Key,
+                FieldTypeBefore = TagFields.TypeName(old.Type), ValueBefore = old.ValueJson(), AtUtc = atUtc,
+            });
+            Version++;
+            return true;
+        }
+
+        private static bool IsFactKey(string key)
+        {
+            foreach (string fact in ObjectFacts.Keys)
+            {
+                if (fact == key) return true;
+            }
+            return false;
+        }
+
+        /// <summary>
         /// Starts a new scan: the vision tracks and hand-placed tags of the last one go, with their edits. The room's
         /// scene volumes stay, with a person's labels and deletions, and with what adopted tracks taught them, but not the
         /// frame an adopted track was seen in (its image box, frame and capture index): those name the last scan's frames.
@@ -463,7 +666,7 @@ namespace Companion.Perception.Tagging
             foreach (TaggedObject item in _ordered)
             {
                 item.AiLabel = null;
-                item.Description = null;
+                if (!item.DescriptionByUser) item.Description = null;
                 item.Facts = item.Facts.Without(FactSource.Vision);
             }
             Version++;
@@ -492,7 +695,7 @@ namespace Companion.Perception.Tagging
                 item.Facts = item.Facts.MergedWith(SourcedFacts.Of(sighting.Facts, FactSource.Vision), best);
             }
             string description = sighting.Description != null ? sighting.Description.Trim() : string.Empty;
-            if (description.Length > 0 && (best || string.IsNullOrEmpty(item.Description))) item.Description = description;
+            if (description.Length > 0 && !item.DescriptionByUser && (best || string.IsNullOrEmpty(item.Description))) item.Description = description;
         }
 
         private static string Clean(string label)

@@ -28,8 +28,9 @@ namespace Companion.Apps.Scan
     /// the room's scene permission, and only then adds the scene managers to the rig (planes and raycasts, and on Quest
     /// Space Setup's bounding boxes and room mesh), so Meta's providers start with the permission. It adds the capture
     /// (ScanCapture), tagging and pins (DetectionPinner) and the scene recorder, and a world-space panel to drive them:
-    /// scanning, consent, the server's address, Space Setup, and a person's tags (select a pin to rename it from the quick
-    /// list or the system keyboard, confirm or delete it; "Add tag here" places one where a controller ray points). A
+    /// scanning, consent, the server's address, Space Setup, and a person's tags (select a pin to open its tag sheet, where
+    /// its type and fields are set, it is confirmed or deleted: ScanApp.TagSheet.cs; "Add tag" places one where a
+    /// controller ray points). A
     /// scan's own tags change only while it records, since Stop uploads them; Space Setup objects at any time. On macOS it
     /// shows the session viewer instead: the desktop build has no camera to scan with.
     ///
@@ -41,7 +42,7 @@ namespace Companion.Apps.Scan
     /// On phones and tablets the camera view is what is being scanned, so the panel is on the screen, not in the world
     /// (BuildPhonePanel): the main actions in a bar along the screen's lower edge, the scan's state in a small chip at the
     /// top (ScanPhoneDock), and the other pages full size only while they are open.
-    public sealed class ScanApp : MonoBehaviour
+    public sealed partial class ScanApp : MonoBehaviour
     {
         [Tooltip("The Scan server and detection addresses (Companion Core settings: PlayerPrefs, then env, then the build's address, then this asset).")]
         public ServiceEndpoints endpoints;
@@ -109,30 +110,39 @@ namespace Companion.Apps.Scan
             public static Layout Handheld => new Layout(30f, 26f, 12f, 9, 13f, 6f);
         }
 
-        /// The button grid of each page: the rows' heights from the bottom, and the columns.
+        /// The button grid of each page: the rows' heights from the bottom, and the columns. The tag pages have a row of
+        /// buttons and, above it, as many rows of fields or choices as the page shows now (ScanApp.TagSheet.cs).
         private float[] RowHeights(Mode mode)
         {
+            if (IsTagPage(mode))
+            {
+                var rows = new float[1 + PageRows(mode)];
+                rows[0] = _layout.Button;
+                for (int i = 1; i < rows.Length; i++) rows[i] = _layout.Small;
+                return rows;
+            }
             switch (mode)
             {
                 case Mode.Main:
                     return new[] { _layout.Button, _layout.Button };
                 case Mode.Settings:
                     return new[] { _layout.Button, _layout.Button, _layout.Button };
-                case Mode.Tag:
-                    return new[] { _layout.Button, _layout.Small, _layout.Small, _layout.Small };
                 default:
                     return new[] { _layout.Button };
             }
         }
 
-        // The rule for a person's tags (TagBook.Recording): the scan's own tags are uploaded at Stop and dropped at the next
-        // Start, so they are added and changed only while it records; Space Setup objects stay from scan to scan.
-        private const string TagRule = "Tags are added and changed while a scan records; Space Setup objects at any time.";
-        private const string NotRecording = "not changed: a scan's tags are fixed at Stop, which uploads them. Start a scan to tag again.";
+        // The rule for a person's tags (TagBook.Recording and TagBook.Resavable): the scan's own tags are uploaded at Stop and
+        // dropped at the next Start. They are added while it records, and changed while it records and after Stop, when the
+        // changed scan is sent again (ScanCapture.ResaveScan); Space Setup objects stay from scan to scan.
+        private const string TagRule = "Tags are added while a scan records, and changed until the next scan starts; Space Setup objects at any time.";
+        private const string NotRecording = "not changed: this scan's tags are fixed (it was withdrawn, or is kept only on this device). Start a scan to tag again.";
+        private const string NotChangedSaving = "not changed: the scan is being saved. Try again when it has finished.";
 
         /// The panel's pages. Status is the phone's: the full status rows, opened from the dock's chip. Account is core's
-        /// sign-in page (AccountPage), opened from Settings or when the Scan server asks for a sign-in.
-        private enum Mode { Main, Consent, Settings, Tag, Placing, Status, Account }
+        /// sign-in page (AccountPage), opened from Settings or when the Scan server asks for a sign-in. Tag is a tag's
+        /// sheet; TagType, TagField, TagAdd and TagNewType are the pages it opens (ScanApp.TagSheet.cs).
+        private enum Mode { Main, Consent, Settings, Tag, Placing, Status, Account, TagType, TagField, TagAdd, TagNewType }
 
         private CompanionRig _rig;
         private DeviceTraits _traits;
@@ -179,9 +189,12 @@ namespace Companion.Apps.Scan
         private Mode _mode = Mode.Main;
         private string _tagKey;
         private bool _confirmDelete;
+        /// Tag changes were made while the scan was being sent again: they follow it (SendTagChanges).
+        private bool _resendAfterSave;
         private string _notice = "";
         private TouchScreenKeyboard _keyboard;
         private Action<string> _keyboardDone;
+        private bool _keyboardAllowsEmpty;
         private bool _sceneRequested;
         private bool _sceneGranted = true;
         private bool _sceneCaptureRequested;
@@ -268,6 +281,11 @@ namespace Companion.Apps.Scan
             _pinner.detect = _profile.UploadsKeyframes || _capture.placeholderFrames;
             _pinner.ReportedPermissions = _profile.Permissions.Concat(_profile.ScenePermissions).ToArray();
             _pinner.PinSelected += OnPinSelected;
+            // On a phone or tablet (and with the Editor's mouse) a pin held for a second follows the finger. A headset's
+            // rays select pins only.
+            _pinner.holdToMove = _rig.LeftRay == null && _rig.RightRay == null;
+            _pinner.MoveStarted += OnPinMoveStarted;
+            _pinner.MoveEnded += OnPinMoveEnded;
             _pinner.Changed += RefreshSoon;
 
             BuildPanel();
@@ -367,7 +385,8 @@ namespace Companion.Apps.Scan
         /// <item>Main: Start or Stop (the same place), Add tag, Detect; above them Space Setup, Settings, Withdraw.</item>
         /// <item>Consent: Allow, Not now.</item>
         /// <item>Settings: Back, Type address, Use build's; above them the tagging service, across the panel.</item>
-        /// <item>Tag: Done, Type, Confirm, Delete; above them the quick labels, three rows of four.</item>
+        /// <item>Tag: Done, Confirm, Delete (and More when its fields need a second page); above them the tag's fields, a
+        /// row each, and the pages they open (ScanApp.TagSheet.cs).</item>
         /// <item>Placing: Cancel.</item>
         /// </list>
         /// Phones and tablets get the screen layout instead (<see cref="BuildPhonePanel"/>).
@@ -450,6 +469,11 @@ namespace Companion.Apps.Scan
             _panel = WorldPanel.CreateOnScreen("Companion Scan", _traits.Display, _rig.Camera, PanelStyle.Screen);
             _panel.transform.SetParent(transform, false);
             _dock = ScanPhoneDock.Create(_panel);
+            // A turned screen has room for another number of rows: an open tag page is built again for it.
+            _panel.ScreenArea.Changed += () =>
+            {
+                if (IsTagPage(_mode)) Show(_mode, !FrozenForTests);
+            };
             UiTheme theme = _panel.Theme;
 
             _start = AddToBar("Start", "Start scan", UiIcon.Record, ButtonTone.Primary, 0, OnStart);
@@ -488,24 +512,6 @@ namespace Companion.Apps.Scan
             Add(Mode.Consent, "Decline", ScanConsent.Decline, UiIcon.Close, ButtonTone.Normal, theme, 0, 1, 2, () => Show(Mode.Main));
         }
 
-        private void AddTagPage(UiTheme theme)
-        {
-            Add(Mode.Tag, "Done", "Done", UiIcon.Back, ButtonTone.Normal, theme, 0, 0, 4, () => Show(Mode.Main));
-            Add(Mode.Tag, "Keyboard", "Type", UiIcon.Keyboard, ButtonTone.Normal, theme, 0, 1, 4, OnTagKeyboard);
-            Add(Mode.Tag, "Confirm", "Confirm", UiIcon.Confirm, ButtonTone.Normal, theme, 0, 2, 4, () =>
-            {
-                _notice = _pinner.Confirm(_tagKey) ? "confirmed: later detections keep this label" : NotChanged(_tagKey);
-                Show(Mode.Main);
-            });
-            _deleteTag = Add(Mode.Tag, "Delete", "Delete", UiIcon.Delete, ButtonTone.Caution, theme, 0, 3, 4, OnDeleteTag);
-            IReadOnlyList<string> quick = SceneLabels.QuickLabels;
-            for (int i = 0; i < quick.Count; i++)
-            {
-                string label = quick[i];
-                Add(Mode.Tag, "Label " + label, label, UiIcons.ForLabel(label), ButtonTone.Normal, theme, 3 - i / 4, i % 4, 4, () => OnQuickLabel(label));
-            }
-        }
-
         private void ToggleDetect()
         {
             _pinner.detect = !_pinner.detect;
@@ -541,18 +547,26 @@ namespace Companion.Apps.Scan
         {
             float[] heights = RowHeights(mode);
             float height = heights[Mathf.Clamp(row, 0, heights.Length - 1)];
-            float iconSize = row > 0 && mode == Mode.Tag ? Mathf.Min(_layout.Icon, height * 0.5f) : _layout.Icon;
+            float iconSize = row > 0 && IsTagPage(mode) ? Mathf.Min(_layout.Icon, height * 0.5f) : _layout.Icon;
             Button button = WorldUi.AddButton(_panel.Content, name, text, theme, _layout.Font, icon, tone, iconSize, _layout.Corner);
-            float gap = _layout.Gap;
-            float bottom = RowBottom(heights, row);
-            // Equal columns with the gap between them: column c starts at c/n of (width + gap) and ends a gap short of the next.
-            float from = (float)column / columns, to = (float)(column + span) / columns;
-            WorldUi.Stretch((RectTransform)button.transform, new Vector2(from, 0f), new Vector2(to, 0f),
-                            new Vector2(from * gap, bottom), new Vector2(to * gap - gap, bottom + height));
+            PlaceInGrid((RectTransform)button.transform, mode, row, column, columns, span);
             button.GetComponent<IconButton>().Layout();
             button.onClick.AddListener(onClick);
             Register(mode, button);
             return button;
+        }
+
+        /// Puts a button in row <paramref name="row"/> of its page's grid as it is now, in column <paramref name="column"/>
+        /// of <paramref name="columns"/>, <paramref name="span"/> columns wide.
+        private void PlaceInGrid(RectTransform rect, Mode mode, int row, int column, int columns, int span)
+        {
+            float[] heights = RowHeights(mode);
+            float height = heights[Mathf.Clamp(row, 0, heights.Length - 1)];
+            float gap = _layout.Gap;
+            float bottom = RowBottom(heights, row);
+            // Equal columns with the gap between them: column c starts at c/n of (width + gap) and ends a gap short of the next.
+            float from = (float)column / columns, to = (float)(column + span) / columns;
+            WorldUi.Stretch(rect, new Vector2(from, 0f), new Vector2(to, 0f), new Vector2(from * gap, bottom), new Vector2(to * gap - gap, bottom + height));
         }
 
         private float RowBottom(float[] heights, int row)
@@ -577,6 +591,12 @@ namespace Companion.Apps.Scan
         {
             _mode = mode;
             if (mode != Mode.Tag) _confirmDelete = false;
+            _confirmRemove = null;
+            _panel.Body.supportRichText = false;
+            // A tag page is built for what it shows now; on a phone it is a sheet along the screen's lower edge, and every
+            // other page fills the screen.
+            if (IsTagPage(mode)) BuildTagPage(mode);
+            else if (_panel.OnScreen) _panel.SetCardHeight(0f);
             foreach (KeyValuePair<Mode, List<Button>> pair in _buttons)
             {
                 foreach (Button button in pair.Value) button.gameObject.SetActive(pair.Key == mode);
@@ -592,7 +612,7 @@ namespace Companion.Apps.Scan
             if (_status != null) _status.SetVisible(rows);
             _panel.Body.gameObject.SetActive(!rows && mode != Mode.Account);
             int body = _panel.Style.BodySize;
-            _panel.Body.fontSize = mode == Mode.Consent || mode == Mode.Tag ? Mathf.Max(1, body - 1) : body;
+            _panel.Body.fontSize = mode == Mode.Consent || IsTagPage(mode) ? Mathf.Max(1, body - 1) : body;
             if (_dock != null)
             {
                 // A phone shows its main page as the dock alone, over the camera view; every other page fills the screen,
@@ -619,7 +639,12 @@ namespace Companion.Apps.Scan
                 case Mode.Consent: return UiIcon.Keyframes;
                 case Mode.Settings: return UiIcon.Settings;
                 case Mode.Account: return UiIcon.Account;
-                case Mode.Tag: return _pinner != null && _pinner.Book.TryGet(_tagKey ?? "", out TaggedObject item) ? UiIcons.ForLabel(item.Label) : UiIcon.Tag;
+                case Mode.Tag:
+                case Mode.TagType:
+                case Mode.TagField:
+                case Mode.TagAdd:
+                case Mode.TagNewType:
+                    return _pinner != null && _pinner.Book.TryGet(_tagKey ?? "", out TaggedObject item) ? UiIcons.ForLabel(item.Label) : UiIcon.Tag;
                 case Mode.Placing: return UiIcon.TagAdd;
                 default: return UiIcon.App;
             }
@@ -631,11 +656,13 @@ namespace Companion.Apps.Scan
             Show((Mode)Enum.Parse(typeof(Mode), page), false);
         }
 
-        /// Tests only: opens the tag page for an object of the tag book.
+        /// Tests only: opens the tag sheet for an object of the tag book, and fills it in from the tag (unless the panel is
+        /// frozen for the test); its other pages: <see cref="ShowTagPageForTests"/>.
         internal void ShowTagForTests(string key)
         {
             _tagKey = key;
-            Show(Mode.Tag, false);
+            ResetTagPages();
+            Show(Mode.Tag);
         }
 
         /// Tests only: the panel shows the scan in this phase (by name; null for the capture's own) without starting one,
@@ -757,7 +784,7 @@ namespace Companion.Apps.Scan
             if (_mode == Mode.Consent || _mode == Mode.Placing) return;
             if (!_pinner.Book.TryGet(key, out TaggedObject item) || !item.IsListed) return;
             _tagKey = key;
-            _confirmDelete = false;
+            ResetTagPages();
             _notice = "";
             Show(Mode.Tag);
             // The hand panel shows itself where it is (a hidden one comes back on its hand); the phone's comes in front.
@@ -765,28 +792,81 @@ namespace Companion.Apps.Scan
             else _panel.PlaceInFront();
         }
 
-        private bool Recording => Phase == ScanCapture.Phase.Recording;
-
-        /// Why a change to a tag was not made: most often the scan stopped (the keyboard was open, or the app paused).
-        private string NotChanged(string key)
+        /// A pin was held for a second: it follows the finger until the finger lifts (DetectionPinner, PinDrag).
+        private void OnPinMoveStarted(string key)
         {
-            return _pinner.Book.TryGet(key, out TaggedObject item) && !_pinner.Book.CanEdit(item) ? NotRecording : "the tag could not be changed";
-        }
-
-        private void OnQuickLabel(string label)
-        {
-            _notice = _pinner.Rename(_tagKey, label) ? "renamed to " + label : NotChanged(_tagKey);
+            string label = _pinner.Book.TryGet(key, out TaggedObject item) ? item.Label : "the tag";
+            if (_rig.Sounds != null) _rig.Sounds.Play(UiSound.Click);
+            _notice = "moving " + label + ": drag it onto its object, then lift your finger";
             Refresh();
         }
 
-        private void OnTagKeyboard()
+        private void OnPinMoveEnded(string key, DetectionPinner.PinMove outcome)
         {
-            string current = _pinner.Book.TryGet(_tagKey, out TaggedObject item) ? item.Label : "";
-            OpenKeyboard(current, TouchScreenKeyboardType.Default, "A name for this object", text =>
+            string label = _pinner.Book.TryGet(key, out TaggedObject item) ? item.Label : "the tag";
+            switch (outcome)
             {
-                _notice = _pinner.Rename(_tagKey, text) ? "renamed to " + text.Trim() : NotChanged(_tagKey);
-                Refresh();
-            });
+                case DetectionPinner.PinMove.Moved:
+                    _notice = "moved " + label + (item != null && item.Origin == ObjectOrigin.Vision ? ": it stays there when the vision model sees it again" : "");
+                    break;
+                case DetectionPinner.PinMove.NoSurface:
+                    _notice = "not moved: no surface under your finger within " + SceneProbe.MaxDistance + " m";
+                    break;
+                case DetectionPinner.PinMove.Unmoved:
+                    _notice = "not moved: " + label + " stays where it was";
+                    break;
+                case DetectionPinner.PinMove.NotRecording:
+                    _notice = "tags move while a scan records: start a scan, then hold a tag for a second and drag it";
+                    break;
+                case DetectionPinner.PinMove.Measured:
+                    _notice = "Space Setup objects stay where the headset measured them";
+                    break;
+            }
+            Refresh();
+        }
+
+        private bool Recording => Phase == ScanCapture.Phase.Recording;
+
+        /// Why a change to a tag was not made: the scan is being saved, or its tags are fixed (withdrawn, or kept only on
+        /// the device), or the keyboard was open while one of those happened.
+        private string NotChanged(string key)
+        {
+            if (!_pinner.Book.TryGet(key, out TaggedObject item) || _pinner.Book.CanEdit(item)) return "the tag could not be changed";
+            return Phase == ScanCapture.Phase.Finalizing ? NotChangedSaving : NotRecording;
+        }
+
+        /// What follows "renamed to ...": after Stop, the change reaches the scan on the server when the person is done.
+        private string SendHint()
+        {
+            return !Recording && _pinner.Book.Resavable ? "; tap Done to send it to the scan" : "";
+        }
+
+        private void OnTagDone()
+        {
+            Show(Mode.Main);
+            SendTagChanges();
+        }
+
+        /// A tag changed after Stop is in the tablet's tag book and not yet in the uploaded scan: send the scan again, once
+        /// the person is done with the tag (its page closes), so a run of changes is one upload. One already going finishes
+        /// first, and the changes made meanwhile follow it.
+        private void SendTagChanges()
+        {
+            if (Recording || !_pinner.HasUnsavedEdits) return;
+            if (_capture.IsResaving)
+            {
+                _resendAfterSave = true;
+                _notice = "your changes will be sent when the scan has finished saving";
+                return;
+            }
+            if (_capture.CanResave)
+            {
+                _notice = "";
+                _capture.ResaveScan();
+                return;
+            }
+            _notice = "your changes are kept on this device, but the scan cannot be sent now: " +
+                      (Phase == ScanCapture.Phase.Idle ? _health.Describe() : "it is being saved");
         }
 
         private void OnDeleteTag()
@@ -798,9 +878,18 @@ namespace Companion.Apps.Scan
                 return;
             }
             string label = _pinner.Book.TryGet(_tagKey, out TaggedObject item) ? item.Label : "the object";
-            if (_pinner.Delete(_tagKey)) _notice = "deleted " + label + (Recording ? ": it stays out of this scan" : ": it stays out of your next scans");
-            else _notice = NotChanged(_tagKey);
+            if (_pinner.Delete(_tagKey))
+            {
+                _notice = "deleted " + label + (Recording ? ": it stays out of this scan"
+                                                 : _pinner.Book.Resavable ? ": it is taken out of the scan"
+                                                 : ": it stays out of your next scans");
+            }
+            else
+            {
+                _notice = NotChanged(_tagKey);
+            }
             Show(Mode.Main);
+            SendTagChanges();
         }
 
         private void OnAddTag()
@@ -846,9 +935,11 @@ namespace Companion.Apps.Scan
                 Show(Mode.Main);
                 return;
             }
+            // A placed tag starts as "other": what it is comes first.
             _tagKey = key;
-            _notice = "placed: choose what it is";
-            Show(Mode.Tag);
+            ResetTagPages();
+            _notice = "placed: what is it?";
+            Show(Mode.TagType);
         }
 
         /// While placing: the first trigger press of a hand whose ray is not on the panel places the tag where it points.
@@ -980,16 +1071,43 @@ namespace Companion.Apps.Scan
 
         // ── The system keyboard ──────────────────────────────────────────────────────────────────────────────────────
 
-        private void OpenKeyboard(string text, TouchScreenKeyboardType type, string placeholder, Action<string> done)
+        /// The system keyboard, starting from <paramref name="text"/>: <paramref name="done"/> gets what was typed when the
+        /// person is done, if anything was (with <paramref name="allowEmpty"/>, an emptied text too: it clears a name).
+        /// Cancel does nothing.
+        private void OpenKeyboard(string text, TouchScreenKeyboardType type, string placeholder, Action<string> done, bool allowEmpty = false)
         {
+            if (KeyboardStandInForTests)
+            {
+                KeyboardPromptForTests = placeholder;
+                _keyboardDone = done;
+                _keyboardAllowsEmpty = allowEmpty;
+                return;
+            }
             if (!TouchScreenKeyboard.isSupported)
             {
-                _notice = "this device has no system keyboard here; use the quick list (or a build's address)";
+                _notice = "this device has no system keyboard here: choose from the buttons instead";
                 Refresh();
                 return;
             }
             _keyboardDone = done;
+            _keyboardAllowsEmpty = allowEmpty;
             _keyboard = TouchScreenKeyboard.Open(text ?? "", type, false, false, false, false, placeholder);
+        }
+
+        /// Tests only: the keyboard is not opened; it waits for <see cref="TypeForTests"/>, and its prompt is kept.
+        internal bool KeyboardStandInForTests { get; set; }
+
+        /// Tests only: the prompt of the keyboard opened last (with <see cref="KeyboardStandInForTests"/>).
+        internal string KeyboardPromptForTests { get; private set; }
+
+        /// Tests only: the person typed <paramref name="text"/> and was done (null: cancelled).
+        internal void TypeForTests(string text)
+        {
+            Action<string> done = _keyboardDone;
+            bool allowEmpty = _keyboardAllowsEmpty;
+            _keyboardDone = null;
+            KeyboardPromptForTests = null;
+            if (text != null && (allowEmpty || !string.IsNullOrWhiteSpace(text))) done?.Invoke(text);
         }
 
         private void UpdateKeyboard()
@@ -998,11 +1116,12 @@ namespace Companion.Apps.Scan
             switch (_keyboard.status)
             {
                 case TouchScreenKeyboard.Status.Done:
-                    string text = _keyboard.text;
+                    string text = _keyboard.text ?? "";
                     Action<string> done = _keyboardDone;
+                    bool allowEmpty = _keyboardAllowsEmpty;
                     _keyboard = null;
                     _keyboardDone = null;
-                    if (!string.IsNullOrWhiteSpace(text)) done?.Invoke(text);
+                    if (allowEmpty || !string.IsNullOrWhiteSpace(text)) done?.Invoke(text);
                     break;
                 case TouchScreenKeyboard.Status.Canceled:
                 case TouchScreenKeyboard.Status.LostFocus:
@@ -1039,6 +1158,12 @@ namespace Companion.Apps.Scan
         {
             if (_panel == null || _capture == null || FrozenForTests) return;
             _nextRefresh = Time.unscaledTime + 0.5f;
+            if (_resendAfterSave && !_capture.IsResaving)
+            {
+                // The changes made while the scan was being sent again follow it.
+                _resendAfterSave = false;
+                SendTagChanges();
+            }
             Observe();
             switch (_mode)
             {
@@ -1052,6 +1177,12 @@ namespace Companion.Apps.Scan
                     break;
                 case Mode.Tag:
                     RefreshTag();
+                    break;
+                case Mode.TagType:
+                case Mode.TagField:
+                case Mode.TagAdd:
+                case Mode.TagNewType:
+                    RefreshTagSubPage();
                     break;
                 case Mode.Placing:
                     if (!Recording)
@@ -1133,8 +1264,10 @@ namespace Companion.Apps.Scan
             // Start and Stop share one place: Stop while recording; otherwise Start, which says what is going on.
             _start.gameObject.SetActive(!recording);
             _stop.gameObject.SetActive(recording);
-            _start.interactable = phase == ScanCapture.Phase.Idle;
-            SetLabel(_start, StartLabel(phase));
+            // Changes sent to the scan after Stop finish first: a new scan starts when they have.
+            bool resaving = _capture.IsResaving && phase == ScanCapture.Phase.Idle;
+            _start.interactable = phase == ScanCapture.Phase.Idle && !resaving;
+            SetLabel(_start, resaving ? "Saving…" : StartLabel(phase));
             _stop.interactable = recording;
             _withdraw.interactable = _capture.CanWithdraw;
             _detect.gameObject.SetActive(!posesOnly);
@@ -1220,7 +1353,8 @@ namespace Companion.Apps.Scan
                     _status.SetBadge("WITHDRAWING", StatusTone.Busy);
                     return;
             }
-            if (posesOnly) _status.SetBadge("READY", StatusTone.Idle);
+            if (_capture.IsResaving) _status.SetBadge("SAVING", StatusTone.Busy);
+            else if (posesOnly) _status.SetBadge("READY", StatusTone.Idle);
             else if (_health.Current == ScanServerHealth.State.Unreachable || _health.Current == ScanServerHealth.State.Refused ||
                      _health.Current == ScanServerHealth.State.NotConfigured) _status.SetBadge("OFFLINE", StatusTone.Bad);
             else if (_capture.LastFinalizeFailed) _status.SetBadge("NOT FINALIZED", StatusTone.Bad);
@@ -1476,39 +1610,6 @@ namespace Companion.Apps.Scan
                      "Tagging: " + (_pinner.backend == DetectionPinner.Backend.Infer ? "/infer (vision model)" : "/detect (Grounding DINO)"));
             // The phone's Withdraw is on this page.
             _withdraw.interactable = _capture.CanWithdraw;
-            _panel.Body.text = sb.ToString();
-        }
-
-        private void RefreshTag()
-        {
-            if (!_pinner.Book.TryGet(_tagKey, out TaggedObject item) || !item.IsListed)
-            {
-                Show(Mode.Main);
-                return;
-            }
-            SetLabel(_deleteTag, _confirmDelete ? "Tap again" : "Delete");
-            // Shown either way; changed only when the tag book takes the change now (TagBook.CanEdit).
-            bool editable = _pinner.Book.CanEdit(item);
-            foreach (Button button in _buttons[Mode.Tag]) button.interactable = editable || button.name == "Done";
-            var sb = new StringBuilder();
-            _panel.Title.text = item.Label;
-            _panel.SetTitleIcon(UiIcons.ForLabel(item.Label));
-            sb.AppendLine(Origin(item) + (item.ReviewedByUser ? "; checked by you" : ""));
-            if (!string.IsNullOrEmpty(item.AiLabel) && item.AiLabel != item.Label) sb.AppendLine("The vision model said: " + item.AiLabel);
-            string facts = FactsText.Summary(item.Facts.Facts);
-            if (facts.Length > 0) sb.AppendLine(facts);
-            if (!string.IsNullOrEmpty(item.Facts.Facts.Name)) sb.AppendLine("Name: " + item.Facts.Facts.Name);
-            if (!string.IsNullOrEmpty(item.Description)) sb.AppendLine(item.Description);
-            if (!editable)
-            {
-                sb.AppendLine("A scan's tags are fixed at Stop, which uploads them: start a scan to tag again.");
-            }
-            else
-            {
-                if (!Recording) sb.AppendLine("A Space Setup object: a change now goes into your next scan.");
-                sb.AppendLine("Choose a label below, type one, confirm it, or delete the object.");
-            }
-            if (!string.IsNullOrEmpty(_notice)) sb.AppendLine(_notice);
             _panel.Body.text = sb.ToString();
         }
 

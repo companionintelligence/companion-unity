@@ -26,7 +26,9 @@ namespace Companion.Geo.Tests
         private static IEnumerable<KeyValuePair<string, string>> Documents()
         {
             foreach (KeyValuePair<string, string> d in MemoryHistory.Documents) yield return d;
-            yield return new KeyValuePair<string, string>("CompanionCompassMemories", CiServerMemories.MemoriesQuery);
+            yield return new KeyValuePair<string, string>("CompanionCompassPlaces", CiServerMemories.PlacesQuery);
+            yield return new KeyValuePair<string, string>("CompanionCompassPins", CiServerMemories.PinsQuery);
+            yield return new KeyValuePair<string, string>("CompanionCompassPinsSearch", CiServerMemories.PinsSearchQuery);
             yield return new KeyValuePair<string, string>("CompanionCompassLatestPosition", CiServerMemories.LatestPositionQuery);
         }
 
@@ -43,7 +45,7 @@ namespace Companion.Geo.Tests
                 Assert.Greater(op.Complexity, 0, d.Key);
                 checkedDocuments++;
             }
-            Assert.AreEqual(MemoryHistory.Documents.Count + 2, checkedDocuments);
+            Assert.AreEqual(MemoryHistory.Documents.Count + 4, checkedDocuments);
         }
 
         /// <summary>A request of each kind, as the app builds it.</summary>
@@ -52,13 +54,18 @@ namespace Companion.Geo.Tests
             var day = new DateTime(2026, 11, 29, 0, 0, 0, DateTimeKind.Local);
             yield return MemoryHistory.BuildActivityDaysRequest(day.AddDays(-29), day);
             yield return MemoryHistory.BuildDayEventsRequest(day.ToUniversalTime(), day.AddDays(1).ToUniversalTime(), "cursor-1");
+            // A trail window's pins: its newest page.
+            yield return MemoryHistory.BuildDayEventsRequest(day.AddDays(-29).ToUniversalTime(), day.AddDays(1).ToUniversalTime(), null, newestFirst: true);
             yield return MemoryHistory.BuildHereBeforeRequest(37.8029, -122.4484);
             yield return MemoryHistory.BuildEventRequest("event-1");
             yield return MemoryHistory.BuildTrailRequest(day.ToUniversalTime(), day.AddDays(1).ToUniversalTime());
             yield return MemoryHistory.BuildRefreshMediaRequest(new[] { "/photos/a?sig=1" });
-            yield return CiServerMemories.BuildMemoriesRequest(37.8047, -122.443, 5000, null);
-            yield return CiServerMemories.BuildMemoriesRequest(37.8047, -122.443, 5000, day.ToUniversalTime(), CiServerMemories.PlaceLimit,
-                CiServerMemories.PinLimit, day.AddDays(1).ToUniversalTime(), new[] { "photo" });
+            yield return CiServerMemories.BuildPlacesRequest(37.8047, -122.443, 5000);
+            yield return CiServerMemories.BuildPinsRequest(37.8047, -122.443, 5000);
+            yield return CiServerMemories.BuildPinsRequest(37.8047, -122.443, 5000, day.ToUniversalTime(), day.AddDays(1).ToUniversalTime(), new[] { "photo" });
+            yield return CiServerMemories.BuildPinsSearchRequest(37.8047, -122.443, 5000);
+            yield return CiServerMemories.BuildPinsSearchRequest(37.8047, -122.443, 5000, day.ToUniversalTime(), day.AddDays(1).ToUniversalTime(),
+                new[] { "photo" });
             yield return MemoryHistory.BuildSearchRequest("palace", 37.8029, -122.4484, 5000, day.ToUniversalTime(), day.AddDays(1).ToUniversalTime(),
                 new[] { "visited" });
             yield return MemoryHistory.BuildEventTypesRequest();
@@ -107,6 +114,93 @@ namespace Companion.Geo.Tests
             Assert.Throws<SchemaMismatch>(() => Operation.Parse(wrong, Slice), "previewURL is not previewUrl");
             const string badInput = "query Wrong { search(input: { firstt: 1 }) { totalCount } }";
             Assert.Throws<SchemaMismatch>(() => Operation.Parse(badInput, Slice), "SearchInput has no firstt");
+        }
+
+        // ---- A read-only CI Portal sign-in (Memory's history scope) ------------------------------------------------------
+
+        /// <summary>
+        /// Every <c>Type.field</c> a read-only CI Portal sign-in may select, at any depth: Memory's HISTORY_GRAPHQL_FIELDS
+        /// (backend/apps/api/src/common/guards/historyScope.ts, Companion-Memory #3725), copied so a change on either side shows
+        /// here. Memory refuses a whole document with FORBIDDEN (over HTTP 200) when any one field is outside it.
+        /// </summary>
+        private static readonly HashSet<string> HistoryScope = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "Query.search", "Query.activityTimeline", "Query.events", "Query.event", "Query.places", "Query.place", "Query.placesNear",
+            "Query.placesContaining", "Query.knownPlaces", "Query.positionTrack", "Query.positionTrackExtent", "Query.refreshMediaUrls",
+            "PageInfo.startCursor", "PageInfo.endCursor", "PageInfo.hasNextPage", "PageInfo.hasPreviousPage", "SearchResultConnection.edges",
+            "SearchResultConnection.pageInfo", "SearchResultConnection.totalCount", "SearchResultConnection.nameSortCutShort",
+            "SearchResultEdge.cursor", "SearchResultEdge.node", "EventConnection.edges", "EventConnection.pageInfo", "EventConnection.totalCount",
+            "EventEdge.cursor", "EventEdge.node", "EventType.id", "EventType.title", "EventType.startTime", "EventType.endTime",
+            "EventType.isAllDay", "EventType.durationMinutes", "EventType.timePrecision", "EventType.timeSource", "EventType.eventType",
+            "EventType.category", "EventType.status", "EventType.sourceSystem", "EventType.sourceType", "EventType.locationName",
+            "EventType.locationCoordinates", "EventType.locationEntityId", "EventType.location", "EventType.previewUrl", "EventType.mediaUrl",
+            "EventType.mediaContentType", "EventType.mediaWidth", "EventType.mediaHeight", "EventType.mediaSize", "EventType.playbackUrl",
+            "EventType.playbackContentType", "ActivityBucketType.date", "ActivityBucketType.count", "PlaceConnection.edges",
+            "PlaceConnection.pageInfo", "PlaceConnection.totalCount", "PlaceEdge.cursor", "PlaceEdge.node", "PlaceNearType.distanceMeters",
+            "PlaceNearType.place", "PlaceType.id", "PlaceType.name", "PlaceType.type", "PlaceType.placeKind", "PlaceType.entityType",
+            "PlaceType.latitude", "PlaceType.longitude", "PlaceType.geolocation", "PlaceType.geoFormat", "PlaceType.boundary",
+            "PlaceType.locationBoundary", "PlaceType.estimated", "PlaceType.tracked", "PlaceType.appearedAt", "PlaceType.parentId",
+            "PlaceType.parent", "PlaceType.visitStats", "PlaceVisitStatsType.firstVisitAt", "PlaceVisitStatsType.lastVisitAt",
+            "PlaceVisitStatsType.status", "PlaceVisitStatsType.visitCount", "KnownPlaceType.id", "KnownPlaceType.kind", "KnownPlaceType.label",
+            "KnownPlaceType.coordinates", "KnownPlaceType.locationId", "KnownPlaceCoordinates.lat", "KnownPlaceCoordinates.lng",
+            "PositionTrackType.points", "PositionTrackType.bucketSeconds", "PositionTrackType.endCursor", "PositionTrackType.hasNextPage",
+            "PositionTrackType.totalCount", "PositionPointType.latitude", "PositionPointType.longitude", "PositionPointType.startTime",
+            "PositionPointType.endTime", "PositionPointType.fixCount", "PositionPointType.activityType", "PositionPointType.cursor",
+            "PositionTrackExtentType.start", "PositionTrackExtentType.end", "PositionTrackExtentType.count"
+        };
+
+        /// <summary>
+        /// Compass's documents a Portal sign-in cannot send, and what Compass does instead: the pins come from
+        /// CompanionCompassPinsSearch, and the Filters page says the kinds of memory need a Memory key.
+        /// </summary>
+        private static readonly string[] OutsideTheHistoryScope = { "CompanionCompassPins", "CompanionCompassEventTypes" };
+
+        [Test]
+        public void WithAPortalSignIn_EveryDocumentButThePinsAndTheKinds_StaysInMemorysHistoryScope()
+        {
+            foreach (KeyValuePair<string, string> d in Documents())
+            {
+                Operation op = Operation.Parse(d.Value, Slice);
+                var outside = new List<string>();
+                foreach (string f in op.Selected)
+                {
+                    if (!HistoryScope.Contains(f)) outside.Add(f);
+                }
+                if (Array.IndexOf(OutsideTheHistoryScope, d.Key) >= 0)
+                    Assert.IsNotEmpty(outside, d.Key + " is inside the history scope now: Compass could send it with a Portal sign-in");
+                else
+                    Assert.IsEmpty(outside, d.Key + " selects what a Portal sign-in may not: " + string.Join(", ", outside));
+            }
+            CollectionAssert.Contains(Operation.Parse(CiServerMemories.PinsQuery, Slice).Selected, "Query.mapPins");
+            CollectionAssert.DoesNotContain(Operation.Parse(CiServerMemories.PlacesQuery, Slice).Selected, "Query.mapPins",
+                "the places never share a document with mapPins");
+        }
+
+        [Test]
+        public void WithAPortalSignIn_SearchesAskForLocatedThings_AndTheTimelineCountsEventsOnly()
+        {
+            int searches = 0, timelines = 0;
+            foreach (string body in Requests())
+            {
+                JsonNode request = JsonText.Parse(body);
+                Operation op = Operation.Parse(request["query"].AsString(), Slice);
+                if (op.Selected.Contains("Query.search"))
+                {
+                    JsonNode input = request["variables"]["input"];
+                    Assert.IsTrue(input["hasLocation"].AsBool(false), op.Name + ": Memory takes a history search only with hasLocation: true");
+                    Assert.IsTrue(input["shareToken"].IsNull, op.Name + ": a history search may not open a shared search");
+                    searches++;
+                }
+                if (op.Selected.Contains("Query.activityTimeline"))
+                {
+                    JsonNode types = request["variables"]["filters"]["includeTypes"];
+                    Assert.AreEqual(1, types.Count, op.Name + ": count events only");
+                    Assert.AreEqual("event", types[0].AsString(), op.Name);
+                    timelines++;
+                }
+            }
+            Assert.Greater(searches, 0);
+            Assert.Greater(timelines, 0);
         }
 
         // ---- A small GraphQL reader: enough for a schema slice and Compass's documents --------------------------------
@@ -195,6 +289,9 @@ namespace Companion.Geo.Tests
             public readonly Dictionary<string, string> Variables = new Dictionary<string, string>(StringComparer.Ordinal);
             public int Complexity;
             public int Depth;
+
+            /// <summary>Every field selected, as <c>Type.field</c> (the parent type, or an inline fragment's), as Memory names them.</summary>
+            public readonly HashSet<string> Selected = new HashSet<string>(StringComparer.Ordinal);
             private Schema _schema;
 
             private static void Check(bool ok, string why)
@@ -255,6 +352,7 @@ namespace Companion.Geo.Tests
                     if (name == "__typename") continue;
                     Check(_schema.Types.TryGetValue(type, out Dictionary<string, Field> fields), Name + ": the slice has no type " + type);
                     Check(fields.TryGetValue(name, out Field field), Name + ": " + type + " has no field " + name);
+                    Selected.Add(type + "." + name);
                     if (tokens.Peek == "(")
                     {
                         tokens.Next();

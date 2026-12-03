@@ -9,14 +9,14 @@ This folder holds only what the Compass app uses; the geodesy, placement and pla
 | `Scenes/Compass.unity` | The start scene: one GameObject with core's `CompanionRig` and `CompassApp` (made by `Editor/CompassSceneMaker.cs`) |
 | `build-scenes.txt` | The builder's scene list |
 | `Settings/` | `CompassSettings` (sources, radius, simulated position) and the app's `ServiceEndpoints` (CI-Server address) |
-| `Scripts/` | `CompassApp` (per-device sources and the screens), `PlaceLabel`, `CompassUi`, `LaunchOptions`, `SystemKeyboard` |
+| `Scripts/` | `CompassApp` (per-device sources and the screens), `PlaceLabel`, `CompassUi`, `LaunchOptions`, `SystemKeyboard`, and the Companion Account: `CompassPortal` (the CI Portal sign-in and the Memory it reads) and `PortalAccountPage` |
 | `Scripts/History/` | `HistoryPages` (days, a day's events, an event's card, "Here, before", the trail's windows) and `TrailRibbon` (the trail on the ground) |
 | `Scripts/Photos/` | `CompassMedia` (Memory's and Wikipedia's pictures, scaled, turned upright and kept in an LRU cache), `ImageHeader` (a PNG's or JPEG's size and EXIF orientation, read before decoding) and `PhotoViewer` |
 | `Scripts/Search/` | `CompassFilters` (what shows, kept between launches), `FiltersPages`, `SearchPages` (search and a place's card) and `GuideArrow` |
 | `Scripts/Pins/` | `GroundModel` (where the ground is), `EnvironmentDepthSource` and `DepthSnapshot` (environment depth for near pins), `OffscreenArrow` |
 | `Editor/` | Build hooks (Android location permissions and optional features; iOS CoreLocation, CoreMotion and usage string) and the scene maker. The geo package's iOS plug-in comes in by its own `COMPANION_PRODUCT_COMPASS` define constraint |
-| `Tests/Editor/` | Edit-mode tests for the build hooks, the launch options, the picture cache, headers and EXIF orientation (`CompassMediaTests`), the filters and their credit (`CompassFiltersTests`), and the pins' bands, stacking, depth reading, a phone's ground and short status line (`CompassPinsEditTests`) |
-| `Tests/PlayMode/` | Play-mode tests on a Quest rig pressed with a controller's ray: the sign-in page, and the position and north (the moves, Forget, a typed position, Home's messages, a recentre, the list fitting the panel). The pins' bands, stacking without overlaps, a pin underfoot, a label 60 m away pressed through the panel, and the status band fitting its text (`CompassPinsTests`). A phone's layout, sources and start (`CompassOnAPhoneTests`). History, photos and the typed key against `FakeMemoryServer`, a mock Companion Memory in memory (`CompassHistoryTests`), search, select and filter (`CompassSearchFilterTests`), and pictures of the pages (`CompassScreenshotTests`, written as PNGs when `COMPASS_SCREENSHOT_DIR` is set) |
+| `Tests/Editor/` | Edit-mode tests for the build hooks, the launch options, the picture cache, headers and EXIF orientation (`CompassMediaTests`), the filters and their credit (`CompassFiltersTests`), and the pins' bands, stacking, depth reading, a phone's ground and short status line (`CompassPinsEditTests`). The Companion Account against an in-memory CI Portal and Memory gateway: the token on Memory calls and its renewal, the Memory found from the token, the pins from search under the history scope, and the account page's buttons (`CompassPortalTests`) |
+| `Tests/PlayMode/` | Play-mode tests on a Quest rig pressed with a controller's ray: the sign-in page (a code, the approval, the Memory read with the sign-in, sign-out), and the position and north (the moves, Forget, a typed position, Home's messages, a recentre, the list fitting the panel). The pins' bands, stacking without overlaps, a pin underfoot, a label 60 m away pressed through the panel, and the status band fitting its text (`CompassPinsTests`). A phone's layout, sources and start (`CompassOnAPhoneTests`). History, photos and the typed key against `FakeMemoryServer`, a mock Companion Memory in memory (`CompassHistoryTests`), search, select and filter (`CompassSearchFilterTests`), and pictures of the pages (`CompassScreenshotTests`, written as PNGs when `COMPASS_SCREENSHOT_DIR` is set) |
 
 ## Per device
 
@@ -47,7 +47,8 @@ Filters) stays open, so a sign-in in progress isn't hidden; back on Home, its ne
 
 ## History and photos
 
-Home > History reads the user's own Companion Memory (CI-Server) with the read-only key (Settings or a launch option):
+Home > History reads the user's own Companion Memory (CI-Server) with the Companion Account's sign-in, or with a
+read-only key (Settings or a launch option):
 
 - **The days:** the days with events in the last 30 (`activityTimeline`, events only), newest first, eight to a page.
   The timeline cannot filter by place, so a day may have no event with one.
@@ -92,14 +93,16 @@ check every field against a pinned slice of it and Memory's limits (complexity 1
 - **Radius:** 0.5 to 20 km. It is how far labels go and how far the sources are asked; Wikipedia's geosearch is asked
   twice as far, up to its 10 km limit.
 - **Memories from:** any time, the past year, month, week or day, or a day picked in History (Only this day).
-- **Kinds of memory:** the kinds of event your Memory has (`eventTypes`).
+- **Kinds of memory:** the kinds of event your Memory has (`eventTypes`). Memory's history scope does not let a
+  Companion Account's sign-in read them, so the page says they need a Memory key.
 
 A filter that is on shows a check mark. Each change applies at once and is kept in the shared settings store
 (`Companion.Compass.Filter.*`). Show everything puts them all back. The status line credits every source that is on,
 and the source of every place on show whatever the filters say: a pin, the selected place, and Search's results.
 It says each source shortly, a count or why it failed, with OpenStreetMap's three layers as one
 (`PlaceFeed.DescribeShort`), and its band grows to fit, up to seven lines, so the credit on its last line always shows.
-The memories' time range and kinds are asked of Memory too (`mapPins`' `startTime`, `endTime` and `eventTypes`). Places
+The memories' time range and kinds are asked of Memory too (`mapPins`' `startTime`, `endTime` and `eventTypes`; under
+a sign-in, `search`'s, below). Places
 the user knows (not events) have no time and stay. The build's own switches in `CompassSettings` still turn a source off
 for good.
 
@@ -177,6 +180,8 @@ The activity is the build's own: `UnityPlayerGameActivity` in the Quest 3, PICO 
 `UnityPlayerActivity` in the phone build. `adb shell cmd package resolve-activity --brief com.companionintelligence.compass.unity`
 prints it.
 
+`portalUrl` is the CI Portal to sign in to (see Companion Account below).
+
 `memoryKey` (or `COMPANION_MEMORY_API_KEY`, or PlayerPrefs `Companion.Compass.MemoryApiKey`) is a CI-Server API key with
 the Read-only capability and no scopes. Keys never go in an asset.
 
@@ -189,8 +194,39 @@ key is never logged. An empty key removes it.
 
 ## Companion Account
 
-Home > Settings > Companion Account opens core's sign-in page (`AccountPage`; the core package's README describes the
-sign-in with a code) on the panel, against the Scan server's address: `Companion.Url.ScanServer`,
-`COMPANION_SCAN_SERVER_URL`, or a build's `-scanServerUrl` (`CompassEndpoints` names none). Without one, the page says
-sign-in needs one. The client id is `companion-unity-compass`. Compass sends the token nowhere: CI-Server (Companion
-Memory) does not take it and keeps its own key, and the page says so.
+Home > Settings > Companion Account signs in to the CI Portal with a code (core's `PortalSignIn`, RFC 8628's device
+grant; client id `companion-unity-compass`), on Compass's own page (`PortalAccountPage`: core's `AccountPage` draws the
+Scan server's sign-in only). The page shows the Portal's address and the code, how long the code lasts and its QR code
+beside them, with New code and Cancel; a phone also has Open link, which opens the Portal's page in the browser. Signed
+in, it shows the account and the Memory read, with Sign out (and Find my Memory when none was found).
+
+**Which Portal:** the `portalUrl` launch option, else core's order for `Companion.Url.Portal` (PlayerPrefs, where
+Settings > Companion Account > Portal address keeps a typed one, then `COMPANION_PORTAL_URL`, then the build's file,
+then `CompassEndpoints`, which names none), each through the transport policy. With none, the page says so and offers
+Portal address.
+
+**Which Memory:** the person picks one of their Memories on the Portal's page while approving the code, and the access
+token's audience names it (`urn:ci:device:<id>`). Compass asks the Portal for the person's Memories
+(`GET /api/users/me/apps?slug=ci-memory&include=self-hosted` with the token; a 401 gets one renewal and one retry) and
+reads the one whose `resource` is that audience (`MemoryLookup`, `PortalMemoryFinder`), at its gateway: GraphQL at
+`<address>/api/graphql`, with only `Authorization: Bearer` (`MemoryConnection.UseBearer`). A sign-in for no Memory, or
+one the Portal does not list, says why on the page and in Settings.
+
+**Renewal:** the token is asked of the sign-in before each call and renewed shortly before it runs out. When Memory
+refuses one (a 401, or an UNAUTHENTICATED error in a 200 answer, as Memory gives it), it is renewed once and the call
+sent once more; a token still refused after that is not renewed again, so the Portal's one-time refresh tokens are not
+spent call after call.
+
+**What it can read:** Memory reads a Portal token with its read-only `history` scope: history, places and photos, not
+`mapPins` or `eventTypes`. Compass asks for the places (`placesNear`) and the pins in documents of their own, so a
+refusal of one leaves the other; when `mapPins` is refused (FORBIDDEN), the pins come from `search` (`hasLocation`, the
+box, newest first, 100 at a time instead of 300) until the credentials change. The list of kinds in Filters needs a
+Memory key. Photos are fetched from `/static` with no credentials, as with a key.
+
+**With a key as well:** while signed in, the Memory of the sign-in is read; a Memory address and key typed in Settings or
+given at launch are used again once signed out, or when the sign-in finds no Memory. A change of credentials drops the
+memories shown and asks again.
+
+The tokens are kept by core's settings store per Portal and app (on a device, in PlayerPrefs as plain text for now; they
+belong in the Keychain and the Android Keystore), and are never logged or shown. Sign out forgets them here; the Portal
+is not called.

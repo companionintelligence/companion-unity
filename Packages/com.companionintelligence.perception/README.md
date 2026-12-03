@@ -60,7 +60,11 @@ it shows a web one:
   composition, length, width and height in mm, mass in g, volume in mL, value), a port of Companion-Scan's
   `src/shared/object-facts.ts`: `FactsNormalizer` reads the model's words ("200 x 90 x 85 cm", "about 12 kg") the way
   the web does, `ObjectFacts.FromBox` gives a measured box's sizes, and `SourcedFacts` merges by source, a person over a
-  measurement over the model. `FactsText` is the editor's one-line summary.
+  measurement over the model. `FactsText` is the editor's one-line summary. After Scan's 17 keys come Memory's other
+  fields (`purchasePrice`, `quantity`, `acquiredAt`, `acquisitionMethod`, `acquiredFrom`, `manufacturedAt`,
+  `expiresAt`, in Memory's names): the Scan server's `readFacts` leaves keys it does not know, so they travel in the
+  GLB's extras and the sidecar for Memory. A fact a person cleared stays empty (`SourcedFacts.ClearedByUser`): the
+  model saying it again does not bring it back.
 - **`Scene`**: `SceneLabels` ports `src/shared/scene-labels.ts` (COUCH is sofa, SCREEN is tv, STORAGE is cabinet).
   `SceneGraph` holds the room in the scan frame, the contract's `ScenePlane` (the normal on the pose's +Y, the outline
   in the pose's x and z, and in the scan frame), `SceneVolume` (made upright: size.y is the height) and `SceneMesh`;
@@ -68,16 +72,29 @@ it shows a web one:
   mesh's triangles turned over so their front faces stay front in glTF.
 - **`Tagging/TagBook`**: every object of a scan, from vision tracks, Space Setup volumes and a person's hand. Renaming
   keeps the model's label as `aiLabel`; a person's (or confirmed) label is never replaced by a later detection; a
-  deleted object stays deleted; a track whose hit falls inside a volume of its kind is adopted onto it. While
-  `Recording` is false (the scanner keeps it in step with the capture) the scan's own tags take no person's change,
-  since Stop has uploaded them; volumes take changes at any time. A new scan keeps the volumes without the last scan's
+  deleted object stays deleted; a track whose hit falls inside a volume of its kind is adopted onto it. The scan's own
+  tags take a person's change while `Recording` is true or `Resavable` is true (the scanner keeps both in step with
+  the capture: `Resavable` is true from Stop, once the scan is on the server, until the next Start or a withdrawal,
+  when `ScanCapture.ResaveScan` sends the changed scan again); otherwise they take none, since Stop has uploaded
+  them. A tag is added only while `Recording`, and moved only then (`Move`): the place becomes the person's, so later
+  sightings no longer move it or its box (the track still takes them, so no second object appears), its placement is
+  `manual`, a moved track is not adopted onto a volume, and the edit (`move`) holds both places. Volumes never move.
+  Volumes take changes at any time. A person also sets facts (`SetFacts`, logged as `fact` edits with the value before
+  and after), the description (`SetDescription`) and fields of their own (`SetField`, `RemoveField`, logged as `field`
+  edits): `TagFields` is their JSON, `{"<name>": {"type": "string|float|integer|date|boolean", "value": …}}`, kept
+  on the tag in the order added (a name is matched without case; Memory's own names are refused), and
+  `TagFieldMemory` is what the device remembers of them for the next tag (names and types, by kind of object, and the
+  latest texts; it never leaves the device). A track adopted onto a volume brings its fields and a person's
+  description. A new scan keeps the volumes without the last scan's
   frame references, and `Withdraw` also takes off them what the vision model said (its label, description and facts),
   keeping measured and a person's facts.
 - **`Export`**: `GlbWriter` is a small glTF 2.0 binary writer with per-node extras, which glTFast's exporter cannot write.
   `ScanExport` builds the GLB in the web exporter's layout (`room-scan` > `Floor_Ground` > `Room_Unknown` > camera path,
   `detections`, `scene-planes`, `scene-meshes`, and an estimated floor only without a floor plane), every node stamped
   with `sessionId` and `capturedAt`, detection nodes named `<safe label>_NNN` with gltf.ts's extras plus `facts`,
-  `factSources`, `aiLabel`, `labelSource`, `origin`, `placement`, `sceneObjectId` and `obb`. As in gltf.ts, only a
+  `factSources`, `aiLabel`, `labelSource`, `origin`, `placement`, `sceneObjectId` and `obb`, and for what a person
+  wrote, `descriptionSource: "user"` and `fields` (their own fields, as `TagFields` writes them; the sidecar's
+  detections and `extras.json` carry them too). As in gltf.ts, only a
   usable measured box (`scene-volume`, `scene-mesh`) gives `placeholder: false` and `dimensionsEstimated: false`; a
   `bbox-at-distance` estimate sizes the node and stays a placeholder. Plane and mesh nodes never carry `label`. Meshes
   past 200,000 vertices are in the sidecar only. The sidecar has the web's keys (no `geo*`: a Quest has no GNSS), the
@@ -93,10 +110,13 @@ it shows a web one:
   Grounding DINO's `/detect`.
 
 `DetectionPinner` takes the keyframes a `ScanCapture` sends, one detection request at a time and at most one every 2 s.
-Each box becomes a ray from the camera's pose through its centre; `SceneProbe` finds where the ray meets the room (AR
-Foundation's raycast against planes, feature points and depth; then physics colliders, which the Scan app's plane
-prefab gives each plane; then the floor: the XR Origin's height on a headset, or the lowest horizontal plane on a
-phone), and hits further than 8 m are dropped. The `TrackTable` fuses the hits, and each track is a `PinView`: a label
+Each box becomes a ray from the camera's pose through its centre. On a phone or tablet the keyframe carries its own depth
+map (`CapturedFrame.Depth`), and `DepthPlacement` places the box from it first: the 30th percentile of the measured depths in
+the middle of the box (the whole box when the middle has too little), along the ray, as `placement: depth`. Otherwise, or
+where the picture has no depth, `SceneProbe` finds where the ray meets the room (AR Foundation's raycast against planes,
+feature points and depth; then physics colliders, which the Scan app's plane prefab gives each plane; then the floor: the
+XR Origin's height on a headset, or the lowest horizontal plane on a phone). The raycast is made when the detector answers,
+about 18 s after the picture, so it can meet the depth of the present, not the picture's. Hits further than 8 m are dropped. The `TrackTable` fuses the hits, and each track is a `PinView`: a label
 that faces the viewer, dimmed while its track is lost. When a session is finalized, `SceneDocument` writes its frames,
 objects and planes as scan extras v2 to `scan-sessions/<session>/extras.json` on the device. The Scan server has no
 route for it, so it is not uploaded.
@@ -111,7 +131,12 @@ the `consent` they gave.
 
 When it is the capture's finisher, `DetectionPinner` builds the scan with `ScanExport` from the tag book, the scene and
 the camera path, uploads it, keeps a copy in `scan-sessions/<session>/`, and writes `extras.json` there. A pin's card is
-a button: pressing it raises `PinSelected`, and the Scan app's panel renames, confirms or deletes the object.
+a button: pressing it raises `PinSelected`, and the Scan app's panel renames, confirms or deletes the object. With
+`holdToMove` (the Scan app sets it on phones and tablets), holding the card for a second (`PinDrag`) moves the pin: it
+follows the ray through the finger, with the finger's offset from the point kept, wherever `SceneProbe` meets the room,
+and the tag book takes the place where the finger lifts (`TagBook.Move`). The tap that would follow is swallowed, and
+`MoveStarted` and `MoveEnded` tell the app what happened. In `extras.json` a move's edit has `from` and `to` places
+(unity-world, as the objects' poses).
 
 ## Running the tests
 

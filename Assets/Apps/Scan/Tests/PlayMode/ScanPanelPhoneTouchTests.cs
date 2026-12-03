@@ -5,11 +5,14 @@ using System.Text;
 using Companion.Core.Devices;
 using Companion.Core.UI;
 using Companion.Core.XR;
+using Companion.Perception.Tagging;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.TestTools;
 using UnityEngine.UI;
+using UnityEngine.XR.ARFoundation;
+using UnityEngine.XR.ARSubsystems;
 
 namespace Companion.Apps.Scan.Tests.PlayMode
 {
@@ -85,9 +88,223 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             return key;
         }
 
+        /// The card of a tag's pin, once the pinner has drawn it and the card has turned to face the camera.
+        private static IEnumerator WaitForCard(string tag, System.Action<Button> found)
+        {
+            Button card = null;
+            float until = Time.realtimeSinceStartup + 5f;
+            while (card == null && Time.realtimeSinceStartup < until)
+            {
+                GameObject pin = GameObject.Find("Pin " + tag);
+                card = pin != null ? pin.GetComponentInChildren<Button>() : null;
+                yield return null;
+            }
+            Assert.IsNotNull(card, "the tag has a pin with a card");
+            yield return null; // the card faces the viewer from its first LateUpdate
+            found(card);
+        }
+
+        private static Vector3 At(TaggedObject item) => new Vector3((float)item.Position.X, (float)item.Position.Y, (float)item.Position.Z);
+
+        /// A wall through <paramref name="point"/>, facing the camera: the Editor has no AR raycasts, so the scene probe
+        /// meets colliders, as it meets a phone's planes. It is not drawn.
+        private GameObject WallThrough(Vector3 point)
+        {
+            Transform camera = CompanionRig.Instance.Camera.transform;
+            GameObject wall = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            wall.name = "Wall for tests";
+            wall.transform.SetPositionAndRotation(point, Quaternion.LookRotation(camera.forward));
+            wall.transform.localScale = new Vector3(6f, 6f, 0.001f);
+            wall.GetComponent<Renderer>().enabled = false;
+            _made.Add(wall);
+            return wall;
+        }
+
+        /// A finger held still on <paramref name="point"/> for the hold and a little more.
+        private IEnumerator Hold(Vector2 point)
+        {
+            BeginTouch(1, point, screen: _touch);
+            float until = Time.realtimeSinceStartup + Companion.Perception.PinDrag.HoldSeconds + 0.25f;
+            while (Time.realtimeSinceStartup < until) yield return null;
+        }
+
+        /// The held finger slides to <paramref name="to"/> in a few steps, as a finger does, and lifts there.
+        private IEnumerator DragAndLift(Vector2 from, Vector2 to)
+        {
+            const int steps = 8;
+            for (int i = 1; i <= steps; i++)
+            {
+                MoveTouch(1, Vector2.Lerp(from, to, i / (float)steps), screen: _touch);
+                yield return null;
+            }
+            EndTouch(1, to, screen: _touch);
+            for (int i = 0; i < 3; i++) yield return null;
+        }
+
+        [UnityTest]
+        public IEnumerator WhileAScanRecords_ATagHeldForASecond_FollowsTheFinger_AndStaysWhereItIsDropped()
+        {
+            yield return LoadPhone(null);
+            ScanApp app = ScanTestScene.App();
+            Camera camera = CompanionRig.Instance.Camera;
+            Assert.IsTrue(app.Pinner.holdToMove, "phones and tablets move pins by holding them");
+            string tag = AddTag(app);
+            Assert.IsTrue(app.Pinner.Book.TryGet(tag, out TaggedObject item));
+            Vector3 before = At(item);
+            WallThrough(before);
+            Button card = null;
+            yield return WaitForCard(tag, c => card = c);
+            string opened = null;
+            app.Pinner.PinSelected += key => opened = key;
+            int moved = 0;
+            app.Pinner.MoveEnded += (key, outcome) => { if (outcome == Companion.Perception.DetectionPinner.PinMove.Moved) moved++; };
+
+            Vector2 press = ScanTestScene.ScreenPoint((RectTransform)card.transform);
+            Vector2 to = press + new Vector2(-90f, 40f);
+            yield return Hold(press);
+            Assert.AreEqual(tag, app.Pinner.MovingKey, "a second's hold picks the pin up");
+            StringAssert.StartsWith("moving chair", app.Dock.MessageText, "and the dock says what to do");
+            Transform pin = card.GetComponentInParent<Companion.Perception.PinView>().transform;
+            Assert.Greater(pin.localScale.x, 1f, "the held pin is drawn larger, so it shows past the finger");
+
+            yield return DragAndLift(press, to);
+            Assert.IsNull(app.Pinner.MovingKey, "dropped");
+            Assert.AreEqual(1, moved);
+            Assert.IsNull(opened, "the drop is not also a tap: the tag's page stays shut");
+            Assert.AreEqual("Main", app.Page);
+            StringAssert.StartsWith("moved chair", app.Dock.MessageText);
+
+            Vector3 after = At(item);
+            Assert.IsTrue(item.Moved, "the place is the person's now");
+            Assert.AreEqual("manual", item.Placement);
+            TagEdit edit = app.Pinner.Book.Edits.Last();
+            Assert.AreEqual("move", edit.Action);
+            Assert.AreEqual(before.x, (float)edit.From.Value.X, 1e-4f, "the edit keeps where it was");
+            Assert.AreEqual(after.x, (float)edit.To.Value.X, 1e-4f);
+            // The point moved with the finger, at its offset from the card, onto the wall.
+            Vector2 shift = (Vector2)camera.WorldToScreenPoint(after) - (Vector2)camera.WorldToScreenPoint(before);
+            Assert.AreEqual(to.x - press.x, shift.x, 2f, "the point moved as far as the finger: " + shift);
+            Assert.AreEqual(to.y - press.y, shift.y, 2f, "the point moved as far as the finger: " + shift);
+            Assert.AreEqual(Vector3.Dot(before - camera.transform.position, camera.transform.forward),
+                            Vector3.Dot(after - camera.transform.position, camera.transform.forward), 0.01f, "onto the wall");
+            yield return null;
+            Assert.Less(Vector3.Distance(after, pin.position), 1e-3f, "the pin shows where the tag is");
+            Assert.AreEqual(1f, pin.localScale.x, 1e-6f, "at its size again");
+
+            // A tap still opens the tag.
+            yield return Tap(card, "the moved tag's card");
+            Assert.AreEqual(tag, opened, "a tap on a pin opens its tag");
+            Assert.AreEqual("Tag", app.Page);
+        }
+
+        [UnityTest]
+        public IEnumerator AfterStop_AHeldTag_StaysPut_AndTheDockSaysWhy()
+        {
+            yield return LoadPhone(null);
+            ScanApp app = ScanTestScene.App();
+            string tag = AddTag(app);
+            Assert.IsTrue(app.Pinner.Book.TryGet(tag, out TaggedObject item));
+            Vector3 before = At(item);
+            WallThrough(before);
+            Button card = null;
+            yield return WaitForCard(tag, c => card = c);
+            string opened = null;
+            app.Pinner.PinSelected += key => opened = key;
+
+            // Stop: the scan's tags can still be renamed and the scan sent again, but they are moved with the camera.
+            app.Pinner.Book.Recording = false;
+            app.Pinner.Book.Resavable = true;
+            Vector2 press = ScanTestScene.ScreenPoint((RectTransform)card.transform);
+            yield return Hold(press);
+            Assert.IsNull(app.Pinner.MovingKey, "after Stop a held pin is not picked up");
+            StringAssert.StartsWith("tags move while a scan records", app.Dock.MessageText);
+            yield return DragAndLift(press, press + new Vector2(-90f, 40f));
+            Assert.AreEqual(before, At(item), "it stays put");
+            Assert.IsFalse(item.Moved);
+            Assert.IsNull(opened, "and the hold is not taken for a tap either");
+            Assert.AreEqual("Main", app.Page);
+            CollectionAssert.DoesNotContain(app.Pinner.Book.Edits.Select(e => e.Action), "move");
+        }
+
         /// Every root canvas in the scene: what could lie over the camera view.
         private static Canvas[] RootCanvases() =>
             Object.FindObjectsByType<Canvas>().Where(c => c.isRootCanvas && c.isActiveAndEnabled).ToArray();
+
+        [UnityTest]
+        public IEnumerator ThePhone_ReadsDepthOnlyWhileScanning_AndHidesNothingBehindIt()
+        {
+            yield return LoadPhone(null);
+            yield return null;
+            var depth = CompanionRig.Instance.Camera.GetComponent<AROcclusionManager>();
+            Assert.IsNotNull(depth, "without depth a tag lands on the plane behind or under its object");
+            Assert.IsFalse(depth.enabled, "depth is read while a scan records, and costs nothing otherwise");
+            Assert.AreNotEqual(EnvironmentDepthMode.Disabled, depth.requestedEnvironmentDepthMode);
+            Assert.AreEqual(OcclusionPreferenceMode.NoOcclusion, depth.requestedOcclusionPreferenceMode,
+                            "the depth is read, never drawn, so no pin or label is hidden behind it");
+        }
+
+        /// The panel redraws from the scan's state twice a second, and a test that opens a page without a refresh waits for it.
+        private static IEnumerator WaitForARefresh()
+        {
+            yield return new WaitForSecondsRealtime(0.8f);
+        }
+
+        [UnityTest]
+        public IEnumerator AfterAScanStops_ATagsTypeCanStillBeChanged_ByTouch_UntilTheNextScan()
+        {
+            yield return LoadPhone(null);
+            ScanApp app = ScanTestScene.App();
+            string tag = AddTag(app);
+            Assert.IsTrue(app.Pinner.Book.TryGet(tag, out TaggedObject item));
+
+            // Stop: the scan was uploaded, and a changed scan can be sent again. The tag page used to grey out every button.
+            app.Pinner.Book.Recording = false;
+            app.Pinner.Book.Resavable = true;
+            app.ShowTagForTests(tag);
+            yield return WaitForARefresh();
+            Button type = ScanTestScene.FindButton("Row type");
+            Assert.IsNotNull(type, "the tag's sheet has its type");
+            Assert.IsTrue(type.interactable, "after Stop the tag's rows work: the changed scan is sent again");
+            Assert.IsTrue(ScanTestScene.FindButton("Row name").interactable);
+            yield return Tap(type, "the type row");
+            Assert.AreEqual("TagType", app.Page, "the type row opens the types");
+            Button window = null;
+            yield return FindTypeChip("window", b => window = b);
+            Assert.IsTrue(window.interactable);
+            yield return Tap(window, "the window type");
+            Assert.AreEqual("window", item.Label, "the type changed");
+            Assert.AreEqual(LabelSource.User, item.LabelSource);
+            Assert.AreEqual("Tag", app.Page, "and the sheet is back");
+
+            yield return Tap("Done");
+            Assert.IsNotNull(ScanTestScene.FindButton("Start"), "Done goes back to the main page");
+
+            // The next scan, or a withdrawal, fixes the tags again: nothing could send a change to the server.
+            app.Pinner.Book.Resavable = false;
+            app.ShowTagForTests(tag);
+            yield return WaitForARefresh();
+            Assert.IsFalse(ScanTestScene.FindButton("Row type").interactable);
+            Assert.IsFalse(ScanTestScene.FindButton("Row name").interactable);
+            Assert.IsTrue(ScanTestScene.FindButton("Done").interactable, "Done always works");
+        }
+
+        /// A type's chip on the open type page, turning its pages (›) until it shows.
+        private IEnumerator FindTypeChip(string label, System.Action<Button> found)
+        {
+            for (int page = 0; page < 12; page++)
+            {
+                Button chip = ScanTestScene.FindButton("Label " + label);
+                if (chip != null)
+                {
+                    found(chip);
+                    yield break;
+                }
+                Button next = ScanTestScene.FindButton("Next");
+                Assert.IsTrue(next != null && next.interactable, "no " + label + " among the types");
+                yield return Tap(next, "the next types");
+            }
+            Assert.Fail("no " + label + " among the types");
+        }
 
         [UnityTest]
         public IEnumerator Tap_OpensSettings_AndComesBack()
@@ -184,8 +401,7 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             var report = new StringBuilder();
             foreach (KeyValuePair<string, IReadOnlyList<Button>> page in app.ButtonsByPage())
             {
-                if (page.Key == "Tag") app.ShowTagForTests(tag);
-                else app.ShowForTests(page.Key);
+                ScanTestScene.ShowPage(app, page.Key, tag);
                 yield return null;
                 Assert.AreEqual(page.Key, app.Page, "the " + page.Key + " page opened");
                 Assert.AreEqual(page.Key != "Main", app.Panel.CardVisible, page.Key + ": only the main page leaves the camera view open");
@@ -220,8 +436,10 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             Assert.AreEqual(app.ButtonsByPage().Values.Sum(b => b.Count), pressed.Count, "every button was tapped");
             CollectionAssert.IsSubsetOf(new[] { "Main/Start", "Main/Stop", "Main/AddTag", "Main/Detect", "Main/Settings", "Main/StatusChip",
                                                 "Status/Back", "Consent/Allow", "Consent/Decline", "Settings/Back", "Settings/EditServer",
-                                                "Settings/ResetServer", "Settings/Backend", "Settings/Withdraw", "Tag/Done", "Tag/Keyboard",
-                                                "Tag/Confirm", "Tag/Delete", "Tag/Label window", "Placing/Cancel" }, pressed);
+                                                "Settings/ResetServer", "Settings/Backend", "Settings/Withdraw", "Tag/Done", "Tag/Confirm",
+                                                "Tag/Delete", "Tag/Row type", "Tag/Row name", "TagType/Back", "TagType/Other", "TagType/Label chair",
+                                                "TagField/Back", "TagField/StepUp", "TagField/Done", "TagAdd/Back", "TagAdd/OwnField",
+                                                "TagNewType/Back", "TagNewType/Type float", "Placing/Cancel" }, pressed);
         }
 
         [UnityTest]

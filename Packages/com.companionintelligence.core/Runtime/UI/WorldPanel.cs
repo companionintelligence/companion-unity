@@ -224,13 +224,40 @@ namespace Companion.Core.UI
             WorldUi.Stretch(Body.rectTransform, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
         }
 
-        /// <summary>On a screen: the card fills the safe area less the style's margin, at most the style's width, centred.</summary>
+        /// <summary>
+        /// On a screen: the card's height in dp, as a sheet along the safe area's lower edge that leaves the camera view
+        /// above it; 0 (the default) fills the safe area. A height the safe area cannot give fills it too.
+        /// </summary>
+        public float CardHeight { get; private set; }
+
+        /// <summary>Sets <see cref="CardHeight"/> and fits the card to it (on a screen; a world panel keeps its size).</summary>
+        public void SetCardHeight(float dp)
+        {
+            dp = Mathf.Max(0f, dp);
+            if (Mathf.Approximately(CardHeight, dp)) return;
+            CardHeight = dp;
+            FitCard();
+        }
+
+        /// <summary>
+        /// On a screen: the card fills the safe area less the style's margin, at most the style's width, centred; with a
+        /// <see cref="CardHeight"/> the safe area can give, it is that high instead, on the safe area's lower edge.
+        /// </summary>
         private void FitCard()
         {
             if (!OnScreen || Card == null || ScreenArea == null) return;
             float margin = Style.ScreenMargin;
             float width = Mathf.Max(1f, ScreenArea.SafeDp.width - 2f * margin);
             if (Style.MaxWidth > 0f) width = Mathf.Min(width, Style.MaxWidth);
+            if (CardHeight > 0f && CardHeight < ScreenArea.SafeDp.height - 2f * margin)
+            {
+                Card.anchorMin = new Vector2(0.5f, 0f);
+                Card.anchorMax = new Vector2(0.5f, 0f);
+                Card.pivot = new Vector2(0.5f, 0f);
+                Card.sizeDelta = new Vector2(width, CardHeight);
+                Card.anchoredPosition = new Vector2(0f, margin);
+                return;
+            }
             Card.anchorMin = new Vector2(0.5f, 0f);
             Card.anchorMax = new Vector2(0.5f, 1f);
             Card.pivot = new Vector2(0.5f, 0.5f);

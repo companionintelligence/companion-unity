@@ -20,6 +20,11 @@ namespace Companion.Apps.Compass.Tests.PlayMode
     /// Francisco landmarks, serves photos from <c>/static</c> as Memory does (signed links that last 300 s by
     /// <see cref="Clock"/>, refused with 403 when a request carries any credentials), and stands in for Wikipedia's page
     /// summary and Wikimedia's image server. It keeps every request it got (<see cref="Requests"/>) for tests to check.
+    /// <para>GraphQL answers at <c>/graphql</c> (the API, as an address typed in reaches it) and at <c>/api/graphql</c> (behind
+    /// Memory's gateway, the address the CI Portal lists). A read-only key (<see cref="AcceptedKey"/>) reads everything; a
+    /// CI Portal token (<see cref="AcceptsToken"/>) reads as Memory's <c>history</c> scope does: <c>mapPins</c> and
+    /// <c>eventTypes</c> are refused with FORBIDDEN, and a refused token gets UNAUTHENTICATED, both with HTTP 200 as Memory
+    /// answers GraphQL.</para>
     /// </summary>
     public sealed class FakeMemoryServer : IHttpTransport
     {
@@ -64,6 +69,17 @@ namespace Companion.Apps.Compass.Tests.PlayMode
 
         /// <summary>The key it takes; any other gets UNAUTHENTICATED.</summary>
         public string AcceptedKey = Key;
+
+        /// <summary>
+        /// Which CI Portal access tokens it takes (null: none, as before a Portal sign-in). A token it takes reads with the
+        /// history scope; one it does not gets UNAUTHENTICATED in a 200.
+        /// </summary>
+        public Func<string, bool> AcceptsToken;
+
+        /// <summary>The operations a Portal token may not run: Memory's history scope refuses mapPins and eventTypes.</summary>
+        public static readonly HashSet<string> OutsideTheHistoryScope = new HashSet<string> { "CompanionCompassPins", "CompanionCompassEventTypes" };
+
+        private const string Unauthenticated = "{\"errors\":[{\"message\":\"Unauthorized\",\"extensions\":{\"code\":\"UNAUTHENTICATED\"}}],\"data\":null}";
 
         /// <summary>Today as the app has it: the days of the synthetic history count back from it.</summary>
         public DateTime Today = DateTime.Today;
@@ -159,7 +175,7 @@ namespace Companion.Apps.Compass.Tests.PlayMode
         {
             if (uri.Host == "memory.example.org")
             {
-                if (request.Path == "/graphql" && request.Method == "POST") return Graphql(request);
+                if ((request.Path == "/graphql" || request.Path == "/api/graphql") && request.Method == "POST") return Graphql(request);
                 if (request.Path.StartsWith("/static/", StringComparison.Ordinal) && request.Method == "GET") return Static(request);
                 return Json(404, "{\"message\":\"not found\"}");
             }
@@ -176,10 +192,28 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             Match name = Regex.Match(query, @"query\s+(\w+)");
             request.Operation = name.Success ? name.Groups[1].Value : null;
             request.Variables = body["variables"];
-            if (request.Header("Authorization") != null && request.Header("x-api-key") == null)
-                return Json(401, "{\"errors\":[{\"message\":\"Unauthorized\",\"extensions\":{\"code\":\"UNAUTHENTICATED\"}}],\"data\":null}");
-            if (request.Header("x-api-key") != AcceptedKey)
-                return Json(401, "{\"errors\":[{\"message\":\"Unauthorized\",\"extensions\":{\"code\":\"UNAUTHENTICATED\"}}],\"data\":null}");
+            string authorization = request.Header("Authorization");
+            bool history = false;
+            if (authorization != null && request.Header("x-api-key") == null && AcceptsToken != null)
+            {
+                string token = authorization.StartsWith("Bearer ", StringComparison.Ordinal) ? authorization.Substring(7) : null;
+                if (token == null || !AcceptsToken(token)) return Json(200, Unauthenticated);
+                history = true;
+            }
+            else if (authorization != null && request.Header("x-api-key") == null)
+            {
+                return Json(401, Unauthenticated);
+            }
+            else if (request.Header("x-api-key") != AcceptedKey)
+            {
+                return Json(401, Unauthenticated);
+            }
+            if (history && OutsideTheHistoryScope.Contains(request.Operation ?? string.Empty))
+            {
+                string field = request.Operation == "CompanionCompassPins" ? "Query.mapPins" : "Query.eventTypes";
+                return Json(200, "{\"errors\":[{\"message\":\"This sign-in can only read history, places and photos, not " + field +
+                                 "\",\"extensions\":{\"code\":\"FORBIDDEN\"}}],\"data\":null}");
+            }
             if (request.Operation != null && Failing.Contains(request.Operation))
                 return Json(503, "{\"errors\":[{\"message\":\"Service Unavailable (fake)\"}],\"data\":null}");
             JsonNode v = request.Variables;
@@ -193,7 +227,9 @@ namespace Companion.Apps.Compass.Tests.PlayMode
                 case "CompanionCompassEvent": return Json(200, EventById(v["id"].AsString()));
                 case "CompanionCompassTrail": return Json(200, Trail(v["input"]));
                 case "CompanionCompassRefreshMedia": return Json(200, Refresh(v["urls"]));
-                case "CompanionCompassMemories": return Json(200, Memories(v));
+                case "CompanionCompassPlaces": return Json(200, "{\"data\":{" + PlacesNear(v) + "}}");
+                case "CompanionCompassPins": return Json(200, Pins(v));
+                case "CompanionCompassPinsSearch": return Json(200, "{\"data\":{" + Search(v["input"]) + "}}");
                 case "CompanionCompassLatestPosition": return Json(200, "{\"data\":{\"positionTrack\":{\"points\":[]}}}");
                 default: return Json(400, "{\"errors\":[{\"message\":\"unknown operation\",\"extensions\":{\"code\":\"BAD_REQUEST\"}}]}");
             }
@@ -263,8 +299,8 @@ namespace Companion.Apps.Compass.Tests.PlayMode
                    "},\"edges\":[" + edges + "]}";
         }
 
-        /// <summary>Compass's own memories query: the places near, and the map pins in the box, time range and kinds asked.</summary>
-        private string Memories(JsonNode v)
+        /// <summary>Compass's map pins: the memories in the box, time range and kinds asked, newest first.</summary>
+        private string Pins(JsonNode v)
         {
             IEnumerable<MemoryEventData> events = AllEvents().Where(e => !double.IsNaN(e.Lat));
             JsonNode box = v["bbox"];
@@ -285,8 +321,7 @@ namespace Companion.Apps.Compass.Tests.PlayMode
                 ",\"longitude\":" + JsonText.Number(e.Lon) + ",\"startTime\":" + JsonText.Quote(CiIso(e.StartUtc)) + ",\"endTime\":" +
                 JsonText.Quote(CiIso(e.EndUtc)) + ",\"eventType\":" + JsonText.Quote(e.EventType) + ",\"locationName\":" +
                 JsonText.Quote(e.LocationName) + ",\"timeSource\":\"source\"}"));
-            return "{\"data\":{" + PlacesNear(v).Replace("\"places\":", "\"places\":") + ",\"memories\":{\"pins\":[" + pinsJson +
-                   "],\"totalCount\":" + pins.Count + ",\"truncated\":false}}}";
+            return "{\"data\":{\"memories\":{\"pins\":[" + pinsJson + "],\"totalCount\":" + pins.Count + ",\"truncated\":false}}}";
         }
 
         private static string PlacesNear(JsonNode v)

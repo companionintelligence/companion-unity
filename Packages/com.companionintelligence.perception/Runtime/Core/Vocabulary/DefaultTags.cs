@@ -61,7 +61,14 @@ namespace Companion.Perception.Vocabulary
             new TagEntry("clock", MetaLabels.Other, "wall clock", "alarm clock"),
             new TagEntry("box", MetaLabels.Other, "cardboard box"),
             new TagEntry("bag", MetaLabels.Other),
-            new TagEntry("pillow", MetaLabels.Other, "cushion", "throw pillow")
+            new TagEntry("pillow", MetaLabels.Other, "cushion", "throw pillow"),
+
+            // The rest of the Scan server's vision prompt (CORE_LABELS): a tree and a bush are plants to Meta, but their own tags.
+            new TagEntry("rug", MetaLabels.Other, "carpet", "area rug"),
+            new TagEntry("sink", MetaLabels.Other, "basin", "washbasin", "kitchen sink", "bathroom sink"),
+            new TagEntry("counter", MetaLabels.Other, "countertop", "kitchen counter", "worktop"),
+            new TagEntry("tree", MetaLabels.Plant),
+            new TagEntry("bush", MetaLabels.Plant, "shrub", "hedge")
         };
 
         /// <summary>The rows, in table order (a read-only view).</summary>

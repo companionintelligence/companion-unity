@@ -39,7 +39,7 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             _settings = new MemorySettingsStore();
             ConfigOverrides.Store = _settings;
             ConfigOverrides.EnvironmentReader = _ => null;
-            CompanionAccount.TransportForTests = new FakeSignInServer();
+            CompassApp.PortalTransportForTests = new FakePortal();
             _server = new FakeMemoryServer();
             GeoWeb.TransportForTests = _server;
             PhotoViewer.OpenUrl = _ => { };
@@ -51,7 +51,7 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             QuestInputDriver.DestroyEventSystems();
             GeoWeb.TransportForTests = null;
             PhotoViewer.OpenUrl = Application.OpenURL;
-            CompanionAccount.TransportForTests = null;
+            CompassApp.PortalTransportForTests = null;
             ConfigOverrides.ResetToDefaults();
             base.TearDown();
         }
@@ -128,8 +128,8 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             yield return Press("Filters");
             yield return Press("Memories from: any time");
             yield return Press("The past week");
-            yield return Until(() => _server.Operations("CompanionCompassMemories").Last().Variables["startTime"].AsString() != null, 5f, "a new ask");
-            DateTime since = DateTime.Parse(_server.Operations("CompanionCompassMemories").Last().Variables["startTime"].AsString(), CultureInfo.InvariantCulture,
+            yield return Until(() => _server.Operations("CompanionCompassPins").Last().Variables["startTime"].AsString() != null, 5f, "a new ask");
+            DateTime since = DateTime.Parse(_server.Operations("CompanionCompassPins").Last().Variables["startTime"].AsString(), CultureInfo.InvariantCulture,
                 DateTimeStyles.AdjustToUniversal);
             Assert.AreEqual(7, (DateTime.UtcNow - since).TotalDays, 0.01, "Memory is asked for the past week");
             yield return Until(() => MemoryLabels().Count > 0 && MemoryLabels().All(l => !l.Place.WhenUtc.HasValue || l.Place.WhenUtc >= DateTime.UtcNow.AddDays(-7)),
@@ -141,8 +141,8 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             CollectionAssert.AreEquivalent(new[] { "photo", "visited" }, CheckedButtons(), "all on");
             yield return Press("visited");
             CollectionAssert.AreEqual(new[] { "photo" }, CheckedButtons());
-            yield return Until(() => _server.Operations("CompanionCompassMemories").Last().Variables["eventTypes"].Count == 1, 5f, "the kinds asked");
-            Assert.AreEqual("photo", _server.Operations("CompanionCompassMemories").Last().Variables["eventTypes"][0].AsString());
+            yield return Until(() => _server.Operations("CompanionCompassPins").Last().Variables["eventTypes"].Count == 1, 5f, "the kinds asked");
+            Assert.AreEqual("photo", _server.Operations("CompanionCompassPins").Last().Variables["eventTypes"][0].AsString());
             yield return Until(() => MemoryLabels().Count > 0 && MemoryLabels().All(l => l.Place.Kind != "visited"), 5f, "the visits' labels gone");
             Assert.Less(MemoryPins().Count(p => _app.Filters.Accepts(p, DateTime.UtcNow)), all);
         }
@@ -154,28 +154,31 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             yield return Until(() => MemoryPins().Count > 0 && !_app.Feed.IsRefreshing, 5f, "the memories' pins");
 
             // Memory is slow with the past week, and the past day is picked meanwhile.
-            _server.Held.Add("CompanionCompassMemories");
+            _server.Held.Add(PinsAsk);
             yield return Press("Filters");
             yield return Press("Memories from: any time");
             yield return Press("The past week");
             yield return Until(() => Math.Abs(DaysBack(LastMemoriesAsk()) - 7) < 0.01, 5f, "the past week asked");
-            int asked = _server.Operations("CompanionCompassMemories").Count;
+            int asked = _server.Operations(PinsAsk).Count;
             Assert.IsTrue(_app.Feed.IsRefreshing, "Memory has not answered");
             yield return Press("The past day");
-            Assert.AreEqual(asked, _server.Operations("CompanionCompassMemories").Count, "one ask at a time");
+            Assert.AreEqual(asked, _server.Operations(PinsAsk).Count, "one ask at a time");
 
             // The change made meanwhile was lost: the past week's pins stayed until the next refresh, 15 minutes or 500 m
             // later (code review, 2026-12-02).
-            _server.Held.Remove("CompanionCompassMemories");
+            _server.Held.Remove(PinsAsk);
             _server.Release();
-            yield return Until(() => _server.Operations("CompanionCompassMemories").Count == asked + 1 && !_app.Feed.IsRefreshing, 5f,
+            yield return Until(() => _server.Operations(PinsAsk).Count == asked + 1 && !_app.Feed.IsRefreshing, 5f,
                 "the past day, asked once the past week was answered");
             Assert.AreEqual(1, DaysBack(LastMemoriesAsk()), 0.01, "Memory is asked for the past day");
             DateTime since = DateTime.UtcNow.AddDays(-1).AddMinutes(-1);
             Assert.IsTrue(MemoryPins().All(p => p.WhenUtc.HasValue && p.WhenUtc >= since), "the past day's pins only");
         }
 
-        private FakeMemoryServer.Request LastMemoriesAsk() => _server.Operations("CompanionCompassMemories").LastOrDefault();
+        // The memories' time range is asked with their pins (mapPins, with a key); the places near are asked apart.
+        private const string PinsAsk = "CompanionCompassPins";
+
+        private FakeMemoryServer.Request LastMemoriesAsk() => _server.Operations(PinsAsk).LastOrDefault();
 
         /// <summary>How many days back a memories ask reached: NaN for none, or one with no start.</summary>
         private static double DaysBack(FakeMemoryServer.Request request)

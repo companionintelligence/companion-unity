@@ -201,6 +201,8 @@ namespace Companion.Perception.Scene
             if (!string.IsNullOrEmpty(item.AiLabel) && item.AiLabel != item.Label) result.Unknown["ai_label"] = item.AiLabel;
             if (!item.Facts.Facts.IsEmpty) result.Unknown["facts"] = item.Facts.Facts.ToJson();
             if (!string.IsNullOrEmpty(item.Description)) result.Unknown["description"] = item.Description;
+            if (item.DescriptionByUser && !string.IsNullOrEmpty(item.Description)) result.Unknown["description_source"] = "user";
+            if (item.Fields.Count > 0) result.Unknown["fields"] = Tagging.TagFields.ToJson(item.Fields);
             return result;
         }
 

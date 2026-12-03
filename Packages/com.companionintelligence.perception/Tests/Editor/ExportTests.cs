@@ -539,5 +539,43 @@ namespace Companion.Perception.Tests
             Assert.AreEqual("electronics", ScanExport.InferClass("tv"));
             Assert.AreEqual("fire_extinguisher", ScanExport.TagOf("Fire  Extinguisher"));
         }
+
+        [Test]
+        public void APersonsFieldsAndFacts_GoIntoTheNodeAndTheSidecar_AndReadBack()
+        {
+            TagBook book = Book();
+            Assert.IsTrue(book.SetFacts("track-1", new ObjectFacts { PurchasePrice = 799, Currency = "EUR", AcquiredAt = "2024-05-01", Colors = new[] { "blue" } },
+                                        new[] { "purchasePrice", "currency", "acquiredAt", "colors" }, At));
+            Assert.IsTrue(book.SetDescription("track-1", "the good sofa", At));
+            Assert.IsTrue(book.SetField("track-1", "Serial number", FieldType.Text, "SN-1", At));
+            Assert.IsTrue(book.SetField("track-1", "Fragile", FieldType.Boolean, false, At));
+
+            ScanExportResult result = Export(book, Scene());
+            JObject node = (JObject)Node(Read(result), "sofa_001")["extras"];
+            JObject entry = (JObject)result.Sidecar["detections"].Single(d => (string)d["label"] == "sofa");
+
+            foreach (JObject extras in new[] { node, entry })
+            {
+                Assert.IsTrue(JToken.DeepEquals(JObject.Parse("{\"Serial number\":{\"type\":\"string\",\"value\":\"SN-1\"},\"Fragile\":{\"type\":\"boolean\",\"value\":false}}"), extras["fields"]),
+                              extras["fields"]?.ToString());
+                Assert.AreEqual("the good sofa", (string)extras["description"]);
+                Assert.AreEqual("user", (string)extras["descriptionSource"]);
+                Assert.AreEqual(799, (int)extras["facts"]["purchasePrice"]);
+                Assert.AreEqual("user", (string)extras["factSources"]["purchasePrice"]);
+                Assert.AreEqual("user", (string)extras["factSources"]["colors"]);
+                Assert.AreEqual("vision", (string)extras["factSources"]["lengthMm"]);
+                if (extras == node) Assert.IsTrue((bool)extras["reviewedByUser"], "the node says a person reviewed it");
+
+                ObjectFacts facts = ObjectFacts.FromJson((JObject)extras["facts"]);
+                Assert.AreEqual(799, facts.PurchasePrice);
+                Assert.AreEqual("2024-05-01", facts.AcquiredAt);
+                var fields = TagFields.FromJson((JObject)extras["fields"]);
+                CollectionAssert.AreEqual(new[] { "Serial number", "Fragile" }, fields.Select(f => f.Key));
+                Assert.AreEqual(false, fields[1].Value);
+            }
+            JObject table = (JObject)result.Sidecar["detections"].Single(d => (string)d["label"] == "dining table");
+            Assert.IsNull(table["fields"], "no fields, no key");
+            Assert.IsNull(table["descriptionSource"]);
+        }
     }
 }

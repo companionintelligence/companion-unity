@@ -58,6 +58,11 @@ namespace Companion.Capture
         /// SCENE_UNDERSTANDING_FINE covers. Android XR's occlusion frame has the same parts as Meta's: a depth texture
         /// array, each view's pose and field of view, and the near and far planes. This is not yet checked on an Aura.
         public bool EnvironmentDepth { get; private set; }
+        /// True where each keyframe also takes AR Foundation's environment depth image (ARCore's, on a phone or tablet)
+        /// and keeps it on the device: what the detector finds in that picture is placed from it (FrameDepth), at what
+        /// the camera saw, and not where a ray meets a plane behind or under it. A device that gives no depth keeps
+        /// placing as before. Android only for now: ARKit has depth on LiDAR devices, not checked here.
+        public bool ArDepthImage { get; private set; }
         /// The permission without which the camera gives no frames (null where none is asked for): a scan that would send
         /// frames does not start when it is refused. A phone with the camera refused recorded a scan that sent nothing,
         /// under "walk slowly, look around" (phone emulator, 2026-12-01).
@@ -136,6 +141,7 @@ namespace Companion.Capture
                         "Android: ARCore's CPU image and camera pose through AR Foundation")
                     {
                         CameraPermission = AndroidCamera,
+                        ArDepthImage = true,
                     };
                 case "ios":
                     return new CaptureProfile("ios", FrameSourceKind.ArCpuImage, PoseSourceKind.ArCamera, false,

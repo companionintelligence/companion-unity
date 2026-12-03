@@ -9,7 +9,7 @@ namespace Companion.Capture
     /// pins share one frame.
     ///
     /// - A phone: the AR camera's transform, which AR Foundation drives with the camera's own pose. Tracked while the AR
-    ///   session is tracking.
+    ///   session is tracking and the camera has a pose (it is not still at the origin, unturned).
     /// - A headset: the rig camera's transform, which is the centre eye. Tracked while OpenXR reports the head's position
     ///   and rotation. The camera's pose is that composed with the lens offset on the head, where Camera2 gives one.
     /// - The Editor and macOS: the rig camera, always tracked.
@@ -56,8 +56,19 @@ namespace Companion.Capture
             head = new PoseF(p.x, p.y, p.z, q.x, q.y, q.z, q.w);
             pose = _kind == PoseSourceKind.XrHead && _lensKnown ? CameraExtrinsics.CameraInWorld(head, _headFromCamera) : head;
             tracked = IsTracked();
+            // A phone's AR camera still at the origin, unturned, has no pose yet, though the session may already say it is
+            // tracking: the tablet's was, for the first picture of every scan from 30 Nov to 2 Dec. A keyframe taken then
+            // places everything it sees as if seen from the origin, its tags in one heap.
+            if (tracked && _isPhone && PoseMath.IsUnset(head))
+            {
+                tracked = false;
+                UnsetPoses++;
+            }
             return true;
         }
+
+        /// The frames whose session said it was tracking while the phone's AR camera had no pose yet (see TryGetCameraPose).
+        public int UnsetPoses { get; private set; }
 
         /// "tracking" (position and rotation), "limited" (one of them, or a phone's limited state) or "none", for the
         /// keyframe record.

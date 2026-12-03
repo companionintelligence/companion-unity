@@ -197,7 +197,7 @@ namespace Companion.Apps.Compass
             }
             else
             {
-                _memoryNote = answer.IsUnauthenticated ? "Your Memory refused the key (Settings > Memory key)." : "Your Memory did not answer: " + answer.Error;
+                _memoryNote = answer.IsUnauthenticated ? MemoryWords.Refused(_memory) : "Your Memory did not answer: " + answer.Error;
             }
             if (_onResults && _ui.ScreenVersion == _shownVersion) ShowResults();
         }

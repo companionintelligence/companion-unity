@@ -1,12 +1,15 @@
 using System;
 using System.Collections;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using Companion.Core.Auth;
 using Companion.Core.Net;
 using Companion.Core.Settings;
 using Companion.Core.Tests.PlayMode;
-using Companion.Core.UI;
 using Companion.Core.XR;
+using Companion.Geo.Places;
+using Companion.Geo.Unity;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.InputSystem;
@@ -16,16 +19,20 @@ using UnityEngine.UI;
 namespace Companion.Apps.Compass.Tests.PlayMode
 {
     /// <summary>
-    /// Compass's Settings > Companion Account (core's AccountPage) on a Quest rig, pressed with a controller's ray. Compass
-    /// starts with its place sources off and no position (the Editor has no location), so nothing is fetched; the Scan
-    /// server's sign-in routes and the settings are in memory, so nothing is sent and the Editor's PlayerPrefs stay as they are.
+    /// Compass's Settings > Companion Account (a CI Portal sign-in, <see cref="PortalAccountPage"/>) on a Quest rig, pressed
+    /// with a controller's ray: the code and its QR code, a new code, the approval, the Memory the sign-in found through the
+    /// Portal and reads with its token, and sign-out. Compass starts with its place sources off and no position (the Editor
+    /// has no location), so little but the sign-in is fetched. The Portal (core's <see cref="FakePortal"/>, with the
+    /// person's list of Memories), the Memory (<see cref="FakeMemoryServer"/>) and the settings are in memory, so nothing
+    /// is sent and the Editor's PlayerPrefs stay as they are.
     /// </summary>
     public class CompassAccountPageTests : InputTestFixture
     {
-        private const string Server = "https://scan.example.org:5173";
+        private const string Portal = "https://portal.example.org";
 
         private QuestInputDriver _driver;
-        private FakeSignInServer _server;
+        private FakePortal _portal;
+        private FakeMemoryServer _memory;
         private MemorySettingsStore _settings;
         private GameObject _root;
         private CompassSettings _compass;
@@ -38,8 +45,12 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             _driver.RegisterOpenXrLayouts();
             _settings = new MemorySettingsStore();
             ConfigOverrides.Store = _settings;
-            _server = new FakeSignInServer { Interval = 1 };
-            CompanionAccount.TransportForTests = _server;
+            // The Portal's clock is the wall clock, as the sign-in's is, so the tokens' iat and exp are real times.
+            _portal = new FakePortal { Interval = 1, PickedMemory = "dev-2", Clock = () => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() };
+            CompassApp.PortalTransportForTests = new PortalWithMemories(_portal);
+            CompassApp.PortalSettingsForTests = _settings;
+            _memory = new FakeMemoryServer { AcceptsToken = token => token == _portal.LastAccessToken };
+            GeoWeb.TransportForTests = _memory;
         }
 
         public override void TearDown()
@@ -55,15 +66,17 @@ namespace Companion.Apps.Compass.Tests.PlayMode
                 if (canvas != null && canvas.isRootCanvas) UnityEngine.Object.DestroyImmediate(canvas.gameObject);
             }
             QuestInputDriver.DestroyEventSystems();
-            CompanionAccount.TransportForTests = null;
+            CompassApp.PortalTransportForTests = null;
+            CompassApp.PortalSettingsForTests = null;
+            GeoWeb.TransportForTests = null;
             ConfigOverrides.ResetToDefaults();
             base.TearDown();
         }
 
-        /// Compass on the Quest rig, with its Scan server address as typed in a setting (none: no address at all).
-        private IEnumerator StartCompass(string scanServer)
+        /// Compass on the Quest rig, with the CI Portal's address as typed in a setting (none: no address at all).
+        private IEnumerator StartCompass(string portal)
         {
-            if (scanServer != null) _settings.SetString(ServiceEndpoints.PrefsKey(CompanionService.ScanServer), scanServer);
+            if (portal != null) _settings.SetString(ServiceEndpoints.PrefsKey(CompanionService.Portal), portal);
             QuestInputDriver.BuildQuestRig(out _root);
             _compass = ScriptableObject.CreateInstance<CompassSettings>();
             _compass.wikipedia = false;
@@ -72,10 +85,14 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             _compass.endpoints = ServiceEndpoints.CreateEmpty();
             _app = _root.AddComponent<CompassApp>();
             _app.settings = _compass;
-            yield return Until(() => Find("Settings") != null && _app.Account != null && _app.Account.Server.IsUsable == (scanServer != null),
-                               5f, "Compass's home screen and its Scan server address");
+            yield return Until(() => Find("Settings") != null && _app.Portal != null && PortalResolved(portal != null),
+                               5f, "Compass's home screen and its CI Portal address");
             yield return null; // the panel places itself in front of the viewer in LateUpdate
         }
+
+        /// The Portal's address has been looked up (a coroutine reads the build's file first): usable, or none set.
+        private bool PortalResolved(bool expected) =>
+            expected ? _app.Portal.HasAddress : _app.Portal.Address.Status == EndpointStatus.NotConfigured;
 
         private static IEnumerator Until(Func<bool> condition, float seconds, string what)
         {
@@ -105,72 +122,118 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             yield return null; // Compass rebuilds a screen's buttons; the old ones go at the end of the frame
         }
 
-        private static string StoredToken()
+        private string Title => _app.Ui.Panel.Title.text;
+        private string Body => _app.Ui.Panel.Body.text;
+
+        private string KeptToken()
         {
-            EndpointUrl.TryParse(Server, out EndpointUrl url, out _);
-            return SettingsSignInStore.TokenFor(ConfigOverrides.Store, DeviceClientIds.Compass, url);
+            EndpointUrl.TryParse(Portal, out EndpointUrl url, out _);
+            return SettingsSignInStore.TokenFor(_settings, DeviceClientIds.Compass, url);
         }
 
         [UnityTest]
-        public IEnumerator Settings_OpensTheSignInPage_WithTheGroupedCode_ThenSignsInAndOut()
+        public IEnumerator Settings_SignsInWithACode_ReadsTheMemoryPicked_ThenSignsOut()
         {
-            yield return StartCompass(Server);
+            yield return StartCompass(Portal);
             var controller = _driver.AddTouchPlusController(right: true);
 
             yield return Press(controller, "Settings");
-            Assert.AreEqual("Settings", _app.Ui.Panel.Title.text);
-            StringAssert.Contains("Scan server: " + Server, _app.Ui.Panel.Body.text);
-            StringAssert.Contains("Companion Account: not signed in", _app.Ui.Panel.Body.text);
+            Assert.AreEqual("Settings", Title);
+            StringAssert.Contains("Companion Account: not signed in", Body);
+            Assert.IsFalse(_app.Memory.IsConfigured);
 
             yield return Press(controller, "Companion Account");
-            AccountPage page = _app.Ui.AccountPage;
-            Assert.IsNotNull(page);
-            Assert.IsTrue(page.Visible);
-            Assert.AreEqual(AccountPage.Title, _app.Ui.Panel.Title.text);
-            Assert.IsFalse(_app.Ui.Panel.Body.gameObject.activeInHierarchy, "the screen's own text gives way to the page");
-            Assert.AreEqual("WDJB-MJHT", page.CodeText.text, "the code, grouped");
-            Assert.AreEqual("WDJB-MJHT", page.CodeBesideText.text);
-            Assert.AreEqual(Server + "/authenticate/device?user_code=WDJBMJHT", page.QrPayload);
-            Assert.IsTrue(page.QrImage.gameObject.activeInHierarchy);
-            StringAssert.Contains("Compass does not use your Companion Account yet", page.StatusText.text, "what signing in does in Compass");
-            StringAssert.Contains("\"client_id\":\"companion-unity-compass\"", _server.To(DeviceSignIn.CodePath).Single().Body);
+            Assert.AreEqual(PortalAccountPage.Title, Title);
+            Assert.IsTrue(_app.AccountPage.IsShowing);
+            StringAssert.Contains("WDJB-MJHT", Body, "the code, grouped");
+            StringAssert.Contains("https://portal.example.org/device", Body);
+            Assert.IsNotNull(_app.AccountPage.Qr, "the QR code of the address with the code in it");
+            Assert.AreSame(_app.AccountPage.Qr, _app.Ui.Picture.texture);
+            Assert.IsNull(Find("Open link"), "a headset opens no browser: the person approves on their phone");
+            StringAssert.Contains("\"client_id\":\"companion-unity-compass\"", _portal.To(PortalSignIn.CodePath).Single().Body);
 
-            yield return Press(controller, AccountPage.NewCodeName);
-            Assert.AreEqual("BCDF-GHJK", page.CodeText.text);
+            yield return Press(controller, "New code");
+            StringAssert.Contains("BCDF-GHJK", Body);
 
-            _server.Approve();
-            yield return Until(() => _app.Account.SignIn.State == DeviceSignInState.SignedIn, 5f, "the approved sign-in");
-            Assert.AreEqual(_server.LastToken, StoredToken(), "kept for Compass on this Scan server");
-            Assert.AreEqual("Signed in", page.HeadlineText.text);
-            Assert.AreEqual(AccountPage.SignedInTitle, _app.Ui.Panel.Title.text, "signed in, the page is the account's, not a sign-in");
+            _portal.Approve();
+            yield return Until(() => _app.Portal.SignedIn && _app.Portal.State == CompassPortal.MemoryState.Found, 5f, "the approved sign-in and its Memory");
+            Assert.AreEqual(_portal.LastAccessToken, KeptToken(), "kept for Compass on this Portal");
+            Assert.IsTrue(_app.Memory.UsesPortalSignIn, "Compass reads the Memory picked, with the sign-in");
+            Assert.AreEqual(FakeMemoryServer.Origin, _app.Memory.ServerUrl);
+            Assert.AreEqual(PortalAccountPage.SignedInTitle, Title, "signed in, the page is the account's, not a sign-in");
+            StringAssert.Contains("Signed in as Someone Example (someone@example.org).", Body);
+            StringAssert.Contains("Your Memory: Office Hub, memory.example.org.", Body);
+            Assert.IsNull(_app.AccountPage.Qr, "no code, no QR code");
+            foreach (string secret in _portal.Secrets) StringAssert.DoesNotContain(secret, Body);
 
-            yield return Press(controller, AccountPage.SignOutName);
-            Assert.IsNull(StoredToken(), "Sign out drops the token");
-            Assert.AreEqual(AccountPage.Title, _app.Ui.Panel.Title.text, "signed out, it asks to sign in again");
+            // The token reads the history, behind Memory's gateway, with nothing else.
+            var days = _app.Memory.ActivityDaysAsync(DateTime.Today.AddDays(-2), DateTime.Today);
+            yield return Until(() => days.IsCompleted, 5f, "Memory's answer");
+            Assert.IsTrue(days.Result.Ok, days.Result.Error);
+            FakeMemoryServer.Request read = _memory.Requests.Last(r => r.Operation == "CompanionCompassActivityDays");
+            Assert.AreEqual("/api/graphql", read.Path);
+            Assert.AreEqual("Bearer " + _portal.LastAccessToken, read.Header("Authorization"));
+            Assert.IsNull(read.Header("x-api-key"));
+
+            yield return Press(controller, "Sign out");
+            Assert.IsNull(KeptToken(), "Sign out drops the tokens");
             Assert.IsFalse(_settings.Keys.Any(k => k.EndsWith(".Session")));
+            Assert.AreEqual(PortalAccountPage.Title, Title, "signed out, it asks to sign in again");
+            Assert.IsFalse(_app.Memory.UsesPortalSignIn);
+            Assert.IsFalse(_app.Memory.IsConfigured, "nothing typed in: no Memory to read");
 
-            yield return Press(controller, AccountPage.CancelName);
-            Assert.IsFalse(page.Visible);
-            Assert.AreEqual("Settings", _app.Ui.Panel.Title.text, "Back comes back to Settings");
-            Assert.IsTrue(_app.Ui.Panel.Body.gameObject.activeInHierarchy);
+            yield return Press(controller, "Back");
+            Assert.IsFalse(_app.AccountPage.IsShowing);
+            Assert.AreEqual("Settings", Title, "Back comes back to Settings");
+            StringAssert.Contains("Companion Account: not signed in", Body);
         }
 
         [UnityTest]
-        public IEnumerator WithoutAScanServerAddress_ThePageSaysSignInNeedsOne()
+        public IEnumerator WithoutAPortalAddress_ThePageAsksForOne_ThenSignsInThere()
         {
             yield return StartCompass(null);
             var controller = _driver.AddTouchPlusController(right: true);
             yield return Press(controller, "Settings");
-            StringAssert.Contains("Scan server: none set", _app.Ui.Panel.Body.text);
-            StringAssert.Contains("Companion Account: needs a Scan server address", _app.Ui.Panel.Body.text);
+            StringAssert.Contains("Companion Account: needs a CI Portal address", Body);
+
             yield return Press(controller, "Companion Account");
-            AccountPage page = _app.Ui.AccountPage;
-            Assert.AreEqual("No Scan server set", page.HeadlineText.text);
-            StringAssert.Contains("Sign-in needs a Scan server address", page.StatusText.text);
-            Assert.IsNull(Find(AccountPage.NewCodeName), "no code to ask for");
-            Assert.AreEqual(0, _server.Requests.Count, "nothing is sent");
-            yield return Press(controller, AccountPage.CancelName);
-            Assert.AreEqual("Settings", _app.Ui.Panel.Title.text);
+            StringAssert.StartsWith("No CI Portal address is set.", Body);
+            Assert.IsNotNull(Find("Portal address"));
+            Assert.IsNull(Find("New code"), "no code to ask for");
+            Assert.AreEqual(0, _portal.Requests.Count, "nothing is sent");
+
+            _app.TypedPortalAddressForTests("portal.example.org");
+            yield return null;
+            yield return null;
+            Assert.AreEqual(Portal, _settings.GetString(ServiceEndpoints.PrefsKey(CompanionService.Portal)), "kept, with https:// added");
+            Assert.AreEqual(PortalAccountPage.Title, Title);
+            StringAssert.Contains("WDJB-MJHT", Body, "a code from the Portal typed");
+
+            yield return Press(controller, "Cancel");
+            Assert.AreEqual("Settings", Title);
+            StringAssert.Contains("Companion Account: not signed in", Body);
+        }
+
+        /// <summary>
+        /// The CI Portal with the person's list of Memories (<c>GET /api/users/me/apps</c>, for the last access token only):
+        /// the one picked (<c>dev-2</c>) is the in-memory Memory. Every other request goes to core's <see cref="FakePortal"/>.
+        /// </summary>
+        private sealed class PortalWithMemories : IHttpTransport
+        {
+            private readonly FakePortal _portal;
+
+            public PortalWithMemories(FakePortal portal) => _portal = portal;
+
+            public Task<HttpReply> SendAsync(HttpCall call, CancellationToken cancellationToken = default)
+            {
+                if (call.Method != "GET" || FakeSignInServer.PathOf(call.Url) != MemoryLookup.AppsPath) return _portal.SendAsync(call, cancellationToken);
+                call.Headers.TryGetValue("Authorization", out string authorization);
+                if (authorization != "Bearer " + _portal.LastAccessToken)
+                    return Task.FromResult(FakePortal.Json(401, "{\"error\":\"Invalid or expired access token\",\"code\":\"INVALID_TOKEN\"}"));
+                return Task.FromResult(FakePortal.Json(200,
+                    "{\"apps\":[{\"slug\":\"ci-memory\",\"url\":\"" + FakeMemoryServer.Origin + "\",\"deviceName\":\"Office Hub\",\"deviceSlug\":\"office-hub\"," +
+                    "\"resource\":\"urn:ci:device:dev-2\",\"source\":\"hub\"}]}"));
+            }
         }
     }
 }

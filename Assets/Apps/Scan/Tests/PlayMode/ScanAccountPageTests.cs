@@ -4,6 +4,7 @@ using System.Linq;
 using Companion.Core.Auth;
 using Companion.Core.Devices;
 using Companion.Core.Net;
+using Companion.Core.Settings;
 using Companion.Core.Tests.PlayMode;
 using Companion.Core.UI;
 using Companion.Core.XR;
@@ -147,6 +148,45 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             yield return Press(controller, "Start");
             Assert.AreEqual("Consent", app.Page);
             StringAssert.Contains("Server: https://scan.example.org", app.Panel.Body.text);
+        }
+
+        [UnityTest]
+        public IEnumerator Settings_WithNoServerSet_SaysNotSet_AndStartAsksForOne()
+        {
+            // No Scan server anywhere: none is committed, none typed in Settings, and none from the environment either.
+            ConfigOverrides.EnvironmentReader = _ => null;
+            yield return ScanTestScene.Load(CompanionDevice.Quest3);
+            yield return ScanTestScene.WaitForButton("Settings");
+            ScanApp app = ScanTestScene.App();
+            var controller = _driver.AddTouchPlusController(right: true);
+            yield return Press(controller, "Settings");
+            Assert.AreEqual("Settings", app.Page);
+            StringAssert.Contains("Scan server: not set", app.Panel.Body.text);
+            StringAssert.DoesNotContain("endpoint-unavailable", app.Panel.Body.text);
+
+            yield return Press(controller, "Back");
+            yield return ScanTestScene.WaitForButton("Start");
+            yield return Press(controller, "Start");
+            Assert.AreEqual("Main", app.Page, "with no server there is nothing to ask consent for");
+            StringAssert.Contains("no Scan server is set: set it in Settings with Type address", app.Status.Notice);
+        }
+
+        [UnityTest]
+        public IEnumerator Consent_WithNoServerSet_SaysNotSet()
+        {
+            // Start opens the consent page with no server only on a device that keeps its poses (PICO 4 Pro). In the Editor
+            // every device gets placeholder frames to upload, so the page is opened as its button would open it.
+            ConfigOverrides.EnvironmentReader = _ => null;
+            yield return ScanTestScene.Load(CompanionDevice.Quest3);
+            yield return ScanTestScene.WaitForButton("Start");
+            ScanApp app = ScanTestScene.App();
+            app.ShowForTests("Consent");
+            // The page's text comes with the panel's next refresh, twice a second.
+            float until = Time.realtimeSinceStartup + 2f;
+            while (!app.Panel.Body.text.Contains("Server:") && Time.realtimeSinceStartup < until) yield return null;
+            Assert.AreEqual("Consent", app.Page);
+            StringAssert.Contains("Server: not set", app.Panel.Body.text);
+            StringAssert.DoesNotContain("endpoint-unavailable", app.Panel.Body.text);
         }
 
         [UnityTest]

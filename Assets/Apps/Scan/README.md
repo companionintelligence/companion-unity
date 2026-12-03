@@ -62,8 +62,8 @@ the same Wi-Fi, or `127.0.0.1` through `adb reverse`); before, the build refused
 **Settings, on every device.** Settings shows where the Scan server's address comes from; "Type address" opens the
 system keyboard (Quest builds declare `oculus.software.overlay_keyboard`) and stores the address as the PlayerPrefs
 override, "Use build's" clears it. With no usable address it says "not set", or "not usable (see below)" followed by
-the reason, and never the stand-in address a missing server gets; nor does the consent page, which says "not usable
-(Settings says why)". Tagging goes to the Scan server's vision model
+the reason, and never the stand-in address a missing server gets; nor does the consent page, which says "not set" or
+"not usable (Settings says why)". Tagging goes to the Scan server's vision model
 (`POST /infer`, as the web scanner) by default; Settings can switch to the Grounding DINO service (`POST /detect`), and
 then shows Detection address and Clear beside the switch.
 

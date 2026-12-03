@@ -197,8 +197,20 @@ namespace Companion.Build.Tests
             Assert.IsTrue(aura.Any(g => g.Contains("WebCamTexture")), string.Join("\n", aura));
             Assert.IsTrue(aura.Any(g => g.Contains("additive blend mode")));
             var phone = KnownGaps.For(Phone(), true, new[] { "Assets/Apps/Scan/Scenes/Scan.unity" }).ToArray();
-            Assert.IsTrue(phone.Any(g => g.Contains("no depth on phones")), string.Join("\n", phone));
+            Assert.IsTrue(phone.Any(g => g.Contains("keyframes carry no depth; ARCore's depth image is read on the device only")), string.Join("\n", phone));
             Assert.IsTrue(phone.Any(g => g.Contains("back button")), string.Join("\n", phone));
+        }
+
+        // The iPhone shares the phones' list, but ARCore's depth is not its gap: an iPhone record gave the ARCore reason for
+        // its missing depth (review of #44, 2026-12-02).
+        [Test]
+        public void KnownGaps_OfAnIphoneScanBuild_GiveARKitsDepthAndMeshGap()
+        {
+            var iphone = KnownGaps.For(BuildMatrix.Create(CompanionProduct.Scan, CompanionDevice.IPhone, XrRoute.KhronosOpenXR, development: true),
+                                       true, new[] { "Assets/Apps/Scan/Scenes/Scan.unity" }).ToArray();
+            Assert.IsTrue(iphone.Any(g => g.Contains("keyframes carry no depth and the GLB no room mesh; LiDAR depth and ARMeshManager are not read")),
+                          string.Join("\n", iphone));
+            Assert.IsFalse(iphone.Any(g => g.Contains("ARCore")), string.Join("\n", iphone));
         }
 
         // Version 3 of the consent gives a phone its own words (Scan's ScanConsentTests), so a phone build's record no longer

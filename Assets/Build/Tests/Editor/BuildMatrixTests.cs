@@ -201,6 +201,17 @@ namespace Companion.Build.Tests
         }
 
         [Test]
+        public void TheWriter_IsTheGradleHookAndThePostBuildStep()
+        {
+            // Unity calls only the callbacks a class declares. The other tests call the writer's steps themselves, so they
+            // would pass without them, while every build shipped no file (review of #44, 2026-12-02).
+            Assert.IsTrue(typeof(UnityEditor.Android.IPostGenerateGradleAndroidProject).IsAssignableFrom(typeof(BuildOverridesWriter)),
+                          "Android: the Gradle project's assets");
+            Assert.IsTrue(typeof(UnityEditor.Build.IPostprocessBuildWithReport).IsAssignableFrom(typeof(BuildOverridesWriter)),
+                          "iOS and macOS: the player Unity wrote");
+        }
+
+        [Test]
         public void TheWriter_PutsAFileTheAppCanRead_AndABuildWithoutAddressesTakesItOut()
         {
             var folder = TempPath("companion-assets-");
@@ -230,8 +241,10 @@ namespace Companion.Build.Tests
             {
                 Directory.CreateDirectory(Path.Combine(xcode, "Data"));
                 Assert.IsTrue(BuildOverridesWriter.WriteIntoPlayer(BuildTarget.iOS, xcode, Given));
-                // The file's place and form are those of the one the iPhone app read on 2026-12-02, put into the Xcode
-                // project by hand.
+                // On 2026-12-02 an iOS Scan build made with -scanServerUrl carried the file here, as
+                // Data/Raw/companion-build.json in its Xcode project and in the app Xcode built, and its record said
+                // overridesInPackage true. That app was installed on an iPhone but not opened, so no device has read
+                // the file yet.
                 string file = Path.Combine(xcode, "Data", "Raw", Companion.Core.Settings.BuildOverrides.FileName);
                 Assert.AreEqual("{\"version\":\"1\",\"ScanServer\":\"https://scan.example.test:5173\"}", File.ReadAllText(file));
 

@@ -440,6 +440,25 @@ namespace Companion.Geo.Tests
         }
 
         [Test]
+        public void ALabelAddedAfterTheSelection_TakesTheLowestLevelItsNeighboursLeaveFree()
+        {
+            // Compass adds its selected place after Select when the filters hide it, and put it at level 0, on whatever
+            // label was there (code review of #27). Cards 13° wide.
+            var places = new List<Place>
+            {
+                At("a", "First", PlaceSource.Wikipedia, 0, 500, PlaceCategories.Wikipedia),
+                At("b", "Second", PlaceSource.Wikipedia, 10, 600, PlaceCategories.Wikipedia),
+                At("c", "Third", PlaceSource.Wikipedia, 40, 700, PlaceCategories.Wikipedia),
+            };
+            List<LabelledPlace> chosen = PlaceSelection.Select(places, new GeoPoint(37.8047, -122.443), new SelectionOptions { MinSeparationDeg = 13 });
+            CollectionAssert.AreEqual(new[] { 0, 1, 0 }, chosen.Select(l => l.Stack));
+            Assert.AreEqual(2, PlaceSelection.LowestFreeStack(chosen, 5, 13), "a and b both overlap it");
+            Assert.AreEqual(1, PlaceSelection.LowestFreeStack(chosen, 30, 13), "only c does");
+            Assert.AreEqual(1, PlaceSelection.LowestFreeStack(chosen, 352, 13), "a does, across north");
+            Assert.AreEqual(0, PlaceSelection.LowestFreeStack(chosen, 200, 13), "none does");
+        }
+
+        [Test]
         public void SelectionPutsMemoriesFirstThenWikipediaThenTheNearestAndStacksCrowdedBearings()
         {
             var places = new List<Place>

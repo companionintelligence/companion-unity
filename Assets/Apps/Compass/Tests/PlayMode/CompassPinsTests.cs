@@ -170,6 +170,36 @@ namespace Companion.Apps.Compass.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator ASelectedPlaceTheFiltersHide_StacksAboveTheLabelsItWouldCover()
+        {
+            yield return StartCompass();
+            // A memory and an OpenStreetMap place either side of north, and between them an article the filters hide.
+            _app.Feed.Put("Test", new List<Place>
+            {
+                At("ciserver_place_mem", "A place I know", PlaceSource.Memory, PlaceCategories.Memories, -40, 900),
+                At("osm_near", "Nearest OSM", PlaceSource.OpenStreetMap, PlaceCategories.Buildings, 20, 300),
+                At("wiki", "An article", PlaceSource.Wikipedia, PlaceCategories.Wikipedia, 0, 600),
+            });
+            _app.Filters.Toggle(CompassFilters.Source.Wikipedia);
+            yield return Frames(3);
+            Assert.IsNull(LabelOrNull("wiki"), "Wikipedia is filtered out");
+            Assert.AreEqual(0, Label("ciserver_place_mem").Stack);
+            Assert.AreEqual(1, Label("osm_near").Stack);
+
+            // Picked in Search, the article keeps its pin whatever the filters say. It was put at the ground level, on the
+            // memory's card (code review of #27).
+            yield return Press("Search");
+            _app.TypedSearchForTests("an article");
+            yield return Frames(2);
+            yield return Press(ListButtons()[0]);
+            yield return Frames(3);
+            Assert.AreEqual("wiki", _app.Selected.Id);
+            Assert.AreEqual(2, Label("wiki").Stack, "above both labels it would cover");
+            Assert.AreEqual(0, Label("ciserver_place_mem").Stack, "the others keep their levels");
+            Assert.AreEqual(1, Label("osm_near").Stack);
+        }
+
+        [UnityTest]
         public IEnumerator ALabel60mAway_IsPressedByTheRay_ThroughThePanelsEmptyParts()
         {
             yield return StartCompass();

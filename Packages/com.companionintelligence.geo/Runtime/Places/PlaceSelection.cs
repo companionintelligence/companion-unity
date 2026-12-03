@@ -87,19 +87,29 @@ namespace Companion.Geo.Places
             foreach (var c in candidates.OrderBy(c => c.place.Id == options.PreferredId ? -1 : Rank(c.place)).ThenBy(c => c.distance))
             {
                 if (chosen.Count >= options.MaxLabels) break;
-                // The lowest level no label close in bearing already takes: two labels 12° apart either side of this one
-                // need not push it above both of them, as each only overlaps this one.
-                var taken = new HashSet<int>();
-                foreach (LabelledPlace l in chosen)
-                {
-                    if (Angles.Between(l.BearingDeg, c.bearing) < options.MinSeparationDeg) taken.Add(l.Stack);
-                }
-                int stack = 0;
-                while (taken.Contains(stack)) stack++;
+                int stack = LowestFreeStack(chosen, c.bearing, options.MinSeparationDeg);
                 if (stack >= options.MaxStack) continue;
                 chosen.Add(new LabelledPlace(c.place, c.distance, c.bearing, stack));
             }
             return chosen;
+        }
+
+        /// <summary>
+        /// The lowest stack level that no label closer than <paramref name="minSeparationDeg"/> in bearing already holds:
+        /// two labels 12° apart either side of a new one need not push it above both of them, as each only overlaps it. A
+        /// label added after <see cref="Select"/>, such as Compass's selected place when the filters hide it, takes its
+        /// level the same way; at level 0 it sat on whatever label was there.
+        /// </summary>
+        public static int LowestFreeStack(IEnumerable<LabelledPlace> chosen, double bearingDeg, double minSeparationDeg)
+        {
+            var taken = new HashSet<int>();
+            foreach (LabelledPlace l in chosen)
+            {
+                if (Angles.Between(l.BearingDeg, bearingDeg) < minSeparationDeg) taken.Add(l.Stack);
+            }
+            int stack = 0;
+            while (taken.Contains(stack)) stack++;
+            return stack;
         }
 
         /// <summary>Memories first, then Wikipedia (it has an article), then OpenStreetMap.</summary>

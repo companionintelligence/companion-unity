@@ -135,8 +135,9 @@ Each place is drawn by its distance along the ground (`PlaceLabel`):
 (`PlaceLabel.CardWidthDeg`). Each level of a stack stands 4.2° above the one below (`StackStepDeg`), measured as an
 angle rather than in metres, so cards at different distances and in different bands never cover each other. A label
 takes the lowest level that no label close to it holds. A crowded bearing keeps the selected place first, then
-memories, then Wikipedia, then OpenStreetMap, nearest first (`SelectionOptions.PreferredId`). A stacked card has a
-leader line down to where its own card would stand.
+memories, then Wikipedia, then OpenStreetMap, nearest first (`SelectionOptions.PreferredId`). A selected place the
+filters or the radius leave out keeps its pin too, at the lowest level its neighbours leave free
+(`PlaceSelection.LowestFreeStack`). A stacked card has a leader line down to where its own card would stand.
 
 **Pressing a label:** on Home, Aim at a place and an aim page, pressing a label or a pin's card aims at that place (a
 place too close for the position's accuracy is refused, and Home says why). The hands' rays reach 70 m in Compass (the

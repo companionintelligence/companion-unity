@@ -101,6 +101,8 @@ namespace Companion.Capture
         private bool _keepingAwake;
         /// True while sessions an earlier run left unfinalized are being finalized (RetryPendingFinalizes).
         private bool _retrying;
+        /// A retry was asked for while one ran (another server, or a sign-in): it runs once more when that one ends.
+        private bool _retryAgain;
 
         /// Called with each keyframe as it is taken, before it is uploaded: the frame, its index, and the session id.
         public event Action<CapturedFrame, int, string> KeyframeCaptured;
@@ -182,6 +184,8 @@ namespace Companion.Capture
                 HasPoseSource = true,
                 WriteIntrinsicsSource = true,
             };
+            // The keyframes' and the device details' temperature, only where the profile says the device reads it.
+            DeviceStatus.ReadsThermalState = profile.ThermalState;
             _gate = new KeyframeGate(new KeyframeSchedule(minIntervalSeconds, float.PositiveInfinity, minMoveMetres, minTurnDegrees));
             _depth?.Dispose();
             _depth = profile.EnvironmentDepth && cameraTransform != null
@@ -1025,12 +1029,23 @@ namespace Companion.Capture
             return Pending.Settle(sessionId, verdict);
         }
 
+        /// Finalizes now what earlier runs left waiting on the server the capture points at, as at a launch: the Scan app
+        /// calls it when the person has signed in, since a finalize refused for a sign-in (401, 403) waits without using up
+        /// a try. This run's own scans are left to Stop, as at every retry.
+        public void RetryPendingNow() => RetryPendingFinalizes();
+
         /// Finalizes, on the server the capture points at now, the sessions an earlier run left unfinalized: it was
-        /// suspended or ended before its finalize landed. Configure and SetClient start it; a session on another server
-        /// waits until the capture points there.
+        /// suspended or ended before its finalize landed. Configure (each launch), SetClient (another server) and
+        /// RetryPendingNow (a sign-in) start it; a session on another server waits until the capture points there. Asked
+        /// while a retry runs, it runs once more when that one ends, so a token or server that came meanwhile is used.
         private void RetryPendingFinalizes()
         {
-            if (_retrying || _client == null || !_client.IsUsable || !isActiveAndEnabled || Pending.All().Count == 0) return;
+            if (_retrying)
+            {
+                _retryAgain = true;
+                return;
+            }
+            if (_client == null || !_client.IsUsable || !isActiveAndEnabled || Pending.All().Count == 0) return;
             _retrying = true;
             StartCoroutine(RetryPending(_client));
         }
@@ -1066,11 +1081,14 @@ namespace Companion.Capture
                 else
                 {
                     ReportRetry("a scan from last time (session " + scan.SessionId + ") is not finalized: " + result.Describe() +
-                                (kept ? "; the app tries again when it next starts" : "; given up"));
+                                (kept ? "; the app tries again at its next launch or sign-in" : "; given up"));
                 }
             }
             _retrying = false;
-            if (_client != client) RetryPendingFinalizes(); // the server changed meanwhile
+            // Asked for meanwhile: another server (SetClient), or a sign-in whose token the requests above did not carry.
+            bool again = _retryAgain;
+            _retryAgain = false;
+            if (again) RetryPendingFinalizes();
         }
 
         /// What a retry at launch did: on the status line while the capture is idle, else in the log only. A failed finalize
@@ -1086,6 +1104,7 @@ namespace Companion.Capture
             KeepScreenAwake(false);
             BackgroundTask.End();
             _retrying = false;
+            _retryAgain = false;
             ReleaseFrames();
             _local?.Dispose();
             _depth?.SetActive(false);

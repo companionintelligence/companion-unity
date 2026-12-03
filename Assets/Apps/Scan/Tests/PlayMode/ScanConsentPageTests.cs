@@ -1,5 +1,8 @@
 using System.Collections;
 using Companion.Core.Devices;
+using Companion.Core.Settings;
+using Companion.Core.UI;
+using Companion.Perception;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.InputSystem;
@@ -76,6 +79,66 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             StringAssert.Contains("Depth images from the headset's depth sensing go with the photos.", body);
             StringAssert.DoesNotContain("not sent", body, "version 2 said the depth images were not sent");
             StringAssert.Contains("battery and temperature", body);
+        }
+
+        /// On /detect the photos also go to the detection service, which a yes kept for the Scan server never named
+        /// (review of #44, 2026-12-02): Start asks every time, in words that say so, and the page names the service under
+        /// the Scan server. Tagging is switched in Settings, as a person does.
+        [UnityTest]
+        public IEnumerator OnDetect_StartAsksEveryTime_AndThePageNamesTheDetectionService()
+        {
+            const string detection = "https://detect.example.org:8010";
+            // The test's own settings alone: no address from this machine's environment.
+            ConfigOverrides.EnvironmentReader = _ => null;
+            yield return ScanTestScene.Load(CompanionDevice.Quest3, ScanTestScene.TestServer,
+                                            settings => settings.SetString(ServiceEndpoints.PrefsKey(CompanionService.Detection), detection));
+            yield return ScanTestScene.WaitForButton("Start");
+            ScanApp app = ScanTestScene.App();
+            // A yes to these words for this server, as a scan on /infer keeps it.
+            string kept = "granted|2026-12-02T18:00:00.0000000Z|3|" + ScanTestScene.TestServer;
+            ScanTestScene.Settings.SetString(Key, kept);
+
+            ScanTestScene.FindButton("Settings").onClick.Invoke();
+            ScanTestScene.FindButton("Backend").onClick.Invoke();
+            ScanTestScene.FindButton("Back").onClick.Invoke();
+            yield return null;
+
+            LogAssert.Expect(LogType.Log, "[scan] asking for consent: version 3+detect of the words, for quest3");
+            ScanTestScene.FindButton("Start").onClick.Invoke();
+            yield return null;
+
+            Assert.AreEqual("Consent", app.Page, "the yes kept for the Scan server does not cover the detection service");
+            string body = app.Panel.Body.text;
+            StringAssert.Contains("Photos also go to the detection service below", body);
+            StringAssert.DoesNotContain("It all goes only to your Scan server", body);
+            StringAssert.Contains("Server: " + ScanTestScene.TestServer, body);
+            StringAssert.Contains("Detection: " + detection, body);
+            // The hand panel keeps its text size: the longer page must still fit it.
+            ScanTestScene.AssertAllShown(app.Panel.Body);
+            Assert.AreEqual(kept, ScanTestScene.Settings.GetString(Key), "opening the page answers nothing");
+        }
+
+        /// The yes a scan started with covers where its photos went then, so Tagging changes only between scans: switched
+        /// to /detect mid-scan, the photos went to the detection service under a yes to words that name the Scan server
+        /// alone (review of #44, 2026-12-02). The panel is shown recording (SetPhaseForTests), so no scan starts.
+        [UnityTest]
+        public IEnumerator WhileAScanRuns_TaggingStaysAsItIs()
+        {
+            yield return ScanTestScene.Load(CompanionDevice.Quest3, ScanTestScene.TestServer);
+            yield return ScanTestScene.WaitForButton("Settings");
+            ScanApp app = ScanTestScene.App();
+            app.SetPhaseForTests("Recording");
+            ScanTestScene.FindButton("Settings").onClick.Invoke();
+            ScanTestScene.FindButton("Backend").onClick.Invoke();
+            yield return null;
+
+            Assert.AreEqual(DetectionPinner.Backend.Infer, app.Pinner.backend, "still /infer");
+            StringAssert.Contains("stop the scan before changing the tagging service", app.Panel.Body.text);
+            Assert.AreEqual("Tagging: /infer (vision model)", ScanTestScene.FindButton("Backend").GetComponent<IconButton>().Label.text);
+
+            app.SetPhaseForTests(null);
+            ScanTestScene.FindButton("Backend").onClick.Invoke();
+            Assert.AreEqual(DetectionPinner.Backend.Detect, app.Pinner.backend, "once the scan has stopped, it switches");
         }
     }
 }

@@ -82,7 +82,7 @@ typed in its Settings.
 
 | What | Address |
 | --- | --- |
-| Scan server (sessions, keyframes) | none: set in the app, or `-scanServerUrl` for an Android build |
+| Scan server (sessions, keyframes) | none: set in the app, or a test build's `-scanServerUrl` (Android, iOS or macOS) |
 | Detection (`POST /detect`) | none: set in the app, for Tagging on `/detect` |
 | LLM (Ollama; send `num_ctx` 4096) | none: set in the app |
 | Speech (OpenAI-style `/v1/audio/*`) | none: set in the app |

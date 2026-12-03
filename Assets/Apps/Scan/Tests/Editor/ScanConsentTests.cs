@@ -48,7 +48,7 @@ namespace Companion.Apps.Scan.Tests
                 "Photos can show people, screens and papers in the room.",
                 "The room's layout is the flat surfaces the phone finds: floor, walls and tables.",
                 "No depth images are sent.",
-                // DeviceStatus reads the thermal state on Android only: an iPhone sends its battery and no temperature.
+                // The iPhone's profile has no ThermalState, so DeviceStatus reads no temperature: the battery only.
                 "Device details go with each scan: the model, software versions and battery. Nothing names you.",
                 // The withdrawal's promise is version 2's, word for word.
                 "It all goes only to your Scan server. Withdrawing stops sending at once and deletes this scan's frames and model there.",
@@ -56,10 +56,11 @@ namespace Companion.Apps.Scan.Tests
             }, words.Details);
         }
 
-        /// Every device that scans is asked about what its own capture sends: the phone or the headset that was moved,
-        /// Space Setup and its room mesh only where the profile asks for USE_SCENE (the app adds the mesh manager on Quest
-        /// only), depth images exactly where the keyframes carry them (EnvironmentDepth), and nothing sent where there are
-        /// no camera frames.
+        /// Every device that sends camera frames is asked about what its own capture sends: the phone or the headset that
+        /// was moved, Space Setup only where the profile asks for USE_SCENE, the room mesh only where the app records one
+        /// (RoomMesh), depth images exactly where the keyframes carry them (EnvironmentDepth), and the temperature exactly
+        /// where DeviceStatus reads it (ThermalState). A device with no camera frames is told that nothing is sent, though
+        /// DeviceStatus may read its temperature (the PICO 4 Pro's stays on the headset).
         [Test]
         public void EachDevice_IsAskedAboutWhatItsCaptureSends()
         {
@@ -87,19 +88,50 @@ namespace Companion.Apps.Scan.Tests
                 Assert.AreEqual(phone, text.Contains("where the phone was"), what);
                 Assert.AreEqual(phone, !text.Contains("headset") && !text.Contains("glasses"), what);
 
-                bool spaceSetup = profile.ScenePermissions.Contains(CaptureProfile.MetaUseScene);
-                Assert.AreEqual(spaceSetup, text.Contains("Space Setup"), what);
-                Assert.AreEqual(spaceSetup, text.Contains("room mesh"), what);
+                Assert.AreEqual(profile.ScenePermissions.Contains(CaptureProfile.MetaUseScene), text.Contains("Space Setup"), what);
+                Assert.AreEqual(profile.RoomMesh, text.Contains("room mesh"), what);
 
                 Assert.AreEqual(profile.EnvironmentDepth, text.Contains("depth images go with the photos") ||
                                                           text.Contains("Depth images from the"), what);
                 Assert.AreEqual(!profile.EnvironmentDepth, words.Details.Contains("No depth images are sent."), what);
                 StringAssert.DoesNotContain("depth images are not sent", text, what + "\nversion 2's words, false where depth is sent");
 
-                // The thermal state is read through Android's PowerManager (DeviceStatus), so every device but the iPhone
-                // sends it.
-                Assert.AreEqual(device != CompanionDevice.IPhone, text.Contains("temperature"), what);
+                Assert.AreEqual(profile.ThermalState, text.Contains("temperature"), what);
             }
+        }
+
+        /// On /detect the keyframe photos the detector looks at go to the detection service, which the yes kept for the Scan
+        /// server never named (review of #44, 2026-12-02). The words say so in place of "It all goes only to your Scan
+        /// server", and the rest of them are /infer's. The /infer words stay as they are, so no yes to them is asked for
+        /// again.
+        [Test]
+        public void OnDetect_TheWordsSayThePhotosGoToTheDetectionService_AndTheRestAsOnInfer()
+        {
+            const string onlyToYourServer = "It all goes only to your Scan server. Withdrawing stops sending at once and deletes this scan's frames and model there.";
+            const string alsoToDetection = "Photos also go to the detection service below, to find things in them; the rest goes only to your Scan server. " +
+                                           "Withdrawing stops sending at once and deletes this scan's frames and model on your Scan server, but nothing at " +
+                                           "the detection service.";
+            foreach (string device in new[] { "quest3", "aura", "android", "ios", "editor" })
+            {
+                ScanConsent.Words infer = ScanConsent.For(device, sendsFrames: true);
+                ScanConsent.Words detect = ScanConsent.For(device, sendsFrames: true, detect: true);
+                Assert.AreEqual(infer.Title, detect.Title, device);
+                Assert.AreEqual(infer.Line, detect.Line, device);
+                CollectionAssert.Contains(infer.Details, onlyToYourServer, device + " on /infer");
+                CollectionAssert.AreEqual(infer.Details.Select(d => d == onlyToYourServer ? alsoToDetection : d).ToList(), detect.Details, device);
+                StringAssert.DoesNotContain("It all goes only to your Scan server", Text(detect), device + " on /detect");
+                Assert.AreSame(infer, ScanConsent.For(device, sendsFrames: true, detect: false), device + ": /infer's words are the same words");
+            }
+            // A device that gives no camera frames sends nothing anywhere, whichever service tags.
+            Assert.AreSame(ScanConsent.For("pico4pro", sendsFrames: false), ScanConsent.For("pico4pro", sendsFrames: false, detect: true));
+        }
+
+        /// The version a scan's extras record says which words the yes was to: a scan on /detect records its own.
+        [Test]
+        public void TheRecordedVersion_IsCopyVersion_AndSaysDetectOnDetect()
+        {
+            Assert.AreEqual("3", ScanConsent.RecordVersion(detect: false));
+            Assert.AreEqual("3+detect", ScanConsent.RecordVersion(detect: true));
         }
 
         [Test]

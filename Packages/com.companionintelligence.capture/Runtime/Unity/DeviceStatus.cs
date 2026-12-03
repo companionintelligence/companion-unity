@@ -5,17 +5,34 @@ namespace Companion.Capture
 {
     /// The device's battery and heat, as a keyframe record and the device snapshot carry them. The battery comes from
     /// Unity (SystemInfo); the thermal status and headroom from Android's PowerManager over JNI (API 29 and 30; a Quest
-    /// 3 runs API 32 or later). Each value is read at most every RefreshSeconds, so a keyframe costs no JNI call.
+    /// 3 runs API 32 or later), only while ReadsThermalState is set. Each value is read at most every RefreshSeconds, so
+    /// a keyframe costs no JNI call.
     public static class DeviceStatus
     {
         /// How long a reading stays fresh.
         public const float RefreshSeconds = 10f;
 
         private static float _readAt = float.NegativeInfinity;
+        private static bool _readsThermalState;
         private static double? _batteryLevel;
         private static string _batteryStatus;
         private static int? _thermalStatus;
         private static double? _thermalHeadroom;
+
+        /// True when the thermal state is read: ScanCapture.Configure sets it from the capture profile
+        /// (CaptureProfile.ThermalState), and until then it is false. Reading the thermal state on another platform (an
+        /// iPhone's) means setting ThermalState in that device's profile, which changes the Scan app's consent words for
+        /// it and so needs a new ScanConsent.CopyVersion.
+        public static bool ReadsThermalState
+        {
+            get => _readsThermalState;
+            set
+            {
+                if (_readsThermalState == value) return;
+                _readsThermalState = value;
+                _readAt = float.NegativeInfinity;
+            }
+        }
 
         /// Battery charge 0..1; null where the device reports none.
         public static double? BatteryLevel
@@ -100,6 +117,12 @@ namespace Companion.Capture
                 default: _batteryStatus = null; break;
             }
 
+            if (!_readsThermalState)
+            {
+                _thermalStatus = null;
+                _thermalHeadroom = null;
+                return;
+            }
 #if UNITY_ANDROID && !UNITY_EDITOR
             try
             {

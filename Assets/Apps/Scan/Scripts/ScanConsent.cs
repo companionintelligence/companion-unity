@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using Companion.Core.Settings;
 
 namespace Companion.Apps.Scan
@@ -12,8 +13,9 @@ namespace Companion.Apps.Scan
     ///
     /// Each device has its own words (<see cref="For"/>), and they say only what a scan does there: the frames and the
     /// depth its capture profile sends (CaptureProfile), the room's layout the app records (Space Setup and its room mesh
-    /// on Quest, the flat surfaces the AR runtime finds elsewhere), and the device details DeviceStatus reads.
-    /// ScanConsentTests hold each device's words to its profile.
+    /// on Quest, the flat surfaces the AR runtime finds elsewhere), and the device details DeviceStatus reads. On /detect
+    /// they also say that the photos go to the detection service. ScanConsentTests hold each device's words to the
+    /// profile's UploadsKeyframes, Pose, ScenePermissions, RoomMesh, EnvironmentDepth and ThermalState.
     public static class ScanConsent
     {
         /// The version of the words below. Bump it when they change, so everyone is asked again. Version 2 added the
@@ -46,10 +48,14 @@ namespace Companion.Apps.Scan
         private const string NoDepth = "No depth images are sent.";
         private const string DetailsWithTemperature = "Device details go with each scan: the model, software versions, battery and temperature. Nothing names you.";
         private const string OnlyToYourServer = "It all goes only to your Scan server. Withdrawing stops sending at once and deletes this scan's frames and model there.";
+        /// OnlyToYourServer's place on /detect (DetectionPinner.Backend.Detect): the keyframe photos the detector looks at
+        /// go to the detection service, a server of its own (Settings > Detection address), in place of the Scan server's
+        /// /infer. A withdrawal sends the detection service nothing.
+        private const string AlsoToDetection = "Photos also go to the detection service below, to find things in them; the rest goes only to your Scan server. Withdrawing stops sending at once and deletes this scan's frames and model on your Scan server, but nothing at the detection service.";
         private const string EarlierScans = "Earlier scans stay on your server until deleted.";
 
-        /// Quest 3: the left passthrough camera and the head pose; Space Setup's planes and volumes, and its room mesh (the
-        /// app adds the mesh manager on Quest only); the headset's environment depth with each keyframe (EnvironmentDepth).
+        /// Quest 3: the left passthrough camera and the head pose; Space Setup's planes and volumes, and its room mesh
+        /// (CaptureProfile.RoomMesh); the headset's environment depth with each keyframe (EnvironmentDepth).
         private static readonly Words Quest3 = Sends("where the headset was",
             "The room's layout is Space Setup's walls, floor and furniture, and the headset's room mesh.",
             "Depth images from the headset's depth sensing go with the photos.",
@@ -69,9 +75,9 @@ namespace Companion.Apps.Scan
             DetailsWithTemperature);
 
         /// An iPhone: ARKit's image and camera pose, and its planes. No depth goes with a keyframe, no room mesh is recorded
-        /// (the app adds the mesh manager on Quest only, so a LiDAR iPhone's mesh stays unread), and no temperature goes
-        /// with the device details: DeviceStatus reads the thermal state on Android only. Sending any of them changes these
-        /// words, so it needs a new CopyVersion.
+        /// (its profile has no RoomMesh, so the app adds no mesh manager and a LiDAR iPhone's mesh stays unread), and no
+        /// temperature goes with the device details (no ThermalState, so DeviceStatus reads none). Sending any of them
+        /// changes these words, so it needs a new CopyVersion.
         private static readonly Words IPhone = Sends("where the phone was",
             "The room's layout is the flat surfaces the phone finds: floor, walls and tables.",
             NoDepth,
@@ -92,18 +98,32 @@ namespace Companion.Apps.Scan
 
         /// The words for the device a scan runs on, by its Companion Core id (CaptureProfile.DeviceId: quest3, aura,
         /// android, ios, ...). Without <paramref name="sendsFrames"/> (a device that gives no camera frames) a scan sends
-        /// nothing, and the words say so.
-        public static Words For(string deviceId, bool sendsFrames)
+        /// nothing, and the words say so. With <paramref name="detect"/> (Tagging is /detect) the photos also go to the
+        /// detection service, and the words say that in place of "It all goes only to your Scan server"; the rest is as
+        /// on /infer.
+        public static Words For(string deviceId, bool sendsFrames, bool detect = false)
         {
             if (!sendsFrames) return PosesOnly;
+            Words words;
             switch ((deviceId ?? "").Trim().ToLowerInvariant())
             {
-                case "quest3": return Quest3;
-                case "aura": return Aura;
-                case "android": return AndroidPhone;
-                case "ios": return IPhone;
-                default: return AnyDevice;
+                case "quest3": words = Quest3; break;
+                case "aura": words = Aura; break;
+                case "android": words = AndroidPhone; break;
+                case "ios": words = IPhone; break;
+                default: words = AnyDevice; break;
             }
+            return detect ? new Words(words.Title, words.Line, words.Details.Select(d => d == OnlyToYourServer ? AlsoToDetection : d).ToArray()) : words;
+        }
+
+        /// The version a scan's extras record with the yes (DetectionPinner.SetConsent; consent.notice_version, a string in
+        /// scan-extras.v2.schema.json): CopyVersion, followed by "+detect" for a scan on /detect, whose words name the
+        /// detection service. The /detect sentence is part of these words: changing it needs a new CopyVersion, like any
+        /// other change.
+        public static string RecordVersion(bool detect)
+        {
+            string version = CopyVersion.ToString(CultureInfo.InvariantCulture);
+            return detect ? version + "+detect" : version;
         }
 
         /// The words of a device that sends its frames: where it was, the room's layout it records, whether depth images

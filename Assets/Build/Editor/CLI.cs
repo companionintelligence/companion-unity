@@ -656,7 +656,9 @@ namespace Companion.Build
                     if (profile.Product == CompanionProduct.Scan)
                     {
                         yield return "Scan: Android's back button does not close an open page.";
-                        yield return "Scan: keyframes carry no depth on phones (ARCore Depth is optional in the ARCore settings and not read yet).";
+                        yield return profile.Route == XrRoute.ARCore
+                            ? "Scan: keyframes carry no depth; ARCore's depth image is read on the device only, to place tags."
+                            : "Scan: keyframes carry no depth and the GLB no room mesh; LiDAR depth and ARMeshManager are not read (review 2026-12-02, U-14).";
                     }
                     break;
                 case XrRoute.None:

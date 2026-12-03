@@ -72,6 +72,14 @@ Camera frames with poses on each device, keyframe selection, and Scan server ses
 | `ios` | ARKit CPU image | the AR camera's pose | ARKit's | none | yes |
 | `macos` | none: the viewer | none | none | none | no |
 
+Two more flags say what a scan records. `RoomMesh` is set on `quest3` only: the Scan app adds AR Foundation's mesh
+manager there, and the scan's GLB carries Space Setup's room mesh. `ThermalState` is set on the Android devices
+(`quest3`, `pico4pro`, `aura`, `android`): `ScanCapture.Configure` passes it to `DeviceStatus`, which reads the thermal
+state only where it is set. The reading goes with each keyframe and into the scan's device details; the PICO 4 Pro
+sends no frames, so its reading stays in the `extras.json` kept on the headset. On each device that sends frames, the
+Scan app's consent words name the room mesh and the temperature exactly where these flags are set (`ScanConsentTests`);
+a device that sends none is told that nothing is sent.
+
 ## The engine layer (`Runtime/Unity`)
 
 - **`EnvironmentDepthCapture`** reads the depth map a keyframe carries where the profile says the device has one
@@ -122,8 +130,8 @@ Camera frames with poses on each device, keyframe selection, and Scan server ses
   - Each keyframe record carries its own facts beside the session's (`KeyframeContext`): `camera`, `imageTimestamp`
     (`XRCpuImage.timestamp`), `frameTimestampNs` (the latest `frameReceived`), `headPose` (before the lens offset),
     `lens` (Camera2's lens pose and calibration, Meta's vendor keys), `trackingState`, `battery` and `thermal`
-    (`DeviceStatus`: SystemInfo, and Android's PowerManager over JNI, read at most every 10 s). The server keeps them
-    in `keyframes.jsonl` as sent.
+    (`DeviceStatus`: SystemInfo, and Android's PowerManager over JNI where the profile's `ThermalState` is set, read
+    at most every 10 s). The server keeps them in `keyframes.jsonl` as sent.
   - Leaving the app (Control Center, a notification, a call, the screen locking, the Home gesture; on Android the
     permission dialog too) pauses the walk: no keyframe is taken while the app is away (`PausePolicy`). Back within
     `pauseGraceSeconds`, the same session goes on; away longer, the walk ends as Stop ends it, with the frames it sent.
@@ -147,14 +155,22 @@ Camera frames with poses on each device, keyframe selection, and Scan server ses
     that lands clears it, whichever code sent it (`ScanServerClient.FinalizeSession`), so a later finalize naming
     another copy of the scan is not overwritten at the next launch; a 404 or a withdrawal clears it too. A session the
     system cut off, or whose finalize failed in a way worth trying again, is finalized at the next launch
-    (`Configure`, or `SetClient` for a session on another server). A server error (5xx, 408, 429) uses one of 10
-    tries; no answer or a sign-in (401, 403) uses none, as the server may be out of reach or the person signed out
-    for a while. Either way a record is kept at most 14 days. Tests: `PendingFinalizeTests`, and in
-    `ScanCaptureLifecycleTests` `AScanCutOffByTheSystem_IsFinalizedAtTheNextLaunch`,
-    `AFinalizeThatFails_IsSentAgainAtTheNextLaunch_NamingItsModel`,
+    (`Configure`, or `SetClient` for a session on another server), or once the person signs in (`RetryPendingNow`,
+    which the Scan app calls when its Companion Account signs in). A retry asked for while one runs follows it. This
+    run's own scans are left to Stop. A server error (5xx, 408, 429) uses one of 10 tries; no answer or a sign-in
+    (401, 403) uses none, as the server may be out of reach or the person signed out for a while. Either way a record
+    is kept at most 14 days. Tests: `PendingFinalizeTests`, and in `ScanCaptureLifecycleTests`
+    `AScanCutOffByTheSystem_IsFinalizedAtTheNextLaunch`, `AFinalizeThatFails_IsSentAgainAtTheNextLaunch_NamingItsModel`,
     `AFinalizeThatLandsLater_LeavesNothingForTheNextLaunch_WhicheverCodeSentIt`,
     `ASessionTheServerNoLongerHas_IsForgotten`, `ASessionOnAnotherServer_WaitsForThatServer`,
-    `ARetryDuringARun_LeavesThatRunsOwnScanAndItsFailedFinalize` and `AWithdrawnScan_IsNotFinalizedAtTheNextLaunch`.
+    `ARetryDuringARun_LeavesThatRunsOwnScanAndItsFailedFinalize`,
+    `RetryPendingNow_AfterASignIn_FinalizesWhatTheLaunchCouldNot`,
+    `ARetryAskedForWhileOneRuns_RunsOnceMore_WhenThatOneEnds` and `AWithdrawnScan_IsNotFinalizedAtTheNextLaunch`.
+    Which changes of the account are a sign-in that retries is the Scan app's (`ScanApp.SignInWatch`):
+    `ScanSignInRetryTests` (EditMode), and in `ScanAccountPageTests`
+    `ASignIn_AsksTheCaptureToRetry_AndASignInOnAnotherServerAsksAgain` and
+    `AKeptSignIn_CheckedAtStart_AsksTheCaptureForNoRetry`. `ScanCaptureLifecycleTests` and `ScanAccountPageTests` are
+    PlayMode tests, which `tools/gate.sh` does not run: they are run by hand (Running the tests, below).
   - On an iPhone, Start asks AVFoundation for the camera (`CaptureProfile.IosCamera`, through
     `Plugins/iOS/CompanionCapture.mm`) before a session opens: a refused camera opens none, and the status says how to
     allow it. Unity's `Application.HasUserAuthorization` is not used: it answers for the camera only in a player that
@@ -247,3 +263,23 @@ Packages/com.companionintelligence.capture/Tests~/DotNet/run.sh [filter]
 ```
 
 `TestRunner.cs` there is a small NUnit runner that uses the NUnit the Editor ships, so both runs use the same framework.
+
+`Tests/PlayMode` (`Companion.Capture.Tests.PlayMode`) runs in the Editor against `MockScanServer`, a Scan server on a
+loopback port: `ScanCaptureFlowTests` and `ScanCaptureLifecycleTests` run `ScanCapture`, and `ScanServerTokenTests`
+sends `ScanServerClient`'s requests itself. The Scan
+app's `Tests/PlayMode` (`Companion.Apps.Scan.Tests.PlayMode`) loads the app's scene as each device and goes through its
+pages, among them the consent page (`ScanConsentPageTests`, which also checks that the longer `/detect` page fits the
+Quest 3 hand panel) and the Companion Account page (`ScanAccountPageTests`). `tools/gate.sh` runs EditMode tests only,
+so these are run by hand until R-12 of the iOS review's roadmap (2026-12-02) makes the gate run them: Test Runner >
+PlayMode, or, with no Editor open on the project and no other Unity job running on the Mac,
+
+```
+"$UNITY" -batchmode -projectPath . -runTests -testPlatform PlayMode \
+  -assemblyNames "Companion.Capture.Tests.PlayMode;Companion.Apps.Scan.Tests.PlayMode" \
+  -testResults Builds/scan-playmode-results.xml -logFile Builds/scan-playmode.log
+```
+
+where `UNITY` is the Editor that `ProjectSettings/ProjectVersion.txt` names, as `tools/gate.sh` finds it.
+`-assemblyNames` takes a list separated by semicolons. The project's other PlayMode assemblies
+(`Companion.Core.Tests.PlayMode`, `Companion.Avatar.Tests.PlayMode` and `Companion.Apps.Compass.Tests.PlayMode`) run the
+same way, by name.

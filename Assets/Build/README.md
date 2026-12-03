@@ -134,7 +134,7 @@ kept out of the others' builds:
 `tools/check-isolation.py <out-dir>` reads the artifacts of a run and fails when a product carries another's
 plug-in (the geo plug-in outside Compass, the capture plug-in outside Scan), purpose string or permission, or when
 Compass or Scan lacks its own plug-in (`tools/test_check_isolation.py`). `tools/build-matrix.sh` runs it on the whole
-matrix and `tools/gate.sh` on the gate's build.
+matrix and `tools/gate.sh` on the gate's build, and both run `tools/test_check_isolation.py`, which needs no build.
 
 ## Scenes
 

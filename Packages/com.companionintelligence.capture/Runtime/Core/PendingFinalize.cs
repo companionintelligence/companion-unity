@@ -135,9 +135,9 @@ namespace Companion.Capture
 
         /// What an answer to a finalize means: a success is Done and 404 is Gone; no answer (status 0) and a sign-in (401,
         /// 403) are Waiting, since the server did not judge the finalize; any other failure is tried again when the keyframe
-        /// upload's rule (UploadPolicy.IsRetryable) would try it again. Configure and SetClient retry at every launch and
-        /// sign-in, so only an answer from the server may use up a try: a phone opened ten times away from the server's
-        /// network must not give its scan up.
+        /// upload's rule (UploadPolicy.IsRetryable) would try it again. ScanCapture retries at every launch (Configure), on
+        /// another server (SetClient) and at a sign-in (RetryPendingNow, which the Scan app calls), so only an answer from
+        /// the server may use up a try: a phone opened ten times away from the server's network must not give its scan up.
         public static PendingVerdict Verdict(bool ok, long status)
         {
             if (ok) return PendingVerdict.Done;

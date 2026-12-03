@@ -64,6 +64,18 @@ namespace Companion.Capture
         /// the camera saw, and not where a ray meets a plane behind or under it. A device that gives no depth keeps
         /// placing as before. Android only for now: ARKit has depth on LiDAR devices, not checked here.
         public bool ArDepthImage { get; private set; }
+        /// True where the Scan app records the room mesh: it adds AR Foundation's mesh manager, and the scan's GLB carries
+        /// the mesh. Quest 3 only, where the mesh is Space Setup's (USE_SCENE covers it). A LiDAR iPhone's ARKit mesh is
+        /// not read. On each device that sends frames, the Scan app's consent words name the room mesh exactly where this
+        /// is set (ScanConsentTests).
+        public bool RoomMesh { get; private set; }
+        /// True where DeviceStatus reads the thermal state (Android's PowerManager): the Android devices.
+        /// ScanCapture.Configure sets DeviceStatus.ReadsThermalState from it. The reading goes with each keyframe and into
+        /// the scan's device details; the PICO 4 Pro sends no frames, so its reading stays in the extras.json kept on the
+        /// headset. An iPhone's thermal state is not read. On each device that sends frames, the Scan app's consent words
+        /// name the temperature exactly where this is set (ScanConsentTests); a device that sends none is told that nothing
+        /// is sent.
+        public bool ThermalState { get; private set; }
         /// The permission without which the camera gives no frames (null where none is asked for): a scan that would send
         /// frames does not start when it is refused. A phone with the camera refused recorded a scan that sent nothing,
         /// under "walk slowly, look around" (phone emulator, 2026-12-01).
@@ -121,12 +133,17 @@ namespace Companion.Capture
                     {
                         ScenePermissions = new[] { MetaUseScene },
                         EnvironmentDepth = true,
+                        RoomMesh = true,
+                        ThermalState = true,
                         CameraPermission = HorizonHeadsetCamera,
                     };
                 case "pico4pro":
                     return new CaptureProfile("pico4pro", FrameSourceKind.None, PoseSourceKind.XrHead, false,
                         PoseSource.Head, IntrinsicsSource.None, new string[0], false,
-                        "PICO 4 Pro: no camera frames (Camera Pack is for PICO's enterprise headsets), so poses and scene data only, kept on the headset");
+                        "PICO 4 Pro: no camera frames (Camera Pack is for PICO's enterprise headsets), so poses and scene data only, kept on the headset")
+                    {
+                        ThermalState = true,
+                    };
                 case "aura":
                     // The camera is asked for at Start scan. Scene understanding and hand tracking are asked for when the
                     // app starts, before the plane and raycast managers run.
@@ -138,6 +155,7 @@ namespace Companion.Capture
                     {
                         ScenePermissions = new[] { AndroidXrSceneUnderstandingCoarse, AndroidXrSceneUnderstandingFine, AndroidXrHandTracking },
                         EnvironmentDepth = true,
+                        ThermalState = true,
                         CameraPermission = AndroidCamera,
                     };
                 case "android":
@@ -147,6 +165,7 @@ namespace Companion.Capture
                     {
                         CameraPermission = AndroidCamera,
                         ArDepthImage = true,
+                        ThermalState = true,
                     };
                 case "ios":
                     return new CaptureProfile("ios", FrameSourceKind.ArCpuImage, PoseSourceKind.ArCamera, false,

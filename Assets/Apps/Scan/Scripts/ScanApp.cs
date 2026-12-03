@@ -163,6 +163,8 @@ namespace Companion.Apps.Scan
         private ScanStatusView _status;
         private ScanFeedback _feedback;
         private CompanionAccount _account;
+        /// Tells a sign-in made now from the account's other changes (OnAccountChanged).
+        private SignInWatch _signInWatch;
         private AccountPage _accountPage;
         private readonly ScanServerHealth _health = new ScanServerHealth();
         private bool _checkHealthNow;
@@ -221,6 +223,11 @@ namespace Companion.Apps.Scan
 
         private bool PosesOnly => _profile != null && _capture != null && !_profile.UploadsKeyframes && !_capture.placeholderFrames;
 
+        /// True when Tagging is /detect on a device that sends photos: they may go to the detection service too (Detect can
+        /// be turned on during a scan), so the consent page says so and names it. Tagging is not kept between launches:
+        /// each starts on /infer.
+        private bool OnDetect => !PosesOnly && _pinner != null && _pinner.backend == DetectionPinner.Backend.Detect;
+
         /// The scan's phase as the panel shows it: the capture's, or the one a test set (<see cref="SetPhaseForTests"/>).
         private ScanCapture.Phase Phase => _phaseForTests ?? _capture.CurrentPhase;
         private ScanCapture.Phase? _phaseForTests;
@@ -277,6 +284,10 @@ namespace Companion.Apps.Scan
             _capture.placeholderFrames = Application.isEditor && placeholderFramesInEditor;
             ScanServerClient client = NewScanClient();
             _capture.Configure(_profile, client, _rig.Camera != null ? _rig.Camera.transform : null, _rig.CameraManager);
+            // From here a sign-in finalizes what earlier runs left waiting for one (OnAccountChanged).
+            DeviceSignIn signIn = _account.SignIn;
+            _signInWatch = new SignInWatch(signIn, signIn != null ? signIn.State : DeviceSignInState.Idle, signIn != null && signIn.HasToken);
+            _account.Changed += OnAccountChanged;
 
             _scene = gameObject.AddComponent<SceneGraphRecorder>();
             _scene.Changed += RefreshSoon;
@@ -337,8 +348,10 @@ namespace Companion.Apps.Scan
             return ConfigOverrides.Resolve(prefsKey, envKey, "", out _) ?? "";
         }
 
-        /// Adds the scene managers to the XR Origin: planes and raycasts everywhere there is AR, and on Quest Space Setup's
-        /// bounding boxes and room mesh. Then the recorder listens to them and the pinner casts its rays through them.
+        /// Adds the scene managers to the XR Origin: planes and raycasts everywhere there is AR, on Quest Space Setup's
+        /// bounding boxes, and the room mesh where the capture profile records one (CaptureProfile.RoomMesh: Quest 3 only,
+        /// the one device whose consent words name it). Then the recorder listens to them and the pinner casts its rays
+        /// through them.
         private void StartSceneManagers()
         {
             Transform originTransform = _rig.Origin != null ? _rig.Origin.transform : _rig.transform;
@@ -357,6 +370,9 @@ namespace Companion.Apps.Scan
                 {
                     _boxes = origin.GetComponent<ARBoundingBoxManager>();
                     if (_boxes == null) _boxes = origin.AddComponent<ARBoundingBoxManager>();
+                }
+                if (_profile.RoomMesh)
+                {
                     _meshes = origin.GetComponentInChildren<ARMeshManager>(true);
                     if (_meshes == null) _meshes = AddMeshManager(origin, showRoomMesh);
                 }
@@ -549,8 +565,16 @@ namespace Companion.Apps.Scan
             Refresh();
         }
 
+        /// Switches tagging between /infer and /detect. Only while no scan is running: the consent a scan started with names
+        /// where its photos go (OnStart), and /detect sends them to another server.
         private void ToggleBackend()
         {
+            if (Phase != ScanCapture.Phase.Idle)
+            {
+                _notice = "stop the scan before changing the tagging service";
+                Refresh();
+                return;
+            }
             _pinner.backend = _pinner.backend == DetectionPinner.Backend.Infer ? DetectionPinner.Backend.Detect : DetectionPinner.Backend.Infer;
             // The detection address's buttons come and go with /detect.
             Show(_mode);
@@ -737,11 +761,13 @@ namespace Companion.Apps.Scan
                 Refresh();
                 return;
             }
-            if (!ScanConsent.IsGranted(_capture.ServerAddress))
+            // The yes kept is for the Scan server alone: on /detect, whose photos go to the detection service too, the page
+            // asks at every Start.
+            bool detect = OnDetect;
+            if (detect || !ScanConsent.IsGranted(_capture.ServerAddress))
             {
                 // The page does not show which version of the words it asks about; the device log does.
-                Debug.Log("[scan] asking for consent: version " + ScanConsent.CopyVersion.ToString(System.Globalization.CultureInfo.InvariantCulture) +
-                          " of the words, for " + _profile.DeviceId);
+                Debug.Log("[scan] asking for consent: version " + ScanConsent.RecordVersion(detect) + " of the words, for " + _profile.DeviceId);
                 Show(Mode.Consent);
                 return;
             }
@@ -752,7 +778,7 @@ namespace Companion.Apps.Scan
         {
             if (ScanConsent.TryGetGrant(_capture.ServerAddress, out string agreedAt))
             {
-                _pinner.SetConsent(ScanConsent.CopyVersion.ToString(System.Globalization.CultureInfo.InvariantCulture), agreedAt, _capture.ServerAddress);
+                _pinner.SetConsent(ScanConsent.RecordVersion(OnDetect), agreedAt, _capture.ServerAddress);
             }
             _notice = StartNotice();
             _capture.StartScan();
@@ -1123,6 +1149,53 @@ namespace Companion.Apps.Scan
 
         /// Tests only: a Scan-server request was refused with 401, as ScanServerClient reports one.
         internal void UnauthorizedForTests() => OnScanServerUnauthorized(ApiResult.Refused("HTTP 401"));
+
+        /// <summary>
+        /// Tells, at each change of the account, whether it is a sign-in made just now (OnAccountChanged): the sign-in the
+        /// account had at its last change, which held none then, is signed in now. A sign-in holds one while it is signed
+        /// in, or while it checks the token it keeps (at the app's start, before whoami answers), so a kept sign-in
+        /// checked at the start is no sign-in made now. Neither is another server's sign-in, which comes with a change of
+        /// server (SetServer): it is a new one, and the capture's SetClient retries there by itself.
+        /// </summary>
+        internal sealed class SignInWatch
+        {
+            private object _signIn;
+            private bool _held;
+
+            /// Starts from the account's sign-in as it is now: <paramref name="signIn"/> (compared by reference, null for
+            /// none), its state, and whether it keeps a token.
+            internal SignInWatch(object signIn, DeviceSignInState state, bool hasToken) => Remember(signIn, state, hasToken);
+
+            /// The account changed, and its sign-in is now as given: true when this is a sign-in made just now.
+            internal bool SignedInJustNow(object signIn, DeviceSignInState state, bool hasToken)
+            {
+                bool now = signIn != null && signIn == _signIn && !_held && state == DeviceSignInState.SignedIn;
+                Remember(signIn, state, hasToken);
+                return now;
+            }
+
+            private void Remember(object signIn, DeviceSignInState state, bool hasToken)
+            {
+                _signIn = signIn;
+                _held = signIn != null && (state == DeviceSignInState.SignedIn || (state == DeviceSignInState.Checking && hasToken));
+            }
+        }
+
+        /// How many sign-ins have asked the capture to finalize what earlier runs left waiting (OnAccountChanged); tests
+        /// read it.
+        internal int SignInRetries { get; private set; }
+
+        /// The person signed in on this server (a code approved, after none was kept or the kept one ended): the scans
+        /// earlier runs left waiting for a sign-in (a finalize refused with 401 or 403) are finalized now, not at the next
+        /// launch (ScanCapture.RetryPendingNow). SignInWatch says which changes are such a sign-in.
+        private void OnAccountChanged()
+        {
+            DeviceSignIn signIn = _account.SignIn;
+            DeviceSignInState state = signIn != null ? signIn.State : DeviceSignInState.Idle;
+            if (!_signInWatch.SignedInJustNow(signIn, state, signIn != null && signIn.HasToken) || _capture == null) return;
+            SignInRetries++;
+            _capture.RetryPendingNow();
+        }
 
         /// The account's state in a line, for Settings.
         private string AccountLine()
@@ -1677,11 +1750,13 @@ namespace Companion.Apps.Scan
             return line;
         }
 
-        /// The consent page in this device's own words (ScanConsent.For): a phone is asked about the phone, not a headset.
+        /// The consent page in this device's own words (ScanConsent.For): a phone is asked about the phone, not a headset. On
+        /// /detect the words say the photos go to the detection service too, and the page names it.
         private void RefreshConsent()
         {
             bool posesOnly = _profile != null && !_profile.UploadsKeyframes && !_capture.placeholderFrames;
-            ScanConsent.Words words = ScanConsent.For(_profile != null ? _profile.DeviceId : null, !posesOnly);
+            bool detect = OnDetect;
+            ScanConsent.Words words = ScanConsent.For(_profile != null ? _profile.DeviceId : null, !posesOnly, detect);
             var sb = new StringBuilder();
             _panel.Title.text = words.Title;
             sb.AppendLine(words.Line);
@@ -1691,6 +1766,7 @@ namespace Companion.Apps.Scan
                 // Start opens this page whatever the server's state, and it named the stand-in address
                 // (https://scan-server.endpoint-unavailable.invalid) when none was usable (code review of #27, 2026-12-02).
                 sb.AppendLine("Server: " + ServerShown(_endpoints.Resolve(CompanionService.ScanServer), "not usable (Settings says why)"));
+                if (detect) sb.AppendLine("Detection: " + DetectionShown(_endpoints.Resolve(CompanionService.Detection)));
             }
             _panel.Body.text = sb.ToString();
         }
@@ -1701,6 +1777,12 @@ namespace Companion.Apps.Scan
         /// </summary>
         private string ServerShown(EndpointCheck check, string notUsable) =>
             check.IsUsable ? _capture.ServerAddress : check.Status == EndpointStatus.NotConfigured ? "not set" : notUsable;
+
+        /// The detection service as the consent page names it, as ServerShown names the Scan server: its address when it is
+        /// usable, else "not set" or "not usable (Settings says why)". Never the stand-in address (DetectionClient.Address)
+        /// a refused or missing one gets.
+        private static string DetectionShown(EndpointCheck check) =>
+            check.IsUsable ? check.Url.ToString() : check.Status == EndpointStatus.NotConfigured ? "not set" : "not usable (Settings says why)";
 
         private void RefreshSettings()
         {

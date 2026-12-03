@@ -136,6 +136,25 @@ namespace Companion.Capture.Tests
         }
 
         [Test]
+        public void AKeyframeKeptForASignIn_Waits_WithoutPausingCapture()
+        {
+            // A 401 while recording paused capture for ten seconds at each keyframe (review 2026-12-02, U-11). Kept for a
+            // sign-in, a keyframe waits like any kept one, and the walk goes on.
+            KeyframeGate gate = Recording();
+            gate.Check(0f, false, true, Still());
+            gate.TakeIndex();
+            gate.KeptForSignIn();
+            Assert.AreEqual(1, gate.Failed);
+            Assert.AreEqual(1, gate.Waiting);
+            Assert.AreEqual(GateDecision.Capture, gate.Check(1.4f, false, true, At(0.4f, 0, 0)), "no pause: the schedule decides");
+
+            gate.WaitingSent();
+            Assert.AreEqual(0, gate.Waiting);
+            Assert.AreEqual(0, gate.Failed);
+            Assert.AreEqual(1, gate.Sent, "sent once signed in");
+        }
+
+        [Test]
         public void TheServersLimit_StopsCapture()
         {
             KeyframeGate gate = Recording(maxKeyframes: 2);

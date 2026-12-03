@@ -133,10 +133,17 @@ namespace Companion.Capture
         private double _landedAt;
         /// The server that last refused a keyframe for want of a sign-in (401, 403), and the token it carried
         /// (ScanServerClient.TokenStamp): the idle tries there wait until the token or the server changes, a keyframe lands
-        /// there, or the app is back in the foreground. Each 401 opens the app's sign-in page (ScanServerClient.Unauthorized),
-        /// and a try every WaitingRetrySeconds opened it again each time. Null: none refused.
+        /// there, or the app is back in the foreground, and a scan recording there keeps its keyframes on the device
+        /// meanwhile (HeldForSignIn). Each 401 opens the app's sign-in page (ScanServerClient.Unauthorized), and a try every
+        /// WaitingRetrySeconds opened it again each time. Null: none refused.
         private string _refusedBy;
         private int _refusedStamp;
+        /// While a scan's keyframes are held for a sign-in, when the frame loop next reads the token to see whether it changed
+        /// (LookForSignIn), on the realtime clock: on an iPhone the token is read from the Keychain, so not every frame.
+        private float _nextSignInLook;
+
+        /// Seconds between two looks at the token while a scan's keyframes are held for a sign-in (HeldForSignIn).
+        public const float SignInLookSeconds = 0.5f;
 
         /// Called with each keyframe as it is taken, before it is uploaded: the frame, its index, and the session id.
         public event Action<CapturedFrame, int, string> KeyframeCaptured;
@@ -214,6 +221,18 @@ namespace Companion.Capture
         /// Keyframes kept on this device because their upload failed, across scans: they go up when the server answers
         /// again. A scan with keyframes waiting is finalized once they are on the server.
         public int WaitingKeyframes => _waitingOnDevice;
+
+        /// <summary>
+        /// True while a scan records and its keyframes are kept on the device for a sign-in: its server refused one for want
+        /// of a sign-in (401, 403), and the token the app would send is still the one refused. Each new keyframe is kept
+        /// without a try and with no pause, and none kept is sent, so the server is not asked again with the token it refused
+        /// (each 401 asked the app for the sign-in again) and the walk is not lost meanwhile: a 401 while recording paused
+        /// capture for <see cref="UploadPolicy.FailurePauseSeconds"/> at each keyframe (review of the iOS clients, 2026-12-02,
+        /// U-11). It ends when the token changes (a sign-in, or another token in Settings; looked at every
+        /// <see cref="SignInLookSeconds"/>) or the app is back in the foreground, and the kept keyframes then go up between
+        /// later ones; at Stop they go up before the finalize, or wait for the sign-in with it.
+        /// </summary>
+        public bool HeldForSignIn => _phase == Phase.Recording && Holds(_sessionClient ?? _client);
 
         /// Seconds from the end of one try to the start of the next, while the capture is idle, to send the keyframes
         /// waiting on the device. The app coming back to the foreground tries at once.
@@ -640,6 +659,7 @@ namespace Companion.Capture
             if (_phase != Phase.Recording || _gate == null || _pose == null) return;
             if (_pause.IsAway) return; // no keyframes until the app is back
             float now = Time.realtimeSinceStartup;
+            LookForSignIn(now);
             if (_originChanged)
             {
                 _originChanged = false;
@@ -810,6 +830,13 @@ namespace Companion.Capture
         {
             int run = _run;
             ScanServerClient client = _sessionClient ?? _client;
+            if (Holds(client))
+            {
+                // Held for a sign-in (HeldForSignIn): kept on the device without a try, in the same step as the slot is freed.
+                _uploadInFlight = false;
+                HoldForSignIn(client, sessionId, index, jpeg, meta, depthPng);
+                yield break;
+            }
             ApiResult result = default;
             int stamp = client.TokenStamp;
             yield return client.UploadKeyframe(sessionId, index, jpeg, meta, r => result = r, depthPng);
@@ -827,9 +854,35 @@ namespace Companion.Capture
             // Kept on the device when the server may take it later: it goes up between later keyframes, or before the
             // finalize. In the same step as the slot is freed, so whoever sees the slot free sees it kept.
             bool kept = Keep(client, sessionId, index, jpeg, meta, depthPng, result.Status, out string why);
+            if (kept && RefusesSignIn(result.Status))
+            {
+                // Refused for want of a sign-in: the scan goes on with no pause, its keyframes kept on the device until the
+                // token changes (HeldForSignIn). The client has asked the app for the sign-in (ScanServerClient.Unauthorized).
+                _gate.KeptForSignIn();
+                SetStatus("keyframe " + index + ": " + result.Describe() + "; " + HeldLine);
+                yield break;
+            }
             _gate.UploadFailed(Time.realtimeSinceStartup, kept);
             SetStatus("keyframe " + index + ": " + result.Describe() + (kept ? "; kept on this device, to send again" : "; " + why) +
                       (_phase == Phase.Recording ? "; capture pauses " + UploadPolicy.FailurePauseSeconds + " s" : ""));
+        }
+
+        /// What the status says of a keyframe kept on the device for a sign-in (HeldForSignIn).
+        private const string HeldLine = "kept on this device until the server takes your sign-in; the scan goes on";
+
+        /// Keeps a keyframe held for a sign-in (HeldForSignIn) on the device without a try. One the device cannot keep
+        /// (KeyframeQueue.MaxFrames, MaxBytes) is lost, and capture pauses as after a failed upload.
+        private void HoldForSignIn(ScanServerClient client, string sessionId, int index, byte[] jpeg, string meta, byte[] depthPng)
+        {
+            // Kept as the refusal it waits on would keep it (KeyframeQueue.Keeps takes 401).
+            if (Keep(client, sessionId, index, jpeg, meta, depthPng, 401, out string why))
+            {
+                _gate.KeptForSignIn();
+                SetStatus("keyframe " + index + " " + HeldLine);
+                return;
+            }
+            _gate.UploadFailed(Time.realtimeSinceStartup, false);
+            SetStatus("keyframe " + index + ": " + why + (_phase == Phase.Recording ? "; capture pauses " + UploadPolicy.FailurePauseSeconds + " s" : ""));
         }
 
         /// Keeps a keyframe whose upload failed on the device, as it was to go up, when the server may take it later
@@ -864,11 +917,12 @@ namespace Companion.Capture
             Failed,
         }
 
-        /// Sends the oldest of this scan's keyframes kept on the device, in the upload's slot, while no keyframe is due.
+        /// Sends the oldest of this scan's keyframes kept on the device, in the upload's slot, while no keyframe is due; not
+        /// while they are held for a sign-in (HeldForSignIn).
         private void SendOneWaiting()
         {
             ScanServerClient client = _sessionClient;
-            if (client == null) return;
+            if (client == null || Holds(client)) return;
             List<QueuedKeyframe> waiting = Queue.Keyframes(client.Address, _sessionId);
             if (waiting.Count == 0)
             {
@@ -904,6 +958,12 @@ namespace Companion.Capture
                     SetStatus("keyframe " + keyframe.Index + ", kept on this device, will not be sent: " + result.Describe());
                     break;
                 default:
+                    if (RefusesSignIn(result.Status))
+                    {
+                        // The token changed to one the server refuses too: held again, with no pause (HeldForSignIn).
+                        SetStatus("keyframe " + keyframe.Index + ": " + result.Describe() + "; " + HeldLine);
+                        break;
+                    }
                     _gate.WaitingFailed(Time.realtimeSinceStartup);
                     SetStatus("keyframe " + keyframe.Index + ", kept on this device: " + result.Describe() + "; capture pauses " +
                               UploadPolicy.FailurePauseSeconds + " s");
@@ -1013,7 +1073,8 @@ namespace Companion.Capture
         private static bool RefusesSignIn(long status) => status == 401 || status == 403;
 
         /// Notes what an upload to <paramref name="client"/>'s server came to, sent with the token <paramref name="stamp"/>:
-        /// a refusal for want of a sign-in holds the idle tries there (AwaitsSignIn), and an upload that lands lets them go.
+        /// a refusal for want of a sign-in holds the idle tries there (AwaitsSignIn) and the keyframes of a scan recording
+        /// there (HeldForSignIn), and an upload that lands lets them go.
         private void NoteSignIn(ScanServerClient client, int stamp, ApiResult result)
         {
             if (RefusesSignIn(result.Status))
@@ -1031,6 +1092,23 @@ namespace Companion.Capture
         /// now is the one refused: another try would be refused too.
         private bool AwaitsSignIn(ScanServerClient client) =>
             _refusedBy != null && client != null && client.Address == _refusedBy && client.TokenStamp == _refusedStamp;
+
+        /// Whether a scan recording on <paramref name="client"/>'s server keeps its keyframes on the device for a sign-in
+        /// (HeldForSignIn): the server refused one for want of a sign-in, and the token has not been seen to change since.
+        /// It reads no token (the frame loop asks every frame): LookForSignIn does, every SignInLookSeconds.
+        private bool Holds(ScanServerClient client) => _refusedBy != null && client != null && client.Address == _refusedBy;
+
+        /// While a scan's keyframes are held for a sign-in (HeldForSignIn), reads the token every SignInLookSeconds, and lets
+        /// them go once it has changed: the next keyframe is tried, and those kept go up between later ones.
+        private void LookForSignIn(float now)
+        {
+            ScanServerClient client = _sessionClient ?? _client;
+            if (!Holds(client) || now < _nextSignInLook) return;
+            _nextSignInLook = now + SignInLookSeconds;
+            if (client.TokenStamp == _refusedStamp) return;
+            _refusedBy = null;
+            SetStatus("a new sign-in: the keyframes kept on this device go up between the next ones");
+        }
 
         /// While the capture is idle, the keyframes waiting on the device are tried again now and then
         /// (WaitingRetrySeconds after the last try ended), and at once when the app is back: the last scan's, which is
@@ -1788,8 +1866,10 @@ namespace Companion.Capture
         public void RetryPendingNow()
         {
             ConfirmWithdrawals(_client, signedIn: true);
-            // The idle tries of the keyframes kept on the device wait no longer.
+            // The idle tries of the keyframes kept on the device wait no longer, and a scan recording with its keyframes held
+            // for the sign-in looks at the token at its next frame (LookForSignIn).
             _nextWaitingTry = 0;
+            _nextSignInLook = 0f;
             if (_sendingWaiting || SendLastScansWaiting()) _retryAgain = true; // the earlier scans once the last one's are up
             else RetryPendingFinalizes();
         }

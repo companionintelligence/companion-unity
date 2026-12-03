@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
 using Companion.Geo.History;
@@ -12,8 +13,9 @@ namespace Companion.Apps.Compass
 {
     /// <summary>
     /// The pictures Compass shows: Memory's photos (through <see cref="MemoryConnection.MediaAsync"/>, which re-signs old
-    /// links and sends no credentials) and Wikipedia's lead images (the page summary's thumbnail). Each is decoded, scaled
-    /// down to at most <see cref="ThumbnailPixels"/> for a card or <see cref="ViewerPixels"/> for the viewer, and kept in
+    /// links and sends no credentials) and Wikipedia's lead images (the page summary's thumbnail). Each is decoded (never
+    /// one over <see cref="MediaLinks.MaxDecodePixels"/>), scaled down to at most <see cref="ThumbnailPixels"/> for a card
+    /// or <see cref="ViewerPixels"/> for the viewer, turned upright as its EXIF orientation says, and kept in
     /// a least-recently-used cache of about <see cref="DefaultBudgetBytes"/>: the oldest pictures are let go when a new one
     /// would go over, but never the one just shown. Keys name the file, not its signature, so a re-signed link hits the
     /// cache. One request per picture at a time.
@@ -178,10 +180,10 @@ namespace Companion.Apps.Compass
                     LastError = "the picture could not be fetched (" + reply.Describe() + ")";
                     return null;
                 }
-                Texture2D texture = Decode(reply.Data, maxPixels, key);
+                Texture2D texture = Decode(reply.Data, maxPixels, key, out string problem);
                 if (texture == null)
                 {
-                    LastError = "the picture could not be decoded";
+                    LastError = problem;
                     return null;
                 }
                 Put(key, texture);
@@ -197,34 +199,69 @@ namespace Companion.Apps.Compass
 
         /// <summary>
         /// A JPEG or PNG, decoded and scaled down so its long side is at most <paramref name="maxPixels"/> (on the GPU where
-        /// there is one, else on the CPU). Not readable afterwards, so it keeps no copy in memory. Null when it does not decode.
+        /// there is one, else on the CPU), and turned upright as its EXIF orientation says. Not readable afterwards, so it
+        /// keeps no copy in memory. Null when it does not decode, or is over <see cref="MediaLinks.MaxDecodePixels"/>.
         /// </summary>
-        public static Texture2D Decode(byte[] data, int maxPixels, string name = "Compass picture")
+        public static Texture2D Decode(byte[] data, int maxPixels, string name = "Compass picture") => Decode(data, maxPixels, name, out _);
+
+        /// <summary>As <see cref="Decode(byte[], int, string)"/>, with why there is no picture when there is none.</summary>
+        public static Texture2D Decode(byte[] data, int maxPixels, string name, out string problem) => Decode(data, maxPixels, name, false, out problem);
+
+        /// <summary>As <see cref="Decode(byte[], int, string)"/>, but readable afterwards: tests look at its pixels.</summary>
+        internal static Texture2D DecodeReadableForTests(byte[] data, int maxPixels, out string problem) =>
+            Decode(data, maxPixels, "Compass picture (test)", true, out problem);
+
+        private static Texture2D Decode(byte[] data, int maxPixels, string name, bool readable, out string problem)
         {
-            if (data == null || data.Length == 0) return null;
+            problem = null;
+            if (data == null || data.Length == 0)
+            {
+                problem = "the picture was empty";
+                return null;
+            }
+            // Its size first: a picture too big to decode here is never decoded at all (code review, 2026-12-02).
+            ImageHeader.TryRead(data, out ImageHeader header);
+            if (MediaLinks.TooBigToDecode(header.Width, header.Height))
+            {
+                problem = string.Format(CultureInfo.InvariantCulture, "the picture is too big to show here ({0:0} MP)", header.Pixels / 1e6);
+                return null;
+            }
             var source = new Texture2D(2, 2, TextureFormat.RGBA32, false) { name = name };
             if (!source.LoadImage(data, false))
             {
                 DestroyTexture(source);
+                problem = "the picture could not be decoded";
                 return null;
             }
+            Texture2D picture = source;
             int longest = Mathf.Max(source.width, source.height);
-            if (longest <= Mathf.Max(1, maxPixels))
+            if (longest > Mathf.Max(1, maxPixels))
             {
-                source.wrapMode = TextureWrapMode.Clamp;
-                source.Apply(false, true);
-                return source;
+                float scale = maxPixels / (float)longest;
+                int w = Mathf.Max(1, Mathf.RoundToInt(source.width * scale));
+                int h = Mathf.Max(1, Mathf.RoundToInt(source.height * scale));
+                picture = SystemInfo.graphicsDeviceType != GraphicsDeviceType.Null ? ScaleOnGpu(source, w, h) : ScaleOnCpu(source, w, h);
+                DestroyTexture(source);
             }
-            float scale = maxPixels / (float)longest;
-            int w = Mathf.Max(1, Mathf.RoundToInt(source.width * scale));
-            int h = Mathf.Max(1, Mathf.RoundToInt(source.height * scale));
-            Texture2D small = SystemInfo.graphicsDeviceType != GraphicsDeviceType.Null ? ScaleOnGpu(source, w, h) : ScaleOnCpu(source, w, h);
-            small.name = name;
-            small.wrapMode = TextureWrapMode.Clamp;
-            DestroyTexture(source);
-            return small;
+            // Turned after it is scaled down, so at most maxPixels squared are moved. Unity's decoder ignores EXIF, and a
+            // phone held upright stores its photo on its side (code review, 2026-12-02).
+            TurnUpright(picture, header.Orientation);
+            picture.name = name;
+            picture.wrapMode = TextureWrapMode.Clamp;
+            picture.Apply(false, !readable);
+            return picture;
         }
 
+        /// <summary>Turns a readable texture's pixels upright as an EXIF orientation says (its sides swap for 5 to 8).</summary>
+        private static void TurnUpright(Texture2D texture, int orientation)
+        {
+            if (orientation < 2 || orientation > 8) return;
+            Color32[] upright = ImageHeader.Upright(texture.GetPixels32(), texture.width, texture.height, orientation, out int w, out int h);
+            if (w != texture.width || h != texture.height) texture.Reinitialize(w, h);
+            texture.SetPixels32(upright);
+        }
+
+        // Both scalers leave the picture readable, without uploading it: Decode turns it upright and uploads it once.
         private static Texture2D ScaleOnGpu(Texture2D source, int w, int h)
         {
             RenderTexture target = RenderTexture.GetTemporary(w, h, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.Default);
@@ -234,7 +271,6 @@ namespace Companion.Apps.Compass
             RenderTexture.active = target;
             var small = new Texture2D(w, h, TextureFormat.RGBA32, false);
             small.ReadPixels(new Rect(0, 0, w, h), 0, 0);
-            small.Apply(false, true);
             RenderTexture.active = previous;
             RenderTexture.ReleaseTemporary(target);
             return small;
@@ -271,7 +307,6 @@ namespace Companion.Apps.Compass
             }
             var small = new Texture2D(w, h, TextureFormat.RGBA32, false);
             small.SetPixels32(to);
-            small.Apply(false, true);
             return small;
         }
 

@@ -146,9 +146,10 @@ namespace Companion.Geo.History
 
         /// <summary>
         /// Events with a location between two instants, in time order, a page at a time (<paramref name="after"/> is the
-        /// last page's end cursor, or null for the first).
+        /// last page's end cursor, or null for the first). <paramref name="newestFirst"/> turns the order round, so the
+        /// first page is the newest events (a trail's pins) rather than the oldest.
         /// </summary>
-        public static string BuildDayEventsRequest(DateTime startUtc, DateTime endUtc, string after, int first = PageSize)
+        public static string BuildDayEventsRequest(DateTime startUtc, DateTime endUtc, string after, int first = PageSize, bool newestFirst = false)
         {
             var sb = new StringBuilder();
             sb.Append("{\"query\":").Append(JsonText.Quote(EventsQuery));
@@ -156,7 +157,7 @@ namespace Companion.Geo.History
             sb.Append("\"includeTypes\":[\"event\"],\"hasLocation\":true");
             sb.Append(",\"startTime\":").Append(JsonText.Quote(CiServerMemories.IsoUtc(startUtc)));
             sb.Append(",\"endTime\":").Append(JsonText.Quote(CiServerMemories.IsoUtc(endUtc)));
-            sb.Append(",\"sortBy\":\"time\",\"sortOrder\":\"asc\"");
+            sb.Append(",\"sortBy\":\"time\",\"sortOrder\":").Append(newestFirst ? "\"desc\"" : "\"asc\"");
             sb.Append(",\"first\":").Append(ClampPage(first).ToString(CultureInfo.InvariantCulture));
             if (!string.IsNullOrEmpty(after)) sb.Append(",\"after\":").Append(JsonText.Quote(after));
             sb.Append("}}}");
@@ -228,8 +229,11 @@ namespace Companion.Geo.History
 
         /// <summary>
         /// The trail between two instants, at most <paramref name="maxPoints"/> points (capped at
-        /// <see cref="MaxTrailPoints"/>): the server merges points into longer buckets to stay under it, and one page
-        /// holds them all.
+        /// <see cref="MaxTrailPoints"/>), all on one page. The server merges points into time buckets to stay under its
+        /// <c>maxPoints</c>: each the window's length over <c>maxPoints</c>, rounded up to a second, and lined up with its
+        /// own clock rather than with the window, so a window can touch one bucket more than <c>maxPoints</c>. It is asked
+        /// for one fewer than the page holds; asked for as many, the 30 days' window came to 2,001 buckets and its newest,
+        /// where the user is now, was cut off the page (Memory's positionTrack, code review, 2026-12-02).
         /// </summary>
         public static string BuildTrailRequest(DateTime startUtc, DateTime endUtc, int maxPoints = MaxTrailPoints)
         {
@@ -239,7 +243,7 @@ namespace Companion.Geo.History
             sb.Append(",\"variables\":{\"input\":{");
             sb.Append("\"startTime\":").Append(JsonText.Quote(CiServerMemories.IsoUtc(startUtc)));
             sb.Append(",\"endTime\":").Append(JsonText.Quote(CiServerMemories.IsoUtc(endUtc)));
-            sb.Append(",\"maxPoints\":").Append(points.ToString(CultureInfo.InvariantCulture));
+            sb.Append(",\"maxPoints\":").Append((points - 1).ToString(CultureInfo.InvariantCulture));
             sb.Append(",\"first\":").Append(points.ToString(CultureInfo.InvariantCulture));
             sb.Append("}}}");
             return sb.ToString();

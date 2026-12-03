@@ -28,22 +28,43 @@ namespace Companion.Apps.Compass
         /// <summary>Gets the picture, at most <see cref="CompassMedia.ViewerPixels"/> on its long side; null when it cannot.</summary>
         public Func<CancellationToken, Task<Texture2D>> Load;
 
-        /// <summary>A Memory photo: the event's picture, with the event's source and date.</summary>
+        /// <summary>The source line's note when Memory says the original is too big to decode here.</summary>
+        public const string TooBigNote = "a small preview: the original is too big to show here";
+
+        /// <summary>The source line's note when the original could not be had or decoded, and its preview is shown.</summary>
+        public const string PreviewNote = "a small preview: the original could not be shown";
+
+        /// <summary>
+        /// A Memory photo: the event's picture, with the event's source and date. When the original cannot be shown (a file
+        /// Unity does not decode, one bigger than Memory said, a failed fetch), its preview is, and the source line says so.
+        /// </summary>
         public static PhotoItem FromMemory(MemoryEvent e, MemoryConnection memory, CompassMedia media)
         {
             MediaLink link = e.ViewerLink;
+            MediaLink preview = e.Preview != null && e.Preview != link ? e.Preview : null;
             var parts = new List<string> { "From your Memory" };
             if (!string.IsNullOrEmpty(e.SourceSystem)) parts.Add(e.SourceSystem);
             if (e.TimeUnknown) parts.Add("date unknown");
             else if (e.StartUtc.HasValue) parts.Add(e.StartUtc.Value.ToLocalTime().ToString("d MMM yyyy, HH:mm", CultureInfo.InvariantCulture));
             if (e.IsVideo) parts.Add("a video: its poster frame");
-            return new PhotoItem
+            else if (e.OriginalTooBig && link != null && link == e.Preview) parts.Add(TooBigNote);
+            string source = string.Join(" · ", parts);
+            var item = new PhotoItem
             {
                 Title = e.DisplayName,
-                Source = string.Join(" · ", parts),
+                Source = source,
                 Detail = e.LocationName,
-                Load = cancel => media.MemoryPictureAsync(memory, link, CompassMedia.ViewerPixels, cancel),
             };
+            item.Load = async cancel =>
+            {
+                Texture2D picture = await media.MemoryPictureAsync(memory, link, CompassMedia.ViewerPixels, cancel);
+                item.Source = source;
+                if (picture != null || preview == null || cancel.IsCancellationRequested) return picture;
+                picture = await media.MemoryPictureAsync(memory, preview, CompassMedia.ViewerPixels, cancel);
+                if (picture != null) item.Source = source + " · " + PreviewNote;
+                return picture;
+            };
+            return item;
         }
 
         /// <summary>A Wikipedia article's lead image, credited as Wikipedia asks, with the article's link.</summary>

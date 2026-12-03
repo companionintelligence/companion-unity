@@ -20,6 +20,9 @@ namespace Companion.Geo.Unity
         private readonly Dictionary<string, string> _status = new Dictionary<string, string>();
         private readonly OverpassBackoff _backoff = new OverpassBackoff();
         private Task _refresh;
+        // The refresh owed to settings changed while another ran, and where it is centred.
+        private Task _followUp;
+        private GeoPoint _followUpCentre;
 
         /// <summary>The radius asked of Overpass, metres (Wikipedia's is capped at 10 km).</summary>
         public double RadiusM { get; set; } = 5000;
@@ -160,6 +163,38 @@ namespace Companion.Geo.Unity
             LastRefreshUtc = DateTime.UtcNow;
             _refresh = RunAsync(centre, cancel);
             return _refresh;
+        }
+
+        /// <summary>
+        /// A refresh with the settings as they are now, after a change (a filter, the Memory's key): it starts at once, or,
+        /// while a refresh started with the old settings runs, once more as soon as that one ends. Asked again meanwhile, it
+        /// still runs once, at the newest centre. The task finishes with the refresh that uses the new settings.
+        /// <see cref="RefreshAsync"/> alone handed back the running refresh, so a change made during it was never asked
+        /// for (code review, 2026-12-02).
+        /// </summary>
+        public Task RefreshAfterChangeAsync(GeoPoint centre, CancellationToken cancel = default)
+        {
+            if (!IsRefreshing) return RefreshAsync(centre, cancel);
+            _followUpCentre = centre;
+            if (_followUp == null || _followUp.IsCompleted) _followUp = FollowUpAsync(_refresh, cancel);
+            return _followUp;
+        }
+
+        private async Task FollowUpAsync(Task running, CancellationToken cancel)
+        {
+            try
+            {
+                await running;
+            }
+            catch (Exception)
+            {
+                // That refresh's own failure is for whoever awaits it; this one runs regardless.
+            }
+            // A change made while this follow-up's own refresh runs is owed another one after it.
+            _followUp = null;
+            if (cancel.IsCancellationRequested) return;
+            // A refresh started after the change (by anyone) already uses the new settings: it is the one to wait for.
+            await RefreshAsync(_followUpCentre, cancel);
         }
 
         private async Task RunAsync(GeoPoint centre, CancellationToken cancel)

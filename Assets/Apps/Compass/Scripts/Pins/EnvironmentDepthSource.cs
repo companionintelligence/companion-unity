@@ -15,10 +15,12 @@ namespace Companion.Apps.Compass
     /// <list type="bullet">
     /// <item><b>Quest 3 and Android XR</b> give each depth frame as a texture with the eyes' poses and fields of view. The
     /// left eye's view is read back from the GPU (directly, or through the capture package's slice shader where the
-    /// runtime's texture has no readable format) a few times a second, and turned into metres.</item>
-    /// <item><b>ARCore phones</b> give a CPU depth image (millimetres) in the camera sensor's orientation. It is resampled
-    /// onto the screen through the camera frame's display matrix, and seen through the camera's own projection.</item>
+    /// runtime's texture has no readable format) a few times a second.</item>
+    /// <item><b>ARCore phones</b> give a CPU depth image (millimetres) in the camera sensor's orientation. It is seen on a
+    /// screen-aligned grid through the camera frame's display matrix, and through the camera's own projection.</item>
     /// </list>
+    /// Either is copied as it is into one of two buffers kept for it, filled in turn (the newest snapshot's is never
+    /// overwritten under it), and a sample is turned into metres only when a pin asks for it.
     /// It runs only while <see cref="Active"/> (near pins are showing), since depth costs the device power. A device
     /// without depth, or a build without the occlusion feature, gives none, and pins are never hidden there.
     /// </summary>
@@ -59,6 +61,11 @@ namespace Companion.Apps.Compass
 
         // The camera's display matrix (phones).
         private Matrix4x4? _display;
+
+        // Two buffers for each kind of image, filled in turn.
+        private readonly TextureDepthSamples[] _textureSamples = { new TextureDepthSamples(), new TextureDepthSamples() };
+        private readonly CpuImageDepthSamples[] _imageSamples = { new CpuImageDepthSamples(), new CpuImageDepthSamples() };
+        private int _nextTextureSamples, _nextImageSamples;
 
         public DepthSnapshot Latest { get; private set; }
 
@@ -208,15 +215,16 @@ namespace Companion.Apps.Compass
                     _readCopy = true;
                     format = _copy.graphicsFormat;
                 }
-                float[] metres = ToMetres(request, format, width, height, linear, planes.nearZ, planes.farZ);
-                if (metres == null)
+                TextureDepthSamples samples = _textureSamples[_nextTextureSamples];
+                if (!samples.Fill(request, format, width, height, linear, planes.nearZ, planes.farZ))
                 {
                     _why = "unsupported depth format " + format;
                     yield break;
                 }
+                _nextTextureSamples ^= 1;
                 Vector3 position = _trackingSpace != null ? _trackingSpace.TransformPoint(pose.position) : pose.position;
                 Quaternion rotation = _trackingSpace != null ? _trackingSpace.rotation * pose.rotation : pose.rotation;
-                Latest = new DepthSnapshot(width, height, metres, position, rotation, Mathf.Tan(fov.angleLeft), Mathf.Tan(fov.angleRight),
+                Latest = new DepthSnapshot(width, height, samples, position, rotation, Mathf.Tan(fov.angleLeft), Mathf.Tan(fov.angleRight),
                     Mathf.Tan(fov.angleUp), Mathf.Tan(fov.angleDown), Time.realtimeSinceStartup);
             }
             finally
@@ -244,43 +252,6 @@ namespace Companion.Apps.Compass
             _slice.SetFloat(SliceId, 0f);
             Graphics.Blit(null, _copy, _slice);
             return true;
-        }
-
-        /// <summary>The readback as metres, rows flipped so row 0 is the top; null for a format it cannot read.</summary>
-        private static float[] ToMetres(AsyncGPUReadbackRequest request, GraphicsFormat format, int width, int height, bool linear, float near, float far)
-        {
-            var metres = new float[width * height];
-            switch (format)
-            {
-                case GraphicsFormat.R16_SFloat:
-                {
-                    NativeArray<ushort> halves = request.GetData<ushort>();
-                    for (int y = 0; y < height; y++)
-                    for (int x = 0; x < width; x++)
-                        metres[y * width + x] = Metres(Mathf.HalfToFloat(halves[(height - 1 - y) * width + x]), linear, near, far);
-                    return metres;
-                }
-                case GraphicsFormat.R32_SFloat:
-                case GraphicsFormat.D32_SFloat:
-                {
-                    NativeArray<float> floats = request.GetData<float>();
-                    for (int y = 0; y < height; y++)
-                    for (int x = 0; x < width; x++)
-                        metres[y * width + x] = Metres(floats[(height - 1 - y) * width + x], linear, near, far);
-                    return metres;
-                }
-                case GraphicsFormat.R16_UNorm:
-                case GraphicsFormat.D16_UNorm:
-                {
-                    NativeArray<ushort> units = request.GetData<ushort>();
-                    for (int y = 0; y < height; y++)
-                    for (int x = 0; x < width; x++)
-                        metres[y * width + x] = Metres(units[(height - 1 - y) * width + x] / 65535f, linear, near, far);
-                    return metres;
-                }
-                default:
-                    return null;
-            }
         }
 
         /// <summary>A sample as metres: as it is when linear, else from a depth-buffer value (Meta's infinite far plane too).</summary>
@@ -325,34 +296,17 @@ namespace Companion.Apps.Compass
                     _why = "unsupported depth image " + image.format;
                     return;
                 }
-                NativeArray<byte> data = plane.data;
-                int iw = image.width, ih = image.height;
                 float aspect = _camera.aspect;
                 int w = aspect >= 1f ? PhoneSamples : Mathf.Max(8, Mathf.RoundToInt(PhoneSamples * aspect));
                 int h = aspect >= 1f ? Mathf.Max(8, Mathf.RoundToInt(PhoneSamples / aspect)) : PhoneSamples;
-                var metres = new float[w * h];
-                Matrix4x4 display = _display.Value;
-                for (int y = 0; y < h; y++)
-                {
-                    for (int x = 0; x < w; x++)
-                    {
-                        // The screen's viewport (0 at the bottom), through the display matrix, to the image's texture
-                        // coordinates, as AR Foundation's camera background maps them.
-                        float vx = (x + 0.5f) / w, vy = 1f - (y + 0.5f) / h;
-                        Vector2 uv = ImageUv(display, vx, vy);
-                        int ix = Mathf.Clamp((int)(uv.x * iw), 0, iw - 1);
-                        int iy = Mathf.Clamp((int)(uv.y * ih), 0, ih - 1);
-                        int at = iy * plane.rowStride + ix * plane.pixelStride;
-                        metres[y * w + x] = millimetres
-                            ? (data[at] | (data[at + 1] << 8)) / 1000f
-                            : BitConverter.ToSingle(new[] { data[at], data[at + 1], data[at + 2], data[at + 3] }, 0);
-                    }
-                }
+                CpuImageDepthSamples samples = _imageSamples[_nextImageSamples];
+                samples.Fill(plane.data, image.width, image.height, plane.rowStride, plane.pixelStride, millimetres, _display.Value, w, h);
+                _nextImageSamples ^= 1;
                 Matrix4x4 p = _camera.projectionMatrix;
                 float tanRight = (1f + p.m02) / p.m00, tanLeft = (p.m02 - 1f) / p.m00;
                 float tanUp = (1f + p.m12) / p.m11, tanDown = (p.m12 - 1f) / p.m11;
                 Transform view = _camera.transform;
-                Latest = new DepthSnapshot(w, h, metres, view.position, view.rotation, tanLeft, tanRight, tanUp, tanDown, Time.realtimeSinceStartup);
+                Latest = new DepthSnapshot(w, h, samples, view.position, view.rotation, tanLeft, tanRight, tanUp, tanDown, Time.realtimeSinceStartup);
             }
         }
 
@@ -362,5 +316,152 @@ namespace Companion.Apps.Compass
         /// </summary>
         public static Vector2 ImageUv(Matrix4x4 display, float vx, float vy) =>
             new Vector2(vx * display.m00 + vy * display.m10 + display.m20, vx * display.m01 + vy * display.m11 + display.m21);
+    }
+
+    /// <summary>
+    /// A headset's depth texture as read back from the GPU: half floats, floats or 16-bit unorm, bottom row first (a
+    /// texture's order), copied as they are into a buffer that grows only when a larger image comes. A sample is turned
+    /// into metres when it is read (<see cref="EnvironmentDepthSource.Metres"/>).
+    /// </summary>
+    public sealed class TextureDepthSamples : DepthSamples
+    {
+        private enum Encoding
+        {
+            Half,
+            UNorm16,
+            Float,
+        }
+
+        private ushort[] _units = new ushort[0];
+        private float[] _floats = new float[0];
+        private Encoding _encoding;
+        private int _width, _height;
+        private bool _linear;
+        private float _near, _far;
+
+        /// <summary>The buffer the image is kept in, for tests to see it reused.</summary>
+        internal Array BufferForTests => _encoding == Encoding.Float ? (Array)_floats : _units;
+
+        /// <summary>Takes a finished readback; false, and nothing taken, for a format it cannot read or too little data.</summary>
+        public bool Fill(AsyncGPUReadbackRequest request, GraphicsFormat format, int width, int height, bool linear, float near, float far)
+        {
+            switch (format)
+            {
+                case GraphicsFormat.R16_SFloat:
+                    return Fill(request.GetData<ushort>(), true, width, height, linear, near, far);
+                case GraphicsFormat.R16_UNorm:
+                case GraphicsFormat.D16_UNorm:
+                    return Fill(request.GetData<ushort>(), false, width, height, linear, near, far);
+                case GraphicsFormat.R32_SFloat:
+                case GraphicsFormat.D32_SFloat:
+                    return Fill(request.GetData<float>(), width, height, linear, near, far);
+                default:
+                    return false;
+            }
+        }
+
+        /// <summary>Takes 16-bit values, half floats or unorm, bottom row first.</summary>
+        public bool Fill(NativeArray<ushort> data, bool halfFloats, int width, int height, bool linear, float near, float far)
+        {
+            int count = width * height;
+            if (width <= 0 || height <= 0 || !data.IsCreated || data.Length < count) return false;
+            if (_units.Length < count) _units = new ushort[count];
+            NativeArray<ushort>.Copy(data, _units, count);
+            Take(halfFloats ? Encoding.Half : Encoding.UNorm16, width, height, linear, near, far);
+            return true;
+        }
+
+        /// <summary>Takes 32-bit floats, bottom row first.</summary>
+        public bool Fill(NativeArray<float> data, int width, int height, bool linear, float near, float far)
+        {
+            int count = width * height;
+            if (width <= 0 || height <= 0 || !data.IsCreated || data.Length < count) return false;
+            if (_floats.Length < count) _floats = new float[count];
+            NativeArray<float>.Copy(data, _floats, count);
+            Take(Encoding.Float, width, height, linear, near, far);
+            return true;
+        }
+
+        private void Take(Encoding encoding, int width, int height, bool linear, float near, float far)
+        {
+            _encoding = encoding;
+            _width = width;
+            _height = height;
+            _linear = linear;
+            _near = near;
+            _far = far;
+            Fills++;
+        }
+
+        public override float MetresAt(int column, int row)
+        {
+            if (column < 0 || row < 0 || column >= _width || row >= _height) return 0f;
+            Conversions++;
+            // Row 0 is the top of the view; the texture's data starts at its bottom row.
+            int i = (_height - 1 - row) * _width + column;
+            float value;
+            switch (_encoding)
+            {
+                case Encoding.Half:
+                    value = Mathf.HalfToFloat(_units[i]);
+                    break;
+                case Encoding.UNorm16:
+                    value = _units[i] / 65535f;
+                    break;
+                default:
+                    value = _floats[i];
+                    break;
+            }
+            return EnvironmentDepthSource.Metres(value, _linear, _near, _far);
+        }
+    }
+
+    /// <summary>
+    /// An ARCore CPU depth image (millimetres in 16 bits, or float metres) in the camera sensor's orientation, seen on a
+    /// screen-aligned grid: a cell's sample is the image's pixel under the cell's middle, through the camera frame's
+    /// display matrix as AR Foundation's camera background maps it. The image's bytes are copied as they are into a buffer
+    /// that grows only when a larger image comes.
+    /// </summary>
+    public sealed class CpuImageDepthSamples : DepthSamples
+    {
+        private byte[] _bytes = new byte[0];
+        private int _count, _imageWidth, _imageHeight, _rowStride, _pixelStride, _gridWidth, _gridHeight;
+        private bool _millimetres;
+        private Matrix4x4 _display;
+
+        /// <summary>The buffer the image is kept in, for tests to see it reused.</summary>
+        internal byte[] BufferForTests => _bytes;
+
+        /// <summary>Takes an image's plane (its rows <paramref name="rowStride"/> bytes apart) for a grid of the given size.</summary>
+        public void Fill(NativeArray<byte> data, int imageWidth, int imageHeight, int rowStride, int pixelStride, bool millimetres,
+            Matrix4x4 display, int gridWidth, int gridHeight)
+        {
+            _count = data.IsCreated ? data.Length : 0;
+            if (_bytes.Length < _count) _bytes = new byte[_count];
+            if (_count > 0) NativeArray<byte>.Copy(data, _bytes, _count);
+            _imageWidth = imageWidth;
+            _imageHeight = imageHeight;
+            _rowStride = rowStride;
+            _pixelStride = pixelStride;
+            _millimetres = millimetres;
+            _display = display;
+            _gridWidth = gridWidth;
+            _gridHeight = gridHeight;
+            Fills++;
+        }
+
+        public override float MetresAt(int column, int row)
+        {
+            if (column < 0 || row < 0 || column >= _gridWidth || row >= _gridHeight || _imageWidth <= 0 || _imageHeight <= 0) return 0f;
+            Conversions++;
+            // The cell's middle in the screen's viewport (0 at the bottom), through the display matrix, to the image.
+            float vx = (column + 0.5f) / _gridWidth, vy = 1f - (row + 0.5f) / _gridHeight;
+            Vector2 uv = EnvironmentDepthSource.ImageUv(_display, vx, vy);
+            int ix = Mathf.Clamp((int)(uv.x * _imageWidth), 0, _imageWidth - 1);
+            int iy = Mathf.Clamp((int)(uv.y * _imageHeight), 0, _imageHeight - 1);
+            int at = iy * _rowStride + ix * _pixelStride;
+            if (at < 0 || at + (_millimetres ? 2 : 4) > _count) return 0f;
+            return _millimetres ? (_bytes[at] | (_bytes[at + 1] << 8)) / 1000f : BitConverter.ToSingle(_bytes, at);
+        }
     }
 }

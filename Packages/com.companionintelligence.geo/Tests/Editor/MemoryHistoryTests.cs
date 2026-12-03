@@ -50,6 +50,19 @@ namespace Companion.Geo.Tests
         }
 
         [Test]
+        public void ATrailsPins_AreTheWindowsNewestEvents()
+        {
+            // Code review, 2026-12-02: the first page in time order pinned the oldest 30 of the last 30 days.
+            var start = new DateTime(2026, 11, 1, 0, 0, 0, DateTimeKind.Utc);
+            JsonNode input = Variables(MemoryHistory.BuildDayEventsRequest(start, start.AddDays(30), null, newestFirst: true))["input"];
+            Assert.AreEqual("time", input["sortBy"].AsString());
+            Assert.AreEqual("desc", input["sortOrder"].AsString(), "newest first");
+            Assert.AreEqual(MemoryHistory.PageSize, input["first"].AsInt());
+            Assert.IsTrue(input["hasLocation"].AsBool(), "pins need a place");
+            Assert.AreEqual("2026-12-01T00:00:00.000Z", input["endTime"].AsString());
+        }
+
+        [Test]
         public void HereBefore_AsksABoxAroundThePoint_NewestFirst_AndThePlacesThere()
         {
             JsonNode v = Variables(MemoryHistory.BuildHereBeforeRequest(PalaceLat, PalaceLon));
@@ -72,10 +85,37 @@ namespace Companion.Geo.Tests
         {
             var start = new DateTime(2026, 11, 1, 0, 0, 0, DateTimeKind.Utc);
             JsonNode input = Variables(MemoryHistory.BuildTrailRequest(start, start.AddDays(30), 20000))["input"];
-            Assert.AreEqual(2000, input["maxPoints"].AsInt());
-            Assert.AreEqual(2000, input["first"].AsInt(), "one page holds them all");
+            Assert.AreEqual(2000, input["first"].AsInt(), "one page of 2,000 holds them all");
+            Assert.AreEqual(1999, input["maxPoints"].AsInt(), "one bucket fewer than the page holds");
             Assert.AreEqual("2026-11-01T00:00:00.000Z", input["startTime"].AsString());
             StringAssert.DoesNotContain("position/range", MemoryHistory.TrailQuery);
+        }
+
+        [Test]
+        public void TheTrailsBuckets_AlwaysFitOnItsPage_WhereverTheWindowStarts()
+        {
+            // Memory's positionTrack: buckets of ceil(span / maxPoints) seconds on a grid of their own, so a window can
+            // touch maxPoints + 1 of them, and a page is the oldest `first`. Asked for maxPoints = first, the 30 days came
+            // to 2,001 buckets (2,592,000 s / 2,000 is exactly 1,296 s) and the newest, now, was cut (code review, 2026-12-02).
+            var windows = new[] { TimeSpan.FromHours(1), TimeSpan.FromHours(24), TimeSpan.FromDays(7), TimeSpan.FromDays(30), TimeSpan.FromHours(23) };
+            var random = new Random(20261202);
+            foreach (TimeSpan window in windows)
+            {
+                for (int i = 0; i < 200; i++)
+                {
+                    DateTime start = new DateTime(2026, 11, 1, 0, 0, 0, DateTimeKind.Utc).AddSeconds(random.Next(0, 86400 * 30));
+                    JsonNode input = Variables(MemoryHistory.BuildTrailRequest(start, start + window))["input"];
+                    int maxPoints = input["maxPoints"].AsInt(), first = input["first"].AsInt();
+                    long span = (long)window.TotalSeconds, bucket = (span + maxPoints - 1) / maxPoints;
+                    long s0 = (long)(start - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalSeconds, s1 = s0 + span;
+                    long touched = (s1 - 1) / bucket - s0 / bucket + 1;
+                    Assert.LessOrEqual(touched, first, window + " from " + start.ToString("o", CultureInfo.InvariantCulture));
+                }
+            }
+            // The 30 days asked as before: 2,001 buckets from a start off the grid.
+            var unaligned = new DateTime(2026, 11, 1, 0, 0, 7, DateTimeKind.Utc);
+            long s = (long)(unaligned - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalSeconds;
+            Assert.AreEqual(2001, (s + 2592000 - 1) / 1296 - s / 1296 + 1, "the cut the old request made");
         }
 
         [Test]
@@ -293,6 +333,38 @@ namespace Companion.Geo.Tests
             video.Preview = new MediaLink("/v/1-poster", Issued);
             Assert.AreEqual(video.Preview, video.ViewerLink);
             Assert.IsTrue(video.IsVideo);
+        }
+
+        [Test]
+        public void AnOriginalTooBigToDecodeHere_IsShownByItsPreview()
+        {
+            // A 50 MP phone photo decodes to 200 MB on the main thread (code review, 2026-12-02).
+            var photo = new MemoryEvent("p")
+            {
+                Media = new MediaLink("/photos/original", Issued),
+                Preview = new MediaLink("/photos/preview", Issued),
+                MediaContentType = "image/jpeg",
+                MediaWidth = 8160,
+                MediaHeight = 6120,
+            };
+            Assert.IsTrue(photo.OriginalTooBig);
+            Assert.AreEqual(photo.Preview, photo.ViewerLink);
+            photo.MediaWidth = 4032;
+            photo.MediaHeight = 3024;
+            Assert.IsFalse(photo.OriginalTooBig, "a phone's usual 12 MP is shown as it is");
+            Assert.AreEqual(photo.Media, photo.ViewerLink);
+            photo.MediaWidth = 6000;
+            photo.MediaHeight = 4000;
+            Assert.AreEqual(photo.Media, photo.ViewerLink, "24 MP, the most decoded");
+            photo.MediaWidth = photo.MediaHeight = 0;
+            Assert.AreEqual(photo.Media, photo.ViewerLink, "a size Memory does not give is no reason to refuse");
+            photo.MediaWidth = 12000;
+            photo.MediaHeight = 9000;
+            photo.Preview = null;
+            Assert.IsNull(photo.ViewerLink, "too big and no preview: nothing the app can show");
+            Assert.IsFalse(photo.HasPicture);
+            Assert.IsTrue(MediaLinks.TooBigToDecode(6001, 4000));
+            Assert.IsFalse(MediaLinks.TooBigToDecode(-1, 99999999));
         }
 
         // ---- Wikipedia's summary ----------------------------------------------------------------------------------------

@@ -11,11 +11,11 @@ This folder holds only what the Compass app uses; the geodesy, placement and pla
 | `Settings/` | `CompassSettings` (sources, radius, simulated position) and the app's `ServiceEndpoints` (CI-Server address) |
 | `Scripts/` | `CompassApp` (per-device sources and the screens), `PlaceLabel`, `CompassUi`, `LaunchOptions`, `SystemKeyboard` |
 | `Scripts/History/` | `HistoryPages` (days, a day's events, an event's card, "Here, before", the trail's windows) and `TrailRibbon` (the trail on the ground) |
-| `Scripts/Photos/` | `CompassMedia` (Memory's and Wikipedia's pictures, scaled and kept in an LRU cache) and `PhotoViewer` |
+| `Scripts/Photos/` | `CompassMedia` (Memory's and Wikipedia's pictures, scaled, turned upright and kept in an LRU cache), `ImageHeader` (a PNG's or JPEG's size and EXIF orientation, read before decoding) and `PhotoViewer` |
 | `Scripts/Search/` | `CompassFilters` (what shows, kept between launches), `FiltersPages`, `SearchPages` (search and a place's card) and `GuideArrow` |
 | `Scripts/Pins/` | `GroundModel` (where the ground is), `EnvironmentDepthSource` and `DepthSnapshot` (environment depth for near pins), `OffscreenArrow` |
 | `Editor/` | Build hooks (Android location permissions and optional features; iOS CoreLocation, CoreMotion and usage string) and the scene maker. The geo package's iOS plug-in comes in by its own `COMPANION_PRODUCT_COMPASS` define constraint |
-| `Tests/Editor/` | Edit-mode tests for the build hooks, the launch options, the picture cache, the filters (`CompassFiltersTests`), and the pins' bands, stacking, depth reading and short status line (`CompassPinsEditTests`) |
+| `Tests/Editor/` | Edit-mode tests for the build hooks, the launch options, the picture cache, headers and EXIF orientation (`CompassMediaTests`), the filters and their credit (`CompassFiltersTests`), and the pins' bands, stacking, depth reading, a phone's ground and short status line (`CompassPinsEditTests`) |
 | `Tests/PlayMode/` | Play-mode tests on a Quest rig pressed with a controller's ray: the sign-in page, and the position and north (the moves, Forget, a typed position, Home's messages, a recentre, the list fitting the panel). The pins' bands, stacking without overlaps, a pin underfoot, a label 60 m away pressed through the panel, and the status band fitting its text (`CompassPinsTests`). A phone's layout, sources and start (`CompassOnAPhoneTests`). History, photos and the typed key against `FakeMemoryServer`, a mock Companion Memory in memory (`CompassHistoryTests`), search, select and filter (`CompassSearchFilterTests`), and pictures of the pages (`CompassScreenshotTests`, written as PNGs when `COMPASS_SCREENSHOT_DIR` is set) |
 
 ## Per device
@@ -52,18 +52,21 @@ Home > History reads the user's own Companion Memory (CI-Server) with the read-o
 - **The days:** the days with events in the last 30 (`activityTimeline`, events only), newest first, eight to a page.
   The timeline cannot filter by place, so a day may have no event with one.
 - **A day:** its events with a place (`search` with `hasLocation`, from local midnight to the next, in time order, 30 at
-  a time; More asks for the next 30 with Memory's cursor). Each day is kept until Refresh.
+  a time; More asks for the next 30 with Memory's cursor). Each day is kept until Refresh. A page Memory did not answer
+  is asked again with Try again (or More).
 - **An event's card:** its title, time, place (and how far from here), source and type, with its thumbnail. Photos opens
   the viewer on its picture, with the day's other pictures before and after it.
 - **Here, before:** the memories within 200 m of the user, newest first, and the places they know there (`search` with a
   box, and `placesNear`). A place Memory names that is farther than 200 m (its own area can reach here) is listed as
   Nearby, with its distance, not as here. Photos here shows their pictures, then the lead images of the nearest
-  Wikipedia articles within 1 km.
-- **The trail:** Trail of the day, or Trail > the last hour, 24 hours, 7 or 30 days, draws `positionTrack` (at most 2,000
-  points: the server merges points into longer buckets to stay under it) as a ribbon on the ground, faint at the
-  window's start and bright at its end, and puts the window's events with a place in the world as pins. A jump over
-  300 m or a gap over 30 minutes starts a new strip. Hide trail takes both away. Never `/position/range`, which has no
-  limit.
+  Wikipedia articles within 1 km. An answer is for where it was asked: more than 100 m away, it is asked again. If Memory does not
+  answer, the page says so and shows nothing from the last place, and Refresh asks again.
+- **The trail:** Trail of the day, or Trail > the last hour, 24 hours, 7 or 30 days, draws `positionTrack` as a ribbon on
+  the ground, faint at the window's start and bright at its end. It is at most 2,000 points on one page: the server
+  merges points into buckets lined up with its own clock, so a window can touch one bucket more than `maxPoints`, and
+  Compass asks for 1,999. The day's events with a place, or a window's newest 30, are put in the world as pins. A jump
+  over 300 m or a gap over 30 minutes starts a new strip. A trail asked for before Compass has a position is laid out at
+  the first one. Hide trail takes the trail and its pins away. Never `/position/range`, which has no limit.
 
 **Pictures:** Memory's `previewUrl` on cards and `mediaUrl` in the viewer (an iPhone's HEIC and a video show their JPEG
 preview). They are fetched from the server's origin under `/static` (never `/api`) with no `Authorization` header and no
@@ -71,6 +74,11 @@ key, as Memory requires; a link older than 270 s (Memory's last 300 s) is re-sig
 a refused one once more. Wikipedia's pictures are the page summary's thumbnail, shown with "Wikipedia, CC BY-SA" and the
 article's link (Open article opens it). Pictures are cut to 256 px for cards and 1,024 px for the viewer and kept in a
 least-recently-used cache of about 50 MB, keyed by the file rather than its signature.
+
+A picture is turned upright by its EXIF orientation. Its size is read from its header first: one over 24 MP is never
+decoded (a 50 MP original would take about 200 MB as RGBA), and the viewer shows the original's preview instead. The
+viewer also falls back to the preview when the original cannot be fetched or decoded. Either way the source line says
+a small preview is shown. Originals up to 24 MP are still decoded on the main thread.
 
 The GraphQL documents are in the geo package (`MemoryHistory`), built against Memory's committed schema; its tests
 check every field against a pinned slice of it and Memory's limits (complexity 150, depth 12).
@@ -87,7 +95,8 @@ check every field against a pinned slice of it and Memory's limits (complexity 1
 - **Kinds of memory:** the kinds of event your Memory has (`eventTypes`).
 
 A filter that is on shows a check mark. Each change applies at once and is kept in the shared settings store
-(`Companion.Compass.Filter.*`). Show everything puts them all back. The status line credits every source that is on.
+(`Companion.Compass.Filter.*`). Show everything puts them all back. The status line credits every source that is on,
+and the source of every place on show whatever the filters say: a pin, the selected place, and Search's results.
 It says each source shortly, a count or why it failed, with OpenStreetMap's three layers as one
 (`PlaceFeed.DescribeShort`), and its band grows to fit, up to seven lines, so the credit on its last line always shows.
 The memories' time range and kinds are asked of Memory too (`mapPins`' `startTime`, `endTime` and `eventTypes`). Places
@@ -132,8 +141,9 @@ its frame, fill and text let a ray through to a label behind them. A phone's tap
 
 **The ground** (`GroundModel`, also under the trail):
 - on a headset tracked from the floor, the tracking space's floor;
-- on a phone, the lowest horizontal AR plane, at least 0.6 m below the camera (Compass adds plane detection, without
-  visuals, on phones);
+- on a phone, the lowest upward-facing AR plane at least 0.6 m below the camera, among those under the viewer or
+  within 3 m of them. AR tracking keeps every plane it found all session, and the lowest could be a lower street or a
+  stairwell far behind (Compass adds plane detection, without visuals, on phones);
 - otherwise the registration's eye height, 1.6 m, below the eyes.
 
 A place with OpenStreetMap's `ele` keeps its own height where the vertical fix is trusted.
@@ -143,6 +153,9 @@ manager (`EnvironmentDepthSource`), as Scan reads it, and runs only while a near
 - **Quest 3 and Android XR:** the left eye's depth view is read back a few times a second, with its pose and field of
   view.
 - **ARCore phones:** the CPU depth image is resampled onto the screen through the camera frame's display matrix.
+
+Each depth image is copied as it is into one of two buffers used in turn, and a sample is turned into metres only
+where a pin asks. A snapshot whose buffer has been filled again gives no depth.
 
 Compass's Quest build doesn't turn on Meta's occlusion feature, which would add the scene permission. Until it does, a
 Quest gives no depth and pins are never faded there. Pulled-in cards are never hidden by depth: they stand in for places

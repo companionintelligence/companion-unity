@@ -366,9 +366,19 @@ namespace Companion.Apps.Compass
             // entry. The full list ran to 346 characters with three failed layers, and the band showed 133 of them.
             string places = _labels.Count + " labels · " + _feed.DescribeShort(SelectedFeedSource);
             // ODbL asks for the attribution wherever OpenStreetMap data is shown, and Wikipedia for its own: every source
-            // that is on is credited, whatever else is filtered. The status band grows to fit, so this last line shows.
+            // that is on is credited, and so is every place on show that the filters would hide (the selected place's pin,
+            // Search's results). The status band grows to fit, so this last line shows.
             return position + " · " + north + (declination.Length > 0 ? " · " + declination : string.Empty) + "\n" + places +
-                   "\n" + _filters.Attribution();
+                   "\n" + _filters.Attribution(ShownSources());
+        }
+
+        /// <summary>Where the places on show come from: the pins, the selected place, and Search's results on screen.</summary>
+        private IEnumerable<PlaceSource> ShownSources()
+        {
+            foreach (PlaceLabel label in _labels.Values) yield return label.Place.Source;
+            if (_selected != null) yield return _selected.Source;
+            if (_search == null) yield break;
+            foreach (SearchPages.Result result in _search.ShownResults) yield return result.Place.Source;
         }
 
         private static string KindName(FixKind kind)
@@ -461,13 +471,16 @@ namespace Companion.Apps.Compass
             _feed.MemoryEventTypes = _filters.EventTypes != null ? _filters.EventTypes.ToList() : null;
         }
 
-        /// <summary>A filter changed: the feed asks again what it now needs, and the labels follow at once.</summary>
+        /// <summary>
+        /// A filter changed: the feed asks again what it now needs (once more after a refresh that is running, which started
+        /// with the old filters), and the labels follow at once.
+        /// </summary>
         private void OnFiltersChanged()
         {
             ConfigureFeed();
             LayOutLabels();
             GeoPoint? here = _session.DevicePosition;
-            if (here.HasValue) _feed.RefreshAsync(here.Value).Forget();
+            if (here.HasValue) _feed.RefreshAfterChangeAsync(here.Value).Forget();
         }
 
         // ---- Selection ----------------------------------------------------------------------------------------------
@@ -681,7 +694,8 @@ namespace Companion.Apps.Compass
             EnsureTrailSource();
             _history.ForgetAnswers();
             GeoPoint? here = _session.DevicePosition;
-            if (here.HasValue && _memory.IsConfigured && settings != null && settings.memories) _ = _feed.RefreshAsync(here.Value);
+            // A refresh running now asked with the old address or key: once more after it.
+            if (here.HasValue && _memory.IsConfigured && settings != null && settings.memories) _ = _feed.RefreshAfterChangeAsync(here.Value);
         }
 
         /// <summary>The ground's height in the geo session's content frame (east-up-north): see <see cref="GroundModel"/>.</summary>

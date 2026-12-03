@@ -148,6 +148,82 @@ namespace Companion.Apps.Compass.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator AFilterChangedWhileMemoryIsAsked_IsAskedForOnceItAnswers()
+        {
+            yield return StartCompass(memories: true);
+            yield return Until(() => MemoryPins().Count > 0 && !_app.Feed.IsRefreshing, 5f, "the memories' pins");
+
+            // Memory is slow with the past week, and the past day is picked meanwhile.
+            _server.Held.Add("CompanionCompassMemories");
+            yield return Press("Filters");
+            yield return Press("Memories from: any time");
+            yield return Press("The past week");
+            yield return Until(() => Math.Abs(DaysBack(LastMemoriesAsk()) - 7) < 0.01, 5f, "the past week asked");
+            int asked = _server.Operations("CompanionCompassMemories").Count;
+            Assert.IsTrue(_app.Feed.IsRefreshing, "Memory has not answered");
+            yield return Press("The past day");
+            Assert.AreEqual(asked, _server.Operations("CompanionCompassMemories").Count, "one ask at a time");
+
+            // The change made meanwhile was lost: the past week's pins stayed until the next refresh, 15 minutes or 500 m
+            // later (code review, 2026-12-02).
+            _server.Held.Remove("CompanionCompassMemories");
+            _server.Release();
+            yield return Until(() => _server.Operations("CompanionCompassMemories").Count == asked + 1 && !_app.Feed.IsRefreshing, 5f,
+                "the past day, asked once the past week was answered");
+            Assert.AreEqual(1, DaysBack(LastMemoriesAsk()), 0.01, "Memory is asked for the past day");
+            DateTime since = DateTime.UtcNow.AddDays(-1).AddMinutes(-1);
+            Assert.IsTrue(MemoryPins().All(p => p.WhenUtc.HasValue && p.WhenUtc >= since), "the past day's pins only");
+        }
+
+        private FakeMemoryServer.Request LastMemoriesAsk() => _server.Operations("CompanionCompassMemories").LastOrDefault();
+
+        /// <summary>How many days back a memories ask reached: NaN for none, or one with no start.</summary>
+        private static double DaysBack(FakeMemoryServer.Request request)
+        {
+            string start = request?.Variables["startTime"].AsString();
+            if (start == null) return double.NaN;
+            return (DateTime.UtcNow - DateTime.Parse(start, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal)).TotalDays;
+        }
+
+        [UnityTest]
+        public IEnumerator OpenStreetMapIsCredited_WhileAPlaceOfItsIsOnShow_WithItsLayersOff()
+        {
+            yield return StartCompass(memories: false);
+            PutPlaces();
+            yield return Labels(5, "every place labelled");
+            yield return Press("Filters");
+            yield return Press("Sources");
+            foreach (string layer in new[] { "OSM nature", "OSM infrastructure", "OSM buildings" }) yield return Press(layer);
+            yield return Labels(3, "the park's and the gate's labels gone");
+            yield return new WaitForSecondsRealtime(0.6f); // the status line is refreshed twice a second
+            StringAssert.DoesNotContain(OsmCredit, Status(), "nothing of OpenStreetMap's on show");
+
+            // Search lists every place fetched, whatever the filters say, and a picked place keeps its pin: both showed an
+            // OpenStreetMap place with no credit (code review, 2026-12-02).
+            yield return Press("Back");
+            yield return Press("Back");
+            yield return Press("Search");
+            _app.TypedSearchForTests("south gate");
+            yield return null;
+            StringAssert.StartsWith("South Gate · ", ListNames()[0]);
+            yield return new WaitForSecondsRealtime(0.6f);
+            StringAssert.Contains(OsmCredit, Status(), "a result from OpenStreetMap");
+
+            yield return Press(ListButtons()[0]);
+            Assert.AreEqual("osm_gate", _app.Selected.Id);
+            yield return new WaitForSecondsRealtime(0.6f);
+            CollectionAssert.Contains(LabelNames(), "South Gate", "the picked place keeps its pin");
+            StringAssert.Contains(OsmCredit, Status(), "a picked place from OpenStreetMap");
+
+            yield return Press("Clear");
+            yield return Press("Back");
+            yield return new WaitForSecondsRealtime(0.6f);
+            StringAssert.DoesNotContain(OsmCredit, Status(), "nothing of OpenStreetMap's on show again");
+        }
+
+        private const string OsmCredit = "© OpenStreetMap contributors";
+
+        [UnityTest]
         public IEnumerator ASearch_FindsPlacesAndMemories_WithHowFarAndWhichWay_AndPickingOneSelectsIt()
         {
             yield return StartCompass(memories: false);

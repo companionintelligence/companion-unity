@@ -104,16 +104,21 @@ namespace Companion.Geo.History
 
         /// <summary>
         /// The link the photo viewer shows: the original when it is an image the app can decode, else the preview (a
-        /// video's poster, the JPEG of an iPhone's HEIC, a file of unknown type). Null when there is neither.
+        /// video's poster, the JPEG of an iPhone's HEIC, a file of unknown type, an original too big to decode on the
+        /// device). Null when there is neither.
         /// </summary>
         public MediaLink ViewerLink
         {
             get
             {
-                bool originalDecodes = Media != null && MediaLinks.IsImage(MediaContentType) && !MediaLinks.NeedsJpegPreview(MediaContentType);
+                bool originalDecodes = Media != null && MediaLinks.IsImage(MediaContentType) && !MediaLinks.NeedsJpegPreview(MediaContentType) &&
+                                       !OriginalTooBig;
                 return originalDecodes ? Media : Preview;
             }
         }
+
+        /// <summary>An original Memory says is over <see cref="MediaLinks.MaxDecodePixels"/>: its preview is shown instead.</summary>
+        public bool OriginalTooBig => MediaLinks.TooBigToDecode(MediaWidth, MediaHeight);
 
         /// <summary>The link a card's thumbnail shows: the preview, else the original image.</summary>
         public MediaLink ThumbnailLink => Preview ?? ViewerLink;

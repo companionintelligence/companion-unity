@@ -107,6 +107,15 @@ namespace Companion.Geo.Unity
             return QueryAsync(MemoryHistory.BuildDayEventsRequest(startUtc, endUtc, after, first), json => MemoryHistory.ParseEvents(json, issued), cancel);
         }
 
+        /// <summary>The newest <paramref name="first"/> events with a location between two instants, newest first.</summary>
+        public Task<MemoryAnswer<EventPage>> NewestEventsBetweenAsync(DateTime startUtc, DateTime endUtc, int first = MemoryHistory.PageSize,
+            CancellationToken cancel = default)
+        {
+            DateTime issued = UtcNow();
+            return QueryAsync(MemoryHistory.BuildDayEventsRequest(startUtc, endUtc, null, first, newestFirst: true),
+                json => MemoryHistory.ParseEvents(json, issued), cancel);
+        }
+
         /// <summary>Events near a point, newest first, and the places the user knows there ("Here, before").</summary>
         public Task<MemoryAnswer<HereBefore>> HereBeforeAsync(GeoPoint here, double radiusM = MemoryHistory.HereBeforeRadiusM, CancellationToken cancel = default)
         {

@@ -308,13 +308,28 @@ namespace Companion.Apps.Compass
             return string.Join("\n", lines);
         }
 
-        /// <summary>The credit every source shown asks for (ODbL for OpenStreetMap; Wikipedia's CC BY-SA).</summary>
-        public string Attribution()
+        /// <summary>
+        /// The credit the places ask for (ODbL for OpenStreetMap; Wikipedia's CC BY-SA): every source that is on, and the
+        /// source of every place on show whatever the filters say (<paramref name="shown"/>). A selected place keeps its pin
+        /// and Search lists every place fetched, so an OpenStreetMap place could show with the layers off and no credit
+        /// (code review, 2026-12-02).
+        /// </summary>
+        public string Attribution(IEnumerable<PlaceSource> shown = null)
         {
+            bool wikipedia = Has(Source.Wikipedia), osm = OverpassParts.Count > 0, memory = Has(Source.Memories);
+            if (shown != null)
+            {
+                foreach (PlaceSource source in shown)
+                {
+                    if (source == PlaceSource.Wikipedia) wikipedia = true;
+                    else if (source == PlaceSource.OpenStreetMap) osm = true;
+                    else if (source == PlaceSource.Memory) memory = true;
+                }
+            }
             var parts = new List<string>();
-            if (Has(Source.Wikipedia)) parts.Add("Wikipedia");
-            if (OverpassParts.Count > 0) parts.Add("© OpenStreetMap contributors");
-            if (Has(Source.Memories)) parts.Add("your Memory");
+            if (wikipedia) parts.Add("Wikipedia");
+            if (osm) parts.Add("© OpenStreetMap contributors");
+            if (memory) parts.Add("your Memory");
             return parts.Count == 0 ? "No place sources on (Filters)" : "Places from " + JoinAnd(parts);
         }
 

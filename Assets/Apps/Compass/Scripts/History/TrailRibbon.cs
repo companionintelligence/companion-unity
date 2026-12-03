@@ -12,7 +12,8 @@ namespace Companion.Apps.Compass
     /// <c>positionTrack</c>, shaded from faint (the window's start) to bright (its end). It lies in the geo session's
     /// east-up-north content, so it stays put as the user walks, and is laid out again when the floating origin moves. A
     /// jump longer than <see cref="BreakAfterM"/> or a gap longer than <see cref="BreakAfter"/> starts a new strip rather
-    /// than a line across places never walked. Hidden until the session has a position and north.
+    /// than a line across places never walked. Hidden until the session has a position and north; a trail given before
+    /// the first position is laid out as soon as there is one.
     /// </summary>
     [DisallowMultipleComponent]
     public sealed class TrailRibbon : MonoBehaviour
@@ -35,12 +36,16 @@ namespace Companion.Apps.Compass
         private MeshRenderer _renderer;
         private Material _material;
         private Vector3 _viewerAtBuild;
+        private bool _waitingForPosition;
 
         /// <summary>The points shown (after the server's limit), and how many strips they make.</summary>
         public int PointCount => _points.Count;
         public int StripCount { get; private set; }
         public int VertexCount => _mesh != null ? _mesh.vertexCount : 0;
         public bool IsShown => _points.Count > 0;
+
+        /// <summary>The points came before the session had a position: they are laid out once it has one.</summary>
+        public bool WaitingForPosition => _waitingForPosition;
 
         /// <summary>
         /// A ribbon under <paramref name="session"/>'s content root. <paramref name="groundY"/> gives the ground's height in
@@ -94,16 +99,28 @@ namespace Companion.Apps.Compass
 
         private void LateUpdate()
         {
+            // The first fix makes the floating origin without moving it, so OriginMoved never comes for it: a trail drawn
+            // before the first position stayed empty until the origin next moved, 1 km later (code review, 2026-12-02).
+            if (_waitingForPosition && _session != null && _session.Estimate.HasPosition) Rebuild();
             if (_renderer != null) _renderer.enabled = _points.Count > 1 && _session != null && _session.Estimate.IsPlaced;
         }
 
-        /// <summary>Lays the ribbon out again from its points, in the content root's current frame.</summary>
+        /// <summary>
+        /// Lays the ribbon out again from its points, in the content root's current frame. Without a position yet it waits
+        /// for one (<see cref="WaitingForPosition"/>).
+        /// </summary>
         public void Rebuild()
         {
             if (_mesh == null) return;
             _mesh.Clear();
             StripCount = 0;
-            if (_points.Count < 2 || _session == null || !_session.Estimate.HasPosition) return;
+            _waitingForPosition = false;
+            if (_points.Count < 2 || _session == null) return;
+            if (!_session.Estimate.HasPosition)
+            {
+                _waitingForPosition = true;
+                return;
+            }
 
             float ground = (_groundY != null ? _groundY() : 0f) + LiftM;
             // Where the viewer stands in the content frame, for the widths.

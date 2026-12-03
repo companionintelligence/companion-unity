@@ -126,6 +126,33 @@ namespace Companion.Core.Tests
         }
 
         [Test]
+        public void AnIconButton_SaysWhetherALabelStaysOnOneLine_AsItsLayoutDoes()
+        {
+            var camera = new GameObject("Camera", typeof(Camera)).GetComponent<Camera>();
+            camera.transform.SetParent(_root.transform, false);
+            var panel = WorldPanel.Create("Companion Scan", new Vector2(300f, 260f), DisplayKind.VideoPassthrough, camera, PanelStyle.Handheld);
+            panel.transform.SetParent(_root.transform, false);
+            Button button = WorldUi.AddButton(panel.Content, "Type", "bed", panel.Theme, 9, UiIcon.Tag, ButtonTone.Normal, 13f, 6f);
+            WorldUi.Stretch((RectTransform)button.transform, Vector2.zero, Vector2.zero, Vector2.zero, new Vector2(60f, 26f));
+            var icon = button.GetComponent<IconButton>();
+            icon.Layout();
+            Assert.IsTrue(icon.FitsOnOneLine("bed"));
+            Assert.IsTrue(icon.FitsOnOneLine(""), "no text is no second line");
+            Assert.IsFalse(icon.FitsOnOneLine("refrigerators and dishwashers"), "far too long for the button");
+            // What it says is what Layout does with the label: one line (a size smaller if need be), or wrapped.
+            foreach (string text in new[] { "bed", "lamp", "nightstand", "refrigerator", "air conditioner", "refrigerators and dishwashers" })
+            {
+                bool fits = icon.FitsOnOneLine(text);
+                icon.SetLabel(text);
+                Assert.AreEqual(fits, icon.Label.horizontalOverflow == HorizontalWrapMode.Overflow, "\"" + text + "\"");
+            }
+            Assert.AreEqual(HorizontalWrapMode.Wrap, icon.Label.horizontalOverflow, "the long label wraps");
+            // The room is the button's as it is now: a wider one keeps more on one line.
+            WorldUi.Stretch((RectTransform)button.transform, Vector2.zero, Vector2.zero, Vector2.zero, new Vector2(300f, 26f));
+            Assert.IsTrue(icon.FitsOnOneLine("refrigerator"));
+        }
+
+        [Test]
         public void HandOutlineShader_IsInAResourcesFolder_AndCompiles()
         {
             Shader shader = Shader.Find(HandOutline.ShaderName);

@@ -7,6 +7,7 @@ using Companion.Core.UI;
 using Companion.Core.XR;
 using Companion.Perception;
 using Companion.Perception.Tagging;
+using Companion.Perception.Vocabulary;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.InputSystem;
@@ -269,6 +270,11 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             Assert.IsTrue(ScanTestScene.FindButton("Row name").interactable);
             yield return Tap(type, "the type row");
             Assert.AreEqual("TagType", app.Page, "the type row opens the types");
+            Assert.AreEqual("Furniture", app.Panel.Title.text, "on the chair's own group");
+            yield return Tap("Back");
+            Assert.AreEqual("What is it?", app.Panel.Title.text, "Back shows all the groups");
+            yield return Tap("Group Architecture");
+            Assert.AreEqual("Architecture", app.Panel.Title.text, "a group's chip opens its types");
             Button window = null;
             yield return FindTypeChip("window", b => window = b);
             Assert.IsTrue(window.interactable);
@@ -305,6 +311,64 @@ namespace Companion.Apps.Scan.Tests.PlayMode
                 yield return Tap(next, "the next types");
             }
             Assert.Fail("no " + label + " among the types");
+        }
+
+        [UnityTest]
+        public IEnumerator EveryGroupsTypes_KeepTheirWordsWhole_InPortrait() => GroupTypesKeepTheirWordsWhole(true);
+
+        [UnityTest]
+        public IEnumerator EveryGroupsTypes_KeepTheirWordsWhole_InLandscape() => GroupTypesKeepTheirWordsWhole(false);
+
+        /// Each group's types on a phone's screen: four across, or three where four would break a word in two (on a phone
+        /// held upright, "nightstand" was); no word broken over two lines; every type on a page, in order; ‹ › only for a
+        /// group that needs two pages.
+        private IEnumerator GroupTypesKeepTheirWordsWhole(bool portrait)
+        {
+            yield return LoadPhone(portrait);
+            ScanApp app = ScanTestScene.App();
+            string tag = AddTag(app);
+            app.enabled = false;
+            app.FrozenForTests = true;
+            foreach (TagGroup group in TagGroups.All.Where(g => g != TagGroup.Other))
+            {
+                app.ShowTagPageForTests(tag, "TagType", group.ToString());
+                yield return null;
+                IReadOnlyList<string> types = TagGroups.Choices(group);
+                string where = group + " (" + (portrait ? "upright" : "sideways") + ")";
+                // Back is a quarter of the row wide: three across only where a word would not fit four across.
+                var back = app.ButtonsByPage()["TagType"].Single(b => b.name == "Back").GetComponent<IconButton>();
+                bool wordsFitFour = types.SelectMany(t => t.Split(' ')).All(back.FitsOnOneLine);
+                int across = wordsFitFour ? 4 : 3;
+                if (!portrait) Assert.AreEqual(4, across, where + ": a phone on its side has room for four across");
+                if (portrait && group == TagGroup.Furniture) Assert.AreEqual(3, across, where + ": four across broke \"nightstand\" in two");
+                var seen = new List<string>();
+                for (int page = 1; ; page++)
+                {
+                    IReadOnlyList<Button> buttons = app.ButtonsByPage()["TagType"];
+                    foreach (Button chip in buttons.Where(b => b.name.StartsWith("Label ")))
+                    {
+                        var rect = (RectTransform)chip.transform;
+                        var button = chip.GetComponent<IconButton>();
+                        string text = button.Label.text;
+                        string what = where + ": \"" + text + "\"";
+                        Assert.AreEqual(1f / across, rect.anchorMax.x - rect.anchorMin.x, 1e-4f, what + " is not one of " + across + " across");
+                        foreach (string word in text.Split(' ')) Assert.IsTrue(button.FitsOnOneLine(word), what + ": \"" + word + "\" is broken in two");
+                        if (!text.Contains(" ")) Assert.AreEqual(HorizontalWrapMode.Overflow, button.Label.horizontalOverflow, what + " is not on one line");
+                        seen.Add(text);
+                    }
+                    Button next = buttons.FirstOrDefault(b => b.name == "Next");
+                    if (seen.Count >= types.Count)
+                    {
+                        Assert.AreEqual(page > 1, next != null, group + ": ‹ › are there only for a group of more than one page");
+                        break;
+                    }
+                    Assert.IsTrue(next != null && next.interactable, group + ": › shows the rest of its types");
+                    Assert.Less(page, 5, group + " has too many pages");
+                    next.onClick.Invoke();
+                    yield return null;
+                }
+                CollectionAssert.AreEqual(types, seen, group + ": every type, once and in order");
+            }
         }
 
         [UnityTest]
@@ -469,7 +533,7 @@ namespace Companion.Apps.Scan.Tests.PlayMode
                                                 "Status/Back", "Consent/Allow", "Consent/Decline", "Settings/Back", "Settings/EditServer",
                                                 "Settings/ResetServer", "Settings/Backend", "Settings/EditDetection",
                                                 "Settings/ClearDetection", "Settings/Withdraw", "Tag/Done", "Tag/Confirm",
-                                                "Tag/Delete", "Tag/Row type", "Tag/Row name", "TagType/Back", "TagType/Other", "TagType/Label chair",
+                                                "Tag/Delete", "Tag/Row type", "Tag/Row name", "TagType/Back", "TagType/Other", "TagType/Group Furniture",
                                                 "TagField/Back", "TagField/StepUp", "TagField/Done", "TagAdd/Back", "TagAdd/OwnField",
                                                 "TagNewType/Back", "TagNewType/Type float", "Placing/Cancel" }, pressed);
         }

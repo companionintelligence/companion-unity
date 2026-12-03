@@ -109,17 +109,14 @@ namespace Companion.Core.UI
             }
             float icon = Mathf.Min(_iconSize, height - _padding);
             float gap = hasLabel ? _gap : 0f;
-            float room = Mathf.Max(0f, width - 2f * _padding - icon - gap);
+            float room = LabelRoom(width, height);
             // One line: a label too long for the room gets a smaller size (down to three quarters), not a second line.
             bool fits = true;
             if (hasLabel)
             {
                 if (_fontSize <= 0) _fontSize = Label.fontSize;
                 Label.resizeTextForBestFit = false;
-                Label.fontSize = _fontSize;
-                float preferred = PreferredLabelWidth();
-                if (preferred > room && preferred > 0f)
-                    Label.fontSize = Mathf.Max(Mathf.CeilToInt(_fontSize * 0.75f), Mathf.FloorToInt(_fontSize * room / preferred));
+                Label.fontSize = SizeFor(Label.text, room);
                 fits = PreferredLabelWidth() <= room;
                 // A label that fits stays on one line even if the glyphs come out a hair wider when drawn.
                 Label.horizontalOverflow = fits ? HorizontalWrapMode.Overflow : HorizontalWrapMode.Wrap;
@@ -140,16 +137,13 @@ namespace Companion.Core.UI
         /// </summary>
         private void LayoutStacked(float width, float height, bool hasLabel)
         {
-            float room = Mathf.Max(1f, width - _padding);
+            float room = LabelRoom(width, height);
             float line = 0f, gap = 0f;
             if (hasLabel)
             {
                 if (_fontSize <= 0) _fontSize = Label.fontSize;
                 Label.resizeTextForBestFit = false;
-                Label.fontSize = _fontSize;
-                float preferred = PreferredLabelWidth();
-                if (preferred > room && preferred > 0f)
-                    Label.fontSize = Mathf.Max(Mathf.CeilToInt(_fontSize * 0.75f), Mathf.FloorToInt(_fontSize * room / preferred));
+                Label.fontSize = SizeFor(Label.text, room);
                 Label.horizontalOverflow = PreferredLabelWidth() <= room ? HorizontalWrapMode.Overflow : HorizontalWrapMode.Wrap;
                 line = Label.fontSize * 1.3f;
                 gap = Mathf.Max(1f, _fontSize * 0.25f);
@@ -173,18 +167,58 @@ namespace Companion.Core.UI
             rect.anchoredPosition = new Vector2(centre, bottom);
         }
 
-        /// <summary>The label's width in canvas units, measured at a fine pixel scale (glyph advances are rounded to whole
-        /// pixels, so a measure at the canvas's scale before it is set would be coarse), with a small margin.</summary>
-        private float PreferredLabelWidth()
+        /// <summary>
+        /// True when <see cref="Layout"/> would keep <paramref name="text"/> on one line as this button's label, the button
+        /// as large as it is now: at the label's own size, or a smaller one down to three quarters of it. A longer text is
+        /// wrapped, a word broken where it has no space, so a grid can ask before it lays out labels whether its columns
+        /// are wide enough for them.
+        /// </summary>
+        public bool FitsOnOneLine(string text)
+        {
+            if (Label == null || string.IsNullOrEmpty(text)) return true;
+            Rect rect = ((RectTransform)transform).rect;
+            bool hasIcon = Icon != null && Icon.enabled && Icon.sprite != null;
+            if (!hasIcon)
+            {
+                // A label alone fills the button but for half the padding at each side, at the size best fit gives it.
+                int smallest = Label.resizeTextForBestFit ? Label.resizeTextMinSize : Label.fontSize;
+                return PreferredWidth(text, smallest) <= rect.width - _padding;
+            }
+            float room = LabelRoom(rect.width, rect.height);
+            return PreferredWidth(text, SizeFor(text, room)) <= room;
+        }
+
+        /// <summary>The width a label has in a button <paramref name="width"/> by <paramref name="height"/>: beside the icon
+        /// and the gap after it, or under the icon when stacked.</summary>
+        private float LabelRoom(float width, float height) =>
+            Stacked ? Mathf.Max(1f, width - _padding) : Mathf.Max(0f, width - 2f * _padding - Mathf.Min(_iconSize, height - _padding) - _gap);
+
+        /// <summary>The size a label of <paramref name="text"/> gets in <paramref name="room"/>: its own, or for a text too
+        /// long at its own a smaller one, down to three quarters of it.</summary>
+        private int SizeFor(string text, float room)
+        {
+            int own = _fontSize > 0 ? _fontSize : Label.fontSize;
+            float preferred = PreferredWidth(text, own);
+            if (preferred <= room || preferred <= 0f) return own;
+            return Mathf.Max(Mathf.CeilToInt(own * 0.75f), Mathf.FloorToInt(own * room / preferred));
+        }
+
+        private float PreferredLabelWidth() => PreferredWidth(Label.text, Label.fontSize);
+
+        /// <summary>The width of <paramref name="text"/> in the label's font at <paramref name="fontSize"/>, in canvas units,
+        /// measured at a fine pixel scale (glyph advances are rounded to whole pixels, so a measure at the canvas's scale
+        /// before it is set would be coarse), with a small margin.</summary>
+        private float PreferredWidth(string text, int fontSize)
         {
             const float measureScale = 8f;
             if (s_generator == null) s_generator = new TextGenerator();
             TextGenerationSettings settings = Label.GetGenerationSettings(Vector2.zero);
+            settings.fontSize = fontSize;
             settings.resizeTextForBestFit = false;
             settings.horizontalOverflow = HorizontalWrapMode.Overflow;
             settings.generateOutOfBounds = true;
             settings.scaleFactor = measureScale;
-            return s_generator.GetPreferredWidth(Label.text, settings) / measureScale * 1.04f + 0.5f;
+            return s_generator.GetPreferredWidth(text, settings) / measureScale * 1.04f + 0.5f;
         }
 
         private static void PlaceLeftMiddle(RectTransform rect, float left, float width, float height)

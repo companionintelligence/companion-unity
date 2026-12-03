@@ -4,6 +4,7 @@ using System.Linq;
 using Companion.Core.Devices;
 using Companion.Core.UI;
 using Companion.Core.XR;
+using Companion.Perception;
 using Companion.Perception.Facts;
 using Companion.Perception.Tagging;
 using NUnit.Framework;
@@ -95,7 +96,7 @@ namespace Companion.Apps.Scan.Tests.PlayMode
         }
 
         [UnityTest]
-        public IEnumerator TheType_IsChosenFromChips_OrNamedWithOther_AndCancelLeavesOther()
+        public IEnumerator TheType_IsChosenFromAGroupsChips_OrNamedWithOther_AndCancelLeavesOther()
         {
             yield return LoadPhone();
             ScanApp app = ScanTestScene.App();
@@ -106,11 +107,37 @@ namespace Companion.Apps.Scan.Tests.PlayMode
 
             Press("Row type");
             Assert.AreEqual("TagType", app.Page);
-            Assert.AreEqual(ButtonTone.Primary, ScanTestScene.FindButton("Label chair").GetComponent<IconButton>().Tone, "the type now stands out");
-            Assert.IsNotNull(ScanTestScene.FindButton("Label monitor"), "the vision model's nouns are offered");
+            Assert.AreEqual("Furniture", app.Panel.Title.text, "the types open on the group of the tag's type: nobody picks it");
+            Assert.AreEqual(ButtonTone.Primary, ScanTestScene.FindButton("Label chair").GetComponent<IconButton>().Tone, "the type stands out in its group");
+            Assert.IsNotNull(ScanTestScene.FindButton("Label bookcase"), "the group's types are offered");
+            Assert.IsNull(ScanTestScene.FindButton("Label monitor"), "and only its own");
+            Assert.IsNull(ScanTestScene.FindButton("Group Decor"), "the groups wait for Back");
+
+            Press("Back");
+            Assert.AreEqual("TagType", app.Page);
+            Assert.AreEqual("What is it?", app.Panel.Title.text, "Back goes from a group to all the groups");
+            foreach (string group in new[] { "Architecture", "Furniture", "Decor", "Devices", "Appliances", "Stuff" })
+            {
+                Assert.IsNotNull(ScanTestScene.FindButton("Group " + group), group + " is offered");
+            }
+            Assert.IsNull(ScanTestScene.FindButton("Group Other"), "Other is the button that names any type");
+            Assert.IsNull(ScanTestScene.FindButton("Label lamp"), "a group's types wait for their group");
+
+            Press("Group Devices");
+            Assert.IsNotNull(ScanTestScene.FindButton("Label monitor"), "a monitor is a device");
+            Press("Back");
+            Press("Group Decor");
             Press("Label lamp");
             Assert.AreEqual("lamp", item.Label);
             Assert.AreEqual("Tag", app.Page, "a chip sets the type and the sheet is back");
+            Assert.AreEqual("Row type: Type = lamp", Row(app, "Row type"), "the sheet says the type; its group is only where the page finds it");
+
+            Press("Row type");
+            Assert.AreEqual("Decor", app.Panel.Title.text, "the type page opens on the new type's group");
+            Assert.AreEqual(ButtonTone.Primary, ScanTestScene.FindButton("Label lamp").GetComponent<IconButton>().Tone);
+            Press("Back");
+            Press("Back");
+            Assert.AreEqual("Tag", app.Page, "and Back from the groups is the sheet");
 
             Press("Row type");
             Press("Other");
@@ -120,11 +147,55 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             app.TypeForTests("hat stand");
             Assert.AreEqual("hat stand", item.Label, "a type of the person's own");
             Assert.AreEqual(LabelSource.User, item.LabelSource);
+            Assert.AreEqual("Row type: Type = hat stand", Row(app, "Row type"));
 
             Press("Row type");
+            Assert.AreEqual("What is it?", app.Panel.Title.text, "a type in no group opens on the groups");
             Press("Other");
             app.TypeForTests(null);
             Assert.AreEqual("other", item.Label, "cancelled, it stays other");
+        }
+
+        [UnityTest]
+        public IEnumerator TheTypePage_OpensOnTheGroupOfTheTagsType_WhoeverGaveTheType()
+        {
+            yield return LoadPhone();
+            ScanApp app = ScanTestScene.App();
+            app.Pinner.Book.Recording = true;
+            Vector3 at = CompanionRig.Instance.Head.position + new Vector3(-0.3f, -0.2f, 1.2f);
+            TaggedObject fridge = app.Pinner.Book.ObserveTrack(7, "refrigerator", 0.9, new Vec3(at.x, at.y, at.z), null, null);
+            Assert.AreEqual(LabelSource.Vision, fridge.LabelSource, "the vision model tagged it");
+            app.ShowTagForTests(TagBook.TrackKey(7));
+            yield return null;
+
+            Assert.AreEqual("Row type: Type · AI = refrigerator", Row(app, "Row type"), "the sheet says the type, not its group");
+            Press("Row type");
+            Assert.AreEqual("Appliances", app.Panel.Title.text, "a refrigerator's group follows from its type");
+            Assert.AreEqual(ButtonTone.Primary, ScanTestScene.FindButton("Label refrigerator").GetComponent<IconButton>().Tone);
+            Press("Back");
+            Assert.AreEqual("What is it?", app.Panel.Title.text, "Back shows all the groups");
+            Assert.AreEqual("refrigerator", fridge.Label, "looking changes nothing");
+            Assert.AreEqual(LabelSource.Vision, fridge.LabelSource);
+
+            // A detector's word for a type the table knows by another ("dining table" is a table) opens on that type's group.
+            app.Pinner.Book.ObserveTrack(8, "dining table", 0.9, new Vec3(at.x + 0.6f, at.y, at.z), null, null);
+            app.ShowTagForTests(TagBook.TrackKey(8));
+            yield return null;
+            Press("Row type");
+            Assert.AreEqual("Furniture", app.Panel.Title.text);
+            Assert.IsNotNull(ScanTestScene.FindButton("Label table"));
+
+            // The page with the type opens, though it is the last of its group's types.
+            string cable = AddTag(app, "cable", 0.3f);
+            app.ShowTagForTests(cable);
+            yield return null;
+            Press("Row type");
+            Assert.AreEqual("Stuff", app.Panel.Title.text);
+            Button chip = ScanTestScene.FindButton("Label cable");
+            Assert.IsNotNull(chip, "the tag's type is shown");
+            Assert.AreEqual(ButtonTone.Primary, chip.GetComponent<IconButton>().Tone);
+            Button previous = ScanTestScene.FindButton("Previous");
+            if (previous != null) Assert.IsTrue(previous.IsInteractable(), "on the group's last page, when it has more than one");
         }
 
         [UnityTest]

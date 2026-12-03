@@ -7,7 +7,6 @@ using Companion.Capture;
 using Companion.Core.Settings;
 using Companion.Core.UI;
 using Companion.Perception.Facts;
-using Companion.Perception.Scene;
 using Companion.Perception.Tagging;
 using Companion.Perception.Vocabulary;
 using UnityEngine;
@@ -21,7 +20,11 @@ namespace Companion.Apps.Scan
     /// once they have a value; "+ Add field" adds one. A value the vision model or a measurement gave says so beside its
     /// name ("Colour · AI"), until a person sets it. A yes/no field flips with a tap; a field that can go has a × beside
     /// it (tap twice). Done, Confirm and Delete along the bottom, and More when the rows need more than one page.</item>
-    /// <item>TagType: what the object is, as chips (the vision model's nouns first), and Other, which names any type.</item>
+    /// <item>TagType: what the object is. It opens on the types of the tag's own group, its type lit: the group follows
+    /// from the type (a chair's is Furniture, TagVocabulary.GroupOf) and is only where the page finds a type, never a
+    /// field of the tag. Back shows all the groups (Architecture, Furniture, Decor, Devices, Appliances, Stuff), with the
+    /// tag's own type and the vision model's to keep with one tap; a type in no group opens there. Other names any
+    /// type.</item>
     /// <item>TagField: one field's editor, by its kind: chips for words and choices, − and + for numbers and days, the
     /// keyboard only for names and new text. Choosing a chip sets it at once; steps are set with Done.</item>
     /// <item>TagAdd: the fields to add: the person's own (remembered on this device, the ones used on this type first),
@@ -172,6 +175,10 @@ namespace Companion.Apps.Scan
         private string _newFieldName;
         private int _sheetPage;
         private int _chipPage;
+        /// The group the type page shows the types of; null for the groups.
+        private TagGroup? _typeGroup;
+        /// Set as the type page opens on the tag's own group: its build turns to the page that holds the tag's type.
+        private bool _findOwnType;
         private int _rowsThatFit = 3;
         private string _sheetSignature;
         private TagFieldMemory _fieldMemory;
@@ -202,6 +209,8 @@ namespace Companion.Apps.Scan
         {
             _sheetPage = 0;
             _chipPage = 0;
+            _typeGroup = null;
+            _findOwnType = false;
             _edit = null;
             _confirmRemove = null;
             _confirmDelete = false;
@@ -530,6 +539,10 @@ namespace Companion.Apps.Scan
         private void OpenTagPage(Mode mode)
         {
             _chipPage = 0;
+            // The type page opens on the tag's own group, found from its type alone (a chair's is Furniture); a type in
+            // no group opens on the groups.
+            _typeGroup = mode == Mode.TagType ? OwnGroup(TagItem) : null;
+            _findOwnType = _typeGroup.HasValue;
             _confirmRemove = null;
             Show(mode);
         }
@@ -850,43 +863,106 @@ namespace Companion.Apps.Scan
 
         // ── The type ─────────────────────────────────────────────────────────────────────────────────────────────────
 
-        /// The types to choose from: the tag's own and the vision model's first, the headset's quick list, the vision
-        /// model's nouns, then the rest of the vocabulary's things (a synonym of one already listed is left out).
-        private static List<string> TypeChoices(TaggedObject item)
+        /// The groups the type page opens on, in order (TagGroups.All): Other is not among them, it is the Other button,
+        /// which names any type.
+        private static readonly TagGroup[] TypeGroups = TagGroups.All.Where(g => g != TagGroup.Other).ToArray();
+
+        /// The group the type page opens on: the one the tag's type is in (Furniture for a chair, TagVocabulary.GroupOf),
+        /// or null for a type in no group ("other", a name a person made up). The tag never keeps it and never sends it:
+        /// its type alone says it, so a chair the vision model found is in Furniture as one a person tagged is.
+        private static TagGroup? OwnGroup(TaggedObject item)
+        {
+            if (item == null) return null;
+            TagGroup group = TagVocabulary.Default.GroupOf(item.Label);
+            return group == TagGroup.Other ? (TagGroup?)null : group;
+        }
+
+        /// The groups page's quick picks: the tag's own type and the vision model's, when they name something.
+        private static List<string> QuickTypes(TaggedObject item)
         {
             var list = new List<string>();
-            void Take(string label)
+            if (item == null) return list;
+            foreach (string label in new[] { item.Label, item.AiLabel })
             {
-                if (string.IsNullOrEmpty(label) || label == "other" || list.Contains(label)) return;
+                if (string.IsNullOrEmpty(label) || TagVocabulary.Default.Normalize(label) == "other" || list.Contains(label)) continue;
                 list.Add(label);
-            }
-            if (item != null)
-            {
-                Take(item.Label);
-                Take(item.AiLabel);
-            }
-            foreach (string label in SceneLabels.QuickLabels) Take(label);
-            foreach (string label in SceneLabels.VisionLabels) Take(label);
-            TagVocabulary vocabulary = TagVocabulary.Default;
-            var covered = new HashSet<string>(list.Select(vocabulary.Normalize));
-            foreach (string tag in vocabulary.Tags)
-            {
-                if (covered.Contains(tag) || SceneLabels.IsStructural(tag)) continue;
-                if (tag == "invisible wall" || tag == "global mesh" || tag == "storage" || tag == "other") continue;
-                Take(tag);
             }
             return list;
         }
 
+        private static UiIcon GroupIcon(TagGroup group)
+        {
+            switch (group)
+            {
+                case TagGroup.Architecture: return UiIcon.Door;
+                case TagGroup.Furniture: return UiIcon.Sofa;
+                case TagGroup.Decor: return UiIcon.Lamp;
+                case TagGroup.Devices: return UiIcon.Tv;
+                default: return UiIcon.Tag;
+            }
+        }
+
+        /// The type page: a group's types (the tag's own group as it opens, OpenTagPage), or the groups (with the tag's own
+        /// type and the vision model's to keep with one tap). Back goes from a group to the groups, and from the groups to
+        /// the sheet; Other names any type.
         private void BuildTypePage()
         {
             ClearBuilt(Mode.TagType);
             TaggedObject item = TagItem;
-            List<string> choices = TypeChoices(item);
-            int rows = Mathf.Clamp(RowsThatFit(), 2, 5);
-            const int columns = 4;
+            if (_typeGroup.HasValue) BuildGroupTypes(item, _typeGroup.Value);
+            else BuildTypeGroups(item);
+            Chip(Mode.TagType, "Other", "Other", UiIcon.Keyboard, ButtonTone.Normal, 0, 3, 4, OnOtherType);
+        }
+
+        private void BuildTypeGroups(TaggedObject item)
+        {
+            const int columns = 3;
+            int groupRows = (TypeGroups.Length + columns - 1) / columns;
+            List<string> quick = QuickTypes(item);
+            // A short sheet keeps the groups; the tag's type is in the page's text anyway.
+            bool withQuick = quick.Count > 0 && Mathf.Clamp(RowsThatFit(), 2, 5) > groupRows;
+            int rows = groupRows + (withQuick ? 1 : 0);
+            _pageRows[Mode.TagType] = rows;
+            if (withQuick)
+            {
+                for (int i = 0; i < quick.Count && i < columns; i++)
+                {
+                    string label = quick[i];
+                    bool current = item != null && label == item.Label;
+                    Chip(Mode.TagType, "Label " + label, label, UiIcons.ForLabel(label), current ? ButtonTone.Primary : ButtonTone.Normal,
+                         rows, i, columns, () => OnTypeChosen(label));
+                }
+            }
+            for (int i = 0; i < TypeGroups.Length; i++)
+            {
+                TagGroup group = TypeGroups[i];
+                Chip(Mode.TagType, "Group " + TagGroups.Name(group), TagGroups.Name(group), GroupIcon(group), ButtonTone.Normal,
+                     groupRows - i / columns, i % columns, columns, () => OpenTypeGroup(group));
+            }
+            Chip(Mode.TagType, "Back", "Back", UiIcon.Back, ButtonTone.Normal, 0, 0, 4, () => Show(Mode.Tag));
+        }
+
+        /// A group's types: four across where no word of them would be broken in two there (a tablet, a phone on its side,
+        /// most groups on a headset's panel), else three, as on the other tag pages ("nightstand" on a phone held upright).
+        /// A type of two words may take two lines. ‹ and › only for a group with more types than its page shows.
+        private void BuildGroupTypes(TaggedObject item, TagGroup group)
+        {
+            IReadOnlyList<string> choices = TagGroups.Choices(group);
+            // Back is a quarter of the bottom row, as wide as a type four across, and its icon is no smaller than a type's:
+            // a word it keeps on one line stays on one line.
+            IconButton back = Chip(Mode.TagType, "Back", "Back", UiIcon.Back, ButtonTone.Normal, 0, 0, 4, () => OpenTypeGroup(null))
+                .GetComponent<IconButton>();
+            int columns = choices.SelectMany(type => type.Split(' ')).All(back.FitsOnOneLine) ? 4 : 3;
+            int rows = Mathf.Clamp(Mathf.Min(RowsThatFit(), (choices.Count + columns - 1) / columns), 1, 5);
             int perPage = rows * columns;
             int pages = Mathf.Max(1, (choices.Count + perPage - 1) / perPage);
+            if (_findOwnType)
+            {
+                // Opened on the tag's own group: the page with its type, in a group with more types than one page shows.
+                _findOwnType = false;
+                int own = item == null ? -1 : choices.ToList().IndexOf(item.Label);
+                if (own >= 0) _chipPage = own / perPage;
+            }
             _chipPage = Mathf.Clamp(_chipPage, 0, pages - 1);
             _pageRows[Mode.TagType] = rows;
             List<string> shown = choices.Skip(_chipPage * perPage).Take(perPage).ToList();
@@ -897,9 +973,15 @@ namespace Companion.Apps.Scan
                 Chip(Mode.TagType, "Label " + label, label, UiIcons.ForLabel(label), current ? ButtonTone.Primary : ButtonTone.Normal,
                      rows - i / columns, i % columns, columns, () => OnTypeChosen(label));
             }
-            Chip(Mode.TagType, "Back", "Back", UiIcon.Back, ButtonTone.Normal, 0, 0, 4, () => Show(Mode.Tag));
-            AddPager(Mode.TagType, pages, 1, 4);
-            Chip(Mode.TagType, "Other", "Other", UiIcon.Keyboard, ButtonTone.Normal, 0, 3, 4, OnOtherType);
+            if (pages > 1) AddPager(Mode.TagType, pages, 1, 4);
+        }
+
+        /// Opens a group's types on the type page, or the groups again (null).
+        private void OpenTypeGroup(TagGroup? group)
+        {
+            _typeGroup = group;
+            _chipPage = 0;
+            Show(Mode.TagType);
         }
 
         /// ‹ and › in columns <paramref name="column"/> and the next, greyed out at the ends; › says which page this is.
@@ -1518,9 +1600,15 @@ namespace Companion.Apps.Scan
             switch (_mode)
             {
                 case Mode.TagType:
+                    if (_typeGroup.HasValue)
+                    {
+                        _panel.Title.text = TagGroups.Name(_typeGroup.Value);
+                        sb.AppendLine("Now: " + item.Label + TypeNote(item) + ". Pick its type, Back for the other groups, or Other to name one.");
+                        break;
+                    }
                     _panel.Title.text = "What is it?";
                     if (!string.IsNullOrEmpty(item.AiLabel) && item.AiLabel != item.Label) sb.AppendLine("The vision model said: " + item.AiLabel);
-                    sb.AppendLine("Now: " + item.Label + TypeNote(item) + ". Pick its type, or Other to name one.");
+                    sb.AppendLine("Now: " + item.Label + TypeNote(item) + ". Pick its group, or Other to name one.");
                     break;
                 case Mode.TagAdd:
                     _panel.Title.text = "Add a field";
@@ -1596,9 +1684,10 @@ namespace Companion.Apps.Scan
 
         // ── Tests ────────────────────────────────────────────────────────────────────────────────────────────────────
 
-        /// Tests only: opens one of a tag's pages: "Tag", "TagType", "TagAdd", "TagNewType" (for a new field named
-        /// <paramref name="field"/>), or "TagField" for <paramref name="field"/>: one of Memory's (a fact's name, "size",
-        /// "description") or, with <paramref name="ownType"/>, a person's own.
+        /// Tests only: opens one of a tag's pages: "Tag", "TagType" (its groups, or the types of the group named
+        /// <paramref name="field"/>), "TagAdd", "TagNewType" (for a new field named <paramref name="field"/>), or "TagField"
+        /// for <paramref name="field"/>: one of Memory's (a fact's name, "size", "description") or, with
+        /// <paramref name="ownType"/>, a person's own.
         internal void ShowTagPageForTests(string key, string page, string field = null, FieldType? ownType = null)
         {
             _tagKey = key;
@@ -1606,6 +1695,7 @@ namespace Companion.Apps.Scan
             Mode mode = (Mode)Enum.Parse(typeof(Mode), page);
             TaggedObject item = TagItem;
             if (mode == Mode.TagNewType) _newFieldName = field;
+            if (mode == Mode.TagType && field != null) _typeGroup = (TagGroup)Enum.Parse(typeof(TagGroup), field);
             if (mode == Mode.TagField && item != null && field != null)
             {
                 FieldInfo info = ownType.HasValue ? OwnInfo(field, ownType.Value)

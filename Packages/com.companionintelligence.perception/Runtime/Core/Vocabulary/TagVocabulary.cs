@@ -7,7 +7,8 @@ namespace Companion.Perception.Vocabulary
     /// <summary>
     /// The one tag vocabulary of the scanner. Raw detector text (GroundingDINO, Florence, Meta Space Setup labels) goes
     /// to a canonical lower-case singular tag with <see cref="Normalize"/>, and a tag goes to one of Meta's 16 semantic
-    /// labels with <see cref="ToSemanticLabel"/>. It replaces <c>SemanticLabelMapper</c>, which only matched exact keys:
+    /// labels with <see cref="ToSemanticLabel"/>, and to the group a person finds it in with <see cref="GroupOf"/>. It
+    /// replaces <c>SemanticLabelMapper</c>, which only matched exact keys:
     /// "chair", "picture frame", "a couch", "tables", "TV screen", "Sofa Bed", "door  frame" and "couch." gave OTHER.
     /// </summary>
     /// <remarks>
@@ -28,13 +29,15 @@ namespace Companion.Perception.Vocabulary
     {
         private readonly Dictionary<string, string> _tagByPhrase = new Dictionary<string, string>(StringComparer.Ordinal);
         private readonly Dictionary<string, string> _semanticByTag = new Dictionary<string, string>(StringComparer.Ordinal);
+        private readonly Dictionary<string, TagGroup> _groupByTag = new Dictionary<string, TagGroup>(StringComparer.Ordinal);
+        private readonly Dictionary<string, TagGroup> _groupByPhrase = new Dictionary<string, TagGroup>(StringComparer.Ordinal);
         private readonly List<string> _tags = new List<string>();
         private readonly ReadOnlyCollection<string> _tagsView;
 
         /// <summary>
         /// Builds a vocabulary from rows. Each tag is cleaned like any text; it must keep something after cleaning, be
-        /// singular, and be listed once. Each row's Meta label must be one of <see cref="MetaLabels.All"/>. A tag or
-        /// synonym may not appear in two rows.
+        /// singular, and be listed once. Each row's Meta label must be one of <see cref="MetaLabels.All"/>, and its groups
+        /// ones of <see cref="TagGroup"/>. A tag or synonym may not appear in two rows.
         /// </summary>
         /// <param name="entries">The rows, in the order <see cref="Tags"/> should list them.</param>
         /// <exception cref="ArgumentNullException"><paramref name="entries"/> is null.</exception>
@@ -70,6 +73,11 @@ namespace Companion.Perception.Vocabulary
                     throw new ArgumentException("The tag \"" + entry.Tag + "\" has \"" + entry.Semantic + "\", which is not one of Meta's 16 labels.", nameof(entries));
                 }
 
+                if (!Enum.IsDefined(typeof(TagGroup), entry.Group))
+                {
+                    throw new ArgumentException("The tag \"" + entry.Tag + "\" has the group " + (int)entry.Group + ", which is none of TagGroup's.", nameof(entries));
+                }
+
                 Claim(tag, tag);
                 foreach (string synonym in entry.Synonyms)
                 {
@@ -82,7 +90,18 @@ namespace Companion.Perception.Vocabulary
                     Claim(phrase, tag);
                 }
 
+                foreach (KeyValuePair<string, TagGroup> filed in entry.SynonymGroups)
+                {
+                    if (!Enum.IsDefined(typeof(TagGroup), filed.Value))
+                    {
+                        throw new ArgumentException("The synonym \"" + filed.Key + "\" of \"" + entry.Tag + "\" has the group " + (int)filed.Value + ", which is none of TagGroup's.", nameof(entries));
+                    }
+
+                    _groupByPhrase[TagText.Clean(filed.Key)] = filed.Value;
+                }
+
                 _semanticByTag[tag] = entry.Semantic;
+                _groupByTag[tag] = entry.Group;
                 _tags.Add(tag);
             }
         }
@@ -141,6 +160,36 @@ namespace Companion.Perception.Vocabulary
         {
             string semantic;
             return _semanticByTag.TryGetValue(Normalize(rawOrCanonical), out semantic) ? semantic : MetaLabels.Other;
+        }
+
+        /// <summary>
+        /// The group a person finds raw text or a tag in: its tag's group, or the group its synonym was filed in when
+        /// that is another ("bookcase" is Furniture, though its tag "shelf" is Architecture). <see cref="TagGroup.Other"/>
+        /// for an unknown tag and for garbage.
+        /// </summary>
+        /// <param name="rawOrCanonical">Detector text, a person's word, a Meta label, or a canonical tag.</param>
+        public TagGroup GroupOf(string rawOrCanonical)
+        {
+            string phrase = TagText.Clean(rawOrCanonical);
+            if (phrase.Length == 0)
+            {
+                return TagGroup.Other;
+            }
+
+            // The phrase Normalize reads: the text as it is when the table lists it, else with its last word singular.
+            if (!_tagByPhrase.ContainsKey(phrase))
+            {
+                phrase = TagText.SingularizeLastWord(phrase);
+            }
+
+            TagGroup group;
+            if (_groupByPhrase.TryGetValue(phrase, out group))
+            {
+                return group;
+            }
+
+            string tag;
+            return _tagByPhrase.TryGetValue(phrase, out tag) && _groupByTag.TryGetValue(tag, out group) ? group : TagGroup.Other;
         }
 
         /// <summary>

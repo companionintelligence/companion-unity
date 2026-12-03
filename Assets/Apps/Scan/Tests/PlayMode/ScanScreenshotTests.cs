@@ -127,9 +127,12 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             yield return TagPage(app, tag);
             yield return Capture(device, "08-tag-while-recording", app);
 
-            // The pages the sheet opens: the type, a field to add, a number, the colours, a day, and a new field's kind.
+            // The pages the sheet opens: the type's groups and one group's types, a field to add, a number, the colours, a
+            // day, and a new field's kind.
             yield return TagSubPage(app, tag, "TagType");
             yield return Capture(device, "08a-tag-type", app);
+            yield return TagSubPage(app, tag, "TagType", "Furniture");
+            yield return Capture(device, "08a2-tag-type-furniture", app);
             yield return TagSubPage(app, tag, "TagAdd");
             yield return Capture(device, "08b-tag-add-field", app);
             yield return TagSubPage(app, tag, "TagField", "massG");

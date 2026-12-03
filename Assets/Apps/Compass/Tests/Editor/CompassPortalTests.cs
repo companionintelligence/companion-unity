@@ -492,11 +492,15 @@ namespace Companion.Apps.Compass.Tests
             Assert.AreEqual(PortalAccountPage.Title, screen.Title);
             Assert.AreEqual(new[] { "New code", "Open link", "Cancel" }, Labels(screen));
             StringAssert.Contains("WDJB-MJHT", screen.Body);
-            StringAssert.Contains("https://portal.example.org/device", screen.Body);
+            StringAssert.Contains("\nportal.example.org/device\n", screen.Body, "the address as it is typed, on a line of its own");
             StringAssert.Contains("Pick your Memory", screen.Body);
-            StringAssert.EndsWith("CI Portal: https://portal.example.org", screen.Body);
+            StringAssert.DoesNotContain("CI Portal:", screen.Body, "the address above is the Portal's");
+            StringAssert.DoesNotContain("Purpose.", screen.Body);
             Assert.IsNotNull(screen.Picture, "the QR code of the address with the code in it");
             Assert.AreSame(page.Qr, screen.Picture);
+            Assert.IsTrue(screen.PictureLarge, "under the text, which keeps the panel's width for the address");
+            Assert.AreEqual(PortalAccountPage.QrMm, screen.PictureMaxMm);
+            Assert.AreEqual(PortalAccountPage.ScanCaption, screen.Caption);
             Press(screen, "Open link");
             Assert.AreEqual("https://portal.example.org/device?user_code=WDJBMJHT", opened);
 
@@ -508,13 +512,22 @@ namespace Companion.Apps.Compass.Tests
             Assert.AreEqual(new[] { "Sign out", "Back" }, Labels(screen));
             StringAssert.Contains("Signed in as Someone Example (someone@example.org).", screen.Body);
             StringAssert.Contains("Your Memory: Office Hub, memory.example.org.", screen.Body);
+            StringAssert.EndsWith("CI Portal: https://portal.example.org", screen.Body);
+            StringAssert.DoesNotContain("Purpose.", screen.Body, "the Memory line says what the sign-in reads");
             Assert.IsNull(screen.Picture, "the code's QR goes once signed in");
+            Assert.IsNull(screen.Caption);
             foreach (string secret in _portalServer.Secrets) StringAssert.DoesNotContain(secret, screen.Body);
 
             Press(screen, "Sign out");
             Assert.IsFalse(portal.SignedIn);
             Assert.AreEqual(PortalAccountPage.Title, page.Build().Title);
         }
+
+        [TestCase("https://portal.example.org/device", "portal.example.org/device")]
+        [TestCase("HTTPS://portal.example.org/device", "portal.example.org/device")]
+        [TestCase("http://portal.test:8787/device", "http://portal.test:8787/device")]
+        public void TheAddressToOpen_IsShownAsItIsTyped_ACleartextOneWithItsScheme(string address, string shown) =>
+            Assert.AreEqual(shown, PortalAccountPage.AsTyped(address));
 
         [Test]
         public void ThePage_OnAHeadset_HasNoOpenLink()

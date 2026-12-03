@@ -1,14 +1,11 @@
 using System;
 using System.Collections;
 using System.Linq;
-using System.Threading;
-using System.Threading.Tasks;
 using Companion.Core.Auth;
 using Companion.Core.Net;
 using Companion.Core.Settings;
 using Companion.Core.Tests.PlayMode;
 using Companion.Core.XR;
-using Companion.Geo.Places;
 using Companion.Geo.Unity;
 using NUnit.Framework;
 using UnityEngine;
@@ -146,7 +143,7 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             Assert.AreEqual(PortalAccountPage.Title, Title);
             Assert.IsTrue(_app.AccountPage.IsShowing);
             StringAssert.Contains("WDJB-MJHT", Body, "the code, grouped");
-            StringAssert.Contains("https://portal.example.org/device", Body);
+            StringAssert.Contains("\nportal.example.org/device\n", Body, "the address as it is typed");
             Assert.IsNotNull(_app.AccountPage.Qr, "the QR code of the address with the code in it");
             Assert.AreSame(_app.AccountPage.Qr, _app.Ui.Picture.texture);
             Assert.IsNull(Find("Open link"), "a headset opens no browser: the person approves on their phone");
@@ -212,28 +209,6 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             yield return Press(controller, "Cancel");
             Assert.AreEqual("Settings", Title);
             StringAssert.Contains("Companion Account: not signed in", Body);
-        }
-
-        /// <summary>
-        /// The CI Portal with the person's list of Memories (<c>GET /api/users/me/apps</c>, for the last access token only):
-        /// the one picked (<c>dev-2</c>) is the in-memory Memory. Every other request goes to core's <see cref="FakePortal"/>.
-        /// </summary>
-        private sealed class PortalWithMemories : IHttpTransport
-        {
-            private readonly FakePortal _portal;
-
-            public PortalWithMemories(FakePortal portal) => _portal = portal;
-
-            public Task<HttpReply> SendAsync(HttpCall call, CancellationToken cancellationToken = default)
-            {
-                if (call.Method != "GET" || FakeSignInServer.PathOf(call.Url) != MemoryLookup.AppsPath) return _portal.SendAsync(call, cancellationToken);
-                call.Headers.TryGetValue("Authorization", out string authorization);
-                if (authorization != "Bearer " + _portal.LastAccessToken)
-                    return Task.FromResult(FakePortal.Json(401, "{\"error\":\"Invalid or expired access token\",\"code\":\"INVALID_TOKEN\"}"));
-                return Task.FromResult(FakePortal.Json(200,
-                    "{\"apps\":[{\"slug\":\"ci-memory\",\"url\":\"" + FakeMemoryServer.Origin + "\",\"deviceName\":\"Office Hub\",\"deviceSlug\":\"office-hub\"," +
-                    "\"resource\":\"urn:ci:device:dev-2\",\"source\":\"hub\"}]}"));
-            }
         }
     }
 }

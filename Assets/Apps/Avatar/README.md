@@ -19,6 +19,10 @@ folder holds only what the Avatar app uses: its scene, app UI and config. The in
 
 See the [current cross-platform UI, avatar, voice and user-story QA report](QA-REPORT-2026-12-02.md), including current Quest simulator and device status. The [2026-12-01 Quest capture report](TEST-REPORT-2026-12-01-HISTORICAL.md) and screenshots are retained as historical failure evidence.
 
+### Meta XR Simulator in Unity Editor
+
+The editor needs a separate simulation-only Standalone OpenXR profile. Run `tools/configure-xrsim.sh` once, start the Meta XR Simulator, then open the Avatar scene with `tools/launch-xrsim-editor.sh`. The launcher selects the Quest 3 world-space rig and points OpenXR at the simulator runtime; this does not change Quest or Aura Android build profiles. Verify `metavr xrsim runtime status` reports a connected app before counting Game view output as XR evidence. See the QA report for the latest simulator result and remaining UI/input gates.
+
 Rebuild the scene and the config assets:
 
 ```

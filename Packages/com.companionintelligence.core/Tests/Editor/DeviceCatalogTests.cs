@@ -70,5 +70,15 @@ namespace Companion.Core.Tests
         {
             Assert.AreEqual(CompanionDevice.Editor, BuildIdentity.Device);
         }
+
+        [TestCase("quest3", CompanionDevice.Quest3)]
+        [TestCase("QUEST3", CompanionDevice.Quest3)]
+        [TestCase("aura", CompanionDevice.Editor)]
+        [TestCase("", CompanionDevice.Editor)]
+        [TestCase("invalid", CompanionDevice.Editor)]
+        public void EditorRig_UsesOnlyAnExplicitQuestSimulatorOverride(string simulatorDevice, CompanionDevice expected)
+        {
+            Assert.AreEqual(expected, BuildIdentity.ResolveEditorDevice(simulatorDevice));
+        }
     }
 }

@@ -1,3 +1,4 @@
+using System;
 using UnityEngine;
 
 namespace Companion.Core.Devices
@@ -30,7 +31,7 @@ namespace Companion.Core.Devices
             get
             {
 #if UNITY_EDITOR
-                return CompanionDevice.Editor;
+                return ResolveEditorDevice(Environment.GetEnvironmentVariable("COMPANION_XR_SIMULATOR_DEVICE"));
 #elif COMPANION_DEVICE_QUEST3
                 return CompanionDevice.Quest3;
 #elif COMPANION_DEVICE_PICO4PRO
@@ -48,6 +49,15 @@ namespace Companion.Core.Devices
 #endif
             }
         }
+
+        /// <summary>
+        /// The Unity Editor normally builds a flat desktop rig. Set COMPANION_XR_SIMULATOR_DEVICE=quest3 when launching
+        /// the Editor against Meta XR Simulator so the same scene builds the world-space Quest rig and controls.
+        /// </summary>
+        public static CompanionDevice ResolveEditorDevice(string simulatorDevice) =>
+            string.Equals(simulatorDevice?.Trim(), "quest3", StringComparison.OrdinalIgnoreCase)
+                ? CompanionDevice.Quest3
+                : CompanionDevice.Editor;
 
         public static DeviceTraits Traits => DeviceCatalog.Traits(Device);
 

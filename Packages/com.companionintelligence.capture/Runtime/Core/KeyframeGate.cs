@@ -100,6 +100,14 @@ namespace Companion.Capture
             _schedule.Reset();
         }
 
+        /// A phone's screen turned (ArCpuImageFrameSource.DisplayTurned): the AR camera's pose turns with it, which is no
+        /// tracking discontinuity, so the epoch stays (TrackingEpochs.DisplayTurned). The schedule is left alone: the
+        /// pose's turn makes the next keyframe due, and the phone takes it once its hold after the turn is over.
+        public void DisplayTurned(float now)
+        {
+            _epochs.DisplayTurned(now);
+        }
+
         /// Hands out the index for the frame Check let through. Call once per Capture decision, after the frame was taken.
         public int TakeIndex()
         {

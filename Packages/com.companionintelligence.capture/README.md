@@ -7,7 +7,7 @@ Camera frames with poses on each device, keyframe selection, and Scan server ses
 
 | Folder | Assembly | What |
 | --- | --- | --- |
-| `Runtime/Core` | `Companion.Capture` (no engine references) | Poses and their conventions, camera extrinsics and intrinsics, the keyframe schedule and gate, tracking epochs, the keyframe record, the Scan server contract, the per-device capture table |
+| `Runtime/Core` | `Companion.Capture` (no engine references) | Poses and their conventions, camera extrinsics and intrinsics, the keyframe image's size, scale and turn, the camera configuration and where its images are converted, the keyframe schedule and gate, tracking epochs, the keyframe record, the Scan server contract, the per-device capture table |
 | `Runtime/Unity` | `Companion.Capture.Runtime` (Editor and Scan builds: `COMPANION_PRODUCT_SCAN \|\| UNITY_EDITOR`) | The frame sources, the Camera2 facts, the device pose, the Scan server client, the on-device recorder and `ScanCapture` |
 | `Tests/Editor` | `Companion.Capture.Tests` (EditMode, NUnit) | The tests of `Runtime/Core` |
 | `Tests~/DotNet` | (not imported by Unity) | Runs `Tests/Editor` with `dotnet`, outside Unity |
@@ -138,7 +138,10 @@ a device that sends none is told that nothing is sent.
   - A headset camera permission granted at Start restarts the camera manager: Meta's provider checks it once, when it
     starts, and the rig started it before anyone asked (on Quest the restart drops passthrough for a frame).
   - It samples the camera path (every 0.25 s while tracked, and at each keyframe) for the scan's GLB.
-  - A recentre (`XRInputSubsystem.trackingOriginUpdated`) starts a new epoch (`KeyframeGate.OriginChanged`).
+  - A recentre (`XRInputSubsystem.trackingOriginUpdated`) starts a new epoch (`KeyframeGate.OriginChanged`). A phone's
+    screen turning does not (`KeyframeGate.DisplayTurned`): AR Foundation gives the AR camera's pose for the screen's
+    orientation, so it turns a quarter turn about the view axis between two frames (read from AR Foundation's code;
+    device check 2 looks for it), and for half a second after a turn only a jump in position moves the epoch on.
   - Each keyframe record carries its own facts beside the session's (`KeyframeContext`): `camera`, `imageTimestamp`
     (`XRCpuImage.timestamp`), `frameTimestampNs` (the latest `frameReceived`), `headPose` (before the lens offset),
     `lens` (Camera2's lens pose and calibration, Meta's vendor keys), `trackingState`, `battery` and `thermal`
@@ -221,9 +224,18 @@ a device that sends none is told that nothing is sent.
   The app asks for them before it starts the scene managers. The Aura asks for `CAMERA` at Start scan, as the other
   devices do.
 - **Frame sources** (`IFrameSource`):
-  - `ArCpuImageFrameSource`: AR Foundation's CPU image, converted to RGBA at a 1280 px long edge, turned upright for a
-    phone's orientation, intrinsics from `ARCameraManager.TryGetIntrinsics`. It asks once for the camera
-    configuration closest above 1280 px, since ARCore's default CPU image can be 640 x 480.
+  - `ArCpuImageFrameSource`: AR Foundation's CPU image. The runtime converts it whole to RGBA off the main thread
+    (`XRCpuImage.ConvertAsync`), and a worker averages it down to a 1280 px long edge (`FrameResampler`: the runtime's
+    own downscale takes the nearest pixel), turns it upright for a phone's orientation and encodes it, in buffers kept
+    from one keyframe to the next. Where a runtime has no `ConvertAsync`, or three of its conversions in a row fail,
+    take over 2 s of the app's running time or give data that cannot be read, the rest of the scan converts on the main
+    thread (`ConversionPolicy`). Its intrinsics are `ARCameraManager.TryGetIntrinsics`, rescaled and turned with the
+    pixels (`CpuImageFrame`). When it starts, before the session is opened, it asks for the camera configuration
+    `CameraConfigurationChoice` picks with `FrameSize.PickConfiguration`: the sensor's aspect, then the smallest image
+    that reaches 1280 px, keeping the one that runs when it has that size. ARKit keeps its 4:3 1920 x 1440 (its 16:9
+    formats are crops); ARCore's default CPU image can be 640 x 480. Keyframes wait until the choice is made, and after
+    a switch skip images of the old size for up to 2 s. A phone takes no keyframe for half a second after it turns
+    (`OrientationSettle`), and the screen still turns with it.
   - `WebCamFrameSource`: `WebCamTexture` (the Aura's camera 0), turned the right way, intrinsics from Camera2. Its
     `WebCamTexture` code is compiled only into Aura builds and the Editor (`UNITY_EDITOR || COMPANION_DEVICE_AURA`):
     Unity adds the CAMERA permission and the camera features to any Android player that uses `WebCamTexture`, and its
@@ -248,12 +260,19 @@ which it reads the image. The lag is a few tens of milliseconds of head motion.
 
 None of this has run on a device. Each check answers what the code cannot.
 
-1. **Quest 3, frames.** With "Camera Image Support" on, the log shows `[scan] CPU image WxH ...` (expect 1280 x 960 or
-   1280 x 1280) and `[scan] passthrough camera: camera 50 ...` with a lens pose. Without it, Start reports "no CPU image
-   yet". A keyframe JPEG must be upright and the colours right (Meta notes a one-time RGB swap after a fresh OS flash:
-   reboot).
+1. **Quest 3, frames.** With "Camera Image Support" on, the log shows `[scan] CPU image WxH, converted ... off the main
+   thread ...` (expect 1280 x 960 or 1280 x 1280; "on the main thread" with a warning before it means Meta's provider
+   has no `ConvertAsync`, which costs frame time but not frames; a later warning that the conversion off the main
+   thread "failed 3 times in a row" names the last failure) and `[scan] passthrough camera: camera 50 ...` with a
+   lens pose. Without it, Start reports "no CPU image yet". A keyframe JPEG must be upright and the colours right (Meta
+   notes a one-time RGB swap after a fresh OS flash: reboot).
 2. **Phones, orientation.** Scan in portrait and in landscape: every keyframe upright, and `fx`/`fy` swapped between
-   the two. A tablet whose camera is mounted another way needs its own `CpuImageRotationDegrees` entry.
+   the two. A tablet whose camera is mounted another way needs its own `CpuImageRotationDegrees` entry. Turn the phone
+   while it scans: the log shows `[scan] the phone turned (Portrait to LandscapeLeft): keyframes wait 0.5 s` (the
+   orientations it turned between), and the first keyframe after it is upright with a pose turned the same way. If it
+   is not, `OrientationSettle.DefaultSeconds` is too short. In `keyframes.jsonl` the keyframes before and after the
+   turn have the same `epoch`; one that goes up at the turn means the pose turned outside the half second
+   `TrackingEpochs.DisplayTurned` allows for it (the iPhone plan's UT-13).
 3. **Aura, camera 0.** The log shows `[scan] camera ... of N` and `[scan] frame WxH, rotation R, mirrored M`, and the
    Camera2 facts line. If WebCamTexture lists no camera, the next step is a Camera2 plugin behind `IFrameSource`, as the
    Aura probe reads it.
@@ -303,6 +322,12 @@ None of this has run on a device. Each check answers what the code cannot.
     one copy.
 21. **macOS viewer, a session with a gap.** Delete one `kf-NNNNN.jpg` from a session's folder on the server, as a
     failed upload leaves it, and open the session in the viewer: every thumbnail shows a frame, none is left empty.
+22. **Phones, camera configuration.** At Start scan the log lists the camera configurations. On a recent iPhone it is
+    `[scan] camera configuration kept: ...` with 1920x1440 marked running, then `[scan] CPU image 1920x1440, converted
+    at 1920x1440 off the main thread, averaged down to 1280x960`; the keyframe JPEGs are 960 x 1280 in portrait and show
+    as much of the room above and below as the camera view does. On an ARCore phone, `[scan] camera configuration ...
+    asked for` names one of at least 1280 px, 4:3 where there is one, before the first keyframe. Fine detail (a
+    bookshelf, a tiled floor) shows no jagged edges or moiré.
 
 ## Running the tests
 

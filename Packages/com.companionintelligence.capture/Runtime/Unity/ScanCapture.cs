@@ -526,11 +526,20 @@ namespace Companion.Capture
                     _frames = null;
                     break;
             }
+            if (_frames is ArCpuImageFrameSource cpuImageFrames) cpuImageFrames.DisplayTurned += OnDisplayTurned;
             if (_frames != null && kind != FrameSourceKind.WebCam) started = _frames.Start();
             _pose = new DevicePose(_cameraTransform, _profile, headFromCamera, lensKnown);
             Debug.Log("[scan] " + _profile.Summary + "; frames: " + (_frames != null ? _frames.Name + (started ? "" : " (did not start: " + _frames.Status + ")") : "none") +
                       "; pose: " + KeyframeRecord.PoseSourceName(_pose.PoseSource));
             return started;
+        }
+
+        /// A phone's screen turned: the AR camera's pose turns with the screen, which is no tracking discontinuity, so the
+        /// epoch stays (KeyframeGate.DisplayTurned). The frame source sees the turn at its Pump, which Update runs before
+        /// the gate's check.
+        private void OnDisplayTurned()
+        {
+            _gate?.DisplayTurned(Time.realtimeSinceStartup);
         }
 
         private static LensFacts Lens(Camera2Facts facts)

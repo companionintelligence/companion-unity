@@ -145,6 +145,17 @@ namespace Companion.Capture.Tests
         }
 
         [Test]
+        public void TheIphone_AsksForItsCamera_BeforeASessionOpens()
+        {
+            // iOS asked on the camera's first use, after the session was open, so a refusal recorded a session that sent
+            // nothing (review 2026-12-02, U-03).
+            CaptureProfile ios = CaptureProfile.ForDeviceId("ios");
+            CollectionAssert.AreEqual(new[] { CaptureProfile.IosCamera }, ios.Permissions);
+            Assert.AreEqual(CaptureProfile.IosCamera, ios.CameraPermission);
+            Assert.AreEqual("ios.camera", CaptureProfile.IosCamera);
+        }
+
+        [Test]
         public void TheAura_AsksForSceneUnderstandingAndHands_BeforeItsSceneManagersStart()
         {
             // Unity's Android XR docs: start the plane, raycast and occlusion managers only after the grant; XR Hands'

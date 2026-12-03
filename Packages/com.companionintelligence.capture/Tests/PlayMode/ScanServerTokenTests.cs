@@ -21,6 +21,9 @@ namespace Companion.Capture.Tests.PlayMode
         [SetUp]
         public void SetUp()
         {
+            // A finalize that lands forgets its session's pending record in the settings store: memory here, never the
+            // Editor's own PlayerPrefs.
+            ConfigOverrides.Store = new MemorySettingsStore();
             _server = new MockScanServer();
             _endpoints = ServiceEndpoints.CreateEmpty();
             _endpoints.SetAssetValue(CompanionService.ScanServer, _server.BaseUrl);
@@ -34,6 +37,7 @@ namespace Companion.Capture.Tests.PlayMode
         {
             _server.Dispose();
             UnityEngine.Object.DestroyImmediate(_endpoints);
+            ConfigOverrides.ResetToDefaults();
         }
 
         /// A client that reads the token at each request, as the Scan app's does (from the Companion Account).

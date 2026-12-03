@@ -122,17 +122,19 @@ kept out of the others' builds:
 - **Native plug-ins.** A plug-in that one product uses carries `COMPANION_PRODUCT_<X>` as a define constraint in its
   import settings (its `.meta`), and is listed in `ProductPlugins.ProductOnly`. Unity's player build leaves out a
   native plug-in whose define constraints the build's defines don't meet, and the builder passes the product define
-  through `extraScriptingDefines`, so nothing is toggled for a build. Today that is the geo package's
-  `Plugins/iOS/CompanionGeoLocation.mm` (Compass). `ProductPluginGuard` stops any build when a listed plug-in has lost
-  its constraint. Every iOS build checks its Xcode project too: the build fails when it names another product's
-  plug-in or lacks its own (`productPlugins` in the build record).
+  through `extraScriptingDefines`, so nothing is toggled for a build. Today those are the geo package's
+  `Plugins/iOS/CompanionGeoLocation.mm` (Compass) and the capture package's `Plugins/iOS/CompanionCapture.mm` (Scan:
+  background time for a scan's uploads, and the camera's authorization). `ProductPluginGuard` stops any build when a
+  listed plug-in has lost its constraint. Every iOS build checks its Xcode project too: the build fails when it names
+  another product's plug-in or lacks its own (`productPlugins` in the build record; `ProductPluginTests`).
 - **Purpose strings and permissions.** iOS: the location text is Compass's only and the microphone text the avatar's
   only (`UsageText`). Android: Compass's build hooks add the location permissions, and `ProductPermissionPatcher`
   removes RECORD_AUDIO from Scan and Compass.
 
 `tools/check-isolation.py <out-dir>` reads the artifacts of a run and fails when a product carries another's
-plug-in, purpose string or permission. `tools/build-matrix.sh` runs it on the whole matrix and `tools/gate.sh` on the
-gate's build.
+plug-in (the geo plug-in outside Compass, the capture plug-in outside Scan), purpose string or permission, or when
+Compass or Scan lacks its own plug-in (`tools/test_check_isolation.py`). `tools/build-matrix.sh` runs it on the whole
+matrix and `tools/gate.sh` on the gate's build.
 
 ## Scenes
 

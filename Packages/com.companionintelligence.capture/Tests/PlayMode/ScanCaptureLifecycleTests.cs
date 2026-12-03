@@ -1,0 +1,524 @@
+// ScanCapture across the app's lifecycle, in the Editor against MockScanServer: the screen kept on while a scan runs, a
+// pause that goes on with the same session or ends the walk, background time for a request in flight, the last
+// keyframe's drain at Stop counted on the app's running time, and a session the app could not finalize, finalized at
+// the next launch (review 2026-12-02, U-01 and U-02). PauseForTests stands in for Unity's OnApplicationPause. The
+// Editor keeps running while the app is "away", which a phone does not, so the tests check what is sent rather than
+// what ran meanwhile.
+
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Linq;
+using Companion.Core.Settings;
+using NUnit.Framework;
+using UnityEngine;
+using UnityEngine.TestTools;
+
+namespace Companion.Capture.Tests.PlayMode
+{
+    public class ScanCaptureLifecycleTests
+    {
+        private MockScanServer _server;
+        private Transform _camera;
+        private ScanCapture _capture;
+        private readonly List<GameObject> _roots = new List<GameObject>();
+        private readonly List<int> _sleepTimeouts = new List<int>();
+
+        [SetUp]
+        public void SetUp()
+        {
+            // The sessions not yet finalized are kept in the settings store: memory here, never the Editor's PlayerPrefs.
+            ConfigOverrides.Store = new MemorySettingsStore();
+            _sleepTimeouts.Clear();
+            ScanCapture.SleepTimeoutForTests = timeout => _sleepTimeouts.Add(timeout);
+            _server = new MockScanServer();
+            _camera = new GameObject("Test camera").transform;
+            _capture = NewCapture(ClientFor(_server));
+        }
+
+        [TearDown]
+        public void TearDown()
+        {
+            // At once, so no coroutine of theirs writes to the settings store after it is reset.
+            foreach (GameObject root in _roots)
+            {
+                if (root != null) UnityEngine.Object.DestroyImmediate(root);
+            }
+            _roots.Clear();
+            UnityEngine.Object.Destroy(_camera.gameObject);
+            _server.Dispose();
+            ScanCapture.SleepTimeoutForTests = null;
+            BackgroundTask.End();
+            ConfigOverrides.ResetToDefaults();
+        }
+
+        /// A capture as the app sets one up when it starts: Configure finalizes what an earlier run left.
+        private ScanCapture NewCapture(ScanServerClient client)
+        {
+            var root = new GameObject("Scan test");
+            _roots.Add(root);
+            var capture = root.AddComponent<ScanCapture>();
+            capture.placeholderFrames = true;
+            capture.minIntervalSeconds = 0.1f;
+            capture.minMoveMetres = 0.05f;
+            capture.Configure(CaptureProfile.ForDeviceId("editor"), client, _camera, null);
+            return capture;
+        }
+
+        private static ScanServerClient ClientFor(MockScanServer server, string token = "")
+        {
+            ServiceEndpoints endpoints = ServiceEndpoints.CreateEmpty();
+            endpoints.SetAssetValue(CompanionService.ScanServer, server.BaseUrl);
+            endpoints.devCleartextHosts.Add("127.0.0.1");
+            return new ScanServerClient(endpoints.Resolve(CompanionService.ScanServer), token);
+        }
+
+        private static IEnumerator Until(Func<bool> condition, float seconds, string what)
+        {
+            float deadline = Time.realtimeSinceStartup + seconds;
+            while (!condition())
+            {
+                if (Time.realtimeSinceStartup > deadline) Assert.Fail("timed out waiting for " + what);
+                yield return null;
+            }
+        }
+
+        private IEnumerator Recording()
+        {
+            _capture.StartScan();
+            yield return Until(() => _capture.CurrentPhase == ScanCapture.Phase.Recording, 10f, "the session to open");
+        }
+
+        private IEnumerator Idle(string what)
+        {
+            yield return Until(() => _capture.CurrentPhase == ScanCapture.Phase.Idle, 20f, what);
+        }
+
+        /// Moves the camera 10 cm along +Z (Unity) every frame until the server holds `keyframes` keyframes.
+        private IEnumerator Walk(int keyframes)
+        {
+            yield return WalkUntil(() => _server.Keyframes.Length >= keyframes, keyframes + " keyframes");
+        }
+
+        /// Moves the camera 10 cm along +Z (Unity) every frame until `condition` holds.
+        private IEnumerator WalkUntil(Func<bool> condition, string what)
+        {
+            float deadline = Time.realtimeSinceStartup + 20f;
+            while (!condition())
+            {
+                if (Time.realtimeSinceStartup > deadline) Assert.Fail("timed out waiting for " + what + "; status: " + _capture.Status);
+                _camera.position += new Vector3(0f, 0f, 0.1f);
+                yield return null;
+            }
+        }
+
+        /// Moves the camera for `seconds`, whatever is taken.
+        private IEnumerator Move(float seconds)
+        {
+            float until = Time.realtimeSinceStartup + seconds;
+            while (Time.realtimeSinceStartup < until)
+            {
+                _camera.position += new Vector3(0f, 0f, 0.1f);
+                yield return null;
+            }
+        }
+
+        /// Uploads a tiny GLB with a sidecar, then holds its answer until the test lets it go: the scan is being saved.
+        private sealed class HeldFinisher : IScanFinisher
+        {
+            public bool Uploaded;
+            public bool Release;
+            public string Stored;
+
+            public IEnumerator Finish(string sessionId, ScanServerClient client, Action<ScanFinish> done)
+            {
+                ApiResult result = default;
+                yield return client.UploadScan(new byte[] { 0x67, 0x6C, 0x54, 0x46, 2, 0, 0, 0, 12, 0, 0, 0 }, "quest-scan-held.glb",
+                                               "{\"sessionId\":\"" + sessionId + "\"}",
+                                               (r, f) =>
+                                               {
+                                                   result = r;
+                                                   Stored = f;
+                                               });
+                Uploaded = true;
+                while (!Release) yield return null;
+                done(new ScanFinish { GlbFilename = result.Ok ? Stored : null, DetectionCount = 2, PoseCount = 7 });
+            }
+        }
+
+        /// Notes when the scan's model would be made, and how many keyframes the server held then; uploads nothing.
+        private sealed class CountingFinisher : IScanFinisher
+        {
+            private readonly MockScanServer _server;
+            public bool Started;
+            public int KeyframesWhenStarted = -1;
+
+            public CountingFinisher(MockScanServer server)
+            {
+                _server = server;
+            }
+
+            public IEnumerator Finish(string sessionId, ScanServerClient client, Action<ScanFinish> done)
+            {
+                Started = true;
+                KeyframesWhenStarted = _server.Keyframes.Length;
+                done(new ScanFinish());
+                yield break;
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator TheScreen_StaysOn_FromStartUntilIdle()
+        {
+            yield return null;
+            Assert.IsFalse(_capture.KeepsScreenAwake);
+            CollectionAssert.IsEmpty(_sleepTimeouts, "an idle capture leaves the screen to the system's Auto-Lock");
+
+            _capture.StartScan();
+            yield return null;
+            Assert.IsTrue(_capture.KeepsScreenAwake, "on from Start, while the session opens");
+            yield return Until(() => _capture.CurrentPhase == ScanCapture.Phase.Recording, 10f, "the session to open");
+            yield return Walk(2);
+            Assert.IsTrue(_capture.KeepsScreenAwake, "and while the walk records: a locked phone pauses the app");
+            CollectionAssert.AreEqual(new[] { SleepTimeout.NeverSleep }, _sleepTimeouts);
+
+            _capture.StopScan();
+            yield return Idle("the session to finalize");
+            yield return null;
+            Assert.IsFalse(_capture.KeepsScreenAwake);
+            CollectionAssert.AreEqual(new[] { SleepTimeout.NeverSleep, SleepTimeout.SystemSetting }, _sleepTimeouts,
+                                      "the system's setting is back once the capture is idle");
+        }
+
+        [UnityTest]
+        public IEnumerator AShortPause_GoesOnWithTheSameSession()
+        {
+            // Control Center for a moment, a notification, a call declined.
+            yield return Recording();
+            string session = _capture.SessionId;
+            yield return Walk(1);
+
+            _capture.PauseForTests(true);
+            Assert.IsFalse(_capture.KeepsScreenAwake, "away, the screen may sleep");
+            Assert.AreEqual(SleepTimeout.SystemSetting, _sleepTimeouts.Last());
+            // A frame taken before the pause may still land; none is taken after it.
+            yield return Until(() => !_capture.KeyframeInFlightForTests, 10f, "the keyframe in flight to land");
+            int before = _server.Keyframes.Length;
+            yield return Move(1.2f);
+            Assert.AreEqual(before, _server.Keyframes.Length, "no keyframes while the app is away");
+            Assert.AreEqual(ScanCapture.Phase.Recording, _capture.CurrentPhase);
+
+            _capture.PauseForTests(false);
+            StringAssert.StartsWith("back after", _capture.Status);
+            yield return Walk(before + 2);
+            Assert.AreEqual(ScanCapture.Phase.Recording, _capture.CurrentPhase, "the walk goes on");
+            Assert.AreEqual(session, _capture.SessionId, "in the same session");
+            CollectionAssert.AreEqual(new[] { session }, _server.Sessions);
+            Assert.IsTrue(_server.Keyframes.All(k => k.SessionId == session));
+            Assert.IsEmpty(_server.Finalized, "nothing is finalized");
+            Assert.IsTrue(_capture.KeepsScreenAwake, "and the screen is kept on again");
+        }
+
+        [UnityTest]
+        public IEnumerator ALongPause_EndsTheWalk_AndTheScanIsSaved()
+        {
+            _capture.pauseGraceSeconds = 1f;
+
+            // Idle, a pause of any length changes nothing.
+            _capture.PauseForTests(true);
+            yield return new WaitForSecondsRealtime(1.2f);
+            _capture.PauseForTests(false);
+            Assert.AreEqual(ScanCapture.Phase.Idle, _capture.CurrentPhase);
+            Assert.IsEmpty(_server.Sessions);
+
+            yield return Recording();
+            string session = _capture.SessionId;
+            yield return Walk(1);
+            _capture.PauseForTests(true);
+            yield return new WaitForSecondsRealtime(1.5f);
+            Assert.AreEqual(ScanCapture.Phase.Recording, _capture.CurrentPhase, "it ends when the app is back: on a phone nothing runs while away");
+            _capture.PauseForTests(false);
+            StringAssert.Contains("longer than a scan waits (1 s)", _capture.Status);
+            yield return Idle("the walk to be finalized");
+            CollectionAssert.AreEqual(new[] { session }, _server.Finalized, "saved with the frames it sent");
+            Assert.IsFalse(_capture.LastFinalizeFailed);
+            Assert.IsEmpty(ScanCapture.Pending.All(), "nothing is left for the next launch");
+        }
+
+        [UnityTest]
+        public IEnumerator APauseForThePermissionDialog_LeavesTheStartGoing()
+        {
+            // Android pauses the app while its permission dialog is up, and iOS while its camera alert is: before the walk
+            // records. The grant still opens the session, and a walk that began meanwhile does not end for the time the
+            // dialog took. The Editor runs on while "away", so here the session opens before the app is back. (A phone's
+            // profile tracks only in an AR session, so this walk takes no keyframes in the Editor.)
+            _capture.pauseGraceSeconds = 0.2f;
+            _capture.Configure(CaptureProfile.ForDeviceId("android"), ClientFor(_server), _camera, null);
+            _capture.StartScan();
+            Assert.AreNotEqual(ScanCapture.Phase.Recording, _capture.CurrentPhase);
+            _capture.PauseForTests(true);
+            yield return Until(() => _capture.CurrentPhase == ScanCapture.Phase.Recording, 10f, "the session to open");
+            string session = _capture.SessionId;
+            yield return new WaitForSecondsRealtime(0.5f);
+            _capture.PauseForTests(false);
+            yield return new WaitForSecondsRealtime(0.3f);
+            Assert.AreEqual(ScanCapture.Phase.Recording, _capture.CurrentPhase, "the walk goes on");
+            Assert.AreEqual(session, _capture.SessionId);
+            CollectionAssert.AreEqual(new[] { session }, _server.Sessions);
+            Assert.IsEmpty(_server.Finalized);
+            Assert.IsTrue(_capture.KeepsScreenAwake, "and the screen is kept on");
+        }
+
+        [UnityTest]
+        public IEnumerator ARequestInFlight_GetsBackgroundTime_WhileTheAppIsAway()
+        {
+            _capture.PauseForTests(true);
+            Assert.IsFalse(BackgroundTask.IsHeld, "an idle capture asks for none");
+            _capture.PauseForTests(false);
+
+            var finisher = new HeldFinisher();
+            _capture.Finisher = finisher;
+            yield return Recording();
+            string session = _capture.SessionId;
+            yield return Walk(1);
+            _capture.StopScan();
+            yield return Until(() => finisher.Uploaded, 20f, "the scan's upload");
+            Assert.AreEqual(PendingStage.Finishing, ScanCapture.Pending.Find(session).Stage, "what is left if the app is cut off now");
+
+            _capture.PauseForTests(true); // the Home gesture while the scan is being saved
+            Assert.IsTrue(BackgroundTask.IsHeld, "the scan's requests get background time");
+            _capture.PauseForTests(false);
+            Assert.IsFalse(BackgroundTask.IsHeld, "given back when the app is back");
+
+            finisher.Release = true;
+            yield return Idle("the session to finalize");
+            CollectionAssert.AreEqual(new[] { session }, _server.Finalized);
+            StringAssert.Contains(finisher.Stored, _server.FinalizeBodies[0]);
+            Assert.IsNull(ScanCapture.Pending.Find(session), "finalized: nothing left for the next launch");
+        }
+
+        [UnityTest]
+        public IEnumerator ARequestOnTheCapturesClient_GetsBackgroundTime_WhicheverCodeSentIt()
+        {
+            // The Scan app sends through the capture's client too (a scan saved again with changes, its tags). The
+            // client counts what it has in flight, so those requests get background time while the capture itself is
+            // idle.
+            ScanServerClient client = _capture.Client;
+            string session = null;
+            yield return client.CreateSession((r, id) => session = id);
+            Assert.IsNotNull(session);
+            yield return Until(() => client.RequestsInFlight == 0, 5f, "the answered request to end");
+
+            _server.HoldKeyframes = true;
+            bool answered = false;
+            _capture.StartCoroutine(client.UploadKeyframe(session, 0, new byte[] { 0xFF, 0xD8, 0xFF, 0xD9 }, "{\"index\":0}",
+                                                          _ => answered = true));
+            yield return Until(() => _server.HeldKeyframes == 1, 10f, "the keyframe to reach the server");
+            Assert.AreEqual(ScanCapture.Phase.Idle, _capture.CurrentPhase);
+            Assert.AreEqual(1, client.RequestsInFlight);
+            _capture.PauseForTests(true);
+            Assert.IsTrue(BackgroundTask.IsHeld, "a request the capture did not send gets background time too");
+            _capture.PauseForTests(false);
+            Assert.IsFalse(BackgroundTask.IsHeld);
+
+            _server.HoldKeyframes = false;
+            yield return Until(() => answered && client.RequestsInFlight == 0, 10f, "the answer");
+            _capture.PauseForTests(true);
+            Assert.IsFalse(BackgroundTask.IsHeld, "with nothing in flight, none is asked for");
+            _capture.PauseForTests(false);
+        }
+
+        [UnityTest]
+        public IEnumerator TheLastKeyframesDrain_DoesNotRunOut_WhileTheAppIsAway()
+        {
+            // Stop gives the keyframe in flight UploadPolicy.DrainSeconds to land, on the app's running time: a phone
+            // suspended right after Stop has the rest of it when the app is back. On the player's own clock the drain
+            // would run out while away, and the keyframe would be cancelled and the scan saved without it.
+            var finisher = new CountingFinisher(_server);
+            _capture.Finisher = finisher;
+            _server.HoldKeyframes = true;
+            yield return Recording();
+            string session = _capture.SessionId;
+            yield return WalkUntil(() => _server.HeldKeyframes == 1, "a keyframe whose answer has not come back");
+            _capture.StopScan();
+            _capture.PauseForTests(true); // the Home gesture right after Stop
+            yield return new WaitForSecondsRealtime(UploadPolicy.DrainSeconds + 1f);
+            Assert.IsTrue(_capture.KeyframeInFlightForTests, "the keyframe is not cancelled while the app is away");
+            Assert.IsFalse(finisher.Started, "and the scan's model waits for it");
+
+            _capture.PauseForTests(false);
+            _server.HoldKeyframes = false;
+            yield return Idle("the session to finalize");
+            Assert.AreEqual(1, finisher.KeyframesWhenStarted, "the keyframe landed before the scan's model was made");
+            CollectionAssert.AreEqual(new[] { session }, _server.Finalized);
+            StringAssert.Contains("1 keyframes sent", _capture.Status);
+        }
+
+        [UnityTest]
+        public IEnumerator AScanCutOffByTheSystem_IsFinalizedAtTheNextLaunch()
+        {
+            yield return Recording();
+            string session = _capture.SessionId;
+            yield return Walk(2);
+            Assert.AreEqual(PendingStage.Recording, ScanCapture.Pending.Find(session).Stage, "kept while it records");
+
+            // iOS ends the app in the background: nothing more runs, and nothing is finalized.
+            UnityEngine.Object.DestroyImmediate(_capture.gameObject);
+            yield return null;
+            Assert.IsEmpty(_server.Finalized);
+
+            ScanCapture next = NewCapture(ClientFor(_server));
+            yield return Until(() => ScanCapture.Pending.All().Count == 0, 10f, "the finalize at the next launch");
+            CollectionAssert.AreEqual(new[] { session }, _server.Finalized);
+            CollectionAssert.AreEqual(new[] { "{}" }, _server.FinalizeBodies, "cut off before its model: the finalize names none");
+            StringAssert.Contains("finalized now: session " + session, next.Status);
+            Assert.AreEqual(ScanCapture.Phase.Idle, next.CurrentPhase);
+            Assert.IsFalse(next.LastFinalizeFailed, "an earlier run's scan is not this run's last");
+        }
+
+        [UnityTest]
+        public IEnumerator AFinalizeThatFails_IsSentAgainAtTheNextLaunch_NamingItsModel()
+        {
+            var finisher = new HeldFinisher();
+            _capture.Finisher = finisher;
+            yield return Recording();
+            string session = _capture.SessionId;
+            yield return Walk(1);
+            _capture.StopScan();
+            yield return Until(() => finisher.Uploaded, 20f, "the scan's upload");
+
+            // The finalize is refused for a sign-in, as a server whose sign-in has lapsed answers.
+            _server.RequiredToken = "token-1";
+            finisher.Release = true;
+            yield return Idle("the finalize to fail");
+            Assert.IsTrue(_capture.LastFinalizeFailed);
+            StringAssert.Contains("the app tries again when it next starts", _capture.Status);
+            Assert.IsEmpty(_server.Finalized);
+            PendingFinalize pending = ScanCapture.Pending.Find(session);
+            Assert.AreEqual(PendingStage.Finalizing, pending.Stage);
+            Assert.AreEqual(finisher.Stored, pending.GlbFilename);
+            Assert.AreEqual(0, pending.Attempts, "waiting for a sign-in uses none of its tries");
+
+            // The next launch, signed in: the same finalize goes again, naming the model.
+            ScanCapture next = NewCapture(ClientFor(_server, "token-1"));
+            yield return Until(() => ScanCapture.Pending.All().Count == 0, 10f, "the finalize at the next launch");
+            CollectionAssert.AreEqual(new[] { session }, _server.Finalized);
+            Assert.IsTrue(JsonText.TryParse(_server.FinalizeBodies.Single(), out object body, out string error), error);
+            var finalize = (Dictionary<string, object>)body;
+            Assert.AreEqual(finisher.Stored, finalize["glbFilename"]);
+            Assert.AreEqual(2.0, finalize["detectionCount"]);
+            Assert.AreEqual(7.0, finalize["poseCount"]);
+            StringAssert.Contains("finalized now: session " + session, next.Status);
+        }
+
+        [UnityTest]
+        public IEnumerator AFinalizeThatLandsLater_LeavesNothingForTheNextLaunch_WhicheverCodeSentIt()
+        {
+            // Stop's finalize failed, so the record names the model Stop uploaded. The session finalized later naming
+            // another copy of its scan (the Scan app saving changes) supersedes it: the next launch must not send the
+            // old finalize over it, naming a copy that may be deleted by then. A later finalize that fails changes
+            // nothing.
+            var finisher = new HeldFinisher();
+            _capture.Finisher = finisher;
+            yield return Recording();
+            string session = _capture.SessionId;
+            yield return Walk(1);
+            _capture.StopScan();
+            yield return Until(() => finisher.Uploaded, 20f, "the scan's upload");
+            _server.RequiredToken = "token-1";
+            finisher.Release = true;
+            yield return Idle("the finalize to fail");
+            Assert.AreEqual(finisher.Stored, ScanCapture.Pending.Find(session).GlbFilename);
+
+            const string newCopy = "1764324999_quest-scan-changed.glb";
+            ApiResult refused = default;
+            yield return _capture.Client.FinalizeSession(session, ScanServer.FinalizeJson(newCopy, 2, 7), r => refused = r);
+            Assert.AreEqual(401, refused.Status);
+            Assert.AreEqual(finisher.Stored, ScanCapture.Pending.Find(session).GlbFilename, "a finalize that fails keeps the record");
+
+            ApiResult landed = default;
+            yield return ClientFor(_server, "token-1").FinalizeSession(session, ScanServer.FinalizeJson(newCopy, 2, 7), r => landed = r);
+            Assert.IsTrue(landed.Ok, landed.Describe());
+            Assert.IsNull(ScanCapture.Pending.Find(session), "one that lands, from any client of that server, forgets it");
+
+            NewCapture(ClientFor(_server, "token-1"));
+            yield return new WaitForSecondsRealtime(0.3f);
+            Assert.AreEqual(1, _server.FinalizeBodies.Length, "the next launch sends no finalize");
+            StringAssert.Contains(newCopy, _server.FinalizeBodies[0]);
+        }
+
+        [UnityTest]
+        public IEnumerator ASessionTheServerNoLongerHas_IsForgotten()
+        {
+            ScanCapture.Pending.Put(new PendingFinalize { SessionId = "sess-gone", Server = ClientFor(_server).Address, SavedAtUtc = DateTime.UtcNow });
+            NewCapture(ClientFor(_server));
+            yield return Until(() => ScanCapture.Pending.All().Count == 0, 10f, "the record to go");
+            Assert.IsTrue(_server.Authorizations.Any(a => a.Key == "POST /sessions/sess-gone/finalize"), "the finalize was sent");
+            Assert.IsEmpty(_server.Finalized, "and answered 404: nothing to finalize");
+        }
+
+        [UnityTest]
+        public IEnumerator ASessionOnAnotherServer_WaitsForThatServer()
+        {
+            var other = new MockScanServer();
+            try
+            {
+                ScanCapture.Pending.Put(new PendingFinalize { SessionId = "sess-elsewhere", Server = ClientFor(other).Address, SavedAtUtc = DateTime.UtcNow });
+                ScanCapture next = NewCapture(ClientFor(_server));
+                yield return new WaitForSecondsRealtime(0.5f);
+                Assert.IsNotNull(ScanCapture.Pending.Find("sess-elsewhere"), "kept while the settings name another server");
+                Assert.IsFalse(_server.Authorizations.Any(a => a.Key.Contains("sess-elsewhere")), "never sent to another server");
+                Assert.IsEmpty(other.Authorizations, "nor to its own, which the settings do not name");
+
+                Assert.IsTrue(next.SetClient(ClientFor(other)), "the settings name its server again");
+                yield return Until(() => ScanCapture.Pending.Find("sess-elsewhere") == null, 10f, "the finalize on its own server");
+                Assert.IsTrue(other.Authorizations.Any(a => a.Key == "POST /sessions/sess-elsewhere/finalize"));
+            }
+            finally
+            {
+                other.Dispose();
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator ARetryDuringARun_LeavesThatRunsOwnScanAndItsFailedFinalize()
+        {
+            // This run's scan whose finalize failed waits for the next launch, as its status says. A retry SetClient starts
+            // meanwhile finalizes only an earlier run's scan, and this run's failure stays on the status line.
+            yield return Recording();
+            string own = _capture.SessionId;
+            yield return Walk(1);
+            _server.RequiredToken = "token-1";
+            _capture.StopScan();
+            yield return Idle("the finalize to fail");
+            Assert.IsTrue(_capture.LastFinalizeFailed);
+            string failed = _capture.Status;
+
+            string earlier = null;
+            yield return ClientFor(_server, "token-1").CreateSession((r, id) => earlier = id);
+            Assert.IsNotNull(earlier, "a session an earlier run left");
+            ScanCapture.Pending.Put(new PendingFinalize { SessionId = earlier, Server = ClientFor(_server).Address, SavedAtUtc = DateTime.UtcNow });
+            Assert.IsTrue(_capture.SetClient(ClientFor(_server, "token-1")), "signed in now");
+            yield return Until(() => ScanCapture.Pending.Find(earlier) == null, 10f, "the earlier scan's finalize");
+            CollectionAssert.AreEqual(new[] { earlier }, _server.Finalized);
+            Assert.IsNotNull(ScanCapture.Pending.Find(own), "this run's own scan waits for the next launch");
+            Assert.AreEqual(failed, _capture.Status, "and its failed finalize stays on the status line");
+        }
+
+        [UnityTest]
+        public IEnumerator AWithdrawnScan_IsNotFinalizedAtTheNextLaunch()
+        {
+            yield return Recording();
+            string session = _capture.SessionId;
+            Assert.IsNotNull(ScanCapture.Pending.Find(session));
+            _capture.WithdrawConsent();
+            Assert.IsNull(ScanCapture.Pending.Find(session), "withdrawn: never finalized");
+            yield return Idle("the withdrawal");
+            CollectionAssert.AreEqual(new[] { session }, _server.Deleted);
+
+            NewCapture(ClientFor(_server));
+            yield return new WaitForSecondsRealtime(0.3f);
+            Assert.IsEmpty(_server.Finalized);
+        }
+    }
+}

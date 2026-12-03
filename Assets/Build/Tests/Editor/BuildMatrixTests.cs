@@ -967,8 +967,10 @@ namespace Companion.Build.Tests
     public class ProductPluginTests
     {
         const string GeoPlugin = "Packages/com.companionintelligence.geo/Plugins/iOS/CompanionGeoLocation.mm";
+        const string CapturePlugin = "Packages/com.companionintelligence.capture/Plugins/iOS/CompanionCapture.mm";
 
         static ProductPlugin Geo => ProductPlugins.ProductOnly.Single(p => p.Path == GeoPlugin);
+        static ProductPlugin Capture => ProductPlugins.ProductOnly.Single(p => p.Path == CapturePlugin);
 
         [Test]
         public void TheGeoPlugin_IsCompassOnly_OnIos()
@@ -980,6 +982,17 @@ namespace Companion.Build.Tests
         }
 
         [Test]
+        public void TheCapturePlugin_IsScanOnly_OnIos()
+        {
+            // A scan's uploads get background time on an iPhone, and Start asks for the camera there (review 2026-12-02,
+            // U-02 and U-03); the capture assembly that calls it is Scan's only.
+            Assert.AreEqual(CompanionProduct.Scan, Capture.Product);
+            Assert.AreEqual(BuildTarget.iOS, Capture.Platform);
+            CollectionAssert.AreEqual(new[] { "COMPANION_PRODUCT_SCAN" }, Capture.Constraints);
+            Assert.AreEqual("CompanionCapture.mm", Capture.FileName);
+        }
+
+        [Test]
         public void EveryProductOnlyPlugin_CarriesItsProductsDefineConstraint()
         {
             CollectionAssert.IsEmpty(ProductPlugins.ImportProblems(), "the import settings in the plug-ins' .meta files");
@@ -988,6 +1001,14 @@ namespace Companion.Build.Tests
             Assert.IsTrue(importer.isNativePlugin);
             Assert.IsTrue(importer.GetCompatibleWithPlatform(BuildTarget.iOS));
             CollectionAssert.AreEqual(new[] { "COMPANION_PRODUCT_COMPASS" }, importer.DefineConstraints);
+
+            var capture = (PluginImporter)AssetImporter.GetAtPath(CapturePlugin);
+            Assert.IsTrue(capture.isNativePlugin);
+            Assert.IsTrue(capture.GetCompatibleWithPlatform(BuildTarget.iOS));
+            Assert.IsFalse(capture.GetCompatibleWithPlatform(BuildTarget.Android), "UIKit is iOS's only");
+            CollectionAssert.AreEqual(new[] { "COMPANION_PRODUCT_SCAN" }, capture.DefineConstraints);
+            StringAssert.Contains("AVFoundation", capture.GetPlatformData(BuildTarget.iOS, "FrameworkDependencies"),
+                                  "AVCaptureDevice gives the camera's authorization");
         }
 
         [Test]
@@ -997,6 +1018,17 @@ namespace Companion.Build.Tests
             foreach (var profile in BuildMatrix.All())
             {
                 Assert.AreEqual(profile.Product == CompanionProduct.Compass, ProductPlugins.Meets(profile.Defines, constraints),
+                                profile.Id + " with " + string.Join(" ", profile.Defines));
+            }
+        }
+
+        [Test]
+        public void OnlyScanBuilds_MeetTheCapturePluginsConstraints()
+        {
+            var constraints = ((PluginImporter)AssetImporter.GetAtPath(CapturePlugin)).DefineConstraints;
+            foreach (var profile in BuildMatrix.All())
+            {
+                Assert.AreEqual(profile.Product == CompanionProduct.Scan, ProductPlugins.Meets(profile.Defines, constraints),
                                 profile.Id + " with " + string.Join(" ", profile.Defines));
             }
         }
@@ -1029,14 +1061,20 @@ namespace Companion.Build.Tests
             "6C2251639E86A3BD78FFE210 /* CompanionGeoLocation.mm in Sources */ = {isa = PBXBuildFile; fileRef = 90E7A0BE0F8000EC471D5D5D /* CompanionGeoLocation.mm */; };";
         const string WithoutGeo =
             "5D7F19380E184069C583310F /* CoreMotion.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 8AD878CBF57B80A1B6B7961A /* CoreMotion.framework */; };";
+        const string WithCapture =
+            "3B9E0C1A7F264D58A1C0E2F4 /* CompanionCapture.mm in Sources */ = {isa = PBXBuildFile; fileRef = 6E1D4A2C9B8F4E07B3A5C6D8 /* CompanionCapture.mm */; };";
+
+        /// <summary>The line naming the product's own plug-in in its Xcode project; the avatar has none.</summary>
+        static string Own(CompanionProduct product) =>
+            product == CompanionProduct.Compass ? WithGeo : product == CompanionProduct.Scan ? WithCapture : "";
 
         [TestCase(CompanionProduct.Scan)]
         [TestCase(CompanionProduct.Avatar)]
         public void TheXcodeProjectCheck_FailsAnotherProductThatCompilesTheGeoPlugin(CompanionProduct product)
         {
-            StringAssert.Contains("names CompanionGeoLocation.mm", ProductPlugins.CheckXcodeProject(WithGeo, product).Single());
+            StringAssert.Contains("names CompanionGeoLocation.mm", ProductPlugins.CheckXcodeProject(WithGeo + "\n" + Own(product), product).Single());
             CollectionAssert.AreEqual(new[] { "CompanionGeoLocation.mm" }, ProductPlugins.NamedIn(WithGeo));
-            CollectionAssert.IsEmpty(ProductPlugins.CheckXcodeProject(WithoutGeo, product));
+            CollectionAssert.IsEmpty(ProductPlugins.CheckXcodeProject(WithoutGeo + "\n" + Own(product), product));
         }
 
         [Test]
@@ -1045,6 +1083,24 @@ namespace Companion.Build.Tests
             CollectionAssert.IsEmpty(ProductPlugins.CheckXcodeProject(WithGeo, CompanionProduct.Compass));
             StringAssert.Contains("lacks its own plug-in", ProductPlugins.CheckXcodeProject(WithoutGeo, CompanionProduct.Compass).Single());
             CollectionAssert.IsEmpty(ProductPlugins.NamedIn(WithoutGeo));
+        }
+
+        [TestCase(CompanionProduct.Compass)]
+        [TestCase(CompanionProduct.Avatar)]
+        public void TheXcodeProjectCheck_FailsAnotherProductThatCompilesTheCapturePlugin(CompanionProduct product)
+        {
+            StringAssert.Contains("names CompanionCapture.mm",
+                                  ProductPlugins.CheckXcodeProject(WithCapture + "\n" + Own(product), product).Single());
+            CollectionAssert.AreEqual(new[] { "CompanionCapture.mm" }, ProductPlugins.NamedIn(WithCapture));
+        }
+
+        [Test]
+        public void TheXcodeProjectCheck_FailsScanWithoutItsPlugin()
+        {
+            // Without it, Scan's player would not link: the capture assembly calls into it.
+            CollectionAssert.IsEmpty(ProductPlugins.CheckXcodeProject(WithCapture, CompanionProduct.Scan));
+            StringAssert.Contains("lacks its own plug-in CompanionCapture.mm",
+                                  ProductPlugins.CheckXcodeProject(WithoutGeo, CompanionProduct.Scan).Single());
         }
 
         [Test]

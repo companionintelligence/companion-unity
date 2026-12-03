@@ -43,7 +43,8 @@ namespace Companion.Capture
         public PoseSource RecordedPoseSource { get; }
         /// Where the frame's intrinsics come from first.
         public IntrinsicsSource Intrinsics { get; }
-        /// Android runtime permissions to request before the camera starts (none on iOS: the system asks on first use).
+        /// Permissions to request before the camera starts: Android runtime permissions, and on an iPhone the camera
+        /// (IosCamera), which RuntimePermissions asks AVFoundation for.
         public string[] Permissions { get; }
         /// Android runtime permissions the room's scene model needs, asked for when the app starts, before the scene
         /// managers run: Meta's providers check theirs once, when they start (Quest: USE_SCENE for planes, boxes, the
@@ -89,6 +90,10 @@ namespace Companion.Capture
         }
 
         public const string AndroidCamera = "android.permission.CAMERA";
+        /// The iPhone's camera: not an Android permission, but the name a profile gives AVFoundation's camera access, which
+        /// RuntimePermissions reads and asks for through the capture package's iOS plug-in. iOS asks once; after a refusal
+        /// only the Settings app changes it.
+        public const string IosCamera = "ios.camera";
         /// Meta Horizon OS's permission for the passthrough cameras (the Passthrough Camera API, Horizon OS v74 or later).
         public const string HorizonHeadsetCamera = "horizonos.permission.HEADSET_CAMERA";
         /// Meta's permission for Space Setup data: planes, bounding boxes, the room mesh, depth and environment raycasts
@@ -145,8 +150,11 @@ namespace Companion.Capture
                     };
                 case "ios":
                     return new CaptureProfile("ios", FrameSourceKind.ArCpuImage, PoseSourceKind.ArCamera, false,
-                        PoseSource.Camera, IntrinsicsSource.Runtime, new string[0], true,
-                        "iPhone: ARKit's CPU image and camera pose through AR Foundation");
+                        PoseSource.Camera, IntrinsicsSource.Runtime, new[] { IosCamera }, true,
+                        "iPhone: ARKit's CPU image and camera pose through AR Foundation")
+                    {
+                        CameraPermission = IosCamera,
+                    };
                 case "macos":
                     return new CaptureProfile("macos", FrameSourceKind.None, PoseSourceKind.None, false,
                         PoseSource.Head, IntrinsicsSource.None, new string[0], false,

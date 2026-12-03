@@ -34,9 +34,11 @@ namespace Companion.Build
 
     /// <summary>
     /// Native plug-ins that ship only in one product's builds: the native side of <see cref="ProductAssemblyFilter"/>.
-    /// Today that is Compass's CoreLocation and CoreMotion plug-in. Compiled into Scan or Avatar, it would put location
-    /// API calls into binaries that never use location, and Apple asks for a location purpose string from any binary
-    /// that calls those APIs.
+    /// Today those are Compass's CoreLocation and CoreMotion plug-in and Scan's UIKit and AVFoundation plug-in, which
+    /// gives a scan's uploads background time and asks for the camera before a session opens. Compiled into Scan or
+    /// Avatar, Compass's would put location API calls into binaries that never use location, and Apple asks for a
+    /// location purpose string from any binary that calls those APIs. Scan's is called by the capture assembly, which
+    /// only Scan's builds compile.
     /// <para>
     /// Each plug-in carries its product's define (<c>COMPANION_PRODUCT_COMPASS</c>) as a define constraint in its import
     /// settings (its <c>.meta</c>). When Unity collects the native plug-ins for a player
@@ -57,6 +59,9 @@ namespace Companion.Build
         {
             // Compass's location and heading sources on iOS; Companion.Geo.Unity's IosSources calls it.
             new ProductPlugin("Packages/com.companionintelligence.geo/Plugins/iOS/CompanionGeoLocation.mm", CompanionProduct.Compass, BuildTarget.iOS),
+            // Scan's background time for a scan's requests and its camera authorization on iOS; BackgroundTask and
+            // RuntimePermissions (Companion.Capture.Runtime) call it.
+            new ProductPlugin("Packages/com.companionintelligence.capture/Plugins/iOS/CompanionCapture.mm", CompanionProduct.Scan, BuildTarget.iOS),
         };
 
         /// <summary>

@@ -22,6 +22,9 @@ namespace Companion.Capture.Tests.PlayMode
         [SetUp]
         public void SetUp()
         {
+            // The capture keeps the sessions it has not finalized in the settings store: memory here, never the Editor's
+            // own PlayerPrefs.
+            ConfigOverrides.Store = new MemorySettingsStore();
             _server = new MockScanServer();
             _root = new GameObject("Scan test");
             _camera = new GameObject("Test camera").transform;
@@ -41,9 +44,11 @@ namespace Companion.Capture.Tests.PlayMode
         [TearDown]
         public void TearDown()
         {
-            UnityEngine.Object.Destroy(_root);
+            // At once, so no coroutine of the capture writes to the settings store after it is reset.
+            UnityEngine.Object.DestroyImmediate(_root);
             UnityEngine.Object.Destroy(_camera.gameObject);
             _server.Dispose();
+            ConfigOverrides.ResetToDefaults();
         }
 
         private static IEnumerator Until(Func<bool> condition, float seconds, string what)
@@ -402,8 +407,21 @@ namespace Companion.Capture.Tests.PlayMode
         {
             // A phone's profile, with the Editor's generated frames standing in for ARCore's. The phone emulator run of
             // 2026-12-01 recorded a scan that sent nothing with the camera refused.
-            _capture.Configure(CaptureProfile.ForDeviceId("android"), ClientFor(_server), _camera, null);
-            RuntimePermissions.RefusedForTests.Add(CaptureProfile.AndroidCamera);
+            yield return RefusedCameraOpensNoSession("android", CaptureProfile.AndroidCamera);
+        }
+
+        [UnityTest]
+        public IEnumerator ARefusedCameraOnAnIphone_OpensNoSession_AndSaysWhy()
+        {
+            // The iPhone's camera is asked for before the session opens, as Unity's user authorization (review 2026-12-02,
+            // U-03): iOS asked on the camera's first use, after the session was open, so a refusal sent nothing.
+            yield return RefusedCameraOpensNoSession("ios", CaptureProfile.IosCamera);
+        }
+
+        private IEnumerator RefusedCameraOpensNoSession(string device, string permission)
+        {
+            _capture.Configure(CaptureProfile.ForDeviceId(device), ClientFor(_server), _camera, null);
+            RuntimePermissions.RefusedForTests.Add(permission);
             try
             {
                 _capture.StartScan();
@@ -429,6 +447,7 @@ namespace Companion.Capture.Tests.PlayMode
             Assert.AreEqual(CaptureProfile.HorizonHeadsetCamera, CaptureProfile.ForDeviceId("quest3").CameraPermission);
             Assert.AreEqual(CaptureProfile.AndroidCamera, CaptureProfile.ForDeviceId("android").CameraPermission);
             Assert.AreEqual(CaptureProfile.AndroidCamera, CaptureProfile.ForDeviceId("aura").CameraPermission);
+            Assert.AreEqual(CaptureProfile.IosCamera, CaptureProfile.ForDeviceId("ios").CameraPermission);
             Assert.IsNull(CaptureProfile.ForDeviceId("editor").CameraPermission, "generated frames need no camera");
             Assert.IsFalse(ScanCapture.CameraRefused(CaptureProfile.ForDeviceId("quest3"), new[] { CaptureProfile.AndroidCamera }),
                            "the Quest's frames come with its headset camera permission");

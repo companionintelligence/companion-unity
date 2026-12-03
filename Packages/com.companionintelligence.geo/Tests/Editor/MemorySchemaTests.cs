@@ -54,6 +54,8 @@ namespace Companion.Geo.Tests
             var day = new DateTime(2026, 11, 29, 0, 0, 0, DateTimeKind.Local);
             yield return MemoryHistory.BuildActivityDaysRequest(day.AddDays(-29), day);
             yield return MemoryHistory.BuildDayEventsRequest(day.ToUniversalTime(), day.AddDays(1).ToUniversalTime(), "cursor-1");
+            // A trail window's pins: its newest page.
+            yield return MemoryHistory.BuildDayEventsRequest(day.AddDays(-29).ToUniversalTime(), day.AddDays(1).ToUniversalTime(), null, newestFirst: true);
             yield return MemoryHistory.BuildHereBeforeRequest(37.8029, -122.4484);
             yield return MemoryHistory.BuildEventRequest("event-1");
             yield return MemoryHistory.BuildTrailRequest(day.ToUniversalTime(), day.AddDays(1).ToUniversalTime());

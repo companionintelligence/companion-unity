@@ -75,6 +75,11 @@ namespace Companion.Apps.Compass
         public string Query => _query;
         public IReadOnlyList<Result> Results => _results;
 
+        /// <summary>The results while their page is on screen (they are credited in the status line); none otherwise.</summary>
+        public IReadOnlyList<Result> ShownResults => _onResults && _ui.ScreenVersion == _shownVersion ? (IReadOnlyList<Result>)_results : NoResults;
+
+        private static readonly Result[] NoResults = new Result[0];
+
         /// <summary>Home > Search: the keyboard opens for the words; the page shows the last results meanwhile.</summary>
         public void Begin()
         {

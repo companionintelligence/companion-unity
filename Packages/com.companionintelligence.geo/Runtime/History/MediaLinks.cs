@@ -22,6 +22,16 @@ namespace Companion.Geo.History
 
         public const string StaticPrefix = "/static";
 
+        /// <summary>
+        /// The most pixels an original is decoded on the device: 24 MP (a 6000 × 4000 camera photo; a phone's usual photo
+        /// is 12 MP). Unity decodes on the main thread at 4 bytes a pixel, so a 50 to 200 MP phone photo would take 200 to
+        /// 800 MB at once and stall the app: its preview is shown instead (code review, 2026-12-02).
+        /// </summary>
+        public const long MaxDecodePixels = 24_000_000;
+
+        /// <summary>Whether a picture of this size is over <see cref="MaxDecodePixels"/> (an unknown size, 0, is not).</summary>
+        public static bool TooBigToDecode(long width, long height) => width > 0 && height > 0 && width * height > MaxDecodePixels;
+
         /// <summary>The scheme, host and port of a server address ("https://memory.example:8443"), or null.</summary>
         public static string Origin(string serverUrl)
         {

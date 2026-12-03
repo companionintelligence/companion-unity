@@ -7,6 +7,7 @@ using Companion.Core.Auth;
 using Companion.Core.Settings;
 using Companion.Core.Tests.PlayMode;
 using Companion.Geo;
+using Companion.Geo.History;
 using Companion.Geo.Places;
 using Companion.Geo.Unity;
 using NUnit.Framework;
@@ -234,12 +235,16 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             yield return Until(() => ribbon.IsShown && Body().Contains("Showing your trail"), 5f, "the trail");
 
             FakeMemoryServer.Request asked = _server.Operations("CompanionCompassTrail").Single();
-            Assert.AreEqual(2000, asked.Variables["input"]["maxPoints"].AsInt(), "never more than 2,000 points");
+            Assert.AreEqual(2000, asked.Variables["input"]["first"].AsInt(), "never more than 2,000 points");
+            Assert.AreEqual(1999, asked.Variables["input"]["maxPoints"].AsInt(), "one bucket fewer: Memory's grid can add one");
             Assert.AreEqual(CiIso(DateTime.Today.ToUniversalTime()), asked.Variables["input"]["startTime"].AsString());
-            Assert.AreEqual(2000, ribbon.PointCount);
+            // A day in buckets of 44 s: 1,964 or 1,965 of them, by where the day starts on Memory's grid.
+            Assert.LessOrEqual(ribbon.PointCount, 2000);
+            Assert.Greater(ribbon.PointCount, 1900);
             Assert.LessOrEqual(ribbon.VertexCount, 2 * 2000);
             Assert.GreaterOrEqual(ribbon.StripCount, 1);
-            StringAssert.Contains("Showing your trail for this day: 2,000 points", Body());
+            StringAssert.Contains("Showing your trail for this day: " + ribbon.PointCount.ToString("N0", CultureInfo.InvariantCulture) + " points", Body());
+            StringAssert.DoesNotContain("more than one page holds", Body(), "the whole day on its page");
             Assert.IsFalse(_server.Requests.Any(r => r.Path.Contains("/position/range")), "never the unbounded route");
 
             // On the ground: the floor under the viewer, not at eye level.
@@ -262,6 +267,132 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             yield return Press("Hide trail");
             Assert.IsFalse(ribbon.IsShown);
             Assert.AreEqual(0, _app.Feed.Places().Count(p => p.Id.StartsWith("ciserver_event_ev-0-", StringComparison.Ordinal)), "and its pins go");
+        }
+
+        [UnityTest]
+        public IEnumerator TheLast30DaysTrail_KeepsItsNewestBucket_AndPinsTheNewestEvents()
+        {
+            yield return StartCompass();
+            yield return Press("History");
+            yield return Press("Trail");
+            yield return Press("Last 30 days");
+            TrailRibbon ribbon = _app.History.Ribbon;
+            yield return Until(() => ribbon.IsShown && Body().Contains("Showing your trail"), 5f, "the trail");
+
+            // Memory's buckets lie on its own grid, so a window can touch maxPoints + 1 of them. Asked for 2,000 on a page of
+            // 2,000, the 30 days came to 2,001 and the newest, where the user is now, was cut (code review, 2026-12-02).
+            FakeMemoryServer.Request asked = _server.Operations("CompanionCompassTrail").Single();
+            Assert.AreEqual(1999, asked.Variables["input"]["maxPoints"].AsInt());
+            Assert.AreEqual(2000, asked.Variables["input"]["first"].AsInt());
+            StringAssert.DoesNotContain("more than one page holds", Body(), "the newest bucket is on the page");
+            Assert.LessOrEqual(ribbon.PointCount, 2000);
+            Assert.Greater(ribbon.PointCount, 1990);
+
+            // The pins are the window's newest events. Its first page in time order pinned the oldest 30: the events of
+            // ten days ago and three days ago, and none of yesterday's.
+            FakeMemoryServer.Request events = _server.Operations("CompanionCompassEvents").Single();
+            Assert.AreEqual("desc", events.Variables["input"]["sortOrder"].AsString(), "newest first");
+            Assert.AreEqual(MemoryHistory.PageSize, events.Variables["input"]["first"].AsInt());
+            List<string> pinned = _app.Feed.Places().Where(p => p.Id.StartsWith("ciserver_event_", StringComparison.Ordinal)).Select(p => p.Id).ToList();
+            Assert.AreEqual(MemoryHistory.PageSize, pinned.Count, "a page of pins");
+            Assert.AreEqual(3, pinned.Count(id => id.StartsWith("ciserver_event_ev-1-", StringComparison.Ordinal)), "yesterday's three");
+            Assert.AreEqual(0, pinned.Count(id => id.StartsWith("ciserver_event_ev-10-", StringComparison.Ordinal)), "none from ten days ago");
+        }
+
+        [UnityTest]
+        public IEnumerator ATrailAskedForBeforeThereIsAPosition_IsLaidOutAtTheFirstOne()
+        {
+            yield return StartCompass(withPosition: false);
+            Assert.IsFalse(_app.Session.Estimate.HasPosition, "no position yet");
+            yield return Press("History");
+            yield return Press("Trail");
+            yield return Press("Last 24 hours");
+            TrailRibbon ribbon = _app.History.Ribbon;
+            yield return Until(() => ribbon.IsShown && Body().Contains("Showing your trail"), 5f, "the trail");
+            StringAssert.Contains("It shows once Compass has your position and north.", Body());
+            Assert.IsTrue(ribbon.WaitingForPosition, "its points are kept for the first position");
+            Assert.AreEqual(0, ribbon.StripCount);
+            Assert.AreEqual(0, ribbon.VertexCount);
+
+            // The first fix makes the floating origin without moving it, so OriginMoved never came, and the ribbon stayed
+            // empty until the origin next moved, 1 km later (code review, 2026-12-02).
+            _app.TypedPositionForTests("37.8029, -122.4484");
+            yield return Until(() => _app.Session.Estimate.HasPosition, 5f, "the position");
+            yield return null;
+            Assert.IsFalse(ribbon.WaitingForPosition);
+            Assert.GreaterOrEqual(ribbon.StripCount, 1, "laid out");
+            Assert.Greater(ribbon.VertexCount, 0);
+        }
+
+        [UnityTest]
+        public IEnumerator AnOriginalNoDecoderReads_IsShownByItsPreview_AndTheSourceLineSaysSo()
+        {
+            _server.OriginalsUndecodable = true;
+            yield return StartCompass();
+            yield return OpenTodaysFirstEvent();
+            yield return Until(() => _app.Ui.Picture.texture != null, 5f, "the thumbnail");
+            yield return Press("Photos");
+            yield return Until(() => _app.Ui.Picture.texture != null && !_app.Ui.Caption.text.StartsWith("Loading", StringComparison.Ordinal), 5f, "the photo");
+            StringAssert.StartsWith("From your Memory · synthetic-photos", _app.Ui.Caption.text);
+            StringAssert.EndsWith(" · " + PhotoItem.PreviewNote, _app.Ui.Caption.text, "the preview, said as such");
+            StringAssert.DoesNotContain("could not be loaded", _app.Ui.Caption.text);
+        }
+
+        [UnityTest]
+        public IEnumerator HereBefore_AfterAMove_NeverShowsTheLastPlacesMemories_WhenMemoryFails()
+        {
+            yield return StartCompass();
+            yield return Press("History");
+            yield return Press("Here, before");
+            yield return Until(() => ListButtons().Count > 0, 5f, "the memories at the Palace");
+
+            // At the Ferry Building, 4.6 km away, with Memory down: the failed ask moved "here" onto the Palace's answer,
+            // which then read as memories within 200 m of the Ferry Building, and it was never asked again (code review,
+            // 2026-12-02).
+            _server.Failing.Add("CompanionCompassHereBefore");
+            _app.TypedPositionForTests("37.7955, -122.3937");
+            yield return Until(() => _app.Session.DevicePosition.HasValue && Geodesy.HaversineDistanceM(_app.Session.DevicePosition.Value, Palace) > 4000, 5f,
+                "the new position");
+            yield return Press("Back");
+            yield return Press("Here, before");
+            yield return Until(() => Body().Contains("Your Memory did not answer"), 5f, "the failure");
+            Assert.AreEqual(0, ListButtons().Count, "none of the Palace's memories");
+            StringAssert.DoesNotContain("Memories within", Body());
+            Assert.AreEqual(2, _server.Operations("CompanionCompassHereBefore").Count);
+
+            // Not asked again by itself where it just failed; Refresh asks.
+            yield return Press("Back");
+            yield return Press("Here, before");
+            StringAssert.Contains("Your Memory did not answer", Body());
+            Assert.AreEqual(0, ListButtons().Count);
+            Assert.AreEqual(2, _server.Operations("CompanionCompassHereBefore").Count, "not asked again by itself");
+
+            _server.Failing.Remove("CompanionCompassHereBefore");
+            yield return Press("Refresh");
+            yield return Until(() => ListButtons().Count > 0, 5f, "the memories at the Ferry Building");
+            StringAssert.Contains("Memories within " + Geodesy.FormatDistance(200) + " of here", Body());
+            Assert.AreEqual(3, _server.Operations("CompanionCompassHereBefore").Count);
+            Assert.AreEqual(37.7955, _server.Operations("CompanionCompassHereBefore").Last().Variables["lat"].AsDouble(), 0.001, "asked where the user is");
+        }
+
+        [UnityTest]
+        public IEnumerator ADayWhosePageFailed_CanBeAskedAgain()
+        {
+            _server.Failing.Add("CompanionCompassEvents");
+            yield return StartCompass();
+            yield return Press("History");
+            yield return Until(() => ListButtons().Count > 0, 5f, "the days");
+            yield return Press(ListButtons()[0]);
+            yield return Until(() => Body().Contains("Your Memory did not answer"), 5f, "the failure");
+            Assert.AreEqual(0, ListButtons().Count);
+
+            // One failed page ended the day: it was not asked again until Refresh forgot every day (code review, 2026-12-02).
+            _server.Failing.Remove("CompanionCompassEvents");
+            yield return Press("Try again");
+            yield return Until(() => ListButtons().Count > 0, 5f, "the day's events");
+            StringAssert.Contains("5 events with a place, in time order.", Body());
+            Assert.AreEqual(2, _server.Operations("CompanionCompassEvents").Count);
+            Assert.IsNull(Find("Try again"), "nothing left to try again");
         }
 
         [UnityTest]
@@ -330,10 +461,11 @@ namespace Companion.Apps.Compass.Tests.PlayMode
 
         // ---- Helpers -----------------------------------------------------------------------------------------------
 
-        private IEnumerator StartCompass(bool withKey = true, bool withAddress = true)
+        private IEnumerator StartCompass(bool withKey = true, bool withAddress = true, bool withPosition = true)
         {
-            _settings.SetString(LaunchOptions.PositionPrefsKey,
-                Palace.LatitudeDeg.ToString("R", CultureInfo.InvariantCulture) + "," + Palace.LongitudeDeg.ToString("R", CultureInfo.InvariantCulture) + ",20");
+            if (withPosition)
+                _settings.SetString(LaunchOptions.PositionPrefsKey,
+                    Palace.LatitudeDeg.ToString("R", CultureInfo.InvariantCulture) + "," + Palace.LongitudeDeg.ToString("R", CultureInfo.InvariantCulture) + ",20");
             if (withAddress) _settings.SetString(LaunchOptions.MemoryUrlPrefsKey, FakeMemoryServer.Origin);
             if (withKey) _settings.SetString(LaunchOptions.MemoryApiKeyPrefsKey, FakeMemoryServer.Key);
             QuestInputDriver.BuildQuestRig(out _root);
@@ -344,7 +476,8 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             _compass.endpoints = ServiceEndpoints.CreateEmpty();
             _app = _root.AddComponent<CompassApp>();
             _app.settings = _compass;
-            yield return Until(() => Find("Settings") != null && _app.Session != null && _app.Session.Estimate.HasPosition, 5f, "Compass's home screen");
+            yield return Until(() => Find("Settings") != null && _app.Session != null && (!withPosition || _app.Session.Estimate.HasPosition), 5f,
+                "Compass's home screen");
             _app.Memory.UtcNow = _server.Clock;
             yield return null; // the panel places itself in front of the viewer in LateUpdate
         }

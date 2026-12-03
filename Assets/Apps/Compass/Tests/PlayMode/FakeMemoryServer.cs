@@ -87,6 +87,25 @@ namespace Companion.Apps.Compass.Tests.PlayMode
         /// <summary>How many points the trail has before the server's cut to maxPoints.</summary>
         public int TrailPointsOnServer = 5000;
 
+        /// <summary>Operations answered 503 with an error, as a Memory that is down.</summary>
+        public readonly HashSet<string> Failing = new HashSet<string>();
+
+        /// <summary>Operations whose answers wait for <see cref="Release"/>: a request still running.</summary>
+        public readonly HashSet<string> Held = new HashSet<string>();
+
+        /// <summary>Originals (<c>mediaUrl</c>) served as bytes no decoder reads; previews stay pictures.</summary>
+        public bool OriginalsUndecodable;
+
+        private TaskCompletionSource<bool> _gate = new TaskCompletionSource<bool>();
+
+        /// <summary>Lets the held answers go.</summary>
+        public void Release()
+        {
+            TaskCompletionSource<bool> gate = _gate;
+            _gate = new TaskCompletionSource<bool>();
+            gate.TrySetResult(true);
+        }
+
         private readonly Dictionary<string, MemoryEventData> _events = new Dictionary<string, MemoryEventData>();
         private readonly Dictionary<string, DateTime> _signedAt = new Dictionary<string, DateTime>();
         private readonly Dictionary<string, byte[]> _pictures = new Dictionary<string, byte[]>();
@@ -140,7 +159,14 @@ namespace Companion.Apps.Compass.Tests.PlayMode
                 reply = Json(500, "{\"errors\":[{\"message\":\"fake server: " + e.GetType().Name + "\"}]}");
                 Debug.LogException(e);
             }
+            if (request.Operation != null && Held.Contains(request.Operation)) return Later(reply, _gate.Task);
             return Task.FromResult(reply);
+        }
+
+        private static async Task<HttpReply> Later(HttpReply reply, Task gate)
+        {
+            await gate;
+            return reply;
         }
 
         // ---- Routes -------------------------------------------------------------------------------------------------
@@ -188,6 +214,8 @@ namespace Companion.Apps.Compass.Tests.PlayMode
                 return Json(200, "{\"errors\":[{\"message\":\"This sign-in can only read history, places and photos, not " + field +
                                  "\",\"extensions\":{\"code\":\"FORBIDDEN\"}}],\"data\":null}");
             }
+            if (request.Operation != null && Failing.Contains(request.Operation))
+                return Json(503, "{\"errors\":[{\"message\":\"Service Unavailable (fake)\"}],\"data\":null}");
             JsonNode v = request.Variables;
             switch (request.Operation)
             {
@@ -215,6 +243,8 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             string signature = Regex.Match(request.Query ?? string.Empty, @"sig=(\d+)").Groups[1].Value;
             if (!_signedAt.TryGetValue(key + "#" + signature, out DateTime signedAt)) return Json(403, "{\"message\":\"bad signature\"}");
             if ((NowUtc - signedAt).TotalSeconds > 300) return Json(403, "{\"message\":\"expired\"}");
+            if (OriginalsUndecodable && _events.Values.Any(e => e.MediaKey == key))
+                return new HttpReply { Status = 200, Body = Encoding.ASCII.GetBytes("not a picture any decoder reads") };
             return Png(PictureFor(key, 640, 480));
         }
 
@@ -311,29 +341,52 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             return _events.TryGetValue(id ?? string.Empty, out MemoryEventData e) ? "{\"data\":{\"event\":" + EventJson(e) + "}}" : "{\"data\":{\"event\":null}}";
         }
 
+        /// <summary>
+        /// Memory's positionTrack: the raw points while there are at most maxPoints, else one point per bucket of
+        /// ceil(span / maxPoints) seconds on a grid of its own (from the Unix epoch here, not the window's start), so a window
+        /// can touch maxPoints + 1 buckets. A page is the oldest <c>first</c> of them, and hasNextPage says more were left.
+        /// The trail is dense: every bucket the window touches has points.
+        /// </summary>
         private string Trail(JsonNode input)
         {
             DateTime start = ParseIso(input["startTime"].AsString()) ?? NowUtc.AddDays(-1);
             DateTime end = ParseIso(input["endTime"].AsString()) ?? NowUtc;
-            int maxPoints = input["maxPoints"].AsInt(2000);
-            int count = Math.Min(TrailPointsOnServer, Math.Max(2, maxPoints));
-            double seconds = (end - start).TotalSeconds / count;
-            var points = new List<string>(count);
-            // A walk from the Palace of Fine Arts along the Marina to Fort Mason and back: about 2.5 km each way.
-            for (int i = 0; i < count; i++)
+            int maxPoints = Math.Max(2, input["maxPoints"].AsInt(2000));
+            int first = Math.Max(1, input["first"].AsInt(2000));
+            double span = Math.Max(1, (end - start).TotalSeconds);
+            var slots = new List<(DateTime at, double seconds)>();
+            long bucket = 0;
+            if (TrailPointsOnServer <= maxPoints)
             {
-                double t = i / (double)(count - 1);
+                double step = span / TrailPointsOnServer;
+                for (int i = 0; i < TrailPointsOnServer; i++) slots.Add((start.AddSeconds(i * step), step));
+            }
+            else
+            {
+                bucket = (long)Math.Ceiling(span / maxPoints);
+                long s0 = UnixSeconds(start), s1 = UnixSeconds(end);
+                for (long b = s0 - ((s0 % bucket) + bucket) % bucket; b < s1; b += bucket)
+                    slots.Add((UnixEpoch.AddSeconds(Math.Max(b, s0)), bucket));
+            }
+            List<(DateTime at, double seconds)> page = slots.Take(first).ToList();
+            var points = new List<string>(page.Count);
+            // A walk from the Palace of Fine Arts along the Marina to Fort Mason and back: about 2.5 km each way.
+            foreach ((DateTime at, double seconds) in page)
+            {
+                double t = Math.Max(0, Math.Min(1, (at - start).TotalSeconds / span));
                 double leg = t < 0.5 ? t * 2 : (1 - t) * 2;
                 double lat = Lerp(Landmarks[0].lat, Landmarks[2].lat, leg) + 0.0004 * Math.Sin(leg * 12);
                 double lon = Lerp(Landmarks[0].lon, Landmarks[2].lon, leg);
-                DateTime at = start.AddSeconds(i * seconds);
                 points.Add("{\"latitude\":" + JsonText.Number(lat) + ",\"longitude\":" + JsonText.Number(lon) + ",\"startTime\":" +
                            JsonText.Quote(CiIso(at)) + ",\"endTime\":" + JsonText.Quote(CiIso(at.AddSeconds(seconds))) + "}");
             }
-            int bucket = TrailPointsOnServer > maxPoints ? (int)Math.Round(seconds) : 0;
-            return "{\"data\":{\"positionTrack\":{\"points\":[" + string.Join(",", points) + "],\"totalCount\":" + count +
-                   ",\"hasNextPage\":false,\"bucketSeconds\":" + bucket + "}}}";
+            return "{\"data\":{\"positionTrack\":{\"points\":[" + string.Join(",", points) + "],\"totalCount\":" + slots.Count +
+                   ",\"hasNextPage\":" + (slots.Count > first ? "true" : "false") + ",\"bucketSeconds\":" + bucket + "}}}";
         }
+
+        private static readonly DateTime UnixEpoch = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+
+        private static long UnixSeconds(DateTime utc) => (long)Math.Floor((utc.ToUniversalTime() - UnixEpoch).TotalSeconds);
 
         private string Refresh(JsonNode urls)
         {

@@ -131,6 +131,25 @@ namespace Companion.Apps.Compass.Tests
             Assert.AreEqual("No place sources on (Filters)", again.Attribution());
         }
 
+        [Test]
+        public void APlaceOnShow_IsCredited_WhateverTheFiltersSay()
+        {
+            // A selected OpenStreetMap place keeps its pin and Search lists every place fetched, with the layers off
+            // (code review, 2026-12-02).
+            var filters = new CompassFilters(5);
+            foreach (CompassFilters.Source s in new[] { CompassFilters.Source.OsmNature, CompassFilters.Source.OsmInfrastructure, CompassFilters.Source.OsmBuildings })
+                filters.Toggle(s);
+            Assert.AreEqual("Places from Wikipedia and your Memory", filters.Attribution(), "the layers off, nothing of theirs shown");
+            Assert.AreEqual("Places from Wikipedia and your Memory", filters.Attribution(new PlaceSource[0]));
+            Assert.AreEqual("Places from Wikipedia, © OpenStreetMap contributors and your Memory",
+                filters.Attribution(new[] { PlaceSource.Wikipedia, PlaceSource.OpenStreetMap }), "an OpenStreetMap place shown");
+
+            filters.Toggle(CompassFilters.Source.Wikipedia);
+            filters.Toggle(CompassFilters.Source.Memories);
+            Assert.AreEqual("No place sources on (Filters)", filters.Attribution(new[] { PlaceSource.Custom }));
+            Assert.AreEqual("Places from Wikipedia and your Memory", filters.Attribution(new[] { PlaceSource.Memory, PlaceSource.Wikipedia, PlaceSource.Custom }));
+        }
+
         // ---- Search's matching ----------------------------------------------------------------------------------------
 
         [Test]

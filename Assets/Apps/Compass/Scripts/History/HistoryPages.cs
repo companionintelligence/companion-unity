@@ -80,11 +80,15 @@ namespace Companion.Apps.Compass
         private DateTime _day;
         private int _eventsPage;
 
+        // The last answer, where it was asked and its partial error: it is "here" only while the user is still there.
         private HereBefore _here;
         private GeoPoint? _hereAt;
         private string _hereError;
         private bool _hereLoading;
         private int _herePage;
+        // Why the last ask failed, and where: it is not asked again there by itself (Refresh asks again).
+        private string _hereFailure;
+        private GeoPoint? _hereFailedAt;
 
         private string _trailNote;
         private bool _trailLoading;
@@ -122,9 +126,16 @@ namespace Companion.Apps.Compass
             _days = null;
             _daysError = null;
             _dayEvents.Clear();
+            ForgetHere();
+        }
+
+        private void ForgetHere()
+        {
             _here = null;
             _hereAt = null;
             _hereError = null;
+            _hereFailure = null;
+            _hereFailedAt = null;
         }
 
         // ---- The days ----------------------------------------------------------------------------------------------------
@@ -275,6 +286,11 @@ namespace Companion.Apps.Compass
             {
                 LoadDayAsync(_day, advance: true).Forget();
             }));
+            if (cache.Asked && cache.HasMore && cache.Events.Count == 0 && cache.Error != null && !cache.Loading) screen.Actions.Add(("Try again", () =>
+            {
+                LoadDayAsync(_day).Forget();
+                ShowDay(_day);
+            }));
             if (_onlyThisDay != null) screen.Actions.Add(("Only this day", () =>
             {
                 // The Filters' memories, from local midnight to the next: the world shows this day's memories only.
@@ -317,7 +333,8 @@ namespace Companion.Apps.Compass
             }
             else
             {
-                cache.HasMore = false;
+                // HasMore stays as it was, so the same page can be asked again (Try again, More). One failed page used to
+                // end the day until Refresh, which forgets every day (code review, 2026-12-02).
                 cache.Error = Explain(answer);
             }
             if (advance && cache.Events.Count > before) _eventsPage = before / PerPage;
@@ -422,26 +439,29 @@ namespace Companion.Apps.Compass
                 Show(Page.HereBefore, screen);
                 return;
             }
-            // Asked again once the user has moved on.
-            bool stale = _hereAt.HasValue && Geodesy.HaversineDistanceM(_hereAt.Value, here.Value) > MemoryHistory.HereBeforeRadiusM / 2;
-            if ((_here == null || stale) && !_hereLoading) LoadHereAsync(here.Value).Forget();
+            // Asked again once the user has moved on, but not again where it just failed: the failure shows the page again,
+            // and a Memory that keeps failing would be asked at every frame.
+            if (HereAt(here.Value) == null && !_hereLoading && !FailedAt(here.Value)) LoadHereAsync(here.Value).Forget();
+            // Read after asking: the answer can be in already.
+            HereBefore known = HereAt(here.Value);
+            bool failedHere = FailedAt(here.Value);
 
             var lines = new List<string>();
-            if (_here == null)
+            if (known == null)
             {
-                lines.Add(_hereLoading || _hereError == null ? "Asking your Memory about this place…" : "Your Memory did not answer: " + _hereError);
+                lines.Add(failedHere && !_hereLoading ? "Your Memory did not answer: " + _hereFailure : "Asking your Memory about this place…");
             }
             else
             {
-                List<MemoryEvent> events = _here.Events.Events;
+                List<MemoryEvent> events = known.Events.Events;
                 lines.Add(events.Count == 0
                     ? "No memories within " + Geodesy.FormatDistance(MemoryHistory.HereBeforeRadiusM) + " of here."
                     : "Memories within " + Geodesy.FormatDistance(MemoryHistory.HereBeforeRadiusM) + " of here, newest first" +
-                      (_here.Events.TotalCount > events.Count ? " (the newest " + events.Count + " of " + _here.Events.TotalCount + ")" : "") + ".");
+                      (known.Events.TotalCount > events.Count ? " (the newest " + events.Count + " of " + known.Events.TotalCount + ")" : "") + ".");
                 // Memory's placesNear can answer with a place farther than the radius (its own area reaches here): such a
                 // place is "nearby", not "here", or the page said "within 200m" and listed Marina Green 515 m away.
-                var knownHere = _here.Places.Where(p => double.IsNaN(p.DistanceM) || p.DistanceM <= MemoryHistory.HereBeforeRadiusM).Take(3).ToList();
-                var knownNearby = _here.Places.Where(p => !double.IsNaN(p.DistanceM) && p.DistanceM > MemoryHistory.HereBeforeRadiusM).Take(3).ToList();
+                var knownHere = known.Places.Where(p => double.IsNaN(p.DistanceM) || p.DistanceM <= MemoryHistory.HereBeforeRadiusM).Take(3).ToList();
+                var knownNearby = known.Places.Where(p => !double.IsNaN(p.DistanceM) && p.DistanceM > MemoryHistory.HereBeforeRadiusM).Take(3).ToList();
                 if (knownHere.Count > 0) lines.Add("Places you know here: " + KnownPlaces(knownHere) + ".");
                 if (knownNearby.Count > 0) lines.Add((knownHere.Count > 0 ? "Nearby: " : "Places you know nearby: ") + KnownPlaces(knownNearby) + ".");
                 if (_hereError != null) lines.Add("Part of the answer failed: " + _hereError);
@@ -457,40 +477,52 @@ namespace Companion.Apps.Compass
             screen.Body = string.Join("\n", lines);
 
             screen.Actions.Add(("Photos here", ShowPhotosHere));
-            if (_here != null && _herePage > 0) screen.Actions.Add(("Newer", () =>
+            if (known != null && _herePage > 0) screen.Actions.Add(("Newer", () =>
             {
                 _herePage--;
                 ShowHereBefore();
             }));
-            if (_here != null && _herePage < PageCount(_here.Events.Events.Count) - 1) screen.Actions.Add(("Older", () =>
+            if (known != null && _herePage < PageCount(known.Events.Events.Count) - 1) screen.Actions.Add(("Older", () =>
             {
                 _herePage++;
                 ShowHereBefore();
             }));
             screen.Actions.Add(("Refresh", () =>
             {
-                _here = null;
-                _hereAt = null;
+                ForgetHere();
                 ShowHereBefore();
             }));
             screen.Actions.Add(("Back", ShowHistory));
             Show(Page.HereBefore, screen);
         }
 
+        /// <summary>The last answer when it was asked for where the user is now (within half the radius), else null.</summary>
+        private HereBefore HereAt(GeoPoint here) => _here != null && _hereAt.HasValue && Near(_hereAt.Value, here) ? _here : null;
+
+        /// <summary>Whether the last ask failed for where the user is now.</summary>
+        private bool FailedAt(GeoPoint here) => _hereFailedAt.HasValue && Near(_hereFailedAt.Value, here);
+
+        private static bool Near(GeoPoint a, GeoPoint b) => Geodesy.HaversineDistanceM(a, b) <= MemoryHistory.HereBeforeRadiusM / 2;
+
         private async Task LoadHereAsync(GeoPoint here)
         {
             _hereLoading = true;
             MemoryAnswer<HereBefore> answer = await _memory.HereBeforeAsync(here);
             _hereLoading = false;
-            _hereAt = here;
             if (answer.HasValue)
             {
                 _here = answer.Value;
+                _hereAt = here;
                 _hereError = answer.Error;
+                _hereFailure = null;
+                _hereFailedAt = null;
             }
             else
             {
-                _hereError = Explain(answer);
+                // The last answer keeps the place it was asked for. Moved here on a failure, the old place's memories read
+                // as "within 200m of here", and it was never asked again (code review, 2026-12-02).
+                _hereFailure = Explain(answer);
+                _hereFailedAt = here;
             }
             if (Still(Page.HereBefore)) ShowHereBefore();
         }
@@ -510,9 +542,11 @@ namespace Companion.Apps.Compass
         private async Task GatherPhotosAsync(int version)
         {
             var items = new List<PhotoItem>();
-            if (_here != null)
-                items.AddRange(_here.Events.Events.Where(e => e.HasPicture).Select(e => PhotoItem.FromMemory(e, _memory, _media)));
             GeoPoint? here = _session.DevicePosition;
+            // Only an answer for where the user is now: another place's photos are not "here".
+            HereBefore known = here.HasValue ? HereAt(here.Value) : null;
+            if (known != null)
+                items.AddRange(known.Events.Events.Where(e => e.HasPicture).Select(e => PhotoItem.FromMemory(e, _memory, _media)));
             if (here.HasValue)
             {
                 List<Place> articles = _feed.Places()
@@ -631,7 +665,9 @@ namespace Companion.Apps.Compass
             List<MemoryEvent> pins = events?.Invoke();
             if (pins == null || pins.Count == 0)
             {
-                MemoryAnswer<EventPage> page = await _memory.EventsBetweenAsync(startUtc, endUtc, null);
+                // The newest page: a window's first page in time order pinned its oldest 30 events, so the last 30 days
+                // showed what happened a month ago and none of today's (code review, 2026-12-02).
+                MemoryAnswer<EventPage> page = await _memory.NewestEventsBetweenAsync(startUtc, endUtc);
                 pins = page.HasValue ? page.Value.Events : new List<MemoryEvent>();
             }
             _feed.Put(FeedSource, pins.Select(e => e.ToPlace(_memory.ServerUrl)).Where(p => p != null).ToList());

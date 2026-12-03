@@ -118,8 +118,9 @@ Hands' joints): a finger reaching for a button stays visible in front of it. A h
 ring at the controller's touch point instead.
 
 **Pages.** Every button has an icon (drawn in code by core's `UiIcons`: filled shapes on Meta's 24 dp grid) and a
-label; buttons are 30 mm tall (26 mm for the tag pages' rows and chips), 12 mm apart, in a grid along the bottom of the
-panel, with a way back in the bottom-left corner:
+label, and a tag's type shows its own (perception's `TagIcons`) on its chip, in the tag's title and on its pin; buttons
+are 30 mm tall (26 mm for the tag pages' rows and chips), 12 mm apart, in a grid along the bottom of the panel, with a
+way back in the bottom-left corner:
 
 | Page | Buttons, bottom row first |
 | --- | --- |

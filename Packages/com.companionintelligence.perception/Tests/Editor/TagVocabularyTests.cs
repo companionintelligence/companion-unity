@@ -321,6 +321,7 @@ namespace Companion.Perception.Tests
         [TestCase("sunglasses", "sunglasses")]
         [TestCase("scissors", "scissors")]
         [TestCase("pants", "pants")]
+        [TestCase("headphones", "headphones")]
         [TestCase("lens", "lens")]
         [TestCase("bus", "bus")]
         [TestCase("glass", "glass")]

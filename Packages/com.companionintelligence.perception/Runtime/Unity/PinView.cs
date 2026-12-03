@@ -102,11 +102,18 @@ namespace Companion.Perception
             return pin;
         }
 
-        /// <summary>Shows the label and the facts line at <paramref name="position"/>; <paramref name="reviewed"/> marks a person's label.</summary>
-        public void Show(string text, string facts, Vector3 position, bool reviewed)
+        /// <summary>
+        /// Shows the label, its kind's icon (<see cref="TagIcons"/>: the label may carry more than the type, as a detector's
+        /// confidence) and the facts line at <paramref name="position"/>; <paramref name="reviewed"/> marks a person's label.
+        /// </summary>
+        public void Show(string text, UiIcon icon, string facts, Vector3 position, bool reviewed)
         {
             transform.position = position;
-            if (_label.text != text) _icon.sprite = UiIcons.Get(UiIcons.ForLabel(text));
+            if (IconShown != icon)
+            {
+                IconShown = icon;
+                _icon.sprite = UiIcons.Get(icon);
+            }
             _label.text = text;
             _facts.text = facts ?? string.Empty;
             if (_reviewed != reviewed)
@@ -150,15 +157,8 @@ namespace Companion.Perception
             _icon.color = accent;
         }
 
-        /// <summary>The icon shown for the object's label now (tests read it).</summary>
-        public UiIcon IconShown => _icon != null && _icon.sprite != null ? IconFor(_icon.sprite) : UiIcon.None;
-
-        private static UiIcon IconFor(Sprite sprite)
-        {
-            foreach (UiIcon icon in UiIcons.All)
-                if (UiIcons.Get(icon) == sprite) return icon;
-            return UiIcon.None;
-        }
+        /// <summary>The icon shown for the object's kind now (tests read it).</summary>
+        public UiIcon IconShown { get; private set; } = UiIcon.Tag;
 
         private void LateUpdate()
         {

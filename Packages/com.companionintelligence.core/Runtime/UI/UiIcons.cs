@@ -47,6 +47,74 @@ namespace Companion.Core.UI
         // The Companion Account (added at the end: an icon's number is its cell in the atlas)
         Account,
         SignOut,
+        // The types the tag page offers (TagGroups), by group, where the ones above do not draw them already
+        Fireplace,
+        Stairs,
+        Sink,
+        Cabinet,
+        Counter,
+        Toilet,
+        Bathtub,
+        Shower,
+        Radiator,
+        Dresser,
+        Wardrobe,
+        Nightstand,
+        Stool,
+        Bench,
+        Ottoman,
+        Vase,
+        Picture,
+        Rug,
+        Clock,
+        Mirror,
+        Pillow,
+        Curtain,
+        Candle,
+        Tree,
+        Bush,
+        Laptop,
+        Mouse,
+        Phone,
+        Tablet,
+        Computer,
+        Printer,
+        Speaker,
+        Headphones,
+        Projector,
+        Gamepad,
+        Router,
+        Remote,
+        Fridge,
+        Stove,
+        Laundry,
+        Oven,
+        Microwave,
+        Dishwasher,
+        Toaster,
+        Kettle,
+        CoffeeMaker,
+        Blender,
+        Fan,
+        AirConditioner,
+        Heater,
+        Vacuum,
+        HairDryer,
+        Tools,
+        Mug,
+        Dish,
+        Shirt,
+        Towel,
+        Cup,
+        Bottle,
+        Bowl,
+        Book,
+        Box,
+        Bag,
+        Basket,
+        Toy,
+        Shoe,
+        Cable,
     }
 
     /// <summary>
@@ -121,56 +189,114 @@ namespace Companion.Core.UI
         /// <summary>The <c>pixelsPerUnitMultiplier</c> that gives <see cref="RoundedRect"/> corners of <paramref name="radius"/> canvas units.</summary>
         public static float SliceMultiplier(float radius) => RoundedRadiusPixels / Mathf.Max(0.01f, radius);
 
-        /// <summary>The icon for an object's label: the tag page's quick list, a few common synonyms, else a plain tag.</summary>
+        /// <summary>
+        /// The icon for an object's label: its type's, for the scanner's tags and the words its tag page offers
+        /// ("dresser", "bookcase", "tv") and a few more, else a plain tag. A detector's other words for a type ("sofa
+        /// bed", "cell phone") are the vocabulary's to fold into their tag first (the perception package's TagIcons).
+        /// </summary>
         public static UiIcon ForLabel(string label)
         {
-            switch ((label ?? "").Trim().ToLowerInvariant())
-            {
-                case "chair":
-                case "armchair":
-                case "stool":
-                case "seat":
-                    return UiIcon.Chair;
-                case "table":
-                case "coffee table":
-                case "dining table":
-                case "side table":
-                    return UiIcon.Table;
-                case "sofa":
-                case "couch":
-                    return UiIcon.Sofa;
-                case "bed":
-                    return UiIcon.Bed;
-                case "lamp":
-                case "light":
-                case "chandelier":
-                    return UiIcon.Lamp;
-                case "tv":
-                case "television":
-                case "screen":
-                case "monitor":
-                    return UiIcon.Tv;
-                case "shelf":
-                case "shelves":
-                case "bookshelf":
-                case "cabinet":
-                case "storage":
-                    return UiIcon.Shelf;
-                case "desk":
-                    return UiIcon.Desk;
-                case "plant":
-                case "flower":
-                    return UiIcon.Plant;
-                case "door":
-                    return UiIcon.Door;
-                case "window":
-                    return UiIcon.Window;
-                case "other":
-                    return UiIcon.Other;
-                default:
-                    return UiIcon.Tag;
-            }
+            return s_byLabel.TryGetValue((label ?? "").Trim().ToLowerInvariant(), out UiIcon icon) ? icon : UiIcon.Tag;
         }
+
+        // Each icon's words: the scanner's tags (DefaultTags) and the types its tag page offers (TagGroups), and a few
+        // words of their own. Things that look alike share an icon: a washer and a dryer, a monitor and a TV.
+        private static readonly Dictionary<string, UiIcon> s_byLabel = Words(
+            (UiIcon.Chair, "chair, armchair, seat"),
+            (UiIcon.Table, "table, coffee table, dining table, side table"),
+            (UiIcon.Sofa, "couch, sofa"),
+            (UiIcon.Bed, "bed"),
+            (UiIcon.Lamp, "lamp, light, chandelier"),
+            (UiIcon.Tv, "screen, tv, television, monitor"),
+            (UiIcon.Shelf, "shelf, shelves, bookcase, bookshelf"),
+            (UiIcon.Desk, "desk"),
+            (UiIcon.Plant, "plant, flower"),
+            (UiIcon.Door, "door"),
+            (UiIcon.Window, "window"),
+            (UiIcon.Other, "other"),
+            (UiIcon.Room, "floor, ceiling, wall, invisible wall, global mesh"),
+            (UiIcon.Fireplace, "fireplace"),
+            (UiIcon.Stairs, "stairs"),
+            (UiIcon.Sink, "sink"),
+            (UiIcon.Cabinet, "cabinet, cupboard, storage"),
+            (UiIcon.Counter, "counter"),
+            (UiIcon.Toilet, "toilet"),
+            (UiIcon.Bathtub, "bathtub"),
+            (UiIcon.Shower, "shower"),
+            (UiIcon.Radiator, "radiator"),
+            (UiIcon.Dresser, "dresser, chest of drawers"),
+            (UiIcon.Wardrobe, "wardrobe, closet"),
+            (UiIcon.Nightstand, "nightstand"),
+            (UiIcon.Stool, "stool"),
+            (UiIcon.Bench, "bench"),
+            (UiIcon.Ottoman, "ottoman"),
+            (UiIcon.Vase, "vase"),
+            (UiIcon.Picture, "wall art, picture, painting, poster"),
+            (UiIcon.Rug, "rug, carpet"),
+            (UiIcon.Clock, "clock"),
+            (UiIcon.Mirror, "mirror"),
+            (UiIcon.Pillow, "pillow, cushion"),
+            (UiIcon.Curtain, "curtain, blind"),
+            (UiIcon.Candle, "candle"),
+            (UiIcon.Tree, "tree"),
+            (UiIcon.Bush, "bush"),
+            (UiIcon.Laptop, "laptop"),
+            (UiIcon.Keyboard, "keyboard"),
+            (UiIcon.Mouse, "mouse"),
+            (UiIcon.Phone, "phone"),
+            (UiIcon.Tablet, "tablet"),
+            (UiIcon.Computer, "computer"),
+            (UiIcon.Printer, "printer"),
+            (UiIcon.Speaker, "speaker"),
+            (UiIcon.Headphones, "headphones"),
+            (UiIcon.Keyframes, "camera"),
+            (UiIcon.Projector, "projector"),
+            (UiIcon.Gamepad, "game console"),
+            (UiIcon.Router, "router"),
+            (UiIcon.Remote, "remote control"),
+            (UiIcon.Fridge, "refrigerator"),
+            (UiIcon.Stove, "stove"),
+            (UiIcon.Laundry, "washer, dryer"),
+            (UiIcon.Oven, "oven"),
+            (UiIcon.Microwave, "microwave"),
+            (UiIcon.Dishwasher, "dishwasher"),
+            (UiIcon.Toaster, "toaster"),
+            (UiIcon.Kettle, "kettle"),
+            (UiIcon.CoffeeMaker, "coffee maker"),
+            (UiIcon.Blender, "blender"),
+            (UiIcon.Fan, "fan"),
+            (UiIcon.AirConditioner, "air conditioner"),
+            (UiIcon.Heater, "heater"),
+            (UiIcon.Vacuum, "vacuum"),
+            (UiIcon.HairDryer, "hair dryer"),
+            (UiIcon.Tools, "tool, tools"),
+            (UiIcon.Mug, "mug"),
+            (UiIcon.Dish, "dish, dishes, plate"),
+            (UiIcon.Shirt, "clothing, clothes"),
+            (UiIcon.Towel, "towel, dishcloth"),
+            (UiIcon.Cup, "cup"),
+            (UiIcon.Bottle, "bottle"),
+            (UiIcon.Bowl, "bowl"),
+            (UiIcon.Book, "book"),
+            (UiIcon.Box, "box"),
+            (UiIcon.Bag, "bag"),
+            (UiIcon.Basket, "basket"),
+            (UiIcon.Toy, "toy"),
+            (UiIcon.Shoe, "shoe"),
+            (UiIcon.Delete, "trash can"),
+            (UiIcon.Cable, "cable"));
+
+        private static Dictionary<string, UiIcon> Words(params (UiIcon Icon, string Words)[] table)
+        {
+            var words = new Dictionary<string, UiIcon>(StringComparer.Ordinal);
+            foreach ((UiIcon icon, string list) in table)
+                foreach (string word in list.Split(','))
+                    words[word.Trim()] = icon;
+            return words;
+        }
+
+        /// <summary>Every word <see cref="ForLabel"/> knows, with its icon (tests read it).</summary>
+        public static IReadOnlyDictionary<string, UiIcon> LabelWords => s_byLabel;
 
         /// <summary>
         /// How much of a pixel the shape covers, from its signed distance in grid units (negative inside): a one pixel ramp
@@ -211,17 +337,32 @@ namespace Companion.Core.UI
             s_sprites = sprites;
         }
 
+        /// <summary>The side of the square of pixels <see cref="Draw"/> measures at once, and its reach in grid units.</summary>
+        private const int Block = 8;
+        private static readonly float BlockReach = Block * 0.5f * 1.4143f * GridUnits / Cell + 0.5f * GridUnits / Cell;
+
         private static void Draw(UiIcon icon, Color32[] pixels, int stride, int x0, int y0)
         {
+            // A shape's distance changes no faster than the point moves (its parts and their min and max keep that), so a
+            // block whose centre is farther from the edge than its corners are, plus the smooth edge, is all clear or all
+            // filled: most of a cell is one or the other, and only the blocks along an edge are measured pixel by pixel.
             float unitsPerPixel = GridUnits / Cell;
-            for (int y = 0; y < Cell; y++)
+            for (int by = 0; by < Cell; by += Block)
             {
-                for (int x = 0; x < Cell; x++)
+                for (int bx = 0; bx < Cell; bx += Block)
                 {
-                    var p = new Vector2((x + 0.5f) * unitsPerPixel, (y + 0.5f) * unitsPerPixel);
-                    float a = Coverage(Distance(icon, p));
-                    if (a <= 0f) continue;
-                    pixels[(y0 + y) * stride + x0 + x] = new Color32(255, 255, 255, (byte)Mathf.RoundToInt(a * 255f));
+                    float d = Distance(icon, new Vector2((bx + Block * 0.5f) * unitsPerPixel, (by + Block * 0.5f) * unitsPerPixel));
+                    if (d > BlockReach) continue;
+                    bool filled = d < -BlockReach;
+                    for (int y = by; y < by + Block; y++)
+                    {
+                        for (int x = bx; x < bx + Block; x++)
+                        {
+                            float a = filled ? 1f : Coverage(Distance(icon, new Vector2((x + 0.5f) * unitsPerPixel, (y + 0.5f) * unitsPerPixel)));
+                            if (a <= 0f) continue;
+                            pixels[(y0 + y) * stride + x0 + x] = new Color32(255, 255, 255, (byte)Mathf.RoundToInt(a * 255f));
+                        }
+                    }
                 }
             }
         }
@@ -280,6 +421,29 @@ namespace Companion.Core.UI
         private static readonly float[] TagShape = { 2.5f, 12f, 8.5f, 18.5f, 21f, 18.5f, 21f, 5.5f, 8.5f, 5.5f };
         private static readonly float[] SignOutFrame = { 11f, 4f, 4.5f, 4f, 4.5f, 20f, 11f, 20f };
         private static readonly float[] SignOutHead = { 15f, 16.2f, 19.4f, 12f, 15f, 7.8f };
+        private static readonly float[] Flame = { 10.1f, 5.9f, 13.9f, 5.9f, 13.2f, 10.8f };
+        private static readonly float[] StairSteps = { 3.5f, 3.5f, 20.5f, 3.5f, 20.5f, 20.5f, 17f, 20.5f, 17f, 16f, 12.5f, 16f, 12.5f, 11.5f, 8f, 11.5f, 8f, 7f, 3.5f, 7f };
+        private static readonly float[] BathTap = { 4.6f, 12.4f, 4.6f, 18.6f, 8.4f, 18.6f, 8.4f, 17f };
+        private static readonly float[] SmallShade = { 9.4f, 18.4f, 14.6f, 18.4f, 13.6f, 21.4f, 10.4f, 21.4f };
+        private static readonly float[] VaseOutline = { 9.8f, 3.6f, 14.2f, 3.6f, 16.2f, 6.4f, 17.2f, 9.6f, 16.8f, 12.6f, 15f, 15f, 13.6f, 16.6f, 13.6f, 18.2f, 15.8f, 20.6f, 8.2f, 20.6f, 10.4f, 18.2f, 10.4f, 16.6f, 9f, 15f, 7.2f, 12.6f, 6.8f, 9.6f, 7.8f, 6.4f };
+        private static readonly float[] Mountains = { 4.3f, 5.9f, 9.6f, 13.2f, 12.4f, 9.8f, 14.6f, 12f, 19.7f, 5.9f };
+        private static readonly float[] RugDiamond = { 12f, 15.2f, 16.8f, 12f, 12f, 8.8f, 7.2f, 12f };
+        private static readonly float[] CurtainLeft = { 3.4f, 19.6f, 10.2f, 19.6f, 6.8f, 11f, 9.4f, 3f, 3.4f, 3f };
+        private static readonly float[] CurtainRight = { 20.6f, 19.6f, 13.8f, 19.6f, 17.2f, 11f, 14.6f, 3f, 20.6f, 3f };
+        private static readonly float[] CandleFlame = { 10.25f, 17.3f, 13.75f, 17.3f, 12f, 21.6f };
+        private static readonly float[] MouseCord = { 12f, 16.8f, 12f, 18.6f, 14f, 20.2f, 17.6f, 20.2f };
+        private static readonly float[] KettleBody = { 5.6f, 4.6f, 16.4f, 4.6f, 14.8f, 15.2f, 7.2f, 15.2f };
+        private static readonly float[] KettleHandle = { 15.6f, 14.4f, 19.8f, 14.4f, 19.8f, 7f, 16.4f, 5.6f };
+        private static readonly float[] BlenderJar = { 8f, 8.4f, 16f, 8.4f, 17.6f, 18.4f, 6.4f, 18.4f };
+        private static readonly float[] BlenderHandle = { 17.2f, 16.6f, 20.2f, 16.6f, 20.2f, 10.6f, 16.6f, 10.6f };
+        private static readonly float[] TShirt = { 9.4f, 20f, 10.6f, 18.8f, 12f, 18.4f, 13.4f, 18.8f, 14.6f, 20f, 21f, 17.2f, 19f, 13f, 17f, 14.2f, 17f, 3f, 7f, 3f, 7f, 14.2f, 5f, 13f, 3f, 17.2f };
+        private static readonly float[] BottleShoulder = { 8.1f, 15.6f, 15.9f, 15.6f, 13.6f, 18.4f, 10.4f, 18.4f };
+        private static readonly float[] BookRibbon = { 14.6f, 22f, 17.6f, 22f, 17.6f, 14.6f, 16.1f, 16.1f, 14.6f, 14.6f };
+        private static readonly float[] FlapLeft = { 3.6f, 16f, 11.4f, 16f, 8.8f, 20.4f, 2.2f, 18.6f };
+        private static readonly float[] FlapRight = { 12.6f, 16f, 20.4f, 16f, 21.8f, 18.6f, 15.2f, 20.4f };
+        private static readonly float[] BagBody = { 5.4f, 3.8f, 18.6f, 3.8f, 17.4f, 13.4f, 6.6f, 13.4f };
+        private static readonly float[] BasketBody = { 6.4f, 3.4f, 17.6f, 3.4f, 19.6f, 11.6f, 4.4f, 11.6f };
+        private static readonly float[] ShoeUpper = { 3.4f, 6.4f, 3.6f, 15.6f, 8.6f, 15.6f, 10.4f, 13.4f, 15f, 11.4f, 19.2f, 10.2f, 20.9f, 8.4f, 20.9f, 6.4f };
         private static readonly float[] GearCos = Angles(true);
         private static readonly float[] GearSin = Angles(false);
 
@@ -434,6 +598,438 @@ namespace Companion.Core.UI
                     // An arrow leaving a door frame.
                     float arrow = Mathf.Min(Segment(p, 9.5f, 12f, 19f, 12f, 2.4f), Polyline(p, SignOutHead, 2.4f));
                     return Mathf.Min(Polyline(p, SignOutFrame, 2.4f), arrow);
+                }
+
+                // ── Architecture
+                case UiIcon.Fireplace:
+                {
+                    // A mantel over the chimney breast, a fire in its opening.
+                    float breast = Mathf.Min(Box(p, 12f, 18.7f, 10f, 1.2f, 0.5f), Box(p, 12f, 9.45f, 8.2f, 7.15f, 0.6f));
+                    float fire = Mathf.Min(Circle(p, 12f, 5.4f, 2f), Polygon(p, Flame));
+                    return Mathf.Min(Mathf.Max(breast, -Box(p, 12f, 7f, 4.8f, 5.4f, 1.6f)), fire);
+                }
+                case UiIcon.Stairs:
+                    // Four steps up to the right.
+                    return Polygon(p, StairSteps) - 0.5f;
+                case UiIcon.Sink:
+                {
+                    // A basin under the counter's edge, a swan-neck tap over it.
+                    float basin = Mathf.Min(Box(p, 12f, 12.6f, 10f, 1.1f, 0.5f), Box(p, 12f, 8.4f, 6.6f, 3.9f, 2.8f));
+                    float tap = Mathf.Min(Segment(p, 16f, 13.6f, 16f, 18f, 1.8f), Arc(p, 13.6f, 18f, 2.4f, 0f, 180f, 1.8f));
+                    return Mathf.Min(basin, Mathf.Min(tap, Segment(p, 11.2f, 18f, 11.2f, 16.4f, 1.8f)));
+                }
+                case UiIcon.Cabinet:
+                {
+                    // Two doors, their handles by the gap between them.
+                    float doors = Mathf.Max(Box(p, 12f, 12f, 8.6f, 8.6f, 0.8f), -Box(p, 12f, 12f, 0.45f, 9f, 0f));
+                    return Mathf.Max(doors, -Mathf.Min(Box(p, 10f, 13.6f, 0.45f, 1.9f, 0.45f), Box(p, 14f, 13.6f, 0.45f, 1.9f, 0.45f)));
+                }
+                case UiIcon.Counter:
+                {
+                    // The worktop over its drawers and cupboards.
+                    float units = Mathf.Max(Box(p, 12f, 8.3f, 9f, 5.2f, 0.6f), -Mathf.Min(Box(p, 12f, 8.3f, 0.4f, 5.4f, 0f), Box(p, 12f, 11.2f, 9.2f, 0.35f, 0f)));
+                    float handles = Mathf.Min(Box(p, 9.5f, 9.2f, 0.4f, 1.1f, 0.4f), Box(p, 14.5f, 9.2f, 0.4f, 1.1f, 0.4f));
+                    return Mathf.Min(Box(p, 12f, 15.4f, 10f, 1.2f, 0.5f), Mathf.Max(units, -handles));
+                }
+                case UiIcon.Toilet:
+                {
+                    // From the side: the cistern, the seat, the bowl on its foot.
+                    float toilet = Mathf.Min(Box(p, 5.6f, 15.6f, 2.4f, 4.8f, 0.8f), Box(p, 13.4f, 11.6f, 7.4f, 1.2f, 0.6f));
+                    float bowl = Mathf.Max(Ellipse(p, 13.4f, 9.6f, 7f, 5f, 0f), p.y - 9.6f);
+                    return Mathf.Min(toilet, Mathf.Min(bowl, Box(p, 11.6f, 3.6f, 3.4f, 1.3f, 0.5f)));
+                }
+                case UiIcon.Bathtub:
+                {
+                    // A tub on feet, under its tap.
+                    float tub = Mathf.Min(Box(p, 12f, 11.4f, 10f, 1f, 0.5f), Box(p, 12f, 8f, 8.6f, 3.8f, 3f));
+                    tub = Mathf.Min(tub, Mathf.Min(Box(p, 6.2f, 3.4f, 1f, 1.3f, 0.4f), Box(p, 17.8f, 3.4f, 1f, 1.3f, 0.4f)));
+                    return Mathf.Min(tub, Polyline(p, BathTap, 1.6f));
+                }
+                case UiIcon.Shower:
+                {
+                    // A shower head on its arm, and the water.
+                    float head = Mathf.Min(Mathf.Max(Circle(p, 14.6f, 14.6f, 4.6f), 14.6f - p.y), Segment(p, 3.2f, 20f, 14.6f, 20f, 1.8f));
+                    head = Mathf.Min(head, Segment(p, 3.2f, 20f, 3.2f, 16f, 1.8f));
+                    for (int row = 0; row < 3; row++)
+                    {
+                        for (int col = 0; col < (row == 1 ? 2 : 3); col++)
+                            head = Mathf.Min(head, Circle(p, (row == 1 ? 13.1f : 11.6f) + 3f * col, 11.4f - 3.2f * row, 0.9f));
+                    }
+                    return head;
+                }
+                case UiIcon.Radiator:
+                {
+                    // Columns joined at the top and the bottom, on feet.
+                    float radiator = Mathf.Min(Box(p, 12f, 17.6f, 7.2f, 0.8f, 0.4f), Box(p, 12f, 7.2f, 7.2f, 0.8f, 0.4f));
+                    for (int i = 0; i < 5; i++) radiator = Mathf.Min(radiator, Box(p, 4.8f + 3.6f * i, 12.4f, 1.3f, 7.6f, 1.3f));
+                    return Mathf.Min(radiator, Mathf.Min(Box(p, 6.6f, 3.6f, 0.9f, 1.3f, 0.3f), Box(p, 17.4f, 3.6f, 0.9f, 1.3f, 0.3f)));
+                }
+
+                // ── Furniture
+                case UiIcon.Dresser:
+                {
+                    // A chest of three drawers on short legs.
+                    float chest = Mathf.Max(Box(p, 12f, 11.8f, 9f, 7.4f, 0.8f), -Mathf.Min(Box(p, 12f, 9.3f, 9.2f, 0.4f, 0f), Box(p, 12f, 14.3f, 9.2f, 0.4f, 0f)));
+                    float handles = Mathf.Min(Box(p, 12f, 6.8f, 2f, 0.45f, 0.45f), Mathf.Min(Box(p, 12f, 11.8f, 2f, 0.45f, 0.45f), Box(p, 12f, 16.8f, 2f, 0.45f, 0.45f)));
+                    return Mathf.Min(Mathf.Max(chest, -handles), Mathf.Min(Box(p, 5f, 3.4f, 0.9f, 1.2f, 0.3f), Box(p, 19f, 3.4f, 0.9f, 1.2f, 0.3f)));
+                }
+                case UiIcon.Wardrobe:
+                {
+                    // A tall cupboard of two doors under its cornice, on feet.
+                    float body = Mathf.Max(Box(p, 12f, 11.8f, 7f, 8.4f, 0.6f), -Box(p, 12f, 11.8f, 0.45f, 8.6f, 0f));
+                    float handles = Mathf.Min(Box(p, 10.3f, 12.4f, 0.45f, 2f, 0.45f), Box(p, 13.7f, 12.4f, 0.45f, 2f, 0.45f));
+                    float wardrobe = Mathf.Min(Mathf.Max(body, -handles), Box(p, 12f, 21f, 8f, 0.9f, 0.45f));
+                    return Mathf.Min(wardrobe, Mathf.Min(Box(p, 6.6f, 2.9f, 0.9f, 0.9f, 0.3f), Box(p, 17.4f, 2.9f, 0.9f, 0.9f, 0.3f)));
+                }
+                case UiIcon.Nightstand:
+                {
+                    // A bedside table, a drawer over an open shelf, a little lamp on it.
+                    float table = Mathf.Max(Box(p, 12f, 10.6f, 6.6f, 4.6f, 0.6f), -Mathf.Min(Box(p, 12f, 8.6f, 5.2f, 2f, 0.4f), Box(p, 12f, 13f, 1.6f, 0.45f, 0.45f)));
+                    table = Mathf.Min(table, Mathf.Min(Box(p, 6.4f, 4.4f, 0.8f, 2f, 0.3f), Box(p, 17.6f, 4.4f, 0.8f, 2f, 0.3f)));
+                    float lamp = Mathf.Min(Polygon(p, SmallShade), Mathf.Min(Box(p, 12f, 17.4f, 0.45f, 1.2f, 0f), Box(p, 12f, 16f, 1.8f, 0.4f, 0.4f)));
+                    return Mathf.Min(table, lamp);
+                }
+                case UiIcon.Stool:
+                {
+                    // A round seat on splayed legs, a footrest between them.
+                    float stool = Mathf.Min(Box(p, 12f, 17f, 5.8f, 1.5f, 1.2f), Segment(p, 12f, 16f, 12f, 3f, 1.6f));
+                    stool = Mathf.Min(stool, Mathf.Min(Segment(p, 8.2f, 16f, 5.6f, 3f, 1.6f), Segment(p, 15.8f, 16f, 18.4f, 3f, 1.6f)));
+                    return Mathf.Min(stool, Segment(p, 6.8f, 9f, 17.2f, 9f, 1.2f));
+                }
+                case UiIcon.Bench:
+                {
+                    // A slatted back over a long seat.
+                    float bench = Mathf.Min(Box(p, 12f, 10.4f, 10f, 1.2f, 0.6f), Mathf.Min(Box(p, 12f, 14.8f, 8.8f, 1f, 0.5f), Box(p, 12f, 18.4f, 8.8f, 1f, 0.5f)));
+                    return Mathf.Min(bench, Mathf.Min(Box(p, 4.6f, 11.2f, 0.9f, 8.6f, 0.4f), Box(p, 19.4f, 11.2f, 0.9f, 8.6f, 0.4f)));
+                }
+                case UiIcon.Ottoman:
+                    // A padded footstool, its cushion on top, on short feet.
+                    return Mathf.Min(Mathf.Max(Box(p, 12f, 10.4f, 8f, 5f, 2.4f), -Box(p, 12f, 12.4f, 8.2f, 0.35f, 0f)),
+                                     Mathf.Min(Box(p, 6.5f, 4f, 1f, 1.2f, 0.4f), Box(p, 17.5f, 4f, 1f, 1.2f, 0.4f)));
+
+                // ── Decor
+                case UiIcon.Vase:
+                    // A vase: a narrow foot, a full belly, a neck and a flared lip.
+                    return Polygon(p, VaseOutline) - 0.4f;
+                case UiIcon.Picture:
+                    // A framed landscape: mountains under the sun.
+                    return Mathf.Min(Ring(Box(p, 12f, 12f, 8.6f, 7f, 0.8f), 1.8f), Mathf.Min(Polygon(p, Mountains), Circle(p, 15.8f, 14.8f, 1.6f)));
+                case UiIcon.Rug:
+                {
+                    // A rug, a diamond woven in its middle, tassels at its ends.
+                    float rug = Mathf.Max(Box(p, 12f, 12f, 7.2f, 4.8f, 0.4f), -Ring(Polygon(p, RugDiamond), 0.9f));
+                    for (int i = 0; i < 6; i++)
+                    {
+                        float y = 8f + 1.6f * i;
+                        rug = Mathf.Min(rug, Mathf.Min(Segment(p, 3.2f, y, 4.8f, y, 0.7f), Segment(p, 19.2f, y, 20.8f, y, 0.7f)));
+                    }
+                    return rug;
+                }
+                case UiIcon.Clock:
+                    // A round face, its two hands.
+                    return Mathf.Min(Ring(p, 12f, 12f, 8.8f, 2f), Mathf.Min(Segment(p, 12f, 12f, 12f, 17.4f, 2f), Segment(p, 12f, 12f, 15.6f, 10f, 2f)));
+                case UiIcon.Mirror:
+                    // An oval glass catching the light.
+                    return Mathf.Max(Ellipse(p, 12f, 12f, 6.4f, 9.4f, 0f), -Mathf.Min(Segment(p, 8.6f, 12.4f, 11f, 15.8f, 1.1f), Segment(p, 9.2f, 8.8f, 13.8f, 15.4f, 1.1f)));
+                case UiIcon.Pillow:
+                {
+                    // A plump cushion, its sides drawn in between its corners.
+                    float sides = Mathf.Min(Mathf.Min(Circle(p, 12f, 31f, 13f), Circle(p, 12f, -7f, 13f)), Mathf.Min(Circle(p, -9f, 12f, 13f), Circle(p, 33f, 12f, 13f)));
+                    return Mathf.Max(Box(p, 12f, 12f, 9f, 7f, 1.2f), -sides);
+                }
+                case UiIcon.Curtain:
+                    // A rod, and a curtain either side, tied back.
+                    return Mathf.Min(Segment(p, 2.6f, 20.4f, 21.4f, 20.4f, 1.4f), Mathf.Min(Polygon(p, CurtainLeft), Polygon(p, CurtainRight)));
+                case UiIcon.Candle:
+                {
+                    // A candle in its holder, lit.
+                    float candle = Mathf.Min(Box(p, 12f, 8.4f, 2.8f, 5f, 0.6f), Box(p, 12f, 3f, 5.4f, 0.8f, 0.4f));
+                    float flame = Mathf.Min(Circle(p, 12f, 16.6f, 1.9f), Polygon(p, CandleFlame));
+                    return Mathf.Min(candle, Mathf.Min(flame, Segment(p, 12f, 13.4f, 12f, 14.6f, 0.6f)));
+                }
+                case UiIcon.Tree:
+                    // A full crown on its trunk.
+                    return Mathf.Min(Mathf.Min(Circle(p, 12f, 16.2f, 5.4f), Mathf.Min(Circle(p, 7.8f, 12.6f, 4.2f), Circle(p, 16.2f, 12.6f, 4.2f))), Box(p, 12f, 5.4f, 1.3f, 3.2f, 0.3f));
+                case UiIcon.Bush:
+                {
+                    // A low, round shrub on the ground.
+                    float bush = Mathf.Min(Mathf.Min(Circle(p, 5.6f, 7.4f, 3f), Circle(p, 18.4f, 7.4f, 3f)), Mathf.Min(Circle(p, 9.4f, 10.2f, 3.8f), Circle(p, 14.6f, 10.2f, 3.8f)));
+                    bush = Mathf.Min(bush, Circle(p, 12f, 13.6f, 3.2f));
+                    return Mathf.Min(Mathf.Max(bush, 4.4f - p.y), Segment(p, 3f, 2.8f, 21f, 2.8f, 1.2f));
+                }
+
+                // ── Devices
+                case UiIcon.Laptop:
+                    // An open laptop: the screen in its bezel over the keyboard deck.
+                    return Mathf.Min(Mathf.Max(Box(p, 12f, 13.4f, 7.4f, 5.6f, 1f), -Box(p, 12f, 13.6f, 5.8f, 4f, 0.3f)), Box(p, 12f, 6.2f, 10f, 1.1f, 0.6f));
+                case UiIcon.Mouse:
+                {
+                    // A mouse, its two buttons, its cord.
+                    float body = Mathf.Max(Box(p, 12f, 9.6f, 5.2f, 7.2f, 5f), -Mathf.Min(Box(p, 12f, 14.6f, 0.4f, 2.4f, 0f), Box(p, 12f, 12.4f, 5.4f, 0.4f, 0f)));
+                    return Mathf.Min(body, Polyline(p, MouseCord, 1.2f));
+                }
+                case UiIcon.Phone:
+                    // A phone: its screen in a slim bezel, the home bar under it.
+                    return Mathf.Max(Box(p, 12f, 12f, 5.6f, 9.6f, 1.6f), -Mathf.Min(Box(p, 12f, 12.8f, 4.2f, 7.2f, 0.4f), Box(p, 12f, 4.1f, 1.6f, 0.35f, 0.35f)));
+                case UiIcon.Tablet:
+                    // A tablet on its side: a wide screen, a button in the bezel.
+                    return Mathf.Max(Box(p, 12f, 12f, 9.8f, 7f, 1.4f), -Mathf.Min(Box(p, 12.9f, 12f, 7.5f, 5.6f, 0.4f), Circle(p, 3.7f, 12f, 0.75f)));
+                case UiIcon.Computer:
+                {
+                    // A desktop computer: the screen on its stand, the tower beside it.
+                    float screen = Mathf.Min(Box(p, 8.9f, 13.8f, 6.5f, 4.8f, 1f), Mathf.Min(Box(p, 8.9f, 7.4f, 0.9f, 1.8f, 0.3f), Box(p, 8.9f, 4.6f, 3.4f, 0.8f, 0.4f)));
+                    float tower = Mathf.Max(Box(p, 19.3f, 11.2f, 2.3f, 7.4f, 0.7f), -Mathf.Min(Box(p, 19.3f, 16.1f, 1.2f, 0.4f, 0.2f), Circle(p, 19.3f, 6.4f, 0.8f)));
+                    return Mathf.Min(screen, tower);
+                }
+                case UiIcon.Printer:
+                {
+                    // A printer: paper in at the top, a page out of the front.
+                    float body = Mathf.Max(Box(p, 12f, 11.4f, 9.6f, 4f, 1.4f), -Mathf.Min(Box(p, 12f, 7.4f, 6.6f, 1.1f, 0.3f), Circle(p, 18.2f, 13f, 0.8f)));
+                    return Mathf.Min(body, Mathf.Min(Box(p, 12f, 18.6f, 5.4f, 2.6f, 0.3f), Box(p, 12f, 5.5f, 5.4f, 2.7f, 0.3f)));
+                }
+                case UiIcon.Speaker:
+                {
+                    // A speaker cabinet: a tweeter over a woofer.
+                    float cabinet = Mathf.Max(Box(p, 12f, 12f, 6.2f, 9.6f, 1.2f), -Mathf.Min(Circle(p, 12f, 8.2f, 4f), Circle(p, 12f, 16.6f, 2.2f)));
+                    return Mathf.Min(cabinet, Mathf.Min(Circle(p, 12f, 8.2f, 2f), Circle(p, 12f, 16.6f, 0.9f)));
+                }
+                case UiIcon.Headphones:
+                    // A headband over two ear cups.
+                    return Mathf.Min(Arc(p, 12f, 11.6f, 8f, 0f, 180f, 2f), Mathf.Min(Box(p, 5.4f, 8.6f, 2.4f, 4f, 1.2f), Box(p, 18.6f, 8.6f, 2.4f, 4f, 1.2f)));
+                case UiIcon.Projector:
+                {
+                    // A projector: its lens, its vents, its light.
+                    float vents = Mathf.Min(Box(p, 16.4f, 11.8f, 3f, 0.4f, 0.2f), Mathf.Min(Box(p, 16.4f, 9.6f, 3f, 0.4f, 0.2f), Box(p, 16.4f, 7.4f, 3f, 0.4f, 0.2f)));
+                    float body = Mathf.Min(Mathf.Max(Box(p, 12f, 9.6f, 9.6f, 4.8f, 1.6f), -Mathf.Min(Circle(p, 7.4f, 9.6f, 3.2f), vents)), Circle(p, 7.4f, 9.6f, 1.9f));
+                    body = Mathf.Min(body, Mathf.Min(Box(p, 5.6f, 3.8f, 1.1f, 1f, 0.4f), Box(p, 18.4f, 3.8f, 1.1f, 1f, 0.4f)));
+                    float light = Mathf.Min(Segment(p, 7.4f, 16f, 7.4f, 19.6f, 1.4f), Mathf.Min(Segment(p, 4.2f, 15.6f, 2.8f, 18.6f, 1.4f), Segment(p, 10.6f, 15.6f, 12f, 18.6f, 1.4f)));
+                    return Mathf.Min(body, light);
+                }
+                case UiIcon.Gamepad:
+                {
+                    // A game controller: its pad of arrows, its buttons.
+                    float pad = Mathf.Min(Box(p, 12f, 12.4f, 8.6f, 4f, 4f), Mathf.Min(Circle(p, 6.6f, 9.8f, 3.8f), Circle(p, 17.4f, 9.8f, 3.8f)));
+                    float keys = Mathf.Min(Box(p, 7.2f, 12.4f, 2.3f, 0.7f, 0.3f), Box(p, 7.2f, 12.4f, 0.7f, 2.3f, 0.3f));
+                    return Mathf.Max(pad, -Mathf.Min(keys, Mathf.Min(Circle(p, 16.2f, 13.8f, 1f), Circle(p, 18.4f, 11.6f, 1f))));
+                }
+                case UiIcon.Router:
+                {
+                    // A router: two aerials, a row of lights.
+                    float lights = Mathf.Min(Mathf.Min(Circle(p, 7.4f, 7.6f, 0.9f), Circle(p, 10.4f, 7.6f, 0.9f)), Circle(p, 13.4f, 7.6f, 0.9f));
+                    return Mathf.Min(Mathf.Max(Box(p, 12f, 7.6f, 9.4f, 3.6f, 1.4f), -lights), Mathf.Min(Segment(p, 6.6f, 11f, 5f, 20f, 1.6f), Segment(p, 17.4f, 11f, 19f, 20f, 1.6f)));
+                }
+                case UiIcon.Remote:
+                {
+                    // A remote control: power at the top, a ring of arrows, buttons below.
+                    float keys = Mathf.Min(Circle(p, 12f, 18.6f, 1.2f), Ring(p, 12f, 13.2f, 1.9f, 1f));
+                    keys = Mathf.Min(keys, Mathf.Min(Mathf.Min(Circle(p, 10.4f, 8.4f, 0.75f), Circle(p, 13.6f, 8.4f, 0.75f)), Mathf.Min(Circle(p, 10.4f, 5.4f, 0.75f), Circle(p, 13.6f, 5.4f, 0.75f))));
+                    return Mathf.Max(Box(p, 12f, 12f, 3.8f, 9.6f, 1.8f), -keys);
+                }
+
+                // ── Appliances
+                case UiIcon.Fridge:
+                {
+                    // A fridge-freezer: two doors, their handles.
+                    float fridge = Mathf.Max(Box(p, 12f, 12f, 7f, 9.6f, 1.4f), -Box(p, 12f, 14.6f, 7.2f, 0.45f, 0f));
+                    return Mathf.Max(fridge, -Mathf.Min(Box(p, 7.8f, 17.6f, 0.45f, 1.6f, 0.45f), Box(p, 7.8f, 11f, 0.45f, 2.6f, 0.45f)));
+                }
+                case UiIcon.Stove:
+                {
+                    // A hob from above: four burners.
+                    float rings = float.MaxValue, centres = float.MaxValue;
+                    for (int k = 0; k < 4; k++)
+                    {
+                        float x = k % 2 == 0 ? 7.6f : 16.4f, y = k < 2 ? 7.6f : 16.4f;
+                        rings = Mathf.Min(rings, Circle(p, x, y, 3f));
+                        centres = Mathf.Min(centres, Circle(p, x, y, 1.4f));
+                    }
+                    return Mathf.Min(Mathf.Max(Box(p, 12f, 12f, 9.2f, 9.2f, 1.6f), -rings), centres);
+                }
+                case UiIcon.Laundry:
+                {
+                    // A front-loading washer or dryer: its controls, its round door.
+                    float body = Mathf.Max(Box(p, 12f, 12f, 8f, 9.6f, 1.2f), -Box(p, 12f, 17.1f, 8.2f, 0.4f, 0f));
+                    return Mathf.Max(body, -Mathf.Min(Ring(p, 12f, 9.4f, 4.6f, 1.4f), Mathf.Min(Circle(p, 7f, 19.4f, 0.9f), Box(p, 14.6f, 19.4f, 3f, 0.45f, 0.45f))));
+                }
+                case UiIcon.Oven:
+                {
+                    // An oven: its knobs over a door with a window and a handle.
+                    float body = Mathf.Max(Box(p, 12f, 12f, 8.6f, 9.2f, 1f), -Box(p, 12f, 17.2f, 8.8f, 0.4f, 0f));
+                    float cut = Mathf.Min(Box(p, 12f, 8.6f, 5.8f, 3.6f, 0.6f), Box(p, 12f, 14.4f, 5f, 0.45f, 0.45f));
+                    for (int k = 0; k < 4; k++) cut = Mathf.Min(cut, Circle(p, 6.9f + 3.4f * k, 19.4f, 0.9f));
+                    return Mathf.Max(body, -cut);
+                }
+                case UiIcon.Microwave:
+                {
+                    // A microwave: the window in its door, the keypad beside it.
+                    float cut = Box(p, 9.2f, 12f, 5.4f, 3.8f, 0.6f);
+                    for (int k = 0; k < 3; k++) cut = Mathf.Min(cut, Box(p, 18.3f, 14.6f - 2.6f * k, 1.6f, 0.5f, 0.25f));
+                    return Mathf.Max(Box(p, 12f, 12f, 9.8f, 6.4f, 1f), -cut);
+                }
+                case UiIcon.Dishwasher:
+                {
+                    // A dishwasher: its controls over a door, plates in its rack.
+                    float body = Mathf.Max(Box(p, 12f, 12f, 8f, 9.6f, 1f), -Box(p, 12f, 17.8f, 8.2f, 0.4f, 0f));
+                    float cut = Mathf.Min(Box(p, 12f, 15.4f, 3.8f, 0.45f, 0.45f), Mathf.Min(Circle(p, 8f, 19.8f, 0.8f), Circle(p, 11f, 19.8f, 0.8f)));
+                    for (int k = 0; k < 3; k++) cut = Mathf.Min(cut, Ellipse(p, 8.4f + 3.6f * k, 8.6f, 1.2f, 3.8f, 0f));
+                    return Mathf.Max(body, -cut);
+                }
+                case UiIcon.Toaster:
+                {
+                    // A toaster, two slices up, its lever at the side.
+                    float toaster = Mathf.Min(Box(p, 11.6f, 8.6f, 8.4f, 5.8f, 2.6f), Box(p, 20.6f, 9.6f, 1.2f, 0.6f, 0.3f));
+                    return Mathf.Min(toaster, Mathf.Min(Box(p, 8.6f, 17.2f, 2.4f, 2.4f, 1.2f), Box(p, 14.6f, 17.2f, 2.4f, 2.4f, 1.2f)));
+                }
+                case UiIcon.Kettle:
+                {
+                    // A kettle on its base: the spout, the lid's knob, the handle.
+                    float kettle = Mathf.Min(Polygon(p, KettleBody) - 0.6f, Box(p, 11f, 3.1f, 7f, 0.9f, 0.45f));
+                    kettle = Mathf.Min(kettle, Mathf.Min(Segment(p, 6.6f, 12.2f, 3.2f, 16.2f, 2.2f), Circle(p, 11f, 16.9f, 1.3f)));
+                    return Mathf.Min(kettle, Polyline(p, KettleHandle, 1.8f));
+                }
+                case UiIcon.CoffeeMaker:
+                {
+                    // A coffee machine: the head over a cup, its column, its base.
+                    float machine = Mathf.Min(Box(p, 17.6f, 12f, 3f, 9.4f, 1f), Mathf.Min(Box(p, 12.4f, 18.8f, 8f, 2.6f, 1f), Box(p, 12.4f, 3.6f, 8f, 1f, 0.5f)));
+                    float cup = Mathf.Min(Box(p, 9.4f, 8.4f, 3.2f, 3f, 0.8f), Arc(p, 6.2f, 8.6f, 1.8f, 90f, 270f, 1.2f));
+                    return Mathf.Min(Mathf.Min(machine, Box(p, 9.4f, 15.4f, 1.2f, 0.9f, 0.3f)), cup);
+                }
+                case UiIcon.Blender:
+                {
+                    // A blender: the jar and its lid on the motor.
+                    float jar = Mathf.Min(Polygon(p, BlenderJar) - 0.4f, Box(p, 12f, 20.1f, 5.6f, 0.9f, 0.45f));
+                    float motor = Mathf.Max(Box(p, 12f, 4.8f, 5.6f, 2.6f, 1f), -Circle(p, 12f, 4.8f, 1.2f));
+                    return Mathf.Min(Mathf.Min(jar, Polyline(p, BlenderHandle, 1.6f)), motor);
+                }
+                case UiIcon.Fan:
+                {
+                    // A desk fan: three blades in their guard, on a stand.
+                    float fan = Mathf.Min(Ring(p, 12f, 13.6f, 7.2f, 1.2f), Circle(p, 12f, 13.6f, 1.6f));
+                    for (int k = 0; k < 3; k++)
+                    {
+                        float degrees = 90f + 120f * k, a = degrees * Mathf.Deg2Rad;
+                        fan = Mathf.Min(fan, Ellipse(p, 12f + 3.3f * Mathf.Cos(a), 13.6f + 3.3f * Mathf.Sin(a), 2.7f, 1.7f, degrees));
+                    }
+                    return Mathf.Min(fan, Mathf.Min(Box(p, 12f, 4.8f, 0.8f, 1.6f, 0.3f), Box(p, 12f, 2.9f, 4.4f, 0.7f, 0.35f)));
+                }
+                case UiIcon.AirConditioner:
+                {
+                    // A wall unit, its vent, the cool air out of it.
+                    float unit = Mathf.Max(Box(p, 12f, 16.4f, 9.6f, 4f, 1.6f), -Mathf.Min(Box(p, 12f, 14f, 7.4f, 0.45f, 0.3f), Circle(p, 18.6f, 18.2f, 0.8f)));
+                    float air = Mathf.Min(Segment(p, 7.4f, 10.4f, 6f, 4.6f, 1.4f), Mathf.Min(Segment(p, 12f, 10.4f, 12f, 4.2f, 1.4f), Segment(p, 16.6f, 10.4f, 18f, 4.6f, 1.4f)));
+                    return Mathf.Min(unit, air);
+                }
+                case UiIcon.Heater:
+                {
+                    // A heater, its grille, the heat rising off it.
+                    float grille = Mathf.Min(Box(p, 12f, 9.8f, 5.6f, 0.45f, 0.3f), Mathf.Min(Box(p, 12f, 7.4f, 5.6f, 0.45f, 0.3f), Box(p, 12f, 5f, 5.6f, 0.45f, 0.3f)));
+                    float heater = Mathf.Max(Box(p, 12f, 7.4f, 7.6f, 4.8f, 1.4f), -grille);
+                    for (int k = 0; k < 3; k++)
+                    {
+                        float x = 8f + 4f * k;
+                        heater = Mathf.Min(heater, Mathf.Min(Arc(p, x, 15.6f, 1.5f, -90f, 90f, 1.4f), Arc(p, x, 18.6f, 1.5f, 90f, 270f, 1.4f)));
+                    }
+                    return heater;
+                }
+                case UiIcon.Vacuum:
+                {
+                    // A cylinder vacuum: the body on its wheel, the hose up to the wand, the floor head.
+                    float body = Mathf.Min(Mathf.Max(Box(p, 7.4f, 7.4f, 4.8f, 4.2f, 3f), -Circle(p, 7.4f, 5.6f, 1.8f)), Circle(p, 7.4f, 5.6f, 1f));
+                    float hose = Mathf.Min(Arc(p, 11.6f, 11.6f, 4.6f, 45f, 180f, 1.4f), Segment(p, 14.9f, 14.9f, 18.6f, 4.4f, 1.8f));
+                    return Mathf.Min(Mathf.Min(body, hose), Box(p, 18.8f, 3.4f, 2.8f, 1f, 0.5f));
+                }
+                case UiIcon.HairDryer:
+                {
+                    // A hair dryer from the side: the nozzle, the barrel, the handle.
+                    float dryer = Mathf.Min(Box(p, 14f, 15f, 6.6f, 3.6f, 3f), Box(p, 5.2f, 15f, 2.4f, 2.4f, 0.5f));
+                    return Mathf.Max(Mathf.Min(dryer, Segment(p, 15f, 12f, 17.4f, 4f, 3.4f)), -Circle(p, 17.4f, 15.4f, 1.3f));
+                }
+
+                // ── Stuff
+                case UiIcon.Tools:
+                    // A hammer.
+                    return Mathf.Min(RotatedBox(p, 15.4f, 15.4f, 5.4f, 1.9f, 0.6f, -0.7071f, 0.7071f), Segment(p, 4.6f, 4.6f, 14.4f, 14.4f, 2.4f));
+                case UiIcon.Mug:
+                {
+                    // A mug, steaming.
+                    float mug = Mathf.Min(Box(p, 10.4f, 8.6f, 5.6f, 5.8f, 1.2f), Arc(p, 16f, 9f, 3f, -90f, 90f, 2f));
+                    float steam = Mathf.Min(Mathf.Min(Arc(p, 8.4f, 16.8f, 1.2f, -90f, 90f, 1.2f), Arc(p, 8.4f, 19.2f, 1.2f, 90f, 270f, 1.2f)),
+                                            Mathf.Min(Arc(p, 12.4f, 16.8f, 1.2f, -90f, 90f, 1.2f), Arc(p, 12.4f, 19.2f, 1.2f, 90f, 270f, 1.2f)));
+                    return Mathf.Min(mug, steam);
+                }
+                case UiIcon.Dish:
+                {
+                    // A plate between a fork and a knife.
+                    float plate = Mathf.Max(Circle(p, 12f, 12f, 6.4f), -Ring(p, 12f, 12f, 4.4f, 0.9f));
+                    float fork = Mathf.Max(Box(p, 3.6f, 16.6f, 1.4f, 3.2f, 0.6f), -Mathf.Min(Box(p, 3.1f, 18.4f, 0.28f, 1.6f, 0f), Box(p, 4.1f, 18.4f, 0.28f, 1.6f, 0f)));
+                    fork = Mathf.Min(fork, Segment(p, 3.6f, 4f, 3.6f, 14f, 1.4f));
+                    float knife = Mathf.Min(Segment(p, 20.4f, 4f, 20.4f, 12f, 1.4f), Box(p, 20.4f, 16.4f, 1.3f, 4.6f, 1.3f));
+                    return Mathf.Min(plate, Mathf.Min(fork, knife));
+                }
+                case UiIcon.Shirt:
+                    // A T-shirt.
+                    return Polygon(p, TShirt) - 0.4f;
+                case UiIcon.Towel:
+                {
+                    // A towel over its rail, striped at the hem.
+                    float towel = Mathf.Max(Box(p, 12f, 11.4f, 6.4f, 8f, 0.6f), -Mathf.Min(Box(p, 12f, 6.4f, 6.6f, 0.4f, 0f), Box(p, 12f, 8.4f, 6.6f, 0.4f, 0f)));
+                    return Mathf.Min(towel, Segment(p, 2.8f, 19.6f, 21.2f, 19.6f, 1.6f));
+                }
+                case UiIcon.Cup:
+                {
+                    // A teacup on its saucer.
+                    float cup = Mathf.Min(Box(p, 11f, 13f, 6f, 2.4f, 0.4f), Mathf.Max(Circle(p, 11f, 13f, 6f), p.y - 13f));
+                    cup = Mathf.Min(cup, Arc(p, 17.2f, 12.4f, 2.2f, -90f, 90f, 1.6f));
+                    return Mathf.Min(cup, Box(p, 11.4f, 5.3f, 8.6f, 0.9f, 0.9f));
+                }
+                case UiIcon.Bottle:
+                {
+                    // A bottle: its cap, its neck, its label.
+                    float bottle = Mathf.Min(Box(p, 12f, 9.6f, 3.9f, 7.2f, 1.2f), Polygon(p, BottleShoulder));
+                    bottle = Mathf.Min(bottle, Mathf.Min(Box(p, 12f, 18.8f, 1.6f, 1.4f, 0.3f), Box(p, 12f, 20.8f, 2f, 1f, 0.4f)));
+                    return Mathf.Max(bottle, -Box(p, 12f, 9.4f, 2.6f, 2.4f, 0.4f));
+                }
+                case UiIcon.Bowl:
+                    // A bowl on its foot.
+                    return Mathf.Min(Mathf.Max(Circle(p, 12f, 13f, 9f), p.y - 12.4f), Mathf.Min(Box(p, 12f, 13.2f, 9.8f, 0.9f, 0.45f), Box(p, 12f, 3.4f, 3.6f, 0.9f, 0.4f)));
+                case UiIcon.Book:
+                    // A closed book, its spine and its ribbon.
+                    return Mathf.Min(Mathf.Max(Box(p, 13.2f, 12f, 6.6f, 9.6f, 0.8f), -Polygon(p, BookRibbon)), Box(p, 4.8f, 12f, 1.2f, 9.6f, 0.6f));
+                case UiIcon.Box:
+                    // A carton, its flaps open.
+                    return Mathf.Min(Box(p, 12f, 8.8f, 8.4f, 6.4f, 0.6f), Mathf.Min(Polygon(p, FlapLeft), Polygon(p, FlapRight)));
+                case UiIcon.Bag:
+                    // A handbag.
+                    return Mathf.Min(Polygon(p, BagBody) - 0.8f, Arc(p, 12f, 14.6f, 3.8f, 0f, 180f, 1.8f));
+                case UiIcon.Basket:
+                {
+                    // A woven basket and its handle.
+                    float basket = Mathf.Min(Polygon(p, BasketBody) - 0.5f, Box(p, 12f, 12.4f, 9.6f, 1f, 0.5f));
+                    float weave = Mathf.Min(Box(p, 8.6f, 7.6f, 0.4f, 3f, 0.3f), Mathf.Min(Box(p, 12f, 7.6f, 0.4f, 3f, 0.3f), Box(p, 15.4f, 7.6f, 0.4f, 3f, 0.3f)));
+                    return Mathf.Min(Mathf.Max(basket, -weave), Arc(p, 12f, 12.4f, 7f, 0f, 180f, 1.6f));
+                }
+                case UiIcon.Toy:
+                {
+                    // A teddy bear.
+                    float bear = Mathf.Min(Circle(p, 12f, 15.4f, 4.2f), Mathf.Min(Circle(p, 8.3f, 18.8f, 1.9f), Circle(p, 15.7f, 18.8f, 1.9f)));
+                    bear = Mathf.Min(bear, Mathf.Min(Ellipse(p, 12f, 7.6f, 4.4f, 4.6f, 0f), Mathf.Min(Circle(p, 7.4f, 9.6f, 1.8f), Circle(p, 16.6f, 9.6f, 1.8f))));
+                    bear = Mathf.Min(bear, Mathf.Min(Circle(p, 8.6f, 4f, 1.9f), Circle(p, 15.4f, 4f, 1.9f)));
+                    float face = Mathf.Min(Mathf.Min(Circle(p, 10.4f, 16.2f, 0.6f), Circle(p, 13.6f, 16.2f, 0.6f)), Ellipse(p, 12f, 13.9f, 1.2f, 0.8f, 0f));
+                    return Mathf.Max(bear, -face);
+                }
+                case UiIcon.Shoe:
+                {
+                    // A trainer from the side: the upper, laced, over its sole.
+                    float laces = Mathf.Min(Segment(p, 11.2f, 12.4f, 12.4f, 14.2f, 0.7f), Segment(p, 13.6f, 11.6f, 14.8f, 13.4f, 0.7f));
+                    float upper = Mathf.Max(Mathf.Max(Polygon(p, ShoeUpper) - 0.4f, 6.6f - p.y), -laces);
+                    return Mathf.Min(upper, Box(p, 12.1f, 4.7f, 9.2f, 1.1f, 0.6f));
+                }
+                case UiIcon.Cable:
+                {
+                    // A plug on its cord.
+                    float plug = Mathf.Min(Box(p, 12f, 13.4f, 3.6f, 3.2f, 1f), Mathf.Min(Box(p, 10.4f, 18.6f, 0.7f, 2.2f, 0.3f), Box(p, 13.6f, 18.6f, 0.7f, 2.2f, 0.3f)));
+                    float cord = Mathf.Min(Segment(p, 12f, 10.2f, 12f, 7.4f, 1.6f), Arc(p, 9f, 7.4f, 3f, 270f, 360f, 1.6f));
+                    return Mathf.Min(plug, Mathf.Min(cord, Segment(p, 9f, 4.4f, 3.6f, 4.4f, 1.6f)));
                 }
                 default:
                     return float.MaxValue;

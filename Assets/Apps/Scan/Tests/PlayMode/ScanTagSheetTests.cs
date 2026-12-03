@@ -169,6 +169,17 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             yield return null;
 
             Assert.AreEqual("Row type: Type · AI = refrigerator", Row(app, "Row type"), "the sheet says the type, not its group");
+            Assert.AreSame(UiIcons.Get(UiIcon.Fridge), app.Panel.TitleIcon.sprite, "the sheet's title shows the type's kind");
+            // So does its pin's card, though the label there carries the model's confidence ("refrigerator 0.90").
+            PinView pin = null;
+            for (float until = Time.realtimeSinceStartup + 5f; pin == null && Time.realtimeSinceStartup < until;)
+            {
+                GameObject found = GameObject.Find("Pin " + TagBook.TrackKey(7));
+                pin = found != null ? found.GetComponent<PinView>() : null;
+                if (pin == null) yield return null;
+            }
+            Assert.IsNotNull(pin, "the vision model's object has a pin");
+            Assert.AreEqual(UiIcon.Fridge, pin.IconShown, "the pin shows the object's kind, not a plain tag");
             Press("Row type");
             Assert.AreEqual("Appliances", app.Panel.Title.text, "a refrigerator's group follows from its type");
             Assert.AreEqual(ButtonTone.Primary, ScanTestScene.FindButton("Label refrigerator").GetComponent<IconButton>().Tone);

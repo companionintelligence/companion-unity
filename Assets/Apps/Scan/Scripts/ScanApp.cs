@@ -678,7 +678,7 @@ namespace Companion.Apps.Scan
                 case Mode.TagField:
                 case Mode.TagAdd:
                 case Mode.TagNewType:
-                    return _pinner != null && _pinner.Book.TryGet(_tagKey ?? "", out TaggedObject item) ? UiIcons.ForLabel(item.Label) : UiIcon.Tag;
+                    return _pinner != null && _pinner.Book.TryGet(_tagKey ?? "", out TaggedObject item) ? TagIcons.For(item.Label) : UiIcon.Tag;
                 case Mode.Placing: return UiIcon.TagAdd;
                 default: return UiIcon.App;
             }

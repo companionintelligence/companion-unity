@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
-# The local gate: EditMode tests, one target's build, a check that the build left the tracked settings as they were,
-# and tools/check-isolation.py on that build (only its own product's plug-ins and permissions).
+# The local gate: EditMode tests, the tests of tools/check-isolation.py (tools/test_check_isolation.py, which need no
+# build), one target's build, a check that the build left the tracked settings as they were, and
+# tools/check-isolation.py on that build (only its own product's plug-ins and permissions). It runs no PlayMode tests:
+# each Tests/PlayMode assembly (Companion.Capture.Tests.PlayMode, Companion.Apps.Scan.Tests.PlayMode and the core's,
+# Avatar's and Compass's) is run by hand for now, with the command in the capture package's README, Running the tests.
 #   tools/gate.sh                      # tests, then scan on quest3
 #   GATE_PRODUCT=compass GATE_DEVICE=android tools/gate.sh
 #   GATE_DEVICE=ios tools/gate.sh      # the iOS Xcode project: no Compass plug-in or location text in Scan
@@ -35,6 +38,9 @@ for case in root.iter("test-case"):
         print("  FAILED", case.get("fullname"))
 PY
 if [ "$tests" -ne 0 ]; then echo "EditMode tests failed (exit $tests); see $out/editmode.log"; status=1; fi
+
+echo "== Isolation checker tests"
+if ! python3 -I -B "$root/tools/test_check_isolation.py"; then status=1; fi
 
 if [ "${GATE_BUILD:-1}" != "0" ]; then
   echo "== Build $product on $device"

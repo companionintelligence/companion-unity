@@ -1,0 +1,285 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Text;
+
+namespace Companion.Capture
+{
+    /// What a withdrawal deletes on a Scan server.
+    public enum WithdrawnKind
+    {
+        /// An uploaded scan (`DELETE /scans/:filename`): its GLB, its sidecar and the sessions only it names.
+        Scan,
+        /// A session's frames, and every scan made from the session (`DELETE /sessions/:id?withScans=1`): a scan stored after
+        /// its upload's reply was lost has no name to ask for.
+        Session,
+    }
+
+    /// One delete a withdrawal asked a Scan server for and the server has not confirmed: what the app asks again, in this
+    /// run and at a later launch.
+    public sealed class PendingDelete
+    {
+        public WithdrawnKind Kind { get; set; }
+        /// The scan's stored file name, or the session id.
+        public string Name { get; set; }
+        /// The server it is on (ScanServerClient.Address). It is asked there and nowhere else.
+        public string Server { get; set; }
+        /// The withdrawn session it belongs to: the session itself, or the one that uploaded the scan.
+        public string SessionId { get; set; }
+        /// When consent was withdrawn (UTC).
+        public DateTime SavedAtUtc { get; set; }
+        /// The status of the last answer, which did not confirm it: 0 when none came, 202 when the server took the delete
+        /// and runs it once the jobs using the scan have ended. Null until the server is first asked.
+        public long? LastStatus { get; set; }
+    }
+
+    /// What one answer to a withdrawal's delete means.
+    public enum DeleteVerdict
+    {
+        /// Deleted (a 2xx other than 202), or not there (404): gone either way. The delete is forgotten.
+        Done,
+        /// The server took the delete (202): it asked the jobs using the scan or its frames to stop, hides them meanwhile,
+        /// and deletes them once those jobs have ended. Asked again until the answer is 404.
+        Accepted,
+        /// Not done for now: no answer (status 0: offline, or out of time), 408, 409 (a server from before 2026-12-02
+        /// refuses while a job runs on the scan), 429 or a 5xx. Asked again, with a growing wait.
+        TryAgain,
+        /// A sign-in is missing (401, 403). Asked again at the next launch, or when the capture is pointed at the server.
+        Waiting,
+        /// The server refuses the request itself (any other 4xx): asking again cannot help. Forgotten, and said.
+        Refused,
+    }
+
+    /// The deletes withdrawals asked for that the servers have not confirmed, kept as one JSON text in the settings store
+    /// (PlayerPrefs on a device, through ScanCapture) until each is answered 200 or 404. The consent promises that the
+    /// frames and the model are deleted; a withdrawal cut off by the network, by a timeout or by a job still running on
+    /// the scan used to be forgotten whatever the answer (review 2026-12-02, C-01). The text is read and written whole at
+    /// each call, so the store keeps no copy of it.
+    public sealed class PendingWithdrawalStore
+    {
+        /// The most deletes kept: past it, the one kept longest is dropped (Put returns it).
+        public const int MaxDeletes = 64;
+        /// The longest wait between two asks while the app runs.
+        public const float MaxRetrySeconds = 60f;
+
+        private readonly Func<string> _read;
+        private readonly Action<string> _write;
+
+        /// A store that reads its text from <paramref name="read"/> and writes it to <paramref name="write"/>, which gets
+        /// the empty text when nothing is left to confirm.
+        public PendingWithdrawalStore(Func<string> read, Action<string> write)
+        {
+            _read = read ?? throw new ArgumentNullException(nameof(read));
+            _write = write ?? throw new ArgumentNullException(nameof(write));
+        }
+
+        /// Every delete not confirmed, the one kept longest first.
+        public List<PendingDelete> All() => Parse(_read());
+
+        /// The deletes not confirmed on <paramref name="server"/>, uploaded scans before sessions' frames: the order they are
+        /// sent in, as deleting a scan also takes the sessions only it names.
+        public List<PendingDelete> On(string server)
+        {
+            List<PendingDelete> there = All().FindAll(d => d.Server == server);
+            List<PendingDelete> ordered = there.FindAll(d => d.Kind == WithdrawnKind.Scan);
+            ordered.AddRange(there.FindAll(d => d.Kind == WithdrawnKind.Session));
+            return ordered;
+        }
+
+        /// True while a delete of the withdrawn session <paramref name="sessionId"/> waits on <paramref name="server"/>.
+        public bool HasSession(string sessionId, string server) =>
+            !string.IsNullOrEmpty(sessionId) && All().Exists(d => d.SessionId == sessionId && d.Server == server);
+
+        /// Keeps <paramref name="delete"/> as the newest, in place of an earlier record of the same delete (its kind, name
+        /// and server). One without a name or a server is not kept. Returns the deletes dropped to stay within MaxDeletes.
+        public List<PendingDelete> Put(PendingDelete delete)
+        {
+            var dropped = new List<PendingDelete>();
+            if (delete == null || string.IsNullOrEmpty(delete.Name) || string.IsNullOrEmpty(delete.Server)) return dropped;
+            List<PendingDelete> deletes = All();
+            deletes.RemoveAll(d => Same(d, delete));
+            deletes.Add(delete);
+            if (deletes.Count > MaxDeletes)
+            {
+                dropped = deletes.GetRange(0, deletes.Count - MaxDeletes);
+                deletes.RemoveRange(0, deletes.Count - MaxDeletes);
+            }
+            Write(deletes);
+            return dropped;
+        }
+
+        /// Records the answer to <paramref name="delete"/>, whose <paramref name="status"/> the verdict was read from: Done
+        /// and Refused forget it, any other verdict keeps it with that status (0 for no answer, which UnityWebRequest may
+        /// give as -1). The same answer again writes nothing. True when it is kept.
+        public bool Settle(PendingDelete delete, DeleteVerdict verdict, long status)
+        {
+            if (delete == null) return false;
+            List<PendingDelete> deletes = All();
+            int at = deletes.FindIndex(d => Same(d, delete));
+            if (at < 0) return false;
+            bool keep = verdict != DeleteVerdict.Done && verdict != DeleteVerdict.Refused;
+            if (keep)
+            {
+                long kept = Math.Max(0L, status);
+                if (deletes[at].LastStatus == kept) return true;
+                deletes[at].LastStatus = kept;
+            }
+            else
+            {
+                deletes.RemoveAt(at);
+            }
+            Write(deletes);
+            return keep;
+        }
+
+        /// What an answer to a delete means. Only 200 (any 2xx but 202) and 404 confirm it; 202 says the server deletes it
+        /// once its jobs have ended, so it is asked again until 404. No answer, 408, 409, 429 and a 5xx may go through later;
+        /// 401 and 403 wait for a sign-in; any other 4xx cannot.
+        public static DeleteVerdict Verdict(bool ok, long status)
+        {
+            if (status == 202) return DeleteVerdict.Accepted;
+            if (ok || status == 404) return DeleteVerdict.Done;
+            if (status == 401 || status == 403) return DeleteVerdict.Waiting;
+            return status == 409 || UploadPolicy.IsRetryable(status) ? DeleteVerdict.TryAgain : DeleteVerdict.Refused;
+        }
+
+        /// True when the last answer to <paramref name="delete"/> asked for a sign-in. While the app runs it is not asked
+        /// again: each 401 may open the sign-in page. The next launch asks, and so does pointing the capture at its server.
+        public static bool WaitsForSignIn(PendingDelete delete) =>
+            delete != null && (delete.LastStatus == 401 || delete.LastStatus == 403);
+
+        /// The wait before ask <paramref name="round"/> + 1 (0-based) while the app runs: the keyframe upload's doubling from
+        /// half a second (UploadPolicy.BackoffSeconds), at most MaxRetrySeconds.
+        public static float RetrySeconds(int round) => Math.Min(UploadPolicy.BackoffSeconds(round), MaxRetrySeconds);
+
+        /// What the app's Settings say while deletes wait: a line per server, or null when none waits. It never says the
+        /// scan is deleted: only the server's 200 or 404 does, and then the delete is no longer here. A server other than
+        /// <paramref name="currentServer"/> (the one the capture points at) is asked once the capture points at it again.
+        public static string Describe(IEnumerable<PendingDelete> deletes, string currentServer)
+        {
+            var servers = new List<string>();
+            var byServer = new Dictionary<string, List<PendingDelete>>();
+            foreach (PendingDelete delete in deletes ?? Array.Empty<PendingDelete>())
+            {
+                if (delete == null || string.IsNullOrEmpty(delete.Server)) continue;
+                if (!byServer.TryGetValue(delete.Server, out List<PendingDelete> list))
+                {
+                    list = new List<PendingDelete>();
+                    byServer[delete.Server] = list;
+                    servers.Add(delete.Server);
+                }
+                list.Add(delete);
+            }
+            if (servers.Count == 0) return null;
+            var sb = new StringBuilder();
+            foreach (string server in servers)
+            {
+                List<PendingDelete> list = byServer[server];
+                int scans = list.FindAll(d => d.Kind == WithdrawnKind.Scan).Count;
+                if (sb.Length > 0) sb.Append('\n');
+                sb.Append("Withdrawal not confirmed yet on ").Append(server).Append(": ").Append(What(scans, list.Count - scans))
+                  .Append(" (").Append(Why(list)).Append("). ")
+                  .Append(server == currentServer
+                              ? "The app asks again until the server confirms, also after a restart."
+                              : "The app asks again once it is pointed at that server.");
+            }
+            return sb.ToString();
+        }
+
+        private static string What(int scans, int sessions)
+        {
+            string models = scans == 0 ? null : scans == 1 ? "a scan's model" : scans.ToString(CultureInfo.InvariantCulture) + " scan models";
+            string frames = sessions == 0 ? null : sessions == 1 ? "a session's frames" : "the frames of " + sessions.ToString(CultureInfo.InvariantCulture) + " sessions";
+            return models != null && frames != null ? models + " and " + frames : models ?? frames;
+        }
+
+        private static string Why(List<PendingDelete> deletes)
+        {
+            if (deletes.Exists(WaitsForSignIn)) return "the server asks for a sign-in";
+            if (deletes.Exists(d => d.LastStatus == 202)) return "the server deletes them once the jobs using them have ended";
+            PendingDelete answered = deletes.FindLast(d => d.LastStatus.HasValue);
+            if (answered == null) return "not asked yet";
+            return answered.LastStatus == 0 ? "no answer from the server" : "the server answered HTTP " + answered.LastStatus.Value.ToString(CultureInfo.InvariantCulture);
+        }
+
+        private static bool Same(PendingDelete a, PendingDelete b) => a.Kind == b.Kind && a.Name == b.Name && a.Server == b.Server;
+
+        private void Write(List<PendingDelete> deletes) => _write(deletes.Count == 0 ? "" : ToJson(deletes));
+
+        /// The store's text: a JSON array with one object per delete.
+        public static string ToJson(IEnumerable<PendingDelete> deletes)
+        {
+            var sb = new StringBuilder(256);
+            sb.Append('[');
+            bool first = true;
+            foreach (PendingDelete delete in deletes ?? Array.Empty<PendingDelete>())
+            {
+                if (delete == null) continue;
+                if (!first) sb.Append(',');
+                first = false;
+                sb.Append("{\"kind\":");
+                JsonText.AppendString(sb, delete.Kind == WithdrawnKind.Scan ? "scan" : "session");
+                sb.Append(",\"name\":");
+                JsonText.AppendString(sb, delete.Name);
+                sb.Append(",\"server\":");
+                JsonText.AppendString(sb, delete.Server);
+                if (!string.IsNullOrEmpty(delete.SessionId))
+                {
+                    sb.Append(",\"sessionId\":");
+                    JsonText.AppendString(sb, delete.SessionId);
+                }
+                sb.Append(",\"savedAt\":");
+                JsonText.AppendString(sb, Utc(delete.SavedAtUtc).ToString("o", CultureInfo.InvariantCulture));
+                if (delete.LastStatus.HasValue) sb.Append(",\"lastStatus\":").Append(delete.LastStatus.Value.ToString(CultureInfo.InvariantCulture));
+                sb.Append('}');
+            }
+            sb.Append(']');
+            return sb.ToString();
+        }
+
+        /// The deletes in <paramref name="json"/>, as ToJson writes them. Damaged text reads as none; an entry without a
+        /// name, a server or a kind it knows is skipped, since it cannot be sent.
+        public static List<PendingDelete> Parse(string json)
+        {
+            var deletes = new List<PendingDelete>();
+            if (string.IsNullOrWhiteSpace(json) || !JsonText.TryParse(json, out object parsed, out _) || !(parsed is List<object> items)) return deletes;
+            foreach (object item in items)
+            {
+                if (!(item is Dictionary<string, object> entry)) continue;
+                string kind = Text(entry, "kind");
+                var delete = new PendingDelete
+                {
+                    Kind = kind == "session" ? WithdrawnKind.Session : WithdrawnKind.Scan,
+                    Name = Text(entry, "name"),
+                    Server = Text(entry, "server"),
+                    SessionId = Text(entry, "sessionId"),
+                    SavedAtUtc = When(Text(entry, "savedAt")),
+                    LastStatus = Status(entry, "lastStatus"),
+                };
+                if ((kind != "scan" && kind != "session") || string.IsNullOrEmpty(delete.Name) || string.IsNullOrEmpty(delete.Server)) continue;
+                deletes.RemoveAll(d => Same(d, delete));
+                deletes.Add(delete);
+            }
+            return deletes;
+        }
+
+        private static string Text(Dictionary<string, object> entry, string name) =>
+            entry.TryGetValue(name, out object value) ? value as string : null;
+
+        private static long? Status(Dictionary<string, object> entry, string name)
+        {
+            if (!entry.TryGetValue(name, out object value) || !(value is double number)) return null;
+            if (double.IsNaN(number) || number < 0 || number > 999) return null;
+            return (long)number;
+        }
+
+        /// A savedAt time; DateTime.MinValue when it is missing or unreadable.
+        private static DateTime When(string text) =>
+            text != null && DateTime.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out DateTime at)
+                ? at
+                : DateTime.MinValue;
+
+        private static DateTime Utc(DateTime value) =>
+            value.Kind == DateTimeKind.Local ? value.ToUniversalTime() : DateTime.SpecifyKind(value, DateTimeKind.Utc);
+    }
+}

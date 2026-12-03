@@ -16,7 +16,8 @@ namespace Companion.Capture
     /// the device gives no camera frames (CaptureProfile.UploadsKeyframes is false), the poses are kept on the device
     /// instead (LocalSessionRecorder).
     /// Leaving the app pauses the walk, and a long absence ends it (PausePolicy); a session this run could not finalize
-    /// is finalized at the next launch (PendingFinalizeStore).
+    /// is finalized at the next launch (PendingFinalizeStore). Each delete a withdrawal sends is kept until the server
+    /// confirms it, and asked again meanwhile, in this run and after a restart (PendingWithdrawalStore).
     ///
     /// The session logic is the Aura scaffold's AuraScanController, with the per-frame rules in KeyframeGate and the UI
     /// left to the app (it calls StartScan, StopScan and WithdrawConsent, and reads Phase, Status and the gate's counts).
@@ -104,6 +105,10 @@ namespace Companion.Capture
         /// A retry was asked for while one ran (another server, or a sign-in): it runs once more when that one ends.
         private bool _retryAgain;
 
+        /// The servers a loop asks again for the deletes withdrawals left unconfirmed there (ConfirmWithdrawals), each with
+        /// the client it asks through.
+        private readonly Dictionary<string, ScanServerClient> _confirming = new Dictionary<string, ScanServerClient>();
+
         /// Called with each keyframe as it is taken, before it is uploaded: the frame, its index, and the session id.
         public event Action<CapturedFrame, int, string> KeyframeCaptured;
 
@@ -159,8 +164,12 @@ namespace Companion.Capture
         /// The scan GLB the last session uploaded, until consent is withdrawn.
         public string LastGlbFilename => _lastGlbFilename;
         /// True when the last scan's finalize did not reach the server: its keyframes (and model) are there, but the
-        /// session is not marked finished and does not name its model. False after one that did, and while a scan records.
+        /// session is not marked finished and does not name its model. False after one that did, while a scan records, and
+        /// once the scan is withdrawn.
         public bool LastFinalizeFailed { get; private set; }
+        /// What Settings say while a withdrawal's deletes wait for their server to confirm them (PendingWithdrawalStore.Describe);
+        /// null once every server has. Until then nothing says the scan is deleted.
+        public string WithdrawalStatus => PendingWithdrawalStore.Describe(Withdrawals.All(), _client != null ? _client.Address : null);
         /// The camera's path through the current or last walk, Unity's convention: sampled every pathIntervalSeconds while
         /// tracked, and at every keyframe.
         public IReadOnlyList<PoseF> CameraPath => _path;
@@ -197,6 +206,7 @@ namespace Companion.Capture
                 : null;
             SetStatus(profile.Summary);
             RetryPendingFinalizes();
+            ConfirmWithdrawals(_client);
         }
 
         /// Points the capture at another Scan server (the settings panel). Only while idle; the next scan uses it. A finished
@@ -206,6 +216,7 @@ namespace Companion.Capture
             if (_phase != Phase.Idle || _setupInFlight) return false;
             _client = client;
             RetryPendingFinalizes();
+            ConfirmWithdrawals(_client);
             Changed?.Invoke();
             return true;
         }
@@ -252,8 +263,13 @@ namespace Companion.Capture
             StartCoroutine(Finalize(_run, _sessionId));
         }
 
-        /// Withdraws consent: nothing more is sent, the upload in flight is cancelled, and the session's frames, and the scan
-        /// it uploaded, are deleted on the server (or the recording on the device).
+        /// Withdraws consent: nothing more is sent, the keyframe upload in flight is cancelled, and the session's frames, and
+        /// the scans uploaded from it, are deleted on the server (or the recording on the device). A scan upload whose body
+        /// is all sent is let finish (ScanServerClient.CancelUploads): the server may have stored the scan, under a name
+        /// only the reply carries, and the scan is deleted by that name once it comes back. The session's delete takes the
+        /// scans made from the session too, and waits for such an upload to end, so a scan whose reply never came goes as
+        /// well (review 2026-12-02, C-01). Each delete is kept until the server confirms it (Withdrawals), and asked again
+        /// until then, also after a restart.
         public void WithdrawConsent()
         {
             if (_phase == Phase.Idle && _lastSessionId == null) return;
@@ -263,7 +279,10 @@ namespace Companion.Capture
             string glb = _lastGlbFilename;
             string[] older = _olderGlbs.ToArray();
             _olderGlbs.Clear();
+            _lastGlbFilename = null;
             _resaving = false;
+            // A withdrawn scan is not finalized, so a finalize of it that failed no longer matters.
+            LastFinalizeFailed = false;
             // The session's own server, not the one the settings name now: the server may have changed since Stop.
             ScanServerClient client = _sessionClient ?? _client;
             _sessionId = null;
@@ -277,12 +296,21 @@ namespace Companion.Capture
             _phase = Phase.Withdrawing;
             // A withdrawn session is not finalized, now or at a later launch.
             if (!string.IsNullOrEmpty(target)) Pending.Remove(target);
+            // Kept before anything is sent: a delete the network, a timeout, a job still running on the scan or the system
+            // ending the app cuts off is asked again (review 2026-12-02, C-01). The uploaded scan goes first, as deleting it
+            // also takes the sessions only it names.
+            if (!local && !string.IsNullOrEmpty(target) && client != null && client.IsUsable)
+            {
+                if (!string.IsNullOrEmpty(glb)) KeepDelete(client, WithdrawnKind.Scan, glb, target);
+                foreach (string copy in older) KeepDelete(client, WithdrawnKind.Scan, copy, target);
+                KeepDelete(client, WithdrawnKind.Session, target, target);
+            }
             // Said at once, so the press is answered before the delete is; Delete says how it went.
             SetStatus(string.IsNullOrEmpty(target)
                 ? "consent withdrawn: nothing had been sent"
                 : local ? "withdrawing consent: deleting the recording on the device…"
                 : "withdrawing consent: deleting this scan's frames and model on the server…");
-            StartCoroutine(Delete(_run, target, local, glb, client, older));
+            StartCoroutine(Delete(_run, target, local, glb, client));
         }
 
         private IEnumerator Open(int run)
@@ -372,7 +400,7 @@ namespace Companion.Capture
             {
                 // Withdrawn while the session was being opened: its frames are deleted as soon as it exists.
                 ReleaseFrames();
-                if (!string.IsNullOrEmpty(sessionId)) yield return client.DeleteSession(sessionId, _ => { });
+                if (!string.IsNullOrEmpty(sessionId)) yield return WithdrawLate(client, WithdrawnKind.Session, sessionId, sessionId, "the session opened as consent was withdrawn");
                 yield break;
             }
             if (!result.Ok || string.IsNullOrEmpty(sessionId))
@@ -722,7 +750,17 @@ namespace Companion.Capture
                 if (run != _run)
                 {
                     // Withdrawn while the finisher ran: the withdrawal could not name a scan that landed meanwhile.
-                    if (finished && !string.IsNullOrEmpty(finish.GlbFilename)) yield return DeleteLateScan(client, finish.GlbFilename);
+                    if (finished && !string.IsNullOrEmpty(finish.GlbFilename))
+                    {
+                        yield return WithdrawLate(client, WithdrawnKind.Scan, finish.GlbFilename, sessionId, "the scan uploaded as consent was withdrawn");
+                    }
+                    else
+                    {
+                        // No name came back, yet the server may have stored the scan: its reply was cut off, or the upload
+                        // was stopped as its last bytes went. The session's delete, asked again now that the upload has
+                        // ended, takes the scans made from the session too.
+                        yield return WithdrawLate(client, WithdrawnKind.Session, sessionId, sessionId, UnnamedUploadWhat);
+                    }
                     yield break;
                 }
                 if (!finished) finish = new ScanFinish { Status = "the scan's model was not uploaded" };
@@ -779,9 +817,11 @@ namespace Companion.Capture
             bool hasNew = finished && !string.IsNullOrEmpty(finish.GlbFilename);
             if (run != _run)
             {
-                // Withdrawn meanwhile: the withdrawal could not name a copy that landed after it.
+                // Withdrawn meanwhile: the withdrawal could not name a copy that landed after it, and one that came back with
+                // no name may be on the server all the same (Finalize says why).
                 _resaving = false;
-                if (hasNew) yield return DeleteLateScan(client, finish.GlbFilename);
+                if (hasNew) yield return WithdrawLate(client, WithdrawnKind.Scan, finish.GlbFilename, sessionId, "the scan uploaded as consent was withdrawn");
+                else yield return WithdrawLate(client, WithdrawnKind.Session, sessionId, sessionId, UnnamedUploadWhat);
                 yield break;
             }
             if (!hasNew)
@@ -798,7 +838,7 @@ namespace Companion.Capture
             if (run != _run)
             {
                 _resaving = false;
-                yield return DeleteLateScan(client, finish.GlbFilename);
+                yield return WithdrawLate(client, WithdrawnKind.Scan, finish.GlbFilename, sessionId, "the scan uploaded as consent was withdrawn");
                 yield break;
             }
             if (!result.Ok)
@@ -826,9 +866,9 @@ namespace Companion.Capture
             if (run == _run) SetStatus(status);
         }
 
-        /// Deletes a scan a finisher uploaded that nothing names: after consent was withdrawn, or a copy whose session
-        /// could not be finalized.
-        private IEnumerator DeleteLateScan(ScanServerClient client, string glbFilename, string uploadedAs = "consent was withdrawn")
+        /// Deletes a copy a resave uploaded and then could not finalize the session to name: nothing names it, and the
+        /// earlier copy stays the scan. Asked once; a withdrawal's deletes go through Withdrawals instead.
+        private IEnumerator DeleteLateScan(ScanServerClient client, string glbFilename, string uploadedAs)
         {
             ApiResult result = default;
             yield return client.DeleteScan(glbFilename, r => result = r);
@@ -836,9 +876,11 @@ namespace Companion.Capture
             else SetStatus("the scan uploaded as " + uploadedAs + " was not deleted: " + result.Describe());
         }
 
-        /// Deletes the withdrawn session's frames, and the scan it uploaded, on <paramref name="client"/>: the server the
-        /// session ran on.
-        private IEnumerator Delete(int run, string sessionId, bool local, string glbFilename, ScanServerClient client, string[] older)
+        /// Deletes the withdrawn session's frames, and the scans made from it, on <paramref name="client"/>: the server the
+        /// session ran on. WithdrawConsent kept each delete (Withdrawals); this asks for each once and says how it went, and
+        /// ConfirmWithdrawals asks again for what the server did not confirm. Only a delete the server confirmed (200 or
+        /// 404) is said to be done.
+        private IEnumerator Delete(int run, string sessionId, bool local, string glbFilename, ScanServerClient client)
         {
             if (!string.IsNullOrEmpty(sessionId))
             {
@@ -857,41 +899,35 @@ namespace Companion.Capture
                         SetStatus("the recording could not be deleted: " + e.Message);
                     }
                 }
-                else if (client != null)
+                else if (client != null && client.IsUsable)
                 {
-                    // The uploaded scan first: deleting it takes its sidecar and the sessions only it names.
-                    ApiResult scan = default;
-                    bool scanGone = true;
-                    if (!string.IsNullOrEmpty(glbFilename))
+                    // A scan upload whose body is all sent was let finish (CancelUploads). The deletes wait for it to end,
+                    // so the session's, which takes the scans made from the session too, finds the scan the server stored,
+                    // whether or not the reply comes back. Kept meanwhile, they are sent at the next launch if the app ends.
+                    while (client.ScanUploadLanding) yield return null;
+                    var round = new DeleteRound();
+                    yield return SendDeletes(client, Withdrawals.On(client.Address).FindAll(d => d.SessionId == sessionId), round);
+                    bool waits = Withdrawals.HasSession(sessionId, client.Address);
+                    if (round.Refused.Count > 0)
                     {
-                        yield return client.DeleteScan(glbFilename, r => scan = r);
-                        scanGone = scan.Ok || scan.Status == 404;
+                        SetStatus(Refusal(round) + (waits ? "; the app asks again for the rest" : ""));
                     }
-                    // Earlier copies a resave could not delete.
-                    foreach (string copy in older)
+                    else if (waits)
                     {
-                        ApiResult gone = default;
-                        yield return client.DeleteScan(copy, r => gone = r);
-                        if (!(gone.Ok || gone.Status == 404))
-                        {
-                            scanGone = false;
-                            scan = gone;
-                        }
-                    }
-                    ApiResult result = default;
-                    yield return client.DeleteSession(sessionId, r => result = r);
-                    bool framesGone = result.Ok || result.Status == 404;
-                    if (framesGone && scanGone)
-                    {
-                        _lastGlbFilename = null;
-                        SetStatus(string.IsNullOrEmpty(glbFilename)
-                            ? "consent withdrawn: the session's frames are deleted on the server"
-                            : "consent withdrawn: the session's frames and the scan's model are deleted on the server");
+                        SetStatus("consent withdrawn: nothing more is sent, but the server has not confirmed the delete yet, so the app asks " +
+                                  "again until it does, also after a restart. Last answer: " + NotYet(round.Last));
                     }
                     else
                     {
-                        SetStatus("the server did not confirm the delete: " + (!scanGone ? "scan " + scan.Describe() : "frames " + result.Describe()));
+                        SetStatus(string.IsNullOrEmpty(glbFilename) && round.ScansConfirmed == 0
+                            ? "consent withdrawn: the session's frames are deleted on the server"
+                            : "consent withdrawn: the session's frames and the scan's model are deleted on the server");
                     }
+                    ConfirmWithdrawals(client, true);
+                }
+                else if (client != null)
+                {
+                    SetStatus("the delete could not be sent: " + client.Problem);
                 }
             }
             if (run != _run) yield break;
@@ -902,6 +938,149 @@ namespace Companion.Capture
             _phase = Phase.Idle;
             Changed?.Invoke();
         }
+
+        /// What WithdrawLate says of a session's delete asked again after a withdrawn scan's upload ended with no name.
+        private const string UnnamedUploadWhat = "any model stored from the withdrawn session";
+
+        /// Deletes what a withdrawal could not name when it ran (a scan a finisher uploaded meanwhile, a session that opened
+        /// meanwhile, the session again when a scan's upload ended with no name) as it deletes its own: kept until the
+        /// server confirms it, and asked again until then.
+        private IEnumerator WithdrawLate(ScanServerClient client, WithdrawnKind kind, string name, string sessionId, string what)
+        {
+            if (client == null || !client.IsUsable)
+            {
+                SetStatus(what + " could not be deleted: " + (client != null ? client.Problem : "no server"));
+                yield break;
+            }
+            KeepDelete(client, kind, name, sessionId);
+            var round = new DeleteRound();
+            yield return SendDeletes(client, Withdrawals.On(client.Address).FindAll(d => d.Kind == kind && d.Name == name), round);
+            if (round.Confirmed > 0) Debug.Log("[scan] " + what + " is deleted on the server");
+            else if (round.Refused.Count > 0) SetStatus(Refusal(round));
+            else SetStatus("the server has not confirmed yet that " + what + " is gone, so the app asks again until it does, also after " +
+                           "a restart. Last answer: " + NotYet(round.Last));
+            ConfirmWithdrawals(client, true);
+        }
+
+        /// Keeps a withdrawal's delete of <paramref name="name"/> on <paramref name="client"/>'s server until the server
+        /// confirms it.
+        private static void KeepDelete(ScanServerClient client, WithdrawnKind kind, string name, string sessionId)
+        {
+            var delete = new PendingDelete { Kind = kind, Name = name, Server = client.Address, SessionId = sessionId, SavedAtUtc = DateTime.UtcNow };
+            foreach (PendingDelete dropped in Withdrawals.Put(delete))
+            {
+                Debug.LogWarning("[scan] more withdrawals wait than the app keeps (" + PendingWithdrawalStore.MaxDeletes + "), so it no longer asks " +
+                                 dropped.Server + " to delete " + dropped.Name);
+            }
+        }
+
+        /// What a round of a withdrawal's deletes came to (SendDeletes).
+        private sealed class DeleteRound
+        {
+            /// Uploaded scans the server confirmed deleted (200 or 404).
+            public int ScansConfirmed;
+            /// Sessions whose frames the server confirmed deleted.
+            public int SessionsConfirmed;
+            /// The last answer that did not confirm a delete.
+            public ApiResult Last;
+            /// The deletes the server refused, as the status names them. They are not asked again.
+            public readonly List<string> Refused = new List<string>();
+
+            public int Confirmed => ScansConfirmed + SessionsConfirmed;
+        }
+
+        /// Asks <paramref name="client"/>'s server once for each of <paramref name="deletes"/>, in their order, and keeps what
+        /// each answer means (Withdrawals). One that gets no answer ends the round: the server is not reached, and each of
+        /// the rest would wait out its timeout for nothing.
+        private IEnumerator SendDeletes(ScanServerClient client, List<PendingDelete> deletes, DeleteRound round)
+        {
+            foreach (PendingDelete delete in deletes)
+            {
+                ApiResult result = default;
+                if (delete.Kind == WithdrawnKind.Scan) yield return client.DeleteScan(delete.Name, r => result = r);
+                // With the scans made from the session: one stored after its upload's reply was lost has no name to ask for.
+                else yield return client.DeleteSession(delete.Name, r => result = r, withScans: true);
+                DeleteVerdict verdict = PendingWithdrawalStore.Verdict(result.Ok, result.Status);
+                Withdrawals.Settle(delete, verdict, result.Status);
+                if (verdict == DeleteVerdict.Done)
+                {
+                    if (delete.Kind == WithdrawnKind.Scan) round.ScansConfirmed++;
+                    else round.SessionsConfirmed++;
+                }
+                else if (verdict == DeleteVerdict.Refused)
+                {
+                    string refused = (delete.Kind == WithdrawnKind.Scan ? "the scan " : "the frames of session ") + delete.Name + " (" + result.Describe() + ")";
+                    round.Refused.Add(refused);
+                    Debug.LogWarning("[scan] the server refused the delete of " + refused + "; it is not asked again");
+                }
+                else
+                {
+                    round.Last = result;
+                }
+                Changed?.Invoke();
+                if (result.Status <= 0) yield break;
+            }
+        }
+
+        /// Asks <paramref name="client"/>'s server again, with a growing wait (PendingWithdrawalStore.RetrySeconds), for the
+        /// deletes withdrawals left unconfirmed there, until it has confirmed them all: 202 until the jobs using the scan
+        /// have ended, then 404. Configure and SetClient ask at once (a launch, a server set in Settings); a withdrawal that
+        /// has just asked starts it with the wait. A delete that waits for a sign-in is asked only at once: asked again and
+        /// again, its 401 could open the sign-in page every minute, over a scan. One loop runs per server.
+        private void ConfirmWithdrawals(ScanServerClient client, bool askedJustNow = false)
+        {
+            if (client == null || !client.IsUsable || !isActiveAndEnabled) return;
+            string server = client.Address;
+            if (_confirming.ContainsKey(server) || Withdrawals.On(server).Count == 0) return;
+            _confirming[server] = client;
+            StartCoroutine(Confirm(client, server, askedJustNow));
+        }
+
+        private IEnumerator Confirm(ScanServerClient client, string server, bool askedJustNow)
+        {
+            var confirmed = new DeleteRound();
+            for (int round = askedJustNow ? 1 : 0; ; round++)
+            {
+                if (round > 0)
+                {
+                    if (Due(server, round).Count == 0) break;
+                    yield return new WaitForSecondsRealtime(PendingWithdrawalStore.RetrySeconds(round - 1));
+                }
+                List<PendingDelete> due = Due(server, round);
+                if (due.Count == 0) break;
+                yield return SendDeletes(client, due, confirmed);
+            }
+            _confirming.Remove(server);
+            if (Withdrawals.On(server).Count > 0)
+            {
+                Debug.Log("[scan] a withdrawal's deletes on " + server + " wait for a sign-in: the app asks again when it next starts, " +
+                          "or when it is pointed at that server again");
+            }
+            else if (confirmed.Confirmed > 0 && confirmed.Refused.Count == 0)
+            {
+                string what = confirmed.ScansConfirmed == 0 ? "frames are" : confirmed.SessionsConfirmed == 0 ? "model is" : "frames and model are";
+                ReportRetry("consent withdrawn: the server confirms now that the withdrawn scan's " + what + " deleted");
+            }
+            if (confirmed.Refused.Count > 0) ReportRetry(Refusal(confirmed));
+            Changed?.Invoke();
+        }
+
+        /// The deletes on <paramref name="server"/> to ask for in round <paramref name="round"/>: every one in the first, then
+        /// those that do not wait for a sign-in.
+        private static List<PendingDelete> Due(string server, int round)
+        {
+            List<PendingDelete> due = Withdrawals.On(server);
+            if (round > 0) due.RemoveAll(PendingWithdrawalStore.WaitsForSignIn);
+            return due;
+        }
+
+        /// Why the server has not confirmed a delete, from its last answer.
+        private static string NotYet(ApiResult result) =>
+            result.Status == 202 ? "HTTP 202: it deletes them once the jobs using them have ended" : result.Describe();
+
+        /// The status line for deletes the server refused: they are not asked again, and nothing says they are gone.
+        private static string Refusal(DeleteRound round) =>
+            "the server refused the delete of " + string.Join(" and ", round.Refused) + ", so the withdrawal is not confirmed";
 
         /// Recentring moves the tracking origin, and with it the frame the poses are in: the input subsystems say so.
         /// They are looked up now and then (they exist once XR has started), and the event only sets a flag that Update reads.
@@ -967,9 +1146,22 @@ namespace Companion.Capture
         /// or a delete, and any other request the capture's clients have sent, whichever code sent it (they count them).
         private bool RequestInFlight =>
             _phase == Phase.Opening || _phase == Phase.Finalizing || _phase == Phase.Withdrawing || _uploadInFlight || _retrying ||
-            Sending(_client) || Sending(_sessionClient);
+            Sending(_client) || Sending(_sessionClient) || ConfirmingNow;
 
         private static bool Sending(ScanServerClient client) => client != null && client.RequestsInFlight > 0;
+
+        /// True while a withdrawal's delete asked again (ConfirmWithdrawals) is in flight, on whichever server.
+        private bool ConfirmingNow
+        {
+            get
+            {
+                foreach (ScanServerClient client in _confirming.Values)
+                {
+                    if (Sending(client)) return true;
+                }
+                return false;
+            }
+        }
 
         /// The player's clock less the time the app was away.
         private double ActiveNow => _pause.ActiveSeconds(Time.realtimeSinceStartupAsDouble);
@@ -1001,6 +1193,22 @@ namespace Companion.Capture
                 ISettingsStore store = ConfigOverrides.Store;
                 if (string.IsNullOrEmpty(text)) store.DeleteKey(PendingFinalizeKey);
                 else store.SetString(PendingFinalizeKey, text);
+                store.Save();
+            });
+
+        /// The settings key (PlayerPrefs on a device) that holds the deletes withdrawals asked for and the servers have not
+        /// confirmed.
+        internal const string PendingWithdrawalKey = "Companion.Capture.PendingWithdrawal";
+
+        /// The deletes withdrawals asked for that the servers have not confirmed, in the settings store as it is at each
+        /// call: PlayerPrefs on a device, memory in tests.
+        internal static readonly PendingWithdrawalStore Withdrawals = new PendingWithdrawalStore(
+            () => ConfigOverrides.Store.GetString(PendingWithdrawalKey),
+            text =>
+            {
+                ISettingsStore store = ConfigOverrides.Store;
+                if (string.IsNullOrEmpty(text)) store.DeleteKey(PendingWithdrawalKey);
+                else store.SetString(PendingWithdrawalKey, text);
                 store.Save();
             });
 
@@ -1063,6 +1271,10 @@ namespace Companion.Capture
             {
                 // This run's own sessions are finalized by Stop.
                 if (scan.Server != client.Address || scan.SessionId == _sessionId || scan.SessionId == _lastSessionId) continue;
+                // A withdrawn session is never finalized, whatever record was left of it; one finalized or withdrawn since the
+                // list was read is not sent either.
+                if (Withdrawals.HasSession(scan.SessionId, scan.Server)) Pending.Remove(scan.SessionId, scan.Server);
+                if (Pending.Find(scan.SessionId) == null) continue;
                 ApiResult result = default;
                 yield return client.FinalizeSession(scan.SessionId, scan.FinalizeJson, r => result = r);
                 if (result.Ok)
@@ -1109,6 +1321,7 @@ namespace Companion.Capture
             _local?.Dispose();
             _depth?.SetActive(false);
             _arDepth?.SetActive(false);
+            _confirming.Clear();
         }
 
         private void OnDestroy()

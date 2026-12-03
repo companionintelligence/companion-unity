@@ -52,6 +52,8 @@ namespace Companion.Capture
         private readonly EndpointCheck _endpoint;
         private readonly Func<string> _bearerToken;
         private UnityWebRequest _inflight;
+        /// The scan upload in flight (UploadScan), apart from the keyframes': CancelUploads lets it finish once its body is out.
+        private UnityWebRequest _scanUpload;
         private int _cancelGeneration;
         private int _requestsInFlight;
 
@@ -185,6 +187,7 @@ namespace Companion.Capture
 
         /// POST /upload-scan as multipart { file (the GLB), metadata (the sidecar JSON) }, as the web client sends a scan.
         /// Calls back with the result and the stored file name (null when the reply has none). Retried as a keyframe is.
+        /// CancelUploads stops the retries, but aborts the upload only while its body is still being sent.
         public IEnumerator UploadScan(byte[] glb, string fileName, string metadataJson, Action<ApiResult, string> done)
         {
             if (glb == null || glb.Length == 0)
@@ -215,9 +218,15 @@ namespace Companion.Capture
                 {
                     request.timeout = ScanUploadTimeoutSeconds;
                     Authorize(request);
-                    _inflight = request;
-                    yield return Send(request);
-                    _inflight = null;
+                    _scanUpload = request;
+                    UnityWebRequestAsyncOperation sending = Send(request);
+                    // Let go when the request ends, as RequestsInFlight is, whatever becomes of this coroutine.
+                    sending.completed += _ =>
+                    {
+                        if (_scanUpload == request) _scanUpload = null;
+                    };
+                    yield return sending;
+                    if (_scanUpload == request) _scanUpload = null; // before the request is disposed, whichever comes first
                     result = Seen(ApiResult.From(request));
                 }
                 if (result.Ok || generation != _cancelGeneration || !UploadPolicy.IsRetryable(result.Status)) break;
@@ -233,7 +242,9 @@ namespace Companion.Capture
             done(result, stored);
         }
 
-        /// DELETE /scans/:filename: the uploaded scan, its sidecar and the sessions only it names. 404 means already gone.
+        /// DELETE /scans/:filename: the uploaded scan, its sidecar and the sessions only it names. 404 means already gone;
+        /// 202 that a job still works on the scan, and the server deletes it once that job has ended (asked again, 202 until
+        /// then and 404 after). Ok is true for both 200 and 202: PendingWithdrawalStore.Verdict tells them apart.
         public IEnumerator DeleteScan(string filename, Action<ApiResult> done)
         {
             if (!TryUrl(ScanServer.ScanPath(filename), out string url, out ApiResult refused))
@@ -244,7 +255,7 @@ namespace Companion.Capture
             using (var request = new UnityWebRequest(url, UnityWebRequest.kHttpVerbDELETE))
             {
                 request.downloadHandler = new DownloadHandlerBuffer();
-                request.timeout = UploadPolicy.ControlTimeoutSeconds;
+                request.timeout = UploadPolicy.DeleteTimeoutSeconds;
                 Authorize(request);
                 yield return Send(request);
                 done(Seen(ApiResult.From(request)));
@@ -284,10 +295,18 @@ namespace Companion.Capture
             }
         }
 
-        /// DELETE /sessions/:id, which removes that session's frames: the consent withdrawal. 404 means already gone.
-        public IEnumerator DeleteSession(string sessionId, Action<ApiResult> done)
+        /// The query that asks `DELETE /sessions/:id` to delete every scan made from the session too.
+        public const string WithScansQuery = "?withScans=1";
+
+        /// DELETE /sessions/:id, which removes that session's frames: the consent withdrawal. 404 means already gone; 202 that
+        /// a job still reads the frames, and the server deletes them once it has ended (404 when asked after that). With
+        /// <paramref name="withScans"/> (WithScansQuery) the server deletes every scan made from the session too, as
+        /// DELETE /scans/:filename would, the one whose sidecar names the session among them: so a scan stored after its
+        /// upload's reply was lost goes as well. It answers 202 then also while such a scan is still being stored, 200 when
+        /// it deleted something and 404 when nothing was there.
+        public IEnumerator DeleteSession(string sessionId, Action<ApiResult> done, bool withScans = false)
         {
-            if (!TryUrl(ScanServer.SessionPath(sessionId), out string url, out ApiResult refused))
+            if (!TryUrl(ScanServer.SessionPath(sessionId) + (withScans ? WithScansQuery : ""), out string url, out ApiResult refused))
             {
                 done(refused);
                 yield break;
@@ -295,7 +314,7 @@ namespace Companion.Capture
             using (var request = new UnityWebRequest(url, UnityWebRequest.kHttpVerbDELETE))
             {
                 request.downloadHandler = new DownloadHandlerBuffer();
-                request.timeout = UploadPolicy.ControlTimeoutSeconds;
+                request.timeout = UploadPolicy.DeleteTimeoutSeconds;
                 Authorize(request);
                 yield return Send(request);
                 done(Seen(ApiResult.From(request)));
@@ -343,12 +362,23 @@ namespace Companion.Capture
             }
         }
 
-        /// Aborts the upload in flight, and stops any upload from retrying. Used when consent is withdrawn.
+        /// Stops any upload from retrying, and aborts the keyframe upload in flight. Used when consent is withdrawn. The scan
+        /// upload in flight is aborted only while its body is still being sent: once the last byte is out, the server may
+        /// store the scan under a name only its reply carries, so the reply is let come (ScanUploadLanding), and the
+        /// withdrawal deletes the scan by that name (review 2026-12-02, C-01).
         public void CancelUploads()
         {
             _cancelGeneration++;
             if (_inflight != null) _inflight.Abort();
+            if (_scanUpload != null && !BodySent(_scanUpload)) _scanUpload.Abort();
         }
+
+        /// True while a scan upload whose body is all sent waits for its reply: CancelUploads lets it finish.
+        public bool ScanUploadLanding => _scanUpload != null && BodySent(_scanUpload);
+
+        /// Whether the last byte of <paramref name="request"/>'s body is out: Unity's uploadProgress is -1 until it starts
+        /// sending, and 1 once it has sent it all.
+        private static bool BodySent(UnityWebRequest request) => request.uploadProgress >= 1f;
 
         private IEnumerator Get(string path, Action<ApiResult> done)
         {

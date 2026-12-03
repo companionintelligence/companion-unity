@@ -10,8 +10,12 @@ namespace Companion.Capture
         public const int Attempts = 3;
         /// Seconds an upload attempt may take, the web client's UPLOAD_TIMEOUT_MS.
         public const int UploadTimeoutSeconds = 20;
-        /// Seconds a session request (open, finalize, delete) may take.
+        /// Seconds a session request (open, finalize) may take.
         public const int ControlTimeoutSeconds = 10;
+        /// Seconds a delete (`DELETE /scans/:filename`, `DELETE /sessions/:id`) may take. The Scan server first asks the jobs
+        /// working on the scan to stop and waits 5 s for them (it waited up to 15 s for the upload's optimize job before
+        /// 2026-12-02), so 10 s gave up before the answer came (review 2026-12-02, C-01).
+        public const int DeleteTimeoutSeconds = 30;
         /// After a keyframe finally fails, capture pauses this long (the web client's OFFLINE_RETRY_MS).
         public const float FailurePauseSeconds = 10f;
         /// How long a stop lets the last upload land before it is cancelled (the web client drains for 5 s).

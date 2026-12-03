@@ -794,6 +794,7 @@ namespace Companion.Apps.Scan
 
         /// Withdraw deletes the scan with one press, so what the panel says next is the withdrawal's own (deleting, then
         /// deleted or why not), never an older notice: before 2026-12-01 a tag edit's notice stayed and hid the confirmation.
+        /// It says deleted only once the server confirms it; until then Settings says the withdrawal is not confirmed yet.
         private void OnWithdraw()
         {
             _notice = "";
@@ -1796,6 +1797,10 @@ namespace Companion.Apps.Scan
             sb.AppendLine("Connection: " + _health.Describe());
             if (!check.IsUsable) sb.AppendLine(check.ToString());
             if (_buildProblem != null) sb.AppendLine(_buildProblem);
+            // A withdrawal stays here until its server confirms every delete, also after a restart (review 2026-12-02,
+            // C-01): the status line moves on, and nothing may say the scan is deleted before then.
+            string withdrawal = _capture.WithdrawalStatus;
+            if (withdrawal != null) sb.AppendLine(withdrawal);
             sb.AppendLine("Companion Account: " + AccountLine());
             string problem = DetectionProblem();
             if (problem != null)

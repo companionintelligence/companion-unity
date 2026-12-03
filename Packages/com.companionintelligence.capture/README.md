@@ -117,10 +117,13 @@ a device that sends none is told that nothing is sent.
   uploads it (one in flight, the web client's retries and its 10 s pause after a failure). Stop lets its `Finisher`
   (`IScanFinisher`, the perception package's `DetectionPinner`) build and upload the scan's GLB and sidecar
   (`POST /upload-scan`), then finalizes the session with `{glbFilename, detectionCount, poseCount}`; Withdraw cancels the
-  upload in flight and deletes the uploaded scan (`DELETE /scans/:filename`) and the session's frames
-  (`DELETE /sessions/:id`) on the server the session ran on, even when `SetClient` has since pointed the capture at
-  another one (that one takes the next scan); a scan that lands while the withdrawal runs is deleted once its name
-  comes back. Leaving the app pauses the walk (below). Where the device gives no frames, `LocalSessionRecorder` keeps
+  keyframe upload in flight and deletes the uploaded scan (`DELETE /scans/:filename`) and the session's frames with
+  every scan made from the session (`DELETE /sessions/:id?withScans=1`) on the server the session ran on, even when
+  `SetClient` has since pointed the capture at another one (that one takes the next scan). A scan upload whose body is
+  all sent is let finish, and the deletes wait for it: the server may have stored the scan under a name only the reply
+  carries. A scan that lands while the withdrawal runs is deleted once its name comes back, and one whose reply never
+  comes goes with the session's delete. Each delete is kept until that server confirms it (below). Leaving the app
+  pauses the walk (below). Where the device gives no frames, `LocalSessionRecorder` keeps
   pose-only records on the device instead. Its `KeyframeCaptured` event hands each keyframe to the perception package.
   From the Aura scaffold's `AuraScanController`.
   - A headset camera permission granted at Start restarts the camera manager: Meta's provider checks it once, when it
@@ -162,6 +165,7 @@ a device that sends none is told that nothing is sent.
     is kept at most 14 days. Tests: `PendingFinalizeTests`, and in `ScanCaptureLifecycleTests`
     `AScanCutOffByTheSystem_IsFinalizedAtTheNextLaunch`, `AFinalizeThatFails_IsSentAgainAtTheNextLaunch_NamingItsModel`,
     `AFinalizeThatLandsLater_LeavesNothingForTheNextLaunch_WhicheverCodeSentIt`,
+    `AResaveAfterAFinalizeRefusedForASignIn_LeavesNoFinalizeForTheNextLaunch`,
     `ASessionTheServerNoLongerHas_IsForgotten`, `ASessionOnAnotherServer_WaitsForThatServer`,
     `ARetryDuringARun_LeavesThatRunsOwnScanAndItsFailedFinalize`,
     `RetryPendingNow_AfterASignIn_FinalizesWhatTheLaunchCouldNot`,
@@ -171,6 +175,25 @@ a device that sends none is told that nothing is sent.
     `ASignIn_AsksTheCaptureToRetry_AndASignInOnAnotherServerAsksAgain` and
     `AKeptSignIn_CheckedAtStart_AsksTheCaptureForNoRetry`. `ScanCaptureLifecycleTests` and `ScanAccountPageTests` are
     PlayMode tests, which `tools/gate.sh` does not run: they are run by hand (Running the tests, below).
+  - A withdrawal keeps each delete in the settings store (`PendingWithdrawalStore`, PlayerPrefs on a device) before it
+    sends it, and asks again until the server confirms it with 200 or 404 (review 2026-12-02, C-01). A delete may take
+    30 s (`UploadPolicy.DeleteTimeoutSeconds`): the Scan server first asks the jobs working on the scan to stop and
+    waits 5 s for them. A 202 means the server took the delete and deletes once those jobs have ended, so it is asked
+    again until the answer is 404. No answer, 408, 409 (a server from before 2026-12-02 refused while a job ran), 429
+    and a 5xx are asked again too: after 0.5 s, the wait doubling up to a minute, while the app runs, and at the next
+    launch (`Configure`, or `SetClient` for a delete on another server). A delete waiting for a sign-in (401, 403) is
+    asked only then, as each 401 may open the sign-in page; any other 4xx is not asked again, and the status says so.
+    None is given up for its age or its number of asks; past 64 kept, the oldest is dropped and the log says so. A
+    finalize left for a withdrawn session is never sent. Until its server confirms, `WithdrawalStatus` (on the Scan
+    app's Settings) says what waits and why, and no status says the scan is deleted. Tests: `PendingWithdrawalTests`,
+    and in `ScanCaptureLifecycleTests` `AWithdrawalRightAfterStop_IsConfirmedOnlyOnceTheUploadsJobsHaveEnded`,
+    `AWithdrawalRefusedWhileAJobRuns_IsAskedAgainUntilItGoesThrough`,
+    `AWithdrawalAsTheScansReplyComes_DeletesTheScanTheServerStored`,
+    `AWithdrawalWhileOffline_GoesThrough_WhenTheServerAnswersAgain`, `AWithdrawalWhileOffline_IsSentAtTheNextLaunch`,
+    `AWithdrawalWhoseScansReplyIsLost_DeletesTheScanWithTheSession`, `ADeleteOnAnotherServer_WaitsForThatServer` and
+    `AFinalizeLeftBesideAWithdrawal_IsNeverSent` (`MockScanServer` answers 202 while `HoldJobs` is set, 409 after
+    `RefuseNextDeletes`, and nothing while `Offline`; it holds a stored scan's reply while `HoldUploadReplies` is set,
+    and with `?withScans=1` a session's delete takes the scans whose sidecar names the session).
   - On an iPhone, Start asks AVFoundation for the camera (`CaptureProfile.IosCamera`, through
     `Plugins/iOS/CompanionCapture.mm`) before a session opens: a refused camera opens none, and the status says how to
     allow it. Unity's `Application.HasUserAuthorization` is not used: it answers for the camera only in a player that
@@ -231,7 +254,11 @@ None of this has run on a device. Each check answers what the code cannot.
    `head+lens`. A wrong sign shows as a reconstruction that drifts with head rotation.
 6. **PICO 4 Pro.** Start keeps `poses.jsonl` under `scan-sessions/local-*/`; nothing is uploaded.
 7. **Withdraw.** The session's frames are deleted on the server (200), and a repeat returns 404. After a finished scan,
-   the uploaded scan is deleted too (`DELETE /scans/:filename`).
+   the uploaded scan is deleted too (`DELETE /scans/:filename`). Withdraw right after Stop, while the server's jobs
+   still work on the scan (UT-11's second case): the deletes answer 202, Settings says the withdrawal is not confirmed
+   yet, and once the jobs have ended the next ask gets 404 and the status says the server confirms the frames and model
+   are deleted; the server then holds no GLB, sidecar or frames of the session. In flight mode, the same once the phone
+   is back online, or at the next launch.
 8. **Quest 3, first run.** With the headset camera granted at the first Start scan, frames arrive without restarting
    the app (`[scan] restarted the camera after the headset camera permission was granted`), and passthrough comes back.
 9. **Quest 3, keyframe facts.** `keyframes.jsonl` lines carry `camera: "left"`, `imageTimestamp`, `frameTimestampNs`,

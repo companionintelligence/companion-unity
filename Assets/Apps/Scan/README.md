@@ -211,7 +211,9 @@ the URP asset for the build only): before this the URP mobile asset's 0.8 and no
    uploads them with `POST /upload-scan`, then finalizes the session naming that GLB. A copy stays on the headset. The
    file is named for the device and the time: `quest-scan-<time>.glb` from a Quest 3, `android-scan-…`, `aura-scan-…`.
    Withdraw deletes the uploaded scan and the session's frames on the server the scan ran on (Settings may point at
-   another one by then), and the Space Setup objects forget what the vision model said of them.
+   another one by then), and the Space Setup objects forget what the vision model said of them. Until that server
+   confirms the deletes, Settings says the withdrawal is not confirmed yet and why, and the app asks again, also after a
+   restart (`ScanCapture.WithdrawalStatus`; `ScanWithdrawalTests`).
 6. Space Setup (only while idle: it pauses the app for longer than a scan waits, which would end the scan) runs
    Meta's scene capture; the scene managers restart when the app comes back, so the new layout loads.
 

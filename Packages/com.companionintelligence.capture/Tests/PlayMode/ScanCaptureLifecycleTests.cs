@@ -1,9 +1,9 @@
 // ScanCapture across the app's lifecycle, in the Editor against MockScanServer: the screen kept on while a scan runs, a
 // pause that goes on with the same session or ends the walk, background time for a request in flight, the last
-// keyframe's drain at Stop counted on the app's running time, and a session the app could not finalize, finalized at
-// the next launch (review 2026-12-02, U-01 and U-02) or at a sign-in (review of #44). PauseForTests stands in for Unity's
-// OnApplicationPause. The Editor keeps running while the app is "away", which a phone does not, so the tests check what
-// is sent rather than what ran meanwhile.
+// keyframe's drain at Stop counted on the app's running time, a session the app could not finalize, finalized at the
+// next launch (review 2026-12-02, U-01 and U-02) or at a sign-in (review of #44), and a withdrawal's deletes, asked for
+// until the server confirms them (C-01). PauseForTests stands in for Unity's OnApplicationPause. The Editor keeps running
+// while the app is "away", which a phone does not, so the tests check what is sent rather than what ran meanwhile.
 
 using System;
 using System.Collections;
@@ -570,6 +570,316 @@ namespace Companion.Capture.Tests.PlayMode
             NewCapture(ClientFor(_server));
             yield return new WaitForSecondsRealtime(0.3f);
             Assert.IsEmpty(_server.Finalized);
+        }
+
+        [UnityTest]
+        public IEnumerator AResaveAfterAFinalizeRefusedForASignIn_LeavesNoFinalizeForTheNextLaunch()
+        {
+            // Stop's finalize is refused for a sign-in, so the record names the model Stop uploaded. Signed in, the changes
+            // are sent again: that finalize names the new copy, and the old one is deleted. The next launch must not send
+            // the old finalize over it, naming a copy that is gone.
+            var finisher = new HeldFinisher();
+            _capture.Finisher = finisher;
+            yield return Recording();
+            string session = _capture.SessionId;
+            yield return Walk(1);
+            _capture.StopScan();
+            yield return Until(() => finisher.Uploaded, 20f, "the scan's upload");
+            _server.RequiredToken = "token-1";
+            finisher.Release = true;
+            yield return Idle("the finalize to fail");
+            string old = finisher.Stored;
+            Assert.IsTrue(_capture.LastFinalizeFailed);
+            Assert.AreEqual(old, ScanCapture.Pending.Find(session).GlbFilename);
+
+            _server.RequiredToken = null; // signed in
+            Assert.IsTrue(_capture.CanResave);
+            _capture.ResaveScan();
+            yield return Until(() => !_capture.IsResaving, 20f, "the scan to be sent again");
+            string fresh = finisher.Stored;
+            Assert.AreNotEqual(old, fresh, "a new copy");
+            StringAssert.Contains("saved in the scan", _capture.Status);
+            Assert.IsFalse(_capture.LastFinalizeFailed);
+            Assert.IsEmpty(ScanCapture.Pending.All(), "the finalize that landed forgot the record Stop's left");
+            CollectionAssert.AreEqual(new[] { session }, _server.Finalized);
+            StringAssert.Contains(fresh, _server.FinalizeBodies.Single());
+            CollectionAssert.AreEqual(new[] { old }, _server.DeletedScans, "the copy Stop uploaded is deleted");
+
+            NewCapture(ClientFor(_server));
+            yield return new WaitForSecondsRealtime(0.3f);
+            Assert.AreEqual(1, _server.FinalizeBodies.Length, "the next launch sends no finalize");
+            Assert.IsFalse(_server.FinalizeBodies.Any(b => b.Contains(old)), "none naming the deleted copy");
+        }
+
+        // A withdrawal's deletes are kept until the server confirms them (200 or 404), and asked again until it does: in
+        // this run, and at the next launch (review 2026-12-02, C-01). The app asked once, with 10 s, and forgot the scan
+        // whatever the answer, so a withdrawal right after Stop could leave the model on the server.
+
+        [UnityTest]
+        public IEnumerator AWithdrawalRightAfterStop_IsConfirmedOnlyOnceTheUploadsJobsHaveEnded()
+        {
+            // UT-11's second case: Withdraw right after Stop, while the jobs the upload started (optimize, floor plan,
+            // place) still work on the scan. The server answers 202 and deletes it all once they have ended.
+            var finisher = new HeldFinisher();
+            _capture.Finisher = finisher;
+            yield return Recording();
+            string session = _capture.SessionId;
+            yield return Walk(1);
+            _server.HoldJobs = true;
+            _capture.StopScan();
+            yield return Until(() => finisher.Uploaded, 20f, "the scan's upload");
+
+            _capture.WithdrawConsent();
+            yield return Idle("the withdrawal");
+            CollectionAssert.AreEquivalent(new[] { finisher.Stored, session }, _server.DeletesWaiting,
+                                           "the session's delete takes the scan made from it too, which the app cannot name yet");
+            finisher.Release = true; // the scan's name comes back after the withdrawal, and it is asked for by name too
+            yield return Until(() => ScanCapture.Withdrawals.All().Count == 2 && ScanCapture.Withdrawals.All().All(d => d.LastStatus == 202), 10f,
+                               "both deletes to be answered 202");
+            CollectionAssert.AreEquivalent(new[] { finisher.Stored, session }, _server.DeletesWaiting);
+            Assert.IsEmpty(_server.DeletedScans, "nothing is deleted while the jobs run");
+            Assert.IsEmpty(_server.Deleted);
+            Assert.AreEqual(2, ScanCapture.Withdrawals.All().Count, "202 confirms nothing: both are kept");
+            StringAssert.DoesNotContain("deleted", _capture.Status, "nothing says the scan is deleted yet");
+            StringAssert.Contains("a scan's model and a session's frames (the server deletes them once the jobs using them have ended)",
+                                  _capture.WithdrawalStatus);
+            StringAssert.DoesNotContain("deleted", _capture.WithdrawalStatus);
+
+            yield return new WaitForSecondsRealtime(1.6f);
+            Assert.Greater(_server.Authorizations.Count(a => a.Key == "DELETE /sessions/" + session), 1, "asked again while the jobs run");
+            Assert.AreEqual(2, ScanCapture.Withdrawals.All().Count);
+
+            _server.HoldJobs = false; // the jobs have ended, and the server deletes what they held
+            yield return Until(() => ScanCapture.Withdrawals.All().Count == 0, 10f, "the server to confirm both");
+            CollectionAssert.AreEqual(new[] { finisher.Stored }, _server.DeletedScans, "no model or sidecar is left");
+            CollectionAssert.AreEqual(new[] { session }, _server.Deleted, "and no frames");
+            yield return Until(() => _capture.Status.Contains("confirms now"), 5f, "the status to say so");
+            StringAssert.Contains("the withdrawn scan's frames and model are deleted", _capture.Status);
+            Assert.IsNull(_capture.WithdrawalStatus, "Settings say nothing more");
+            Assert.IsEmpty(_server.Finalized, "a withdrawn session is not finalized");
+        }
+
+        [UnityTest]
+        public IEnumerator AWithdrawalRefusedWhileAJobRuns_IsAskedAgainUntilItGoesThrough()
+        {
+            // A Scan server from before 2026-12-02 answers 409 while a job works on the scan, and deletes nothing.
+            var finisher = new HeldFinisher { Release = true };
+            _capture.Finisher = finisher;
+            yield return Recording();
+            string session = _capture.SessionId;
+            yield return Walk(1);
+            _capture.StopScan();
+            yield return Idle("the scan to upload and finalize");
+            string glb = finisher.Stored;
+
+            _server.RefuseNextDeletes(3);
+            _capture.WithdrawConsent();
+            yield return Idle("the withdrawal");
+            StringAssert.Contains("has not confirmed the delete yet", _capture.Status);
+            StringAssert.Contains("HTTP 409", _capture.Status);
+            Assert.IsNull(_capture.LastGlbFilename, "a withdrawn scan is not this run's scan any more");
+
+            yield return Until(() => ScanCapture.Withdrawals.All().Count == 0, 10f, "the deletes to go through");
+            CollectionAssert.AreEqual(new[] { glb }, _server.DeletedScans);
+            CollectionAssert.AreEqual(new[] { session }, _server.Deleted);
+            Assert.AreEqual(5, _server.Authorizations.Count(a => a.Key.StartsWith("DELETE ", StringComparison.Ordinal)),
+                            "both refused, then the scan refused and the frames deleted with the scan made from them, then the scan found gone");
+            yield return Until(() => _capture.Status.Contains("confirms now"), 5f, "the status to say so");
+            StringAssert.Contains("the withdrawn scan's frames and model are deleted", _capture.Status);
+        }
+
+        [UnityTest]
+        public IEnumerator AWithdrawalAsTheScansReplyComes_DeletesTheScanTheServerStored()
+        {
+            // Withdraw as the scan's upload lands: the server has stored the scan, and the reply that names it is on its way.
+            // Aborted now, the upload would leave the scan on the server with no name to delete it by. It is let finish, the
+            // deletes wait for it, and the scan goes by the name the reply brings (review 2026-12-02, C-01).
+            var finisher = new HeldFinisher { Release = true };
+            _capture.Finisher = finisher;
+            yield return Recording();
+            string session = _capture.SessionId;
+            yield return Walk(1);
+            _server.HoldUploadReplies = true;
+            _capture.StopScan();
+            yield return Until(() => _server.HeldUploadReplies == 1, 20f, "the scan to be stored");
+            string stored = _server.Uploads.Single().StoredName;
+            ScanServerClient client = _capture.Client;
+            yield return Until(() => client.ScanUploadLanding, 5f, "the upload's body to be all sent");
+
+            _capture.WithdrawConsent();
+            yield return new WaitForSecondsRealtime(0.3f);
+            Assert.AreEqual(ScanCapture.Phase.Withdrawing, _capture.CurrentPhase);
+            Assert.AreEqual(1, client.RequestsInFlight, "the upload, and no delete before its reply has come");
+
+            _server.HoldUploadReplies = false; // the reply comes, naming the scan
+            yield return Idle("the withdrawal");
+            yield return Until(() => ScanCapture.Withdrawals.All().Count == 0, 10f, "the server to confirm the deletes");
+            Assert.AreEqual(stored, finisher.Stored, "the upload was not aborted: its reply named the scan");
+            Assert.IsTrue(_server.Authorizations.Any(a => a.Key == "DELETE /scans/" + stored), "which was asked for by that name");
+            CollectionAssert.AreEqual(new[] { stored }, _server.DeletedScans, "no model or sidecar is left");
+            CollectionAssert.AreEqual(new[] { session }, _server.Deleted, "and no frames");
+            Assert.IsEmpty(_server.Finalized, "a withdrawn session is not finalized");
+        }
+
+        /// Puts the test on a server that can go offline (MockScanServer.Offline), with a capture pointed at it.
+        private void UseAServerThatCanGoOffline()
+        {
+            _server.Dispose();
+            _server = new MockScanServer(canGoOffline: true);
+            _capture = NewCapture(ClientFor(_server));
+        }
+
+        [UnityTest]
+        public IEnumerator AWithdrawalWhileOffline_GoesThrough_WhenTheServerAnswersAgain()
+        {
+            UseAServerThatCanGoOffline();
+            yield return Recording();
+            string session = _capture.SessionId;
+            yield return Walk(1);
+
+            _server.Offline = true; // the phone loses the network
+            _capture.WithdrawConsent();
+            yield return Idle("the withdrawal");
+            StringAssert.Contains("has not confirmed the delete yet", _capture.Status);
+            StringAssert.Contains("no response", _capture.Status);
+            StringAssert.DoesNotContain("deleted", _capture.Status);
+            Assert.IsTrue(ScanCapture.Withdrawals.All().Any(d => d.Name == session), "kept until the server confirms it");
+
+            yield return new WaitForSecondsRealtime(1f);
+            Assert.Greater(_server.Unanswered, 1, "and asked again meanwhile");
+            StringAssert.Contains("a session's frames (no answer from the server)", _capture.WithdrawalStatus);
+            Assert.IsEmpty(_server.Deleted);
+
+            _server.Offline = false;
+            yield return Until(() => ScanCapture.Withdrawals.All().Count == 0, 10f, "the delete once the server answers");
+            CollectionAssert.AreEqual(new[] { session }, _server.Deleted);
+            yield return Until(() => _capture.Status.Contains("confirms now"), 5f, "the status to say so");
+            StringAssert.Contains("the withdrawn scan's frames are deleted", _capture.Status);
+            Assert.IsNull(_capture.WithdrawalStatus, "Settings say nothing more");
+            Assert.IsEmpty(_server.Finalized, "a withdrawn session is not finalized");
+        }
+
+        [UnityTest]
+        public IEnumerator AWithdrawalWhileOffline_IsSentAtTheNextLaunch()
+        {
+            UseAServerThatCanGoOffline();
+            var finisher = new HeldFinisher { Release = true };
+            _capture.Finisher = finisher;
+            yield return Recording();
+            string session = _capture.SessionId;
+            yield return Walk(1);
+            _capture.StopScan();
+            yield return Idle("the scan to upload and finalize");
+            string glb = finisher.Stored;
+
+            _server.Offline = true;
+            _capture.WithdrawConsent();
+            yield return Idle("the withdrawal");
+            Assert.Greater(_server.Unanswered, 0);
+            CollectionAssert.AreEquivalent(new[] { glb, session }, ScanCapture.Withdrawals.All().Select(d => d.Name), "both kept");
+
+            // iOS ends the app before the network is back: nothing more runs.
+            UnityEngine.Object.DestroyImmediate(_capture.gameObject);
+            yield return null;
+            _server.Offline = false;
+            Assert.IsEmpty(_server.DeletedScans);
+            Assert.IsEmpty(_server.Deleted);
+
+            ScanCapture next = NewCapture(ClientFor(_server));
+            yield return Until(() => ScanCapture.Withdrawals.All().Count == 0, 10f, "the deletes at the next launch");
+            CollectionAssert.AreEqual(new[] { glb }, _server.DeletedScans);
+            CollectionAssert.AreEqual(new[] { session }, _server.Deleted);
+            yield return Until(() => next.Status.Contains("confirms now"), 5f, "the status to say so");
+            StringAssert.Contains("the withdrawn scan's frames and model are deleted", next.Status);
+            Assert.IsNull(next.WithdrawalStatus);
+            Assert.AreEqual(1, _server.FinalizeBodies.Length, "Stop's finalize, and none since");
+        }
+
+        [UnityTest]
+        public IEnumerator AWithdrawalWhoseScansReplyIsLost_DeletesTheScanWithTheSession()
+        {
+            // As above, but the reply never comes: the network goes as it is sent. The server has stored the scan, and the
+            // app has no name to delete it by, so the session's delete takes the scans made from the session too (DELETE
+            // /sessions/:id?withScans=1; review 2026-12-02, C-01).
+            UseAServerThatCanGoOffline();
+            var finisher = new HeldFinisher { Release = true };
+            _capture.Finisher = finisher;
+            yield return Recording();
+            string session = _capture.SessionId;
+            yield return Walk(1);
+            _server.HoldUploadReplies = true;
+            _capture.StopScan();
+            yield return Until(() => _server.HeldUploadReplies == 1, 20f, "the scan to be stored");
+            string stored = _server.Uploads.Single().StoredName;
+            ScanServerClient client = _capture.Client;
+            yield return Until(() => client.ScanUploadLanding, 5f, "the upload's body to be all sent");
+
+            _capture.WithdrawConsent();
+            _server.Offline = true; // the reply is lost
+            yield return Until(() => finisher.Uploaded, 10f, "the upload to end");
+            Assert.IsNull(finisher.Stored, "no name came back");
+            _server.HoldUploadReplies = false; // the reply goes nowhere: its connection is gone
+            _server.Offline = false;
+
+            yield return Until(() => ScanCapture.Withdrawals.All().Count == 0, 20f, "the server to confirm the delete");
+            CollectionAssert.AreEqual(new[] { stored }, _server.DeletedScans, "the scan the server stored is deleted all the same");
+            CollectionAssert.AreEqual(new[] { session }, _server.Deleted, "and the session's frames");
+            Assert.IsTrue(_server.Authorizations.Any(a => a.Key == "DELETE /sessions/" + session));
+            Assert.IsFalse(_server.Authorizations.Any(a => a.Key.StartsWith("DELETE /scans/", StringComparison.Ordinal)),
+                           "by the session's delete: there was no name to ask for");
+            Assert.IsEmpty(_server.Finalized, "a withdrawn session is not finalized");
+        }
+
+        [UnityTest]
+        public IEnumerator ADeleteOnAnotherServer_WaitsForThatServer()
+        {
+            var other = new MockScanServer();
+            try
+            {
+                string session = null;
+                yield return ClientFor(other).CreateSession((r, id) => session = id);
+                Assert.IsNotNull(session);
+                ScanCapture.Withdrawals.Put(new PendingDelete
+                {
+                    Kind = WithdrawnKind.Session, Name = session, Server = ClientFor(other).Address, SessionId = session, SavedAtUtc = DateTime.UtcNow,
+                });
+                ScanCapture next = NewCapture(ClientFor(_server));
+                yield return new WaitForSecondsRealtime(0.5f);
+                Assert.AreEqual(1, ScanCapture.Withdrawals.All().Count, "kept while the settings name another server");
+                Assert.IsFalse(_server.Authorizations.Any(a => a.Key.StartsWith("DELETE ", StringComparison.Ordinal)), "never sent to another server");
+                Assert.IsFalse(other.Authorizations.Any(a => a.Key.StartsWith("DELETE ", StringComparison.Ordinal)),
+                               "nor to its own, which the settings do not name");
+                StringAssert.Contains("The app asks again once it is pointed at that server.", next.WithdrawalStatus);
+
+                Assert.IsTrue(next.SetClient(ClientFor(other)), "the settings name its server again");
+                yield return Until(() => ScanCapture.Withdrawals.All().Count == 0, 10f, "the delete on its own server");
+                CollectionAssert.AreEqual(new[] { session }, other.Deleted);
+            }
+            finally
+            {
+                other.Dispose();
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator AFinalizeLeftBesideAWithdrawal_IsNeverSent()
+        {
+            // Whatever record of a finalize was left, a withdrawn session is not finalized: the withdrawal wins.
+            string session = null;
+            yield return ClientFor(_server).CreateSession((r, id) => session = id);
+            string server = ClientFor(_server).Address;
+            ScanCapture.Pending.Put(new PendingFinalize { SessionId = session, Server = server, SavedAtUtc = DateTime.UtcNow });
+            ScanCapture.Withdrawals.Put(new PendingDelete
+            {
+                Kind = WithdrawnKind.Session, Name = session, Server = server, SessionId = session, SavedAtUtc = DateTime.UtcNow,
+            });
+
+            NewCapture(ClientFor(_server));
+            yield return Until(() => ScanCapture.Withdrawals.All().Count == 0, 10f, "the withdrawal's delete");
+            yield return new WaitForSecondsRealtime(0.3f);
+            CollectionAssert.AreEqual(new[] { session }, _server.Deleted);
+            Assert.IsNull(ScanCapture.Pending.Find(session), "the finalize's record is dropped");
+            Assert.IsFalse(_server.Authorizations.Any(a => a.Key == "POST /sessions/" + session + "/finalize"), "and never sent");
         }
     }
 }

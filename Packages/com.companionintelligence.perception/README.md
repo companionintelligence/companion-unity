@@ -28,7 +28,7 @@ package's engine-free core (`Companion.Capture`), for the frame's pose and pinho
 
 ## Detection
 
-`DetectService` is the contract of the Grounding DINO service on beta-glass (`https://beta-glass.capybara-ulmer.ts.net:8010`):
+`DetectService` is the contract of the Grounding DINO service, at the app's `CompanionService.Detection` address:
 
 ```
 POST /detect  {"prompt": "chair . table .", "threshold": 0.3, "text_threshold": 0.25, "max_detections": 50, "image_base64": "..."}

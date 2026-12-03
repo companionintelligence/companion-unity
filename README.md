@@ -77,7 +77,7 @@ All are HTTPS on the tailnet. Release builds refuse plain HTTP.
 
 | What | Address |
 | --- | --- |
-| Scan server (sessions, keyframes) | `https://beta-glass.capybara-ulmer.ts.net:5173` |
+| Scan server (sessions, keyframes) | none: set in the app, or `-scanServerUrl` for an Android build |
 | Detection (`POST /detect`) | `https://beta-glass.capybara-ulmer.ts.net:8010` |
 | LLM (Ollama; send `num_ctx` 4096) | `https://beta-red.capybara-ulmer.ts.net:11443` |
 | Speech (OpenAI-style `/v1/audio/*`) | `https://beta-red.capybara-ulmer.ts.net:18000` |

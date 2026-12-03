@@ -16,7 +16,7 @@ namespace Companion.Apps.Scan.Tests.PlayMode
     {
         public const string ScenePath = "Assets/Apps/Scan/Scenes/Scan.unity";
 
-        /// <summary>The address tests give the Scan server, so the committed one never shows up in a test's sign-in.</summary>
+        /// <summary>The address tests give the Scan server. None is committed.</summary>
         public const string TestServer = "https://scan.example.org:5173";
 
         /// <summary>The Scan server's sign-in routes for this test, in memory: no sign-in request leaves the Editor.</summary>
@@ -33,7 +33,7 @@ namespace Companion.Apps.Scan.Tests.PlayMode
         /// </summary>
         public static IEnumerator Load(CompanionDevice device, string scanServer = null, System.Action<MemorySettingsStore> prepare = null)
         {
-            // No /health requests to the committed server's address from a test run.
+            // No /health requests from a test run.
             ScanApp.HealthChecksOffForTests = true;
             Settings = new MemorySettingsStore();
             ConfigOverrides.Store = Settings;

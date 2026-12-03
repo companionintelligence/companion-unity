@@ -10,9 +10,9 @@ using Newtonsoft.Json.Linq;
 namespace Companion.Perception.Detection
 {
     /// <summary>
-    /// The detection service's contract: Grounding DINO behind <c>POST /detect</c> on beta-glass (<c>:8010</c>,
-    /// Companion-Scan <c>scripts/grounding_dino_server.py</c>, #315). Not <c>POST /v1/detect</c>: nothing on the tailnet
-    /// serves that route, and the Scan server answers it with 404.
+    /// The detection service's contract: Grounding DINO behind <c>POST /detect</c> (Companion-Scan
+    /// <c>scripts/grounding_dino_server.py</c>, #315). Not <c>POST /v1/detect</c>: nothing on the tailnet serves that
+    /// route, and the Scan server answers it with 404.
     /// </summary>
     /// <remarks>
     /// <code>

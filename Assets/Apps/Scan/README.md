@@ -20,19 +20,25 @@ Avatar and Compass builds. A second product that needs them adds its own define 
 
 ## Servers
 
-`Settings/ScanEndpoints.asset` names the kit's two servers. Companion Core's `ServiceEndpoints` resolves each one as
-PlayerPrefs, then the environment, then the asset, and release builds refuse plain HTTP.
+No Scan server address is committed, since this repository is public. `Settings/ScanEndpoints.asset` names the kit's
+detection service only. Companion Core's `ServiceEndpoints` resolves each address as PlayerPrefs, then the environment,
+then the asset, and release builds refuse plain HTTP.
 
 | Service | Address | Override |
 | --- | --- | --- |
-| Scan server (`/sessions`) | `https://beta-glass.capybara-ulmer.ts.net:5173` | `Companion.Url.ScanServer`, `COMPANION_SCAN_SERVER_URL` |
+| Scan server (`/sessions`) | none committed | `Companion.Url.ScanServer`, `COMPANION_SCAN_SERVER_URL` |
 | Detection (`POST /detect`) | `https://beta-glass.capybara-ulmer.ts.net:8010` | `Companion.Url.Detection`, `COMPANION_DETECTION_URL` |
 
 Tokens are never in an asset: `Companion.Token.ScanServer` / `COMPANION_SCAN_SERVER_TOKEN` and
 `Companion.Token.Detection` / `COMPANION_DETECTION_TOKEN`, sent as `Authorization: Bearer` when set. Sign-in is off on
-beta-glass's Scan server, and the detection service runs without a token. A Companion Account signed in with a code
+the team's Scan server, and the detection service runs without a token. A Companion Account signed in with a code
 (below) comes before the configured Scan-server token. Portal sign-in for the Scan server (the Quest app's
 `shell=quest` route) is not wired in.
+
+**Setting the Scan server.** On a phone or headset: Settings > Type address, which is kept in PlayerPrefs. For an
+Android build: `-scanServerUrl` (below). For the Editor and the macOS app, which has no Settings page:
+`COMPANION_SCAN_SERVER_URL` in the environment. Until one is set, a device that sends keyframes reads OFFLINE, and Start
+says where to set it instead of asking consent.
 
 **A test build's server.** `Companion.Build.CLI.Build ... -scanServerUrl https://<host>:<port>` (or the builder's
 environment variable `COMPANION_BUILD_SCAN_SERVER_URL`) writes the address into the APK's streaming assets as

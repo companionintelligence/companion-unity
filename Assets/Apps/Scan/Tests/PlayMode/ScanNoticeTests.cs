@@ -1,6 +1,7 @@
 using System.Collections;
 using System.Linq;
 using Companion.Core.Devices;
+using Companion.Core.Settings;
 using Companion.Core.XR;
 using NUnit.Framework;
 using UnityEngine.InputSystem;
@@ -81,6 +82,36 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             CompanionRig.Instance.Fallback.SetModeForTests(PhoneTrackingFallback.Mode.SixDof, "AR tracking available (SessionTracking)");
             app.NoticeForTests(null);
             StringAssert.DoesNotContain("No AR tracking", app.Status.Notice, "with ARCore tracking, nothing about it");
+        }
+
+        [UnityTest]
+        public IEnumerator Start_WithNoScanServer_SaysWhereToSetIt_AndAsksNothing()
+        {
+            // No Scan server is committed, so this is a fresh install. The consent page named a stand-in server before.
+            ConfigOverrides.EnvironmentReader = _ => null;
+            yield return ScanTestScene.Load(CompanionDevice.Quest3);
+            yield return ScanTestScene.WaitForButton("Start");
+            ScanApp app = ScanTestScene.App();
+
+            ScanTestScene.FindButton("Start").onClick.Invoke();
+            yield return null;
+
+            Assert.AreEqual("Main", app.Page, "no consent page for a server that is not set");
+            StringAssert.Contains("Type address", app.Status.Notice);
+            Assert.IsNull(ScanTestScene.Settings.GetString("Companion.Scan.Consent"), "nothing was agreed to");
+        }
+
+        [UnityTest]
+        public IEnumerator Start_WithATypedScanServer_AsksConsent()
+        {
+            yield return ScanTestScene.Load(CompanionDevice.Quest3, ScanTestScene.TestServer);
+            yield return ScanTestScene.WaitForButton("Start");
+            ScanApp app = ScanTestScene.App();
+
+            ScanTestScene.FindButton("Start").onClick.Invoke();
+            yield return null;
+
+            Assert.AreEqual("Consent", app.Page);
         }
 
         [UnityTest]

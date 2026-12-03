@@ -12,8 +12,8 @@
     Continue. It runs slowly.
   - Without Google Play Services for AR on the emulator, ARCore does not start. The app then falls back to 3DoF
     (`[PhoneTrackingFallback] ThreeDof`), and it gets no camera frames.
-  - The emulator's network does not resolve tailnet names (*.ts.net), even with -dns-server, so the committed Scan server
-    shows as unreachable.
+  - The emulator's network does not resolve tailnet names (*.ts.net), even with -dns-server, so a Scan server on a
+    tailnet shows as unreachable.
   - Taps must be held across frames: use `adb shell input swipe X Y X Y 300`, not `input tap`.
 
   adb: the script uses the binary of the adb server already running (another tool's, such as Meta Developer Hub), so the

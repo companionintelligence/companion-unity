@@ -74,7 +74,7 @@ namespace Companion.Apps.Scan
         private const float HealthEveryIdle = 10f;
         private const float HealthEveryRecording = 30f;
 
-        /// Tests only: no /health requests, so a test run sends nothing to the committed server's address.
+        /// Tests only: no /health requests from a test run.
         internal static bool HealthChecksOffForTests;
 
         /// The button grid (canvas units): a button's height, the tag page's quick-label height, the gap between buttons
@@ -695,6 +695,14 @@ namespace Companion.Apps.Scan
 
         private void OnStart()
         {
+            // No address is built in. With none usable there is nothing to ask about, and the consent page would name a
+            // stand-in server. A device that only keeps its poses needs no server.
+            if (!PosesOnly && !_capture.Client.IsUsable)
+            {
+                _notice = "no usable Scan server: set it in Settings with Type address";
+                Refresh();
+                return;
+            }
             if (!ScanConsent.IsGranted(_capture.ServerAddress))
             {
                 Show(Mode.Consent);

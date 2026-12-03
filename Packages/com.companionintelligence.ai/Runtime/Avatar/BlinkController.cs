@@ -13,6 +13,7 @@ namespace Companion.AI.Avatar
         [SerializeField] private float blinkSeconds = 0.16f;
 
         private int _left = -1, _right = -1;
+        private IAvatarBlinkDriver _expressionDriver;
         private float _next;
         private float _blinkStart = -1f;
 
@@ -28,14 +29,34 @@ namespace Companion.AI.Avatar
         {
             _left = _right = -1;
             if (faceRenderer == null || faceRenderer.sharedMesh == null) return;
-            _left = faceRenderer.sharedMesh.GetBlendShapeIndex(Visemes.BlinkLeft);
-            _right = faceRenderer.sharedMesh.GetBlendShapeIndex(Visemes.BlinkRight);
+            _left = FindShapeIndex(faceRenderer.sharedMesh, Visemes.BlinkLeft);
+            _right = FindShapeIndex(faceRenderer.sharedMesh, Visemes.BlinkRight);
+            _expressionDriver = FindExpressionDriver(faceRenderer.transform);
             _next = Time.time + Random.Range(intervalSeconds.x, intervalSeconds.y);
+        }
+
+        private static IAvatarBlinkDriver FindExpressionDriver(Transform current)
+        {
+            while (current != null)
+            {
+                foreach (var component in current.GetComponents<MonoBehaviour>())
+                    if (component is IAvatarBlinkDriver driver && driver.HasBlink) return driver;
+                current = current.parent;
+            }
+            return null;
+        }
+
+        private static int FindShapeIndex(Mesh mesh, string channel)
+        {
+            if (mesh == null) return -1;
+            var names = new string[mesh.blendShapeCount];
+            for (int i = 0; i < names.Length; i++) names[i] = mesh.GetBlendShapeName(i);
+            return Visemes.FindShapeIndex(names, channel);
         }
 
         private void Update()
         {
-            if (faceRenderer == null || (_left < 0 && _right < 0)) return;
+            if (faceRenderer == null || (_left < 0 && _right < 0 && _expressionDriver == null)) return;
             if (_blinkStart < 0f)
             {
                 if (Time.time < _next) return;
@@ -44,8 +65,12 @@ namespace Companion.AI.Avatar
 
             float t = (Time.time - _blinkStart) / Mathf.Max(0.05f, blinkSeconds);
             float weight = t < 1f ? Mathf.Sin(t * Mathf.PI) * 100f : 0f; // close, then open
-            if (_left >= 0) faceRenderer.SetBlendShapeWeight(_left, weight);
-            if (_right >= 0) faceRenderer.SetBlendShapeWeight(_right, weight);
+            if (_expressionDriver != null) _expressionDriver.SetBlink(weight / 100f);
+            else
+            {
+                if (_left >= 0) faceRenderer.SetBlendShapeWeight(_left, weight);
+                if (_right >= 0) faceRenderer.SetBlendShapeWeight(_right, weight);
+            }
             if (t >= 1f)
             {
                 _blinkStart = -1f;

@@ -17,17 +17,17 @@ using UnityEngine.UI;
 namespace Companion.Avatar.Tests.PlayMode
 {
     /// <summary>
-    /// The avatar's Settings > Companion Account row (there only when a Scan server address is set) and its sign-in page
-    /// (core's AccountPage), on a Quest rig, pressed with a controller's ray. The settings panel runs on an AI config with no servers and no language model, so nothing reaches
-    /// an LLM or speech server; the Scan server's sign-in routes and the settings are in memory, so nothing is sent and the
+    /// The avatar's Settings > Companion Account row and its sign-in page (core's AccountPage), on a Quest rig, pressed with a
+    /// controller's ray. The settings panel runs on an AI config with no servers and no language model, so nothing reaches
+    /// an LLM or speech server; CI Portal's device grant and the settings are in memory, so nothing is sent and the
     /// Editor's PlayerPrefs stay as they are.
     /// </summary>
     public class AvatarAccountPageTests : InputTestFixture
     {
-        private const string Server = "https://scan.example.org:5173";
+        private const string Server = "https://portal.example.org";
 
         private QuestInputDriver _driver;
-        private FakeSignInServer _server;
+        private FakePortal _server;
         private MemorySettingsStore _settings;
         private GameObject _root;
         private GameObject _host;
@@ -41,7 +41,7 @@ namespace Companion.Avatar.Tests.PlayMode
             _driver.RegisterOpenXrLayouts();
             _settings = new MemorySettingsStore();
             ConfigOverrides.Store = _settings;
-            _server = new FakeSignInServer { Interval = 1 };
+            _server = new FakePortal { Interval = 1, VerificationUri = Server + "/device" };
             CompanionAccount.TransportForTests = _server;
         }
 
@@ -61,10 +61,10 @@ namespace Companion.Avatar.Tests.PlayMode
             base.TearDown();
         }
 
-        /// The settings panel on the Quest rig, open, with the Scan server's address as typed in a setting (none: no address).
-        private IEnumerator OpenSettings(string scanServer)
+        /// The settings panel on the Quest rig, open, with the Portal address as typed in a setting.
+        private IEnumerator OpenSettings(string portalServer)
         {
-            if (scanServer != null) _settings.SetString(ServiceEndpoints.PrefsKey(CompanionService.ScanServer), scanServer);
+            if (portalServer != null) _settings.SetString(ServiceEndpoints.PrefsKey(CompanionService.Portal), portalServer);
             QuestInputDriver.BuildQuestRig(out _root);
             _config = ScriptableObject.CreateInstance<AiConfig>();
             _config.llm = ScriptableObject.CreateInstance<LlmConfig>();
@@ -72,9 +72,14 @@ namespace Companion.Avatar.Tests.PlayMode
             _host = new GameObject("Avatar settings under test");
             _panel = _host.AddComponent<AvatarSettingsPanel>();
             _panel.Configure(_config, null);
-            yield return Until(() => _panel.Account.Server.IsUsable == (scanServer != null), 5f, "the account's Scan server address");
+            bool expectedUsable = EndpointUrl.TryParse(portalServer ?? Server, out _, out _);
+            yield return Until(() =>
+            {
+                EndpointCheck server = _panel.Account.Server;
+                return expectedUsable ? server.IsUsable : !server.IsUsable && !string.IsNullOrEmpty(server.Message);
+            }, 5f, "the account's CI Portal address");
             _panel.Open();
-            yield return Until(() => Find(scanServer != null ? "Account" : "Close") != null, 5f, "the settings rows");
+            yield return Until(() => Find("Account") != null, 5f, "the account row");
             yield return null; // placed in front of the viewer
         }
 
@@ -106,7 +111,7 @@ namespace Companion.Avatar.Tests.PlayMode
             yield return null; // the rows are rebuilt on a change; the old ones go at the end of the frame
         }
 
-        private static string StoredToken()
+        private static string PersistentToken()
         {
             EndpointUrl.TryParse(Server, out EndpointUrl url, out _);
             return SettingsSignInStore.TokenFor(ConfigOverrides.Store, DeviceClientIds.Avatar, url);
@@ -126,20 +131,22 @@ namespace Companion.Avatar.Tests.PlayMode
             Assert.AreEqual(AccountPage.Title, _panel.Panel.Title.text);
             Assert.IsNull(Find("Close"), "the rows and Close give way to the page");
             Assert.AreEqual("WDJB-MJHT", page.CodeText.text, "the code, grouped");
-            Assert.AreEqual(Server + "/authenticate/device?user_code=WDJBMJHT", page.QrPayload);
-            StringAssert.Contains("The avatar does not use your Companion Account yet", page.StatusText.text, "what signing in does in the avatar");
-            StringAssert.Contains("\"client_id\":\"companion-unity-avatar\"", _server.To(DeviceSignIn.CodePath).Single().Body);
+            Assert.AreEqual(Server + "/device?user_code=WDJBMJHT", page.QrPayload);
+            StringAssert.Contains("profile only", page.StatusText.text, "what signing in does in the avatar");
+            StringAssert.Contains("\"client_id\":\"companion-unity-avatar\"", _server.To(PortalSignIn.CodePath).Single().Body);
 
             yield return Press(controller, AccountPage.NewCodeName);
             Assert.AreEqual("BCDF-GHJK", page.CodeText.text);
 
             _server.Approve();
             yield return Until(() => _panel.Account.SignIn.State == DeviceSignInState.SignedIn, 5f, "the approved sign-in");
-            Assert.AreEqual(_server.LastToken, StoredToken(), "kept for the avatar on this Scan server");
+            Assert.IsTrue(_panel.Account.Portal.HasSession, "the approved session is active for this app run");
+            Assert.IsNull(PersistentToken(), "Portal tokens stay in memory, not PlayerPrefs");
             Assert.AreEqual(AccountPage.SignedInTitle, _panel.Panel.Title.text, "signed in, the page is the account's, not a sign-in");
 
             yield return Press(controller, AccountPage.SignOutName);
-            Assert.IsNull(StoredToken(), "Sign out drops the token");
+            Assert.IsFalse(_panel.Account.Portal.HasSession, "sign out drops the session");
+            Assert.IsNull(PersistentToken(), "sign out leaves no persistent token");
             Assert.AreEqual(AccountPage.Title, _panel.Panel.Title.text, "signed out, it asks to sign in again");
             Assert.IsFalse(_settings.Keys.Any(k => k.EndsWith(".Session")));
 
@@ -150,15 +157,20 @@ namespace Companion.Avatar.Tests.PlayMode
         }
 
         [UnityTest]
-        public IEnumerator WithoutAScanServerAddress_ThereIsNoAccountRow()
+        public IEnumerator WithAnInvalidPortalAddress_ThePageSaysSignInNeedsOne()
         {
-            // Only the Scan server signs in, and the avatar does not use the account yet: with no address there is
-            // nothing to sign in to, and phones have no way to set one.
-            yield return OpenSettings(null);
-            Assert.IsNull(GameObject.Find("CompanionAccount"), "no account row");
-            Assert.IsNull(Find("Account"), "no button that leads nowhere");
-            Assert.AreEqual("Settings", _panel.Panel.Title.text);
+            yield return OpenSettings("ftp://not-a-portal-url");
+            Assert.IsFalse(_panel.Account.Server.IsUsable, _panel.Account.Server.ToString());
+            var controller = _driver.AddTouchPlusController(right: true);
+            StringAssert.Contains("needs a CI Portal address", GameObject.Find("CompanionAccount").GetComponentInChildren<Text>().text);
+            yield return Press(controller, "Account");
+            AccountPage page = _panel.AccountPage;
+            StringAssert.Contains("CI Portal", page.HeadlineText.text);
+            StringAssert.Contains("CI Portal address", page.StatusText.text);
+            Assert.IsNull(Find(AccountPage.NewCodeName));
             Assert.AreEqual(0, _server.Requests.Count, "nothing is sent");
+            yield return Press(controller, AccountPage.CancelName);
+            Assert.AreEqual("Settings", _panel.Panel.Title.text);
         }
     }
 }

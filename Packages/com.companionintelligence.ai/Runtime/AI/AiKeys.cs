@@ -46,6 +46,14 @@ namespace Companion.AI
         public static readonly SettingKey SpeechToken =
             new SettingKey("Companion.AI.SpeechToken", "COMPANION_SPEECH_TOKEN", "XRScan.SpeechToken", "XRSCAN_SPEECH_TOKEN");
 
+        /// <summary>OpenAI-compatible TTS voice selected in Companion settings.</summary>
+        public static readonly SettingKey SpeechVoice =
+            new SettingKey("Companion.AI.SpeechVoice", null);
+
+        /// <summary>Conversation and motion personality selected in Companion settings.</summary>
+        public static readonly SettingKey Personality =
+            new SettingKey("Companion.AI.Personality", null);
+
         /// <summary>Records that the user has seen and closed the first-run AI notice (<see cref="AiDisclosure"/>).</summary>
         public static readonly SettingKey AiNoticeAcknowledged =
             new SettingKey("Companion.AI.AiNoticeAcknowledged", null, "XRScan.AiNoticeAcknowledged");
@@ -58,13 +66,14 @@ namespace Companion.AI
         public static readonly IReadOnlyList<SettingKey> All = new[]
         {
             LlmEndpoint, LlmHost, LlmModel, SafetyModel, SpeechUrl, SpeechProvider, SpeechCloudOptIn, SpeechCloudApiKey,
-            SpeechToken, AiNoticeAcknowledged, ReportDestination,
+            SpeechToken, SpeechVoice, Personality, AiNoticeAcknowledged, ReportDestination,
         };
 
         /// <summary>The keys the settings panel writes, secrets included, so "Reset to defaults" forgets them all.</summary>
         public static readonly IReadOnlyList<SettingKey> PanelKeys = new[]
         {
             LlmEndpoint, LlmHost, LlmModel, SpeechUrl, SpeechProvider, SpeechCloudOptIn, SpeechCloudApiKey, SpeechToken,
+            SpeechVoice, Personality,
         };
     }
 }

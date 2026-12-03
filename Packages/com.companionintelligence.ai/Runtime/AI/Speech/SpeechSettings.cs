@@ -62,6 +62,9 @@ namespace Companion.AI
         public string ttsModel = "tts-1";
         public string ttsVoice = "alloy";
 
+        /// <summary>Selected TTS voice after the user's settings override.</summary>
+        public string EffectiveTtsVoice => ConfigOverrides.GetOverride(AiKeys.SpeechVoice) ?? ttsVoice;
+
         /// <summary>Response audio format: wav (decoded in the app, no temporary file) or mp3.</summary>
         public string ttsFormat = "wav";
 

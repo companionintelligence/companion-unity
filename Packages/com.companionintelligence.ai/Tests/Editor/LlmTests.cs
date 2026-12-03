@@ -135,7 +135,8 @@ namespace Companion.AI.Tests
             var body = JsonNode.Parse(OllamaProtocol.BuildGenerateJson(llm, question, null));
 
             StringAssert.StartsWith(SafetyPrompt.Text, body["system"].AsString, "the safety rules come first");
-            StringAssert.EndsWith(llm.systemPrompt, body["system"].AsString, "the persona follows them");
+            StringAssert.Contains(llm.systemPrompt, body["system"].AsString, "the persona follows them");
+            StringAssert.Contains("## Conversation style", body["system"].AsString);
             Assert.AreEqual(question, body["prompt"].AsString, "the user's text goes as the prompt, unchanged");
             StringAssert.DoesNotContain(SafetyPrompt.Text, body["prompt"].AsString);
             Assert.AreEqual(llm.Model, body["model"].AsString);
@@ -144,7 +145,18 @@ namespace Companion.AI.Tests
         [Test]
         public void TheSafetyPrompt_StaysWhenThePersonaIsEmpty()
         {
-            Assert.AreEqual(SafetyPrompt.Text, new LlmSettings { systemPrompt = "   " }.BuildSystemMessage());
+            string message = new LlmSettings { systemPrompt = "   " }.BuildSystemMessage();
+            StringAssert.StartsWith(SafetyPrompt.Text, message);
+            StringAssert.Contains(CompanionPersonalityPreference.Instruction, message);
+        }
+
+        [Test]
+        public void SelectedPersonality_ChangesThePromptAndMotionScale()
+        {
+            CompanionPersonalityPreference.Set("calm");
+            Assert.AreEqual("Calm", CompanionPersonalityPreference.Label);
+            Assert.That(CompanionPersonalityPreference.MotionScale, Is.LessThan(1f));
+            StringAssert.Contains(CompanionPersonalityPreference.Instruction, new LlmSettings().BuildSystemMessage());
         }
 
         [TestCase("human")]

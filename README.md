@@ -49,6 +49,10 @@ Assets/
 Shared code goes in a package. An app folder holds only what one product uses: its scenes, app UI and settings.
 When a second app needs something, move it into a package.
 
+| QA report | Coverage |
+| --- | --- |
+| [Companion Avatar cross-platform UI, avatar, voice and story QA](Assets/Apps/Avatar/QA-REPORT-2026-12-02.md) | Avatar catalog, account login, voice/personality and 31 user stories; current Unity tests, browser screenshots and XR runtime/device limits |
+
 ## Build targets
 
 | Device | XR stack | Scan | Avatar | Compass |

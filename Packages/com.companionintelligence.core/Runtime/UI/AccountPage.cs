@@ -315,7 +315,7 @@ namespace Companion.Core.UI
                 case DeviceSignInState.Expired: return "The code expired";
                 case DeviceSignInState.Denied: return "Sign-in declined";
                 case DeviceSignInState.Failed:
-                    return signIn.Problem == DeviceSignInProblem.NoServer ? "No Scan server set" : "Couldn't sign in";
+                    return signIn.Problem == DeviceSignInProblem.NoServer ? "No " + Account.ServerLabel + " set" : "Couldn't sign in";
                 default:
                     return signIn.Problem == DeviceSignInProblem.SignedOut ? "Signed out" :
                            signIn.Problem == DeviceSignInProblem.SessionEnded ? "Your sign-in has ended" : "Not signed in";
@@ -358,7 +358,7 @@ namespace Companion.Core.UI
                     break;
             }
             string origin = Account.Origin;
-            if (origin.Length > 0) lines.Add("Scan server: " + origin);
+            if (origin.Length > 0) lines.Add(Account.ServerLabel + ": " + origin);
             return string.Join("\n", lines.FindAll(l => !string.IsNullOrEmpty(l)));
         }
 

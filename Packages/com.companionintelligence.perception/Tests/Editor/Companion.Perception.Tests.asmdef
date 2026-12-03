@@ -4,6 +4,7 @@
     "references": [
         "Companion.Perception",
         "Companion.Capture",
+        "Companion.Capture.Tests",
         "UnityEngine.TestRunner",
         "UnityEditor.TestRunner"
     ],

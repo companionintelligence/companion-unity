@@ -85,7 +85,10 @@ list to revoke). Settings shows the account's state in a line.
   at each request, so a sign-in during a scan reaches its next keyframe. Not to `/health`, which is open, and never to the
   detection service.
 - **A 401:** when a Scan-server request comes back 401 and the server says sign-in is on (and a kept sign-in, if any, no
-  longer holds at whoami), the sign-in page opens in place of the plain error.
+  longer holds at whoami), the sign-in page opens in place of the plain error. A large upload refused that way is cut
+  off before the 401 arrives, so a keyframe or scan upload that gets no answer twice asks `/authenticate/status`, then
+  whoami: a 401 or 403 there ends the upload and opens the sign-in the same way, with no third attempt
+  (`ScanServerTokenTests`, capture package).
 - **Sign-in off** (`{"enabled": false}`): the page says the server needs no sign-in, and requests go without a token,
   as before.
 - **Kept per server:** the token is kept in PlayerPrefs for this app and the server's origin, so it never goes to
@@ -206,7 +209,7 @@ the URP asset for the build only): before this the URP mobile asset's 0.8 and no
    again a new one waits. Outside those times (a withdrawn scan, one kept only on the device, or while the scan is being
    saved) the panel shows the tags but does not change them, and says why. Space Setup objects stay from scan to scan
    and can be changed at any time; a change made while no scan can take it goes into the next scan.
-5. Stop waits for the vision model's reply still in flight (at most its 75 s timeout), then builds the scan's GLB and
+5. Stop waits for the vision model's reply still in flight (at most its 90 s timeout), then builds the scan's GLB and
    sidecar in the web exporter's shape (detections with facts, `scene-planes`, `scene-meshes`, the camera path),
    uploads them with `POST /upload-scan`, then finalizes the session naming that GLB. A copy stays on the headset. The
    file is named for the device and the time: `quest-scan-<time>.glb` from a Quest 3, `android-scan-…`, `aura-scan-…`.

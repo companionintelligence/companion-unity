@@ -11,6 +11,7 @@ Camera frames with poses on each device, keyframe selection, and Scan server ses
 | `Runtime/Unity` | `Companion.Capture.Runtime` (Editor and Scan builds: `COMPANION_PRODUCT_SCAN \|\| UNITY_EDITOR`) | The frame sources, the Camera2 facts, the device pose, the Scan server client, the on-device recorder and `ScanCapture` |
 | `Tests/Editor` | `Companion.Capture.Tests` (EditMode, NUnit) | The tests of `Runtime/Core` |
 | `Tests~/DotNet` | (not imported by Unity) | Runs `Tests/Editor` with `dotnet`, outside Unity |
+| `Tests/Fixtures~/scan-contract` | (not imported by Unity) | Companion-Scan's contract fixtures: the calls a phone makes for one scan, as data both sides test against |
 | `Plugins/iOS` | (native: Scan's iOS builds only, `COMPANION_PRODUCT_SCAN`) | `CompanionCapture.mm`: the UIKit background task `BackgroundTask` holds for a scan's requests, and the camera's authorization from AVFoundation, which `RuntimePermissions` reads and asks for |
 
 ## Where the code comes from
@@ -38,8 +39,11 @@ Camera frames with poses on each device, keyframe selection, and Scan server ses
   (`normaliseIntrinsics`); the scaffold sent only a guessed 60° field of view. `PinholeIntrinsics` follows the frame
   when it is turned upright and scaled down.
 - **The record says what it is.** Beside the web client's fields, a keyframe record can carry `scaleMode`
-  (`native-metric`: ARCore, ARKit and OpenXR give metres), `device`, `poseSource` (`camera`, `head+lens` or `head`) and
-  `intrinsics.source`. The server keeps them in `keyframes.jsonl` as sent.
+  (`native-metric`: ARCore, ARKit and OpenXR give metres), `device`, `poseSource` (`camera`, `head+lens` or `head`),
+  `intrinsics.source` and `intrinsics.perFrame`. The server keeps them in `keyframes.jsonl` as sent. `perFrame` is
+  `true` when the pinhole comes from the AR runtime, which gives each frame its own (ARKit's focal length moves as the
+  lens refocuses): Companion-Scan's `server/colmap/pose_refine.ts` then lets the frames' focal lengths differ instead of
+  holding them to one lens (`KeyframeRecordTests`, `ScanContractTests`).
 - **A Quest keyframe carries a depth map.** It is the headset's environment depth of the moment, the left eye's view, as a
   16-bit greyscale PNG (`Png16`) in millimetres along the view's axis, 0 for no data, row 0 at the top. It goes beside
   the image as the upload's `depth` file, and `meta.depth` (`KeyframeDepthRecord`) gives the view's own pose, pinhole
@@ -114,7 +118,12 @@ a device that sends none is told that nothing is sent.
 
 - **`ScanCapture`** runs one scan: Start (after the app's consent step) opens a Scan server session, each frame asks
   `KeyframeGate` whether to take a keyframe, the frame source encodes it off the main thread, and `ScanServerClient`
-  uploads it (one in flight, the web client's retries and its 10 s pause after a failure). Stop lets its `Finisher`
+  uploads it (one in flight, the web client's retries and its 10 s pause after a failure). An upload that gets no answer
+  twice (`UploadPolicy.NoResponsesBeforeSignInCheck`) asks `/authenticate/status`, then `/authenticate/whoami`: with
+  sign-in on, the server refuses before it reads the body and cuts a large one off, so a 401 or 403 there ends the
+  upload and the app asks for a sign-in. Every attempt of a scan upload carries the same `Idempotency-Key`
+  (`ScanServer.UploadKey`: the session id and the GLB's SHA-256), so a retry whose first reply was lost gets that reply
+  and is not stored twice (`ScanServerTokenTests`, `ScanContractTests`). Stop lets its `Finisher`
   (`IScanFinisher`, the perception package's `DetectionPinner`) build and upload the scan's GLB and sidecar
   (`POST /upload-scan`), then finalizes the session with `{glbFilename, detectionCount, poseCount}`; Withdraw cancels the
   keyframe upload in flight and deletes the uploaded scan (`DELETE /scans/:filename`) and the session's frames with
@@ -279,6 +288,21 @@ None of this has run on a device. Each check answers what the code cannot.
     the screen stays on while the scan records once the app is back.
 16. **Aura (`WebCamTexture`), away and back.** Leave the app for a few seconds during a scan: the camera gives frames
     again when it is back, and the keyframes go on in the same session.
+17. **iPhone, intrinsics per frame.** The session's `keyframes.jsonl` lines carry `intrinsics.source: "runtime"` and
+    `intrinsics.perFrame: true`, and `fx` moves a little from frame to frame as the lens refocuses.
+18. **Scene source, each device.** The uploaded scan's sidecar (`scans/<file>.json` on the server) has
+    `sceneGraph.source` `arkit` from an iPhone, `arcore` from an ARCore phone and `meta-openxr` from a Quest 3, and each
+    plane's `source` says the same (the perception package's `SceneGraph.SourceForLoader` reads the active XR loader).
+19. **Sign-in ended before a large upload.** With sign-in on, stop a scan whose GLB is tens of megabytes, and before
+    its upload starts restart the server with the account off `PORTAL_OIDC_ALLOWED_EMAILS` (whoami then answers 403)
+    or with another `SESSION_SECRET` (401). Whether the upload sees the guard's 401 or gets no answer twice (the app then
+    asks `/authenticate/status` and `/authenticate/whoami`), the sign-in page opens and there is no third attempt.
+20. **A scan upload whose reply is lost.** Turn Wi-Fi off just after the server has stored a large scan (its GLB is in
+    `scans/`) and before the phone has the reply, and on again a few seconds later: the retry gets the first reply, the
+    server logs `... was sent again with the same key and bytes: answered as before, nothing stored`, and `scans/` holds
+    one copy.
+21. **macOS viewer, a session with a gap.** Delete one `kf-NNNNN.jpg` from a session's folder on the server, as a
+    failed upload leaves it, and open the session in the viewer: every thumbnail shows a frame, none is left empty.
 
 ## Running the tests
 
@@ -310,3 +334,10 @@ where `UNITY` is the Editor that `ProjectSettings/ProjectVersion.txt` names, as 
 `-assemblyNames` takes a list separated by semicolons. The project's other PlayMode assemblies
 (`Companion.Core.Tests.PlayMode`, `Companion.Avatar.Tests.PlayMode` and `Companion.Apps.Compass.Tests.PlayMode`) run the
 same way, by name.
+
+`ScanContractTests` (here) and perception's `ScanSidecarContractTests` build each request of a scan with the app's own
+code and hold it to `Tests/Fixtures~/scan-contract`, a copy of Companion-Scan's `tests/fixtures/scan-contract`, field by
+field; they read the contract's replies with the app's parsers. Companion-Scan tests its server against the same files.
+After a change there, `tools/sync-scan-contract.sh <Companion-Scan checkout>` copies the folder and prints what changed.
+With `COMPANION_SCAN_DIR` set to a Companion-Scan checkout, the capture tests also check that the copy is the checkout's,
+byte for byte.

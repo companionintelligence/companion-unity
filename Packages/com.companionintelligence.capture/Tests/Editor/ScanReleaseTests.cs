@@ -124,7 +124,8 @@ namespace Companion.Capture.Tests
             Assert.AreEqual("/upload-scan", ScanServer.UploadScanPath);
             Assert.AreEqual("/scans/a%20b.glb", ScanServer.ScanPath("a b.glb"));
             Assert.Throws<System.ArgumentException>(() => ScanServer.ScanPath(""));
-            Assert.AreEqual(300L * 1024 * 1024, ScanServer.MaxScanBytes);
+            Assert.AreEqual(300_000_000L - 10_000_000L, ScanServer.MaxScanBytes,
+                            "the server's 300,000,000-byte cap on the whole body, less room for the sidecar (ScanContractTests)");
         }
 
         [TestCase("4b1e0c2a-9f7d-4e55-8a31-0c6f2d9e7b10", true)]

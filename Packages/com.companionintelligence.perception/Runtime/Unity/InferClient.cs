@@ -35,7 +35,7 @@ namespace Companion.Perception
                 yield break;
             }
             ApiResult result = default;
-            var fields = new List<KeyValuePair<string, string>> { new KeyValuePair<string, string>("mode", "detect") };
+            var fields = new List<KeyValuePair<string, string>> { new KeyValuePair<string, string>(InferService.ModeField, InferService.DetectMode) };
             yield return _server.PostImage(InferService.InferPath, jpeg, InferService.ImageFileName, fields, InferService.TimeoutSeconds,
                                            r => result = r);
             if (!result.Ok)

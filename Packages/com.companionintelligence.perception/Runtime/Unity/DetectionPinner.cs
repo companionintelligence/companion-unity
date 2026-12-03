@@ -901,11 +901,12 @@ namespace Companion.Perception
             Changed?.Invoke();
             ApiResult result = default;
             string stored = null;
+            // Named by the session and the GLB: a retry of an upload whose reply was lost gets that reply, not a second copy.
             yield return client.UploadScan(export.Glb, fileName, sidecar, (r, f) =>
             {
                 result = r;
                 stored = f;
-            });
+            }, sessionId);
             var finish = new ScanFinish
             {
                 GlbFilename = result.Ok ? stored : null,

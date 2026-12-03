@@ -350,7 +350,7 @@ namespace Companion.Perception.Export
             {
                 int group = glb.AddNode("scene-planes", null, null, -1, Stamp(new JObject
                 {
-                    ["type"] = "scene_planes", ["count"] = scene.Planes.Count, ["source"] = SceneGraph.Source,
+                    ["type"] = "scene_planes", ["count"] = scene.Planes.Count, ["source"] = scene.Source,
                     ["roomName"] = RoomName, ["floorName"] = FloorName,
                 }));
                 glb.AddChild(roomGroup, group);
@@ -375,7 +375,7 @@ namespace Companion.Perception.Export
                         }
                         mesh = glb.AddMesh(name, positions, normals, indices, GlbWriter.ModeTriangles, material);
                     }
-                    JObject planeJson = plane.ToJson();
+                    JObject planeJson = plane.ToJson(scene.Source);
                     var extras = new JObject
                     {
                         ["type"] = "xr_plane",
@@ -386,7 +386,7 @@ namespace Companion.Perception.Export
                         ["polygon"] = planeJson["polygon"],
                         ["outline"] = planeJson["outline"],
                         ["areaM2"] = planeJson["areaM2"],
-                        ["source"] = SceneGraph.Source,
+                        ["source"] = scene.Source,
                     };
                     int node = glb.AddNode(name, PoseTranslation(plane.Pose), PoseRotation(plane.Pose), mesh, Stamp(extras));
                     glb.AddChild(group, node);
@@ -416,7 +416,7 @@ namespace Companion.Perception.Export
                     {
                         group = glb.AddNode("scene-meshes", null, null, -1, Stamp(new JObject
                         {
-                            ["type"] = "scene_meshes", ["source"] = SceneGraph.Source, ["roomName"] = RoomName, ["floorName"] = FloorName,
+                            ["type"] = "scene_meshes", ["source"] = scene.Source, ["roomName"] = RoomName, ["floorName"] = FloorName,
                         }));
                         glb.AddChild(roomGroup, group);
                         material = glb.AddMaterial("scene-mesh", 0.62, 0.70, 0.68, 0.35);
@@ -435,7 +435,7 @@ namespace Companion.Perception.Export
                         ["rawSemanticLabel"] = record.RawSemanticLabel,
                         ["vertexCount"] = record.VertexCount,
                         ["triangleCount"] = record.TriangleCount,
-                        ["source"] = SceneGraph.Source,
+                        ["source"] = scene.Source,
                     };
                     int node = glb.AddNode(name, PoseTranslation(record.Pose), PoseRotation(record.Pose), mesh, Stamp(extras));
                     glb.AddChild(group, node);
@@ -494,7 +494,7 @@ namespace Companion.Perception.Export
                 ["calibration"] = JValue.CreateNull(),
                 ["boundingBox"] = bounds.HasAny ? bounds.ToJson() : (JToken)JValue.CreateNull(),
                 ["floorY"] = SceneJson.Round(floorY, 4),
-                ["sceneSource"] = SceneGraph.Source,
+                ["sceneSource"] = scene.Source,
             });
 
             byte[] bytes = glb.ToGlb(Generator);

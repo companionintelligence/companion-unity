@@ -1,4 +1,5 @@
-// The Aura scaffold's upload-retry checks: the web client's keyframeUploadRetryable rule.
+// The Aura scaffold's upload-retry checks: the web client's keyframeUploadRetryable rule, and when an upload that gets
+// no response asks whether a sign-in is missing.
 
 using NUnit.Framework;
 
@@ -36,6 +37,27 @@ namespace Companion.Capture.Tests
             Assert.AreEqual(20, UploadPolicy.UploadTimeoutSeconds);
             Assert.AreEqual(10f, UploadPolicy.FailurePauseSeconds);
             Assert.AreEqual(5f, UploadPolicy.DrainSeconds);
+        }
+
+        [Test]
+        public void TheSecondAttemptWithoutAResponse_AsksWhetherASignInIsMissing_OncePerUpload()
+        {
+            Assert.IsFalse(UploadPolicy.ShouldCheckSignIn(0));
+            Assert.IsFalse(UploadPolicy.ShouldCheckSignIn(1), "one lost answer is the network's");
+            Assert.IsTrue(UploadPolicy.ShouldCheckSignIn(2), "two in a row may be a server that refused before it read the body");
+            Assert.IsFalse(UploadPolicy.ShouldCheckSignIn(3), "asked once");
+            Assert.Less(UploadPolicy.NoResponsesBeforeSignInCheck, UploadPolicy.Attempts, "an attempt is left for when the sign-in is fine");
+        }
+
+        [TestCase(401, true, TestName = "WhoAmI401_IsARefusal")]
+        [TestCase(403, true, TestName = "WhoAmI403_IsARefusal")]
+        [TestCase(200, false, TestName = "WhoAmI200_IsSignedIn")]
+        [TestCase(0, false, TestName = "WhoAmIWithoutAnAnswer_SaysNothing")]
+        [TestCase(404, false, TestName = "WhoAmI404_SaysNothing")]
+        [TestCase(503, false, TestName = "WhoAmI503_SaysNothing")]
+        public void WhatWhoAmISays(long status, bool refused)
+        {
+            Assert.AreEqual(refused, UploadPolicy.IsSignInRefusal(status));
         }
     }
 }

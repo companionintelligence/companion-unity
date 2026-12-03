@@ -1,7 +1,8 @@
 // The Scan server's session routes on a loopback port, for PlayMode tests of ScanCapture: POST /sessions,
 // POST /sessions/:id/keyframes (multipart image and meta), POST /sessions/:id/finalize and DELETE /sessions/:id (with
 // ?withScans=1, the scans whose sidecar names the session too), and the scan's POST /upload-scan and DELETE /scans/:name,
-// with the replies Companion-Scan's server/main.ts gives. It records what it receives; nothing leaves this Mac.
+// with the replies Companion-Scan's server/main.ts gives, and GET /authenticate/status and /authenticate/whoami. It
+// records what it receives; nothing leaves this Mac.
 
 using System;
 using System.Collections.Generic;
@@ -49,25 +50,34 @@ namespace Companion.Capture.Tests.PlayMode
         private readonly List<string> _scanDeletesWaiting = new List<string>();
         private readonly List<string> _sessionDeletesWaiting = new List<string>();
         private int _refuseDeletes;
-        /// The relay's listener when the server can go offline (Offline), else null.
+        /// The relay's listener when the server can go offline or drop a request (canGoOffline), else null.
         private readonly TcpListener _front;
         /// The port the HttpListener itself listens on.
         private readonly int _listenerPort;
         /// The relay's open connections, both ends of each: Offline closes them.
         private readonly List<TcpClient> _piped = new List<TcpClient>();
+        /// Each relayed connection's two ends, by the port the relay reaches the listener from: the request's RemoteEndPoint.
+        private readonly Dictionary<int, TcpClient[]> _relayed = new Dictionary<int, TcpClient[]>();
         private bool _offline;
         private int _unanswered;
         private int _failScanDeletes;
         private readonly List<KeyValuePair<string, string>> _authorizations = new List<KeyValuePair<string, string>>();
         private string _requiredToken;
+        private string _notAllowedToken;
+        private Refusal _refuseWith;
+        private int _dropUploads;
+        private readonly List<string> _uploadKeys = new List<string>();
         private bool _holdKeyframes;
         private int _heldKeyframes;
         private bool _holdUploadReplies;
         private int _heldUploadReplies;
+        private bool _holdSignInChecks;
+        private int _heldSignInChecks;
         private volatile bool _running = true;
 
-        /// A server that can go offline (<paramref name="canGoOffline"/>, see Offline) is reached through a relay on a port
-        /// of its own, which passes each connection on to the listener byte for byte.
+        /// A server that can go offline or drop a request (<paramref name="canGoOffline"/>: see Offline, Refusal.Dropped and
+        /// DropNextUploads) is reached through a relay on a port of its own, which passes each connection on to the listener
+        /// byte for byte.
         public MockScanServer(bool canGoOffline = false)
         {
             var probe = new TcpListener(IPAddress.Loopback, 0);
@@ -189,13 +199,61 @@ namespace Companion.Capture.Tests.PlayMode
         /// Every request's "METHOD /path" and its Authorization header (null when it had none), in order.
         public KeyValuePair<string, string>[] Authorizations { get { lock (_lock) return _authorizations.ToArray(); } }
 
-        /// While set, every request but `GET /health` without `Authorization: Bearer <token>` answers 401, as a Scan
-        /// server with sign-in on does. Null: no sign-in needed (the default).
+        /// While set, every request but `GET /health` and `/authenticate/*` without `Authorization: Bearer <token>` answers
+        /// 401, as a Scan server with sign-in on does (RefuseWith says how). Null: no sign-in needed (the default).
         public string RequiredToken
         {
             get { lock (_lock) return _requiredToken; }
             set { lock (_lock) _requiredToken = value; }
         }
+
+        /// A token whose account this server does not take, one taken off its allowlist: `/authenticate/whoami` answers it
+        /// 403, as server/portal_auth.ts does, and every other request refuses it as any token but RequiredToken (401).
+        public string NotAllowedToken
+        {
+            get { lock (_lock) return _notAllowedToken; }
+            set { lock (_lock) _notAllowedToken = value; }
+        }
+
+        /// How a request RequiredToken refuses is answered.
+        public enum Refusal
+        {
+            /// The body is read, then 401: the client always sees the 401 (the default).
+            AfterReading,
+            /// 401 before the body is read, as server/main.ts's session guard answers, and the connection closed without
+            /// reading the rest: a client still sending a large body may see no response at all.
+            BeforeReading,
+            /// No answer, the connection dropped: all a phone on a slow link sees of the refusal of a large upload. Only for a
+            /// server made with canGoOffline, whose relay cuts the connection (see Drop).
+            Dropped,
+        }
+
+        public Refusal RefuseWith
+        {
+            get { lock (_lock) return _refuseWith; }
+            set
+            {
+                if (value == Refusal.Dropped) MustDrop();
+                lock (_lock) _refuseWith = value;
+            }
+        }
+
+        /// The next `count` scan uploads that pass the sign-in are dropped without an answer, before they are read: a reply
+        /// lost on the way. Only for a server made with canGoOffline (see Drop).
+        public void DropNextUploads(int count)
+        {
+            if (count > 0) MustDrop();
+            lock (_lock) _dropUploads = count;
+        }
+
+        private void MustDrop()
+        {
+            if (_front == null) throw new InvalidOperationException("only a MockScanServer made with canGoOffline can drop a request");
+        }
+
+        /// The Idempotency-Key header of every scan upload that came in, in order (null when one had none), the refused
+        /// and dropped ones included.
+        public string[] UploadKeys { get { lock (_lock) return _uploadKeys.ToArray(); } }
 
         /// While set, a keyframe upload is read but neither recorded nor answered until it is cleared: an answer that
         /// has not come back yet (disposing the server drops it). The server answers one request at a time, so others
@@ -232,8 +290,26 @@ namespace Companion.Capture.Tests.PlayMode
             }
         }
 
+        /// While set, `GET /authenticate/status` is neither answered nor let go until it is cleared or the server disposed:
+        /// an upload's sign-in check still out. The server answers one request at a time, so others wait too.
+        public bool HoldSignInChecks
+        {
+            get { lock (_lock) return _holdSignInChecks; }
+            set
+            {
+                lock (_lock)
+                {
+                    _holdSignInChecks = value;
+                    Monitor.PulseAll(_lock);
+                }
+            }
+        }
+
         /// How many scan uploads HoldUploadReplies has held the reply of so far.
         public int HeldUploadReplies { get { lock (_lock) return _heldUploadReplies; } }
+
+        /// How many sign-in checks HoldSignInChecks has held so far.
+        public int HeldSignInChecks { get { lock (_lock) return _heldSignInChecks; } }
 
         private void Serve()
         {
@@ -302,18 +378,20 @@ namespace Companion.Capture.Tests.PlayMode
                     server.Close();
                     continue;
                 }
+                int port = ((IPEndPoint)server.Client.LocalEndPoint).Port;
                 lock (_lock)
                 {
                     _piped.Add(client);
                     _piped.Add(server);
+                    _relayed[port] = new[] { client, server };
                 }
-                Pipe(client, server);
-                Pipe(server, client);
+                Pipe(client, server, port);
+                Pipe(server, client, port);
             }
         }
 
         /// Copies what <paramref name="from"/> receives to <paramref name="to"/> until either end closes, then closes both.
-        private void Pipe(TcpClient from, TcpClient to)
+        private void Pipe(TcpClient from, TcpClient to, int port)
         {
             new Thread(() =>
             {
@@ -335,6 +413,7 @@ namespace Companion.Capture.Tests.PlayMode
                     {
                         _piped.Remove(from);
                         _piped.Remove(to);
+                        _relayed.Remove(port);
                     }
                     from.Close();
                     to.Close();
@@ -350,15 +429,47 @@ namespace Companion.Capture.Tests.PlayMode
 
             string authorization = request.Headers["Authorization"];
             string required;
+            string notAllowed;
+            Refusal refusal;
             lock (_lock)
             {
                 _authorizations.Add(new KeyValuePair<string, string>(method + " " + request.Url.AbsolutePath, authorization));
+                if (method == "POST" && request.Url.AbsolutePath == ScanServer.UploadScanPath) _uploadKeys.Add(request.Headers[ScanServer.UploadKeyHeader]);
                 required = _requiredToken;
+                notAllowed = _notAllowedToken;
+                refusal = _refuseWith;
+            }
+            // server/main.ts: both are open, and whoami reads the token itself.
+            if (method == "GET" && request.Url.AbsolutePath == ScanServer.SignInStatusPath)
+            {
+                lock (_lock)
+                {
+                    if (_holdSignInChecks) _heldSignInChecks++;
+                    while (_holdSignInChecks && _running) Monitor.Wait(_lock);
+                    if (!_running) return; // disposed while held: the listener closes the connection
+                }
+                Reply(context, 200, "{\"enabled\":" + (required != null ? "true" : "false") + "}");
+                return;
+            }
+            if (method == "GET" && request.Url.AbsolutePath == ScanServer.WhoAmIPath)
+            {
+                if (required != null && authorization == "Bearer " + required)
+                {
+                    Reply(context, 200, "{\"sub\":\"sub-test\",\"email\":\"test@example.com\",\"name\":\"Test\",\"via\":\"shell-token\"}");
+                }
+                else if (notAllowed != null && authorization == "Bearer " + notAllowed)
+                {
+                    Reply(context, 403, "{\"error\":\"Not authorized for this scanner\"}");
+                }
+                else
+                {
+                    Reply(context, 401, "{\"error\":\"Not signed in\"}");
+                }
+                return;
             }
             if (required != null && authorization != "Bearer " + required && !(method == "GET" && request.Url.AbsolutePath == "/health"))
             {
-                ReadAll(request.InputStream); // read the upload before answering, so the client sees the 401 and not a reset
-                Reply(context, 401, "{\"error\":\"unauthorized\"}");
+                Refuse(context, refusal);
                 return;
             }
 
@@ -375,6 +486,20 @@ namespace Companion.Capture.Tests.PlayMode
             }
             if (method == "POST" && parts.Length == 1 && parts[0] == "upload-scan")
             {
+                bool drop = false;
+                lock (_lock)
+                {
+                    if (_dropUploads > 0)
+                    {
+                        _dropUploads--;
+                        drop = true;
+                    }
+                }
+                if (drop)
+                {
+                    Drop(context);
+                    return;
+                }
                 // server/main.ts: multipart { file (.glb), metadata? }; the stored name gets a time prefix.
                 Dictionary<string, Part> form = Multipart(ReadAll(request.InputStream), request.ContentType);
                 if (!form.TryGetValue("file", out Part file) || file.FileName == null) { Reply(context, 400, "{\"error\":\"Missing file field (expected .glb)\"}"); return; }
@@ -632,6 +757,51 @@ namespace Companion.Capture.Tests.PlayMode
             }
         }
 
+        /// A 401 for a request without the token, as RefuseWith says.
+        private void Refuse(HttpListenerContext context, Refusal how)
+        {
+            switch (how)
+            {
+                case Refusal.Dropped:
+                    Drop(context);
+                    return;
+                case Refusal.BeforeReading:
+                    // "Connection: close" makes the listener close the connection once the 401 is written, without reading
+                    // the rest of the body first.
+                    context.Response.KeepAlive = false;
+                    Reply(context, 401, "{\"error\":\"unauthorized\"}");
+                    return;
+                default:
+                    ReadAll(context.Request.InputStream); // read the upload before answering, so the client sees the 401 and not a reset
+                    Reply(context, 401, "{\"error\":\"unauthorized\"}");
+                    return;
+            }
+        }
+
+        /// Closes both ends of the relayed connection a request came in on, before any answer: the client sees the
+        /// connection close with no response (status 0), as when it drops on the way. HttpListener's Response.Abort alone
+        /// does not do that under Mono, where it sends an empty 200 first.
+        private void Drop(HttpListenerContext context)
+        {
+            TcpClient[] ends;
+            lock (_lock)
+            {
+                if (!_relayed.TryGetValue(context.Request.RemoteEndPoint.Port, out ends))
+                    throw new InvalidOperationException("the request to drop did not come through the relay");
+                _relayed.Remove(context.Request.RemoteEndPoint.Port);
+                foreach (TcpClient end in ends) _piped.Remove(end);
+            }
+            foreach (TcpClient end in ends) end.Close();
+            try
+            {
+                context.Response.Abort(); // the listener lets the request go: what it sends now reaches no one
+            }
+            catch (Exception)
+            {
+                // its end of the connection is gone already
+            }
+        }
+
         private static void Reply(HttpListenerContext context, int status, string json)
         {
             byte[] data = Encoding.UTF8.GetBytes(json);
@@ -671,6 +841,7 @@ namespace Companion.Capture.Tests.PlayMode
                 Monitor.PulseAll(_lock); // lets a held keyframe or upload reply go
                 piped = _piped.ToArray();
                 _piped.Clear();
+                _relayed.Clear();
             }
             try
             {

@@ -79,7 +79,8 @@ namespace Companion.Perception.Scene
             return null;
         }
 
-        public JObject ToJson()
+        /// <summary>The record as the sidecar's <c>sceneGraph.planes</c> holds it, from the runtime <paramref name="source"/> names.</summary>
+        public JObject ToJson(string source = SceneGraph.MetaOpenXrSource)
         {
             var polygon = new JArray();
             foreach (Vec2 p in Polygon) polygon.Add(new JArray(SceneJson.Round(p.X, 4), SceneJson.Round(p.Y, 4)));
@@ -95,7 +96,7 @@ namespace Companion.Perception.Scene
                 ["polygon"] = polygon,
                 ["outline"] = outline,
                 ["areaM2"] = SceneJson.Round(AreaM2, 4),
-                ["source"] = SceneGraph.Source,
+                ["source"] = source,
             };
             if (Epoch.HasValue) json["epoch"] = Epoch.Value;
             return json;
@@ -137,7 +138,8 @@ namespace Companion.Perception.Scene
             };
         }
 
-        public JObject ToJson()
+        /// <summary>The record as the sidecar's <c>sceneGraph.volumes</c> holds it, from the runtime <paramref name="source"/> names.</summary>
+        public JObject ToJson(string source = SceneGraph.MetaOpenXrSource)
         {
             var json = new JObject
             {
@@ -147,7 +149,7 @@ namespace Companion.Perception.Scene
                 ["center"] = SceneJson.Vector(Box.Center),
                 ["rotation"] = SceneJson.Rotation(Box.Rotation),
                 ["size"] = SceneJson.Vector(Box.Size),
-                ["source"] = SceneGraph.Source,
+                ["source"] = source,
             };
             if (Epoch.HasValue) json["epoch"] = Epoch.Value;
             return json;
@@ -215,7 +217,8 @@ namespace Companion.Perception.Scene
             BoundsMax = new Vec3(maxX, maxY, maxZ);
         }
 
-        public JObject ToJson()
+        /// <summary>The record as the sidecar's <c>sceneGraph.meshes</c> holds it, from the runtime <paramref name="source"/> names.</summary>
+        public JObject ToJson(string source = SceneGraph.MetaOpenXrSource)
         {
             var json = new JObject
             {
@@ -226,7 +229,7 @@ namespace Companion.Perception.Scene
                 ["boundsLocal"] = new JObject { ["min"] = SceneJson.Vector(BoundsMin), ["max"] = SceneJson.Vector(BoundsMax) },
                 ["vertexCount"] = VertexCount,
                 ["triangleCount"] = TriangleCount,
-                ["source"] = SceneGraph.Source,
+                ["source"] = source,
             };
             if (GlbNode != null) json["glbNode"] = GlbNode;
             if (Epoch.HasValue) json["epoch"] = Epoch.Value;
@@ -241,8 +244,34 @@ namespace Companion.Perception.Scene
     /// </summary>
     public sealed class SceneGraph
     {
-        /// <summary>The <c>SceneSource</c> of everything this app records.</summary>
-        public const string Source = "meta-openxr";
+        /// <summary>
+        /// Companion-Scan's <c>SceneSource</c> values (src/world/types.ts) for the runtimes this app runs on: Meta's scene on a
+        /// Quest, ARKit's on an iPhone or iPad, ARCore's on an Android phone. The server takes no other (the Scan contract's
+        /// sceneSources), so Android XR's OpenXR runtime (the Aura) is written as Meta's, as every scan was before.
+        /// </summary>
+        public const string MetaOpenXrSource = "meta-openxr";
+        public const string ArKitSource = "arkit";
+        public const string ArCoreSource = "arcore";
+
+        /// <summary>
+        /// The <c>SceneSource</c> of everything this graph records: the runtime that reported it, which the recorder sets from
+        /// the XR loader that runs (<see cref="SourceForLoader"/>). Meta's until then.
+        /// </summary>
+        public string Source { get; set; } = MetaOpenXrSource;
+
+        /// <summary>
+        /// The source of the scene an XR loader's runtime reports, from the loader's type name: ARKit's loader gives
+        /// <see cref="ArKitSource"/>, ARCore's <see cref="ArCoreSource"/>, an OpenXR loader <see cref="MetaOpenXrSource"/>;
+        /// null for any other (or none).
+        /// </summary>
+        public static string SourceForLoader(string loaderTypeName)
+        {
+            if (string.IsNullOrEmpty(loaderTypeName)) return null;
+            if (loaderTypeName.EndsWith(".ARKitLoader", StringComparison.Ordinal)) return ArKitSource;
+            if (loaderTypeName.EndsWith(".ARCoreLoader", StringComparison.Ordinal)) return ArCoreSource;
+            if (loaderTypeName.IndexOf("OpenXR", StringComparison.Ordinal) >= 0) return MetaOpenXrSource;
+            return null;
+        }
 
         /// <summary>What the frame is: Unity's XR Origin world (floor level), mirrored to right-handed as the keyframes are.</summary>
         public const string ReferenceSpace = "unity-xr-origin-floor";
@@ -301,14 +330,14 @@ namespace Companion.Perception.Scene
                                    IEnumerable<string> leaveOutVolumeIds = null)
         {
             var planes = new JArray();
-            foreach (ScenePlaneRecord plane in _planes) planes.Add(plane.ToJson());
+            foreach (ScenePlaneRecord plane in _planes) planes.Add(plane.ToJson(Source));
             var meshes = new JArray();
-            foreach (SceneMeshRecord mesh in _meshes) meshes.Add(mesh.ToJson());
+            foreach (SceneMeshRecord mesh in _meshes) meshes.Add(mesh.ToJson(Source));
             var leftOut = new HashSet<string>(leaveOutVolumeIds ?? new string[0], StringComparer.Ordinal);
             var volumes = new JArray();
             foreach (SceneVolumeRecord volume in _volumes)
             {
-                if (!leftOut.Contains(volume.Id)) volumes.Add(volume.ToJson());
+                if (!leftOut.Contains(volume.Id)) volumes.Add(volume.ToJson(Source));
             }
             var json = new JObject
             {

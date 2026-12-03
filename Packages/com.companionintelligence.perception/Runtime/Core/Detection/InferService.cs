@@ -23,7 +23,8 @@ namespace Companion.Perception.Detection
     /// the tracker's (couch, screen). <c>attributes</c> is the model's own words (RawObjectFacts), absent from engines that
     /// give none; <see cref="FactsNormalizer"/> turns them into facts. An error is <c>{"error": "...", "code": "..."}</c>:
     /// 503 <c>model-loading</c> (try again shortly) or <c>model-failed</c>, 504 <c>timeout</c> (the server gives the
-    /// model 60 s), 413 <c>too-large</c>, 400 <c>bad-image</c>.
+    /// model 60 s), 413 <c>too-large</c>, 400 <c>bad-image</c> or <c>bad-request</c>. The Scan contract's infer.json and
+    /// limits.json hold the same (ScanSidecarContractTests).
     /// </remarks>
     public static class InferService
     {
@@ -32,8 +33,16 @@ namespace Companion.Perception.Detection
         /// <summary>The multipart file name a keyframe goes up as.</summary>
         public const string ImageFileName = "capture.jpg";
 
-        /// <summary>Seconds a request may take: the server gives the model 60 s, and the upload and reply need a little more.</summary>
-        public const int TimeoutSeconds = 75;
+        /// <summary>The multipart field that says what the model is asked, and the value that asks it for the objects.</summary>
+        public const string ModeField = "mode";
+        public const string DetectMode = "detect";
+
+        /// <summary>
+        /// Seconds a request may take: the server waits up to 15 s for its model to load and then gives it 60 s, and the
+        /// upload and reply need a little more, so a slow call ends in the server's 503 or 504 rather than the client's own
+        /// timeout (the Scan contract's inferClientTimeoutMinMs).
+        /// </summary>
+        public const int TimeoutSeconds = 90;
 
         /// <summary>
         /// Waits, one step (a frame, in a coroutine) at a time, while <paramref name="inFlight"/> says a tagging request is

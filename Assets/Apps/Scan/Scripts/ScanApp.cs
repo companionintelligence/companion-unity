@@ -1121,8 +1121,10 @@ namespace Companion.Apps.Scan
 
         // ── The Companion Account ────────────────────────────────────────────────────────────────────────────────────
 
-        /// A Scan-server request came back 401. If the server has sign-in on (and the kept sign-in, if any, no longer
-        /// holds), the sign-in page opens in place of a plain error; otherwise the 401 stays the request's own error.
+        /// A Scan-server request came back 401, or an upload's sign-in check found the token refused (whoami's 401
+        /// or 403: ScanServerClient.Unauthorized). If the server has sign-in on (and the kept sign-in, if any, no
+        /// longer holds), the sign-in page opens in place of a plain error; otherwise the refusal stays the request's
+        /// own error.
         private void OnScanServerUnauthorized(ApiResult result)
         {
             if (_account == null || _account.SignIn == null) return;

@@ -13,7 +13,8 @@ using UnityEngine.UI;
 namespace Companion.Apps.Scan
 {
     /// The macOS build's Scan app: a viewer, since a desktop has no camera to scan with. It lists the Scan server's capture
-    /// sessions (GET /sessions) and shows four keyframes of the selected one (GET /sessions/:id/keyframes/kf-NNNNN.jpg).
+    /// sessions (GET /sessions) and shows four keyframes of the selected one (GET /sessions/:id for the keyframes it holds,
+    /// then GET /sessions/:id/keyframes/kf-NNNNN.jpg).
     public sealed class SessionViewer : MonoBehaviour
     {
         private const int Shown = 8;
@@ -100,6 +101,9 @@ namespace Companion.Apps.Scan
             StartCoroutine(LoadThumbnails(_sessions[_selected]));
         }
 
+        /// The thumbnails, spread from the session's first keyframe to its last. The session's record (GET /sessions/:id)
+        /// lists the keyframes it holds, since an upload that failed leaves a gap; from a server that lists none they are
+        /// counted from keyframeCount, and a thumbnail whose keyframe answers 404 shows the next one (SessionKeyframes).
         private IEnumerator LoadThumbnails(Dictionary<string, object> session)
         {
             foreach (Texture2D t in _textures) Destroy(t);
@@ -112,11 +116,23 @@ namespace Companion.Apps.Scan
             string id = Text(session, "sessionId");
             int count = (int)Number(session, "keyframeCount");
             if (string.IsNullOrEmpty(id) || count <= 0) yield break;
+            ApiResult record = default;
+            yield return _client.GetSession(id, r => record = r);
+            if (session != _sessions[_selected]) yield break;
+            SessionKeyframes keyframes = SessionKeyframes.From(record.Ok ? record.Body : null, count);
             for (int i = 0; i < Thumbnails; i++)
             {
-                int index = Thumbnails == 1 ? 0 : Mathf.RoundToInt(i * (count - 1) / (float)(Thumbnails - 1));
                 byte[] jpeg = null;
-                yield return _client.GetKeyframeImage(id, index, (r, bytes) => jpeg = r.Ok ? bytes : null);
+                foreach (int index in keyframes.Candidates(i, Thumbnails))
+                {
+                    long status = 0;
+                    yield return _client.GetKeyframeImage(id, index, (r, bytes) =>
+                    {
+                        status = r.Status;
+                        jpeg = r.Ok ? bytes : null;
+                    });
+                    if (jpeg != null || !SessionKeyframes.TriesTheNext(status) || session != _sessions[_selected]) break;
+                }
                 if (session != _sessions[_selected] || jpeg == null) continue;
                 var texture = new Texture2D(2, 2);
                 if (!texture.LoadImage(jpeg))

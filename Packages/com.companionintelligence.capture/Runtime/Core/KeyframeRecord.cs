@@ -143,6 +143,10 @@ namespace Companion.Capture
                 {
                     sb.Append(",\"source\":");
                     JsonText.AppendString(sb, IntrinsicsSourceName(intrinsics.Source));
+                    // The AR runtime gives every frame its own pinhole (ARKit's focal length moves as the lens refocuses).
+                    // Saying so lets the server solve the walk's lens from them instead of holding it to one (Companion-Scan
+                    // server/colmap/pose_refine.ts reads intrinsics.perFrame).
+                    if (intrinsics.HasPinhole && intrinsics.Source == IntrinsicsSource.Runtime) sb.Append(",\"perFrame\":true");
                 }
                 sb.Append('}');
             }

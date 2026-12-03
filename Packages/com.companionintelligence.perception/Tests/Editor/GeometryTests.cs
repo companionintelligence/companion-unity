@@ -215,6 +215,26 @@ namespace Companion.Perception.Tests
             Assert.IsFalse(NormalizedBox.TryFromXywh(0.1, 0.1, -0.2, 0.3, out _));
         }
 
+        [Test]
+        public void NormalizedBox_IntersectionOverUnion_IsTheSharedAreaOverTheCoveredArea()
+        {
+            var left = new NormalizedBox(0.0, 0.0, 0.5, 1.0);
+            var middle = new NormalizedBox(0.25, 0.0, 0.75, 1.0);
+            Assert.AreEqual(1.0 / 3.0, left.IntersectionOverUnion(middle), Tolerance, "a quarter shared of three quarters covered");
+            Assert.AreEqual(left.IntersectionOverUnion(middle), middle.IntersectionOverUnion(left), "either order");
+            Assert.AreEqual(1.0, left.IntersectionOverUnion(left), Tolerance);
+            Assert.AreEqual(0.25, new NormalizedBox(0, 0, 1, 1).IntersectionOverUnion(new NormalizedBox(0.25, 0.25, 0.75, 0.75)), Tolerance, "one inside the other");
+        }
+
+        [Test]
+        public void NormalizedBox_IntersectionOverUnion_IsZeroForBoxesApartOrOnlyTouching()
+        {
+            var left = new NormalizedBox(0.0, 0.0, 0.5, 1.0);
+            Assert.AreEqual(0.0, left.IntersectionOverUnion(new NormalizedBox(0.5, 0.0, 1.0, 1.0)), "touching");
+            Assert.AreEqual(0.0, left.IntersectionOverUnion(new NormalizedBox(0.6, 0.0, 0.9, 0.5)), "apart");
+            Assert.AreEqual(0.0, left.IntersectionOverUnion(default(NormalizedBox)), "a default box has no area");
+        }
+
         private static void AssertVec(Vec3 expected, Vec3 actual)
         {
             Assert.AreEqual(expected.X, actual.X, Tolerance, "x of " + actual);

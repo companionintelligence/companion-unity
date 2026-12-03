@@ -133,6 +133,23 @@ namespace Companion.Perception
             return new[] { CenterX, CenterY, Width, Height };
         }
 
+        /// <summary>
+        /// How much two boxes overlap: the area they share over the area they cover together (intersection over union),
+        /// from 0 for boxes apart or only touching to 1 for the same box. The same for either order.
+        /// </summary>
+        public double IntersectionOverUnion(NormalizedBox other)
+        {
+            double width = Math.Min(_x2, other._x2) - Math.Max(_x1, other._x1);
+            double height = Math.Min(_y2, other._y2) - Math.Max(_y1, other._y1);
+            if (!(width > 0.0) || !(height > 0.0))
+            {
+                return 0.0;
+            }
+
+            double shared = width * height;
+            return shared / (Width * Height + other.Width * other.Height - shared);
+        }
+
         /// <summary>True when all four edges are equal.</summary>
         public bool Equals(NormalizedBox other)
         {

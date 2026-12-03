@@ -115,6 +115,11 @@ On a phone or tablet it looks only at a keyframe whose depth map is at least a q
 ARCore's first maps after Start hold none, and on a Galaxy Tab S9 Ultra the first measured one came 2 to 10 s after
 Start. After 15 s without one it takes the keyframe on offer anyway, and where no depth is expected it never waits. The
 scan itself does not wait.
+A box a reply gives twice, under two labels or one, is placed once (`OneTagPerBox`): two boxes overlapping by 90% or more
+(intersection over union) are one box, and the better score is kept, or the first listed of two scored alike. The vision
+model sometimes names one thing two ways, such as a white board as "cabinet" and "picture" (96%), and the tracker joins
+only sightings of one tag, so each became a tag. A cabinet against a wall overlapped 85% and stays two tags. Each box set
+aside is logged (`[scan] one box under two labels in kf 16: kept "cabinet" 0.88, set aside "picture" 0.88`).
 Each box becomes a ray from the camera's pose through its centre. On a phone or tablet the keyframe carries its own depth
 map (`CapturedFrame.Depth`), and `DepthPlacement` places the box from it first: the 30th percentile of the measured depths in
 the middle of the box (the whole box when the middle has too little), along the ray, as `placement: depth`. Otherwise, or

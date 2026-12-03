@@ -276,15 +276,17 @@ namespace Companion.Apps.Compass.Tests.PlayMode
                 var kinds = new HashSet<string>(input["eventTypes"].Items.Select(k => k.AsString()));
                 events = events.Where(e => kinds.Contains(e.EventType));
             }
-            string query = input["query"].AsString();
-            if (!string.IsNullOrWhiteSpace(query))
-            {
-                string[] words = query.ToLowerInvariant().Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
-                events = events.Where(e => words.All(w => (e.Title + " " + e.LocationName).ToLowerInvariant().Split(' ').Any(t => t.StartsWith(w, StringComparison.Ordinal))));
-            }
+            // Memory's "Where": an event at a place whose name holds one of `places` (ILIKE '%…%', so ignoring case; the
+            // escapes are undone here) OR inside the box. Either alone narrows; the two together widen, as in Memory.
+            List<string> names = input["places"].Kind == JsonKind.Array
+                ? input["places"].Items.Select(p => Unescape(p.AsString() ?? string.Empty)).ToList()
+                : new List<string>();
             JsonNode box = input["bbox"];
-            if (box.Count == 4)
-                events = events.Where(e => e.Lon >= box[0].AsDouble() && e.Lat >= box[1].AsDouble() && e.Lon <= box[2].AsDouble() && e.Lat <= box[3].AsDouble());
+            bool boxed = box.Count == 4;
+            if (names.Count > 0 || boxed)
+                events = events.Where(e =>
+                    names.Any(n => (e.LocationName ?? string.Empty).IndexOf(n, StringComparison.OrdinalIgnoreCase) >= 0) ||
+                    (boxed && e.Lon >= box[0].AsDouble() && e.Lat >= box[1].AsDouble() && e.Lon <= box[2].AsDouble() && e.Lat <= box[3].AsDouble()));
             events = input["sortOrder"].AsString() == "desc" ? events.OrderByDescending(e => e.StartUtc) : events.OrderBy(e => e.StartUtc);
             List<MemoryEventData> all = events.ToList();
             int offset = 0;
@@ -536,5 +538,8 @@ namespace Companion.Apps.Compass.Tests.PlayMode
                 ? DateTime.SpecifyKind(t, DateTimeKind.Utc)
                 : (DateTime?)null;
         }
+
+        /// <summary>A <c>places</c> pattern as the text it stands for: <c>\%</c>, <c>\_</c> and <c>\\</c> undone.</summary>
+        private static string Unescape(string pattern) => Regex.Replace(pattern, @"\\(.)", "$1");
     }
 }

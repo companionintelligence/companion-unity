@@ -248,13 +248,17 @@ namespace Companion.Geo.Unity
                 json => MemoryHistory.ParseHereBefore(json, issued), cancel);
         }
 
-        /// <summary>Events with a place matching words, near a point, Memory's best matches first.</summary>
-        public Task<MemoryAnswer<EventPage>> SearchAsync(string query, GeoPoint here, double radiusM, DateTime? sinceUtc = null, DateTime? untilUtc = null,
+        /// <summary>
+        /// Events at a place whose name holds <paramref name="words"/>, within <paramref name="radiusM"/> of a point, newest
+        /// first: Memory is asked for a page of the name's matches wherever they are, and those near enough are kept
+        /// (<see cref="MemoryHistory.BuildSearchRequest"/> says why).
+        /// </summary>
+        public Task<MemoryAnswer<EventPage>> SearchAsync(string words, GeoPoint here, double radiusM, DateTime? sinceUtc = null, DateTime? untilUtc = null,
             IEnumerable<string> eventTypes = null, int first = 20, CancellationToken cancel = default)
         {
             DateTime issued = UtcNow();
-            return QueryAsync(MemoryHistory.BuildSearchRequest(query, here.LatitudeDeg, here.LongitudeDeg, radiusM, sinceUtc, untilUtc, eventTypes, first),
-                json => MemoryHistory.ParseEvents(json, issued), cancel);
+            return QueryAsync(MemoryHistory.BuildSearchRequest(words, sinceUtc, untilUtc, eventTypes),
+                json => MemoryHistory.WithinRadius(MemoryHistory.ParseEvents(json, issued), here.LatitudeDeg, here.LongitudeDeg, radiusM, first), cancel);
         }
 
         /// <summary>The kinds of event the user's Memory has ("photo", "visited", …).</summary>

@@ -109,7 +109,9 @@ for good.
 **Home > Search** opens the system keyboard (a headset's or a phone's). It looks in two places:
 - the names of the places around, from every source fetched whatever the filters show, matching the starts of words
   and ignoring accents;
-- your Memory (`search` with `prefix`, a location, and the filters' radius, time range and kinds).
+- your Memory: the events at a place whose name holds the words (`search` with `places`), newest first, within the
+  filters' time range and kinds. Memory would take an event by its place's name *or* inside a box, so no box goes with
+  the words: Compass asks for 100 and keeps those within the filters' radius.
 
 Results say how far and which way (16 points of the compass). Picking one selects it:
 - its pin is highlighted, and a memory that had no pin gets one;
@@ -220,9 +222,11 @@ sent once more; a token still refused after that is not renewed again, so the Po
 spent call after call.
 
 **What it can read:** Memory reads a Portal token with its read-only `history` scope: history, places and photos, not
-`mapPins` or `eventTypes`. Compass asks for the places (`placesNear`) and the pins in documents of their own, so a
-refusal of one leaves the other; when `mapPins` is refused (FORBIDDEN), the pins come from `search` (`hasLocation`, the
-box, newest first, 100 at a time instead of 300) until the credentials change. The list of kinds in Filters needs a
+`mapPins` or `eventTypes`, and no filter on what the scope may not read, such as `query`, which also looks in
+descriptions and photos. So Search sends the words as `places`, which matches place names only. Compass asks for the
+places (`placesNear`) and the pins in documents of their own, so a refusal of one leaves the other; when `mapPins` is
+refused (FORBIDDEN), the pins come from `search` (`hasLocation`, the box, newest first, 100 at a time instead of 300)
+until the credentials change. The list of kinds in Filters needs a
 Memory key. Photos are fetched from `/static` with no credentials, as with a key.
 
 **With a key as well:** while signed in, the Memory of the sign-in is read; a Memory address and key typed in Settings or

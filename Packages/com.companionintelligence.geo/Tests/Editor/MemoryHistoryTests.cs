@@ -128,22 +128,59 @@ namespace Companion.Geo.Tests
         }
 
         [Test]
-        public void ASearch_AsksForWordsWithAPlace_AroundThePoint_WithinTheFilters()
+        public void ASearch_SendsTheWordsAsAPlaceName_WithNoQueryOrBox_WithinTheFilters()
         {
             var start = new DateTime(2026, 11, 22, 8, 0, 0, DateTimeKind.Utc);
-            JsonNode input = Variables(MemoryHistory.BuildSearchRequest("pala", PalaceLat, PalaceLon, 1000, start, start.AddDays(7), new[] { "photo" }))["input"];
-            Assert.AreEqual("pala", input["query"].AsString());
-            Assert.IsTrue(input["prefix"].AsBool(), "a word's start finds it");
+            JsonNode input = Variables(MemoryHistory.BuildSearchRequest("pala", start, start.AddDays(7), new[] { "photo" }))["input"];
+            Assert.AreEqual(1, input["places"].Count);
+            Assert.AreEqual("pala", input["places"][0].AsString(), "Memory finds it anywhere in a place's name");
+            Assert.IsTrue(input["query"].IsMissing && input["prefix"].IsMissing, "no query: it reads descriptions and photos too");
+            Assert.IsTrue(input["bbox"].IsMissing && input["areas"].IsMissing, "no box: Memory takes an event by its name OR in a box");
             Assert.IsTrue(input["hasLocation"].AsBool());
-            Assert.AreEqual("relevance", input["sortBy"].AsString());
-            Assert.AreEqual(4, input["bbox"].Count);
-            Assert.AreEqual(1000, Geodesy.HaversineDistanceM(PalaceLat, PalaceLon, input["bbox"][3].AsDouble(), PalaceLon), 5, "the filters' radius");
+            Assert.AreEqual("event", input["includeTypes"][0].AsString());
+            Assert.AreEqual("time", input["sortBy"].AsString());
+            Assert.AreEqual("desc", input["sortOrder"].AsString());
+            Assert.AreEqual(MemoryHistory.MaxPageSize, input["first"].AsInt(0), "a whole page, of which those near enough are kept");
             Assert.AreEqual("2026-11-22T08:00:00.000Z", input["startTime"].AsString());
             Assert.AreEqual("photo", input["eventTypes"][0].AsString());
 
-            input = Variables(MemoryHistory.BuildSearchRequest("pala", PalaceLat, PalaceLon, 1000))["input"];
+            input = Variables(MemoryHistory.BuildSearchRequest("pala"))["input"];
             Assert.IsTrue(input["startTime"].IsMissing && input["eventTypes"].IsMissing, "no time or kinds: no filter");
         }
+
+        [Test]
+        public void TheWordsSearched_StandForThemselves_NotForAnyText()
+        {
+            JsonNode places = Variables(MemoryHistory.BuildSearchRequest("  50%  off_now \\ "))["input"]["places"];
+            Assert.AreEqual("50\\% off\\_now \\\\", places[0].AsString(), "%, _ and \\ escaped; runs of spaces made one");
+        }
+
+        [Test]
+        public void ASearchByName_KeepsTheEventsWithinTheRadius_InMemorysOrder()
+        {
+            var events = new List<MemoryEvent>
+            {
+                At("far", PalaceLat + 0.02, PalaceLon), // about 2.2 km north
+                At("here", PalaceLat, PalaceLon),
+                new MemoryEvent("nowhere"),
+                At("near", PalaceLat + 0.008, PalaceLon), // about 890 m north
+            };
+            var answer = new MemoryAnswer<EventPage>(new EventPage(events, "cursor-1", true, 40), "one source failed");
+
+            MemoryAnswer<EventPage> kept = MemoryHistory.WithinRadius(answer, PalaceLat, PalaceLon, 1000, 20);
+            Assert.AreEqual(new[] { "here", "near" }, kept.Value.Events.Select(e => e.Id).ToArray());
+            Assert.AreEqual(2, kept.Value.TotalCount, "a count of those kept, not of the matches anywhere");
+            Assert.IsFalse(kept.Value.HasNextPage, "Memory's cursor would skip what was dropped");
+            Assert.IsNull(kept.Value.EndCursor);
+            Assert.AreEqual("one source failed", kept.Error, "a partial answer stays partial");
+
+            Assert.AreEqual(new[] { "here" }, MemoryHistory.WithinRadius(answer, PalaceLat, PalaceLon, 1000, 1).Value.Events.Select(e => e.Id).ToArray(),
+                "at most first");
+            MemoryAnswer<EventPage> failed = MemoryAnswer<EventPage>.Failed("Memory did not answer");
+            Assert.AreSame(failed, MemoryHistory.WithinRadius(failed, PalaceLat, PalaceLon, 1000, 20));
+        }
+
+        private static MemoryEvent At(string id, double latDeg, double lonDeg) => new MemoryEvent(id) { LatitudeDeg = latDeg, LongitudeDeg = lonDeg };
 
         [Test]
         public void TheKindsOfEvent_ComeSorted_WithoutBlanksOrRepeats()

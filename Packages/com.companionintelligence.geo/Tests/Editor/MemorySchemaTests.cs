@@ -66,8 +66,7 @@ namespace Companion.Geo.Tests
             yield return CiServerMemories.BuildPinsSearchRequest(37.8047, -122.443, 5000);
             yield return CiServerMemories.BuildPinsSearchRequest(37.8047, -122.443, 5000, day.ToUniversalTime(), day.AddDays(1).ToUniversalTime(),
                 new[] { "photo" });
-            yield return MemoryHistory.BuildSearchRequest("palace", 37.8029, -122.4484, 5000, day.ToUniversalTime(), day.AddDays(1).ToUniversalTime(),
-                new[] { "visited" });
+            yield return MemoryHistory.BuildSearchRequest("palace", day.ToUniversalTime(), day.AddDays(1).ToUniversalTime(), new[] { "visited" });
             yield return MemoryHistory.BuildEventTypesRequest();
             yield return CiServerMemories.BuildLatestPositionRequest(day.ToUniversalTime());
         }

@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using Companion.Core.Settings;
 using UnityEngine;
@@ -62,6 +63,10 @@ namespace Companion.Capture
         /// (profile.ArDepthImage) and kept on the device, to place what the detector finds in that picture; null where
         /// there is none.
         private ArDepthReader _arDepth;
+        /// The step at the start of a scan that asks for movement until depth is measured; it looks at the newest map
+        /// five times a second.
+        private readonly DepthStartStep _depthStep = new DepthStartStep();
+        private float _nextDepthLook;
         private DevicePose _pose;
         private KeyframeGate _gate;
         private LocalSessionRecorder _local;
@@ -132,6 +137,13 @@ namespace Companion.Capture
         /// Foundation does not say lacks depth (ArDepthReader.DepthExpected). The detector then waits for a keyframe whose
         /// map is measured (DetectorDepthWait, in the perception package).
         public bool KeyframesCarryDepth => _arDepth != null && _arDepth.DepthExpected;
+
+        /// The step at the start of a scan where keyframes carry depth (DepthStartStep): Moving while the person is asked
+        /// to move the device slowly from side to side, then Ready once depth is measured, or Slow when it has not come.
+        public DepthStepState DepthStep => _depthStep.State;
+
+        /// How much of the newest depth map the step last saw measured, 0 to 1.
+        public double DepthStepShare => _depthStep.Share;
 
         /// Whether ResaveScan would start now: a scan to send, nothing else uploading, and a server that can be reached.
         public bool CanResave
@@ -218,6 +230,7 @@ namespace Companion.Capture
             if (_phase != Phase.Recording) return;
             _phase = Phase.Finalizing;
             _gate.End();
+            _depthStep.End();
             _depth?.SetActive(false);
             if (_arDepth != null)
             {
@@ -252,6 +265,7 @@ namespace Companion.Capture
             _sessionId = null;
             _lastSessionId = target;
             _gate?.End();
+            _depthStep.End();
             _depth?.SetActive(false);
             _arDepth?.SetActive(false);
             client?.CancelUploads();
@@ -366,6 +380,10 @@ namespace Companion.Capture
             }
             BeginRecording(sessionId, client);
             SetStatus("recording: session " + sessionId);
+            if (_depthStep.State == DepthStepState.Moving)
+            {
+                SetStatus("move the device slowly from side to side: depth is measured from the movement, and tags wait for it");
+            }
         }
 
         /// Stops and starts the AR camera manager so its provider checks its permission again. On Quest this takes the
@@ -397,7 +415,27 @@ namespace Companion.Capture
             _gate.Begin();
             _depth?.SetActive(client != null);
             _arDepth?.SetActive(client != null);
+            _depthStep.Begin(Time.realtimeSinceStartup, KeyframesCarryDepth);
+            _nextDepthLook = 0f;
             _phase = Phase.Recording;
+        }
+
+        /// The step at the start of the scan changed: say so on the screen and in the log.
+        private void DepthStepChanged()
+        {
+            string share = Mathf.RoundToInt((float)_depthStep.Share * 100f) + "%";
+            if (_depthStep.State == DepthStepState.Ready)
+            {
+                Debug.Log("[scan] depth was measured " + _depthStep.ReadyAfter.ToString("0.0", CultureInfo.InvariantCulture) +
+                          " s after Start, over " + share + " of the view");
+                SetStatus("depth measured: tags are placed from it");
+            }
+            else if (_depthStep.State == DepthStepState.Slow)
+            {
+                Debug.Log("[scan] no measured depth " + DepthStartStep.SlowAfterSeconds.ToString("0", CultureInfo.InvariantCulture) +
+                          " s after Start (the newest map " + share + " measured)");
+                SetStatus("depth is slow here: keep moving slowly; tags may be less exact until it comes");
+            }
         }
 
         /// The frame source and the pose reader for this device. The lens pose comes from Camera2 where it is reported
@@ -492,6 +530,11 @@ namespace Companion.Capture
                 OriginChanges++;
                 _gate.OriginChanged(now);
                 SetStatus("the tracking origin moved (recentred): keyframes from here are epoch " + _gate.Epoch);
+            }
+            if (_depthStep.Watching && _arDepth != null && now >= _nextDepthLook)
+            {
+                _nextDepthLook = now + 0.2f;
+                if (_depthStep.Observe(now, _arDepth.MeasuredShareNow())) DepthStepChanged();
             }
             if (!_pose.TryGetCameraPose(out PoseF pose, out PoseF head, out bool tracked)) tracked = false;
             if (tracked && now >= _nextPathSample)

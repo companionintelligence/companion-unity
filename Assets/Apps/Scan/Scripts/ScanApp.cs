@@ -1343,6 +1343,7 @@ namespace Companion.Apps.Scan
                 Export = _pinner.Export,
                 FinalizeFailed = _capture.LastFinalizeFailed,
                 ServerReachable = PosesOnly || _health.Current == ScanServerHealth.State.Unknown ? (bool?)null : _health.IsReachable,
+                DepthReady = _capture.DepthStep == DepthStepState.Ready,
             });
         }
 
@@ -1407,11 +1408,21 @@ namespace Companion.Apps.Scan
                     break;
             }
             string line = prefix + _status.Value(row);
+            StatusTone tone = _status.Tone(row);
             int objects = _pinner.Book.Listed().Count();
-            if (phase == ScanCapture.Phase.Recording && objects > 0) line += " · " + objects + (objects == 1 ? " object" : " objects");
-            _dock.SetState(_status.Badge, _status.BadgeTone, line, _status.Tone(row));
+            if (phase == ScanCapture.Phase.Recording && _capture.DepthStep == DepthStepState.Moving)
+            {
+                // The step at the start of a scan: the chip asks for movement until depth is measured (DepthStartStep).
+                line = DepthStepLine;
+                tone = StatusTone.Busy;
+            }
+            else if (phase == ScanCapture.Phase.Recording && objects > 0) line += " · " + objects + (objects == 1 ? " object" : " objects");
+            _dock.SetState(_status.Badge, _status.BadgeTone, line, tone);
             _dock.ShowMessage(LatestMessage(), Time.unscaledTime);
         }
+
+        /// The chip's line while the step at the start of a scan asks for movement (ScanCapture.DepthStep is Moving).
+        internal const string DepthStepLine = "Move slowly side to side to measure depth";
 
         private static string StartLabel(ScanCapture.Phase phase)
         {

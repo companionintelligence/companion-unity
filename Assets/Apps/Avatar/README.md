@@ -12,6 +12,7 @@ folder holds only what the Avatar app uses: its scene, app UI and config. The in
 | `Scripts/AvatarApp.cs` | Start-up: the transport policy, the first-run AI notice, the avatar placed in front of the user, push-to-talk, the main panel (a phone's is `AvatarPhoneDock`). |
 | `Scripts/AvatarPhoneDock.cs` | A phone's or tablet's main screen: status, transcript, the typed question and the button bar, around the avatar. |
 | `Scripts/AvatarSettingsPanel.cs` | The settings, on core's world-space UI: the avatar row (`AvatarStylePreference`), the Companion Account row (core's sign-in page), then the rows of `AiSettingsModel`. |
+| `Editor/AvatarBuildHooks.cs` | What an iOS build adds: replies from the loudspeaker after the microphone, a build number, the encryption flag, the local-network text and the app's privacy manifest (`Editor/iOS/PrivacyInfo.xcprivacy`). |
 | `Editor/OrbPreviewCapture.cs` | Renders the Green Orb at rest, listening, thinking and speaking to PNG files (Companion > Avatar > Capture orb preview). |
 | `Tests/Editor` | The scene's wiring, the config (no server address) and the transcript. |
 | `Tests/PlayMode` | The account row and page, the talk hint, and the phone layout. |
@@ -22,7 +23,8 @@ Rebuild the scene and the config assets:
 Unity -batchmode -quit -projectPath . -executeMethod Companion.Avatar.EditorTools.AvatarSceneBuilder.Build
 ```
 
-Build for a device with the core builder, for example `tools/build.sh avatar quest3 Builds/avatar-quest3`.
+Build for a device with the core builder, for example `tools/build.sh avatar quest3 Builds/avatar-quest3`. An iOS
+build's number is `COMPANION_BUILD_NUMBER` (else 1); its version is the project's.
 
 ## Using it
 

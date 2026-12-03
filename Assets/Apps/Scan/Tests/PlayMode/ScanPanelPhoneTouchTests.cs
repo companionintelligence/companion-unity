@@ -262,12 +262,19 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             app.Pinner.Book.Resavable = true;
             app.ShowTagForTests(tag);
             yield return WaitForARefresh();
-            Button window = ScanTestScene.FindButton("Label window");
-            Assert.IsNotNull(window, "the tag page has the label buttons");
-            Assert.IsTrue(window.interactable, "after Stop the tag's buttons work: the changed scan is sent again");
-            Assert.IsTrue(ScanTestScene.FindButton("Keyboard").interactable);
-            yield return Tap(window, "the window label");
+            Button type = ScanTestScene.FindButton("Row type");
+            Assert.IsNotNull(type, "the tag's sheet has its type");
+            Assert.IsTrue(type.interactable, "after Stop the tag's rows work: the changed scan is sent again");
+            Assert.IsTrue(ScanTestScene.FindButton("Row name").interactable);
+            yield return Tap(type, "the type row");
+            Assert.AreEqual("TagType", app.Page, "the type row opens the types");
+            Button window = null;
+            yield return FindTypeChip("window", b => window = b);
+            Assert.IsTrue(window.interactable);
+            yield return Tap(window, "the window type");
             Assert.AreEqual("window", item.Label, "the type changed");
+            Assert.AreEqual(LabelSource.User, item.LabelSource);
+            Assert.AreEqual("Tag", app.Page, "and the sheet is back");
 
             yield return Tap("Done");
             Assert.IsNotNull(ScanTestScene.FindButton("Start"), "Done goes back to the main page");
@@ -276,9 +283,27 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             app.Pinner.Book.Resavable = false;
             app.ShowTagForTests(tag);
             yield return WaitForARefresh();
-            Assert.IsFalse(ScanTestScene.FindButton("Label window").interactable);
-            Assert.IsFalse(ScanTestScene.FindButton("Keyboard").interactable);
+            Assert.IsFalse(ScanTestScene.FindButton("Row type").interactable);
+            Assert.IsFalse(ScanTestScene.FindButton("Row name").interactable);
             Assert.IsTrue(ScanTestScene.FindButton("Done").interactable, "Done always works");
+        }
+
+        /// A type's chip on the open type page, turning its pages (›) until it shows.
+        private IEnumerator FindTypeChip(string label, System.Action<Button> found)
+        {
+            for (int page = 0; page < 12; page++)
+            {
+                Button chip = ScanTestScene.FindButton("Label " + label);
+                if (chip != null)
+                {
+                    found(chip);
+                    yield break;
+                }
+                Button next = ScanTestScene.FindButton("Next");
+                Assert.IsTrue(next != null && next.interactable, "no " + label + " among the types");
+                yield return Tap(next, "the next types");
+            }
+            Assert.Fail("no " + label + " among the types");
         }
 
         [UnityTest]
@@ -376,8 +401,7 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             var report = new StringBuilder();
             foreach (KeyValuePair<string, IReadOnlyList<Button>> page in app.ButtonsByPage())
             {
-                if (page.Key == "Tag") app.ShowTagForTests(tag);
-                else app.ShowForTests(page.Key);
+                ScanTestScene.ShowPage(app, page.Key, tag);
                 yield return null;
                 Assert.AreEqual(page.Key, app.Page, "the " + page.Key + " page opened");
                 Assert.AreEqual(page.Key != "Main", app.Panel.CardVisible, page.Key + ": only the main page leaves the camera view open");
@@ -412,8 +436,10 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             Assert.AreEqual(app.ButtonsByPage().Values.Sum(b => b.Count), pressed.Count, "every button was tapped");
             CollectionAssert.IsSubsetOf(new[] { "Main/Start", "Main/Stop", "Main/AddTag", "Main/Detect", "Main/Settings", "Main/StatusChip",
                                                 "Status/Back", "Consent/Allow", "Consent/Decline", "Settings/Back", "Settings/EditServer",
-                                                "Settings/ResetServer", "Settings/Backend", "Settings/Withdraw", "Tag/Done", "Tag/Keyboard",
-                                                "Tag/Confirm", "Tag/Delete", "Tag/Label window", "Placing/Cancel" }, pressed);
+                                                "Settings/ResetServer", "Settings/Backend", "Settings/Withdraw", "Tag/Done", "Tag/Confirm",
+                                                "Tag/Delete", "Tag/Row type", "Tag/Row name", "TagType/Back", "TagType/Other", "TagType/Label chair",
+                                                "TagField/Back", "TagField/StepUp", "TagField/Done", "TagAdd/Back", "TagAdd/OwnField",
+                                                "TagNewType/Back", "TagNewType/Type float", "Placing/Cancel" }, pressed);
         }
 
         [UnityTest]

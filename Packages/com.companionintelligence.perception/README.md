@@ -60,7 +60,11 @@ it shows a web one:
   composition, length, width and height in mm, mass in g, volume in mL, value), a port of Companion-Scan's
   `src/shared/object-facts.ts`: `FactsNormalizer` reads the model's words ("200 x 90 x 85 cm", "about 12 kg") the way
   the web does, `ObjectFacts.FromBox` gives a measured box's sizes, and `SourcedFacts` merges by source, a person over a
-  measurement over the model. `FactsText` is the editor's one-line summary.
+  measurement over the model. `FactsText` is the editor's one-line summary. After Scan's 17 keys come Memory's other
+  fields (`purchasePrice`, `quantity`, `acquiredAt`, `acquisitionMethod`, `acquiredFrom`, `manufacturedAt`,
+  `expiresAt`, in Memory's names): the Scan server's `readFacts` leaves keys it does not know, so they travel in the
+  GLB's extras and the sidecar for Memory. A fact a person cleared stays empty (`SourcedFacts.ClearedByUser`): the
+  model saying it again does not bring it back.
 - **`Scene`**: `SceneLabels` ports `src/shared/scene-labels.ts` (COUCH is sofa, SCREEN is tv, STORAGE is cabinet).
   `SceneGraph` holds the room in the scan frame, the contract's `ScenePlane` (the normal on the pose's +Y, the outline
   in the pose's x and z, and in the scan frame), `SceneVolume` (made upright: size.y is the height) and `SceneMesh`;
@@ -75,14 +79,22 @@ it shows a web one:
   them. A tag is added only while `Recording`, and moved only then (`Move`): the place becomes the person's, so later
   sightings no longer move it or its box (the track still takes them, so no second object appears), its placement is
   `manual`, a moved track is not adopted onto a volume, and the edit (`move`) holds both places. Volumes never move.
-  Volumes take changes at any time. A new scan keeps the volumes without the last scan's
+  Volumes take changes at any time. A person also sets facts (`SetFacts`, logged as `fact` edits with the value before
+  and after), the description (`SetDescription`) and fields of their own (`SetField`, `RemoveField`, logged as `field`
+  edits): `TagFields` is their JSON, `{"<name>": {"type": "string|float|integer|date|boolean", "value": …}}`, kept
+  on the tag in the order added (a name is matched without case; Memory's own names are refused), and
+  `TagFieldMemory` is what the device remembers of them for the next tag (names and types, by kind of object, and the
+  latest texts; it never leaves the device). A track adopted onto a volume brings its fields and a person's
+  description. A new scan keeps the volumes without the last scan's
   frame references, and `Withdraw` also takes off them what the vision model said (its label, description and facts),
   keeping measured and a person's facts.
 - **`Export`**: `GlbWriter` is a small glTF 2.0 binary writer with per-node extras, which glTFast's exporter cannot write.
   `ScanExport` builds the GLB in the web exporter's layout (`room-scan` > `Floor_Ground` > `Room_Unknown` > camera path,
   `detections`, `scene-planes`, `scene-meshes`, and an estimated floor only without a floor plane), every node stamped
   with `sessionId` and `capturedAt`, detection nodes named `<safe label>_NNN` with gltf.ts's extras plus `facts`,
-  `factSources`, `aiLabel`, `labelSource`, `origin`, `placement`, `sceneObjectId` and `obb`. As in gltf.ts, only a
+  `factSources`, `aiLabel`, `labelSource`, `origin`, `placement`, `sceneObjectId` and `obb`, and for what a person
+  wrote, `descriptionSource: "user"` and `fields` (their own fields, as `TagFields` writes them; the sidecar's
+  detections and `extras.json` carry them too). As in gltf.ts, only a
   usable measured box (`scene-volume`, `scene-mesh`) gives `placeholder: false` and `dimensionsEstimated: false`; a
   `bbox-at-distance` estimate sizes the node and stays a placeholder. Plane and mesh nodes never carry `label`. Meshes
   past 200,000 vertices are in the sidecar only. The sidecar has the web's keys (no `geo*`: a Quest has no GNSS), the

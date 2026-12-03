@@ -9,6 +9,21 @@ namespace Companion.Core.Tests
         private static readonly string[] NoHosts = new string[0];
 
         [Test]
+        public void TheStandInForAMissingEndpoint_IsAValidHostThatNeverResolves()
+        {
+            // Scan's Settings showed "https://Scan server.endpoint-unavailable.invalid": a space is no host (2026-12-01).
+            string url = EndpointCheck.UnavailableUrl("Scan server");
+            Assert.AreEqual("https://scan-server.endpoint-unavailable.invalid", url);
+            Assert.IsTrue(EndpointUrl.TryParse(url, out EndpointUrl parsed, out _), "a URL the app's own parser takes");
+            Assert.AreEqual("scan-server.endpoint-unavailable.invalid", parsed.Host);
+            Assert.AreEqual("https://service.endpoint-unavailable.invalid", EndpointCheck.UnavailableUrl(" !! "));
+            Assert.AreEqual("https://detection.endpoint-unavailable.invalid", EndpointCheck.UnavailableUrl("detection"));
+            Assert.IsTrue(EndpointCheck.IsUnavailableUrl(url + "/infer"));
+            Assert.IsFalse(EndpointCheck.IsUnavailableUrl("https://scan.example.org"));
+            Assert.IsFalse(EndpointCheck.IsUnavailableUrl(null));
+        }
+
+        [Test]
         public void TryParse_BareHostDefaultsToHttps()
         {
             Assert.IsTrue(EndpointUrl.TryParse("Ollama.Example.LAN:11434", out var url, out _));

@@ -19,8 +19,9 @@ namespace Companion.Apps.Compass
     /// <see cref="MemoryHistory.HereBeforeRadiusM"/> m, newest first, and the places the user knows there); the trail
     /// for a time window, drawn on the ground (<see cref="TrailRibbon"/>) with its events as pins; and photos from the
     /// events and from Wikipedia's articles near the user.
-    /// <para>Each day's answer is kept in memory until Refresh. Everything goes through <see cref="MemoryConnection"/>
-    /// with the read-only key from Settings or the launch options; nothing here stores or shows the key.</para>
+    /// <para>Each day's answer is kept in memory until Refresh. Everything goes through <see cref="MemoryConnection"/>,
+    /// with the Companion Account's sign-in or the read-only key from Settings or the launch options; nothing here stores or
+    /// shows a key or a token.</para>
     /// </summary>
     public sealed class HistoryPages
     {
@@ -197,8 +198,7 @@ namespace Companion.Apps.Compass
             var screen = new CompassUi.Screen
             {
                 Title = "History",
-                Body = "Your history comes from your Companion Memory. Set its address and a read-only key in Settings " +
-                       "(Memory address, Memory key), or give them at launch.",
+                Body = MemoryWords.NotConfigured,
             };
             screen.Actions.Add(("Settings", _settings));
             screen.Actions.Add(("Back", Leave));
@@ -403,6 +403,9 @@ namespace Companion.Apps.Compass
 
         // ---- Here, before ----------------------------------------------------------------------------------------------------
 
+        private static string KnownPlaces(List<NearPlace> places) => string.Join(", ", places.Select(p =>
+            p.Name + (double.IsNaN(p.DistanceM) ? string.Empty : " (" + Geodesy.FormatDistance(p.DistanceM) + ")")));
+
         public void ShowHereBefore()
         {
             if (!_memory.IsConfigured)
@@ -435,9 +438,12 @@ namespace Companion.Apps.Compass
                     ? "No memories within " + Geodesy.FormatDistance(MemoryHistory.HereBeforeRadiusM) + " of here."
                     : "Memories within " + Geodesy.FormatDistance(MemoryHistory.HereBeforeRadiusM) + " of here, newest first" +
                       (_here.Events.TotalCount > events.Count ? " (the newest " + events.Count + " of " + _here.Events.TotalCount + ")" : "") + ".");
-                if (_here.Places.Count > 0)
-                    lines.Add("Places you know here: " + string.Join(", ", _here.Places.Take(3).Select(p =>
-                        p.Name + (double.IsNaN(p.DistanceM) ? string.Empty : " (" + Geodesy.FormatDistance(p.DistanceM) + ")"))) + ".");
+                // Memory's placesNear can answer with a place farther than the radius (its own area reaches here): such a
+                // place is "nearby", not "here", or the page said "within 200m" and listed Marina Green 515 m away.
+                var knownHere = _here.Places.Where(p => double.IsNaN(p.DistanceM) || p.DistanceM <= MemoryHistory.HereBeforeRadiusM).Take(3).ToList();
+                var knownNearby = _here.Places.Where(p => !double.IsNaN(p.DistanceM) && p.DistanceM > MemoryHistory.HereBeforeRadiusM).Take(3).ToList();
+                if (knownHere.Count > 0) lines.Add("Places you know here: " + KnownPlaces(knownHere) + ".");
+                if (knownNearby.Count > 0) lines.Add((knownHere.Count > 0 ? "Nearby: " : "Places you know nearby: ") + KnownPlaces(knownNearby) + ".");
                 if (_hereError != null) lines.Add("Part of the answer failed: " + _hereError);
                 int pages = PageCount(events.Count);
                 _herePage = Mathf.Clamp(_herePage, 0, pages - 1);
@@ -651,11 +657,7 @@ namespace Companion.Apps.Compass
         /// <summary>True while the panel still shows the page an answer was for (nothing else was opened since).</summary>
         private bool Still(Page page) => _page == page && _ui.ScreenVersion == _shownVersion;
 
-        private static string Explain<T>(MemoryAnswer<T> answer)
-        {
-            if (answer.IsUnauthenticated) return "your Memory refused the key. Set another in Settings > Memory key.";
-            return answer.Error ?? "no answer";
-        }
+        private string Explain<T>(MemoryAnswer<T> answer) => MemoryWords.Explain(answer, _memory);
 
         private static int PageCount(int count) => Mathf.Max(1, (count + PerPage - 1) / PerPage);
 

@@ -41,9 +41,28 @@ namespace Companion.Core.Net
         public static EndpointCheck Fail(EndpointStatus status, string source, string message, EndpointUrl url = default) =>
             new EndpointCheck(status, url, source, message);
 
-        /// <summary>A never-resolvable stand-in URL used when an endpoint is unconfigured or blocked.</summary>
-        public static string UnavailableUrl(string service) =>
-            "https://" + (string.IsNullOrEmpty(service) ? "service" : service) + ".endpoint-unavailable.invalid";
+        /// <summary>
+        /// A never-resolvable stand-in URL used when an endpoint is unconfigured or blocked. The service's name becomes one
+        /// lower-case DNS label ("Scan server" → <c>scan-server</c>): with the space it was no host at all, and Scan's
+        /// Settings showed "https://Scan server.endpoint-unavailable.invalid".
+        /// </summary>
+        public static string UnavailableUrl(string service) => "https://" + HostLabel(service) + ".endpoint-unavailable.invalid";
+
+        /// <summary>True for an address made by <see cref="UnavailableUrl"/>: no endpoint, only its stand-in.</summary>
+        public static bool IsUnavailableUrl(string url) =>
+            !string.IsNullOrEmpty(url) && url.IndexOf(".endpoint-unavailable.invalid", System.StringComparison.OrdinalIgnoreCase) >= 0;
+
+        private static string HostLabel(string service)
+        {
+            var sb = new System.Text.StringBuilder();
+            foreach (char c in (service ?? string.Empty).Trim().ToLowerInvariant())
+            {
+                if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) sb.Append(c);
+                else if (sb.Length > 0 && sb[sb.Length - 1] != '-') sb.Append('-');
+            }
+            string label = sb.ToString().Trim('-');
+            return label.Length == 0 ? "service" : label.Length > 63 ? label.Substring(0, 63).TrimEnd('-') : label;
+        }
 
         /// <summary>The endpoint URL when usable, else <see cref="UnavailableUrl"/>.</summary>
         public string UrlOrUnavailable(string service) => IsUsable ? Url.ToString() : UnavailableUrl(service);

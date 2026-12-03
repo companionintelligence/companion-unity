@@ -59,6 +59,18 @@ namespace Companion.Core.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator TheRaysReach20m_UntilAnAppAsksForMore()
+        {
+            yield return BuildRigAndPanel();
+            Assert.AreEqual(CompanionRig.DefaultRayReach, _rig.RightRay.maxRaycastDistance);
+            Assert.AreEqual(CompanionRig.DefaultRayReach, _rig.LeftRay.maxRaycastDistance);
+            // Compass asks for its farthest label's distance and a little more.
+            _rig.RayReach = 70f;
+            Assert.AreEqual(70f, _rig.RightRay.maxRaycastDistance);
+            Assert.AreEqual(70f, _rig.LeftRay.maxRaycastDistance);
+        }
+
+        [UnityTest]
         public IEnumerator TouchController_RightTrigger_ClicksTheButton()
         {
             yield return BuildRigAndPanel();

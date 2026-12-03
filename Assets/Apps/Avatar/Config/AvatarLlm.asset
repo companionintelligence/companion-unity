@@ -13,7 +13,7 @@ MonoBehaviour:
   m_Name: AvatarLlm
   m_EditorClassIdentifier: Companion.AI.Unity::Companion.AI.Unity.LlmConfig
   settings:
-    endpoint: https://beta-red.capybara-ulmer.ts.net:11443
+    endpoint: 
     host: 
     port: 11434
     useHttps: 1

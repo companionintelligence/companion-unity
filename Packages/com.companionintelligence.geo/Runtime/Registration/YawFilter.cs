@@ -32,6 +32,13 @@ namespace Companion.Geo.Registration
 
         public double SigmaDeg => HasValue ? Math.Sqrt(_varianceDeg2) : double.PositiveInfinity;
 
+        /// <summary>
+        /// The sigma of the last measurement taken, degrees. <see cref="SigmaDeg"/> shrinks as if measurements were
+        /// independent, but a compass's share most of their error (the local field, its calibration), so against an
+        /// independent north such as an aim the estimate is worth no more than one of them.
+        /// </summary>
+        public double LastMeasurementSigmaDeg { get; private set; } = double.PositiveInfinity;
+
         /// <summary>Accepted and refused measurements since the last reset, for diagnostics.</summary>
         public int Accepted { get; private set; }
         public int Refused { get; private set; }
@@ -42,6 +49,7 @@ namespace Companion.Geo.Registration
             _refusals = 0;
             Accepted = 0;
             Refused = 0;
+            LastMeasurementSigmaDeg = double.PositiveInfinity;
         }
 
         /// <summary>The variance at a later time, without a measurement.</summary>
@@ -62,7 +70,7 @@ namespace Companion.Geo.Registration
             double r = sigmaDeg * sigmaDeg;
             if (!HasValue)
             {
-                Start(measuredDeg, r, timeS);
+                Start(measuredDeg, sigmaDeg, timeS);
                 return true;
             }
 
@@ -74,7 +82,7 @@ namespace Companion.Geo.Registration
                 Refused++;
                 if (_refusals >= RestartAfterRefusals)
                 {
-                    Start(measuredDeg, r, timeS);
+                    Start(measuredDeg, sigmaDeg, timeS);
                     return true;
                 }
                 return false;
@@ -85,14 +93,16 @@ namespace Companion.Geo.Registration
             _varianceDeg2 = (1 - k) * p;
             _timeS = Math.Max(_timeS, timeS);
             _refusals = 0;
+            LastMeasurementSigmaDeg = sigmaDeg;
             Accepted++;
             return true;
         }
 
-        private void Start(double yawDeg, double varianceDeg2, double timeS)
+        private void Start(double yawDeg, double sigmaDeg, double timeS)
         {
             _yawDeg = Angles.Wrap180(yawDeg);
-            _varianceDeg2 = varianceDeg2;
+            _varianceDeg2 = sigmaDeg * sigmaDeg;
+            LastMeasurementSigmaDeg = sigmaDeg;
             _timeS = timeS;
             _refusals = 0;
             HasValue = true;

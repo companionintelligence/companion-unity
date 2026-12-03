@@ -109,7 +109,9 @@ for good.
 **Home > Search** opens the system keyboard (a headset's or a phone's). It looks in two places:
 - the names of the places around, from every source fetched whatever the filters show, matching the starts of words
   and ignoring accents;
-- your Memory (`search` with `prefix`, a location, and the filters' radius, time range and kinds).
+- your Memory: the events at a place whose name holds the words (`search` with `places`), newest first, within the
+  filters' time range and kinds. Memory would take an event by its place's name *or* inside a box, so no box goes with
+  the words: Compass asks for 100 and keeps those within the filters' radius.
 
 Results say how far and which way (16 points of the compass). Picking one selects it:
 - its pin is highlighted, and a memory that had no pin gets one;
@@ -133,8 +135,9 @@ Each place is drawn by its distance along the ground (`PlaceLabel`):
 (`PlaceLabel.CardWidthDeg`). Each level of a stack stands 4.2° above the one below (`StackStepDeg`), measured as an
 angle rather than in metres, so cards at different distances and in different bands never cover each other. A label
 takes the lowest level that no label close to it holds. A crowded bearing keeps the selected place first, then
-memories, then Wikipedia, then OpenStreetMap, nearest first (`SelectionOptions.PreferredId`). A stacked card has a
-leader line down to where its own card would stand.
+memories, then Wikipedia, then OpenStreetMap, nearest first (`SelectionOptions.PreferredId`). A selected place the
+filters or the radius leave out keeps its pin too, at the lowest level its neighbours leave free
+(`PlaceSelection.LowestFreeStack`). A stacked card has a leader line down to where its own card would stand.
 
 **Pressing a label:** on Home, Aim at a place and an aim page, pressing a label or a pin's card aims at that place (a
 place too close for the position's accuracy is refused, and Home says why). The hands' rays reach 70 m in Compass (the
@@ -196,9 +199,11 @@ key is never logged. An empty key removes it.
 
 Home > Settings > Companion Account signs in to the CI Portal with a code (core's `PortalSignIn`, RFC 8628's device
 grant; client id `companion-unity-compass`), on Compass's own page (`PortalAccountPage`: core's `AccountPage` draws the
-Scan server's sign-in only). The page shows the Portal's address and the code, how long the code lasts and its QR code
-beside them, with New code and Cancel; a phone also has Open link, which opens the Portal's page in the browser. Signed
-in, it shows the account and the Memory read, with Sign out (and Find my Memory when none was found).
+Scan server's sign-in only). The page shows the Portal's address (an https one without `https://`, as it is typed) and
+the code, how long the code lasts and, under them, its QR code, with New code and Cancel; a phone also has Open link,
+which opens the Portal's page in the browser. Signed in, it shows the account and the Memory read, with Sign out (and
+Find my Memory when none was found). Each state's text fits the panel, which cuts a body off past about nine lines;
+`CompassScreenshotTests` checks that on a Quest and a phone.
 
 **Which Portal:** the `portalUrl` launch option, else core's order for `Companion.Url.Portal` (PlayerPrefs, where
 Settings > Companion Account > Portal address keeps a typed one, then `COMPANION_PORTAL_URL`, then the build's file,
@@ -218,9 +223,11 @@ sent once more; a token still refused after that is not renewed again, so the Po
 spent call after call.
 
 **What it can read:** Memory reads a Portal token with its read-only `history` scope: history, places and photos, not
-`mapPins` or `eventTypes`. Compass asks for the places (`placesNear`) and the pins in documents of their own, so a
-refusal of one leaves the other; when `mapPins` is refused (FORBIDDEN), the pins come from `search` (`hasLocation`, the
-box, newest first, 100 at a time instead of 300) until the credentials change. The list of kinds in Filters needs a
+`mapPins` or `eventTypes`, and no filter on what the scope may not read, such as `query`, which also looks in
+descriptions and photos. So Search sends the words as `places`, which matches place names only. Compass asks for the
+places (`placesNear`) and the pins in documents of their own, so a refusal of one leaves the other; when `mapPins` is
+refused (FORBIDDEN), the pins come from `search` (`hasLocation`, the box, newest first, 100 at a time instead of 300)
+until the credentials change. The list of kinds in Filters needs a
 Memory key. Photos are fetched from `/static` with no credentials, as with a key.
 
 **With a key as well:** while signed in, the Memory of the sign-in is read; a Memory address and key typed in Settings or

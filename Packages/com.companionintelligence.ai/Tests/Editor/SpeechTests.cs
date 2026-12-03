@@ -41,9 +41,9 @@ namespace Companion.AI.Tests
         [Test]
         public void SelfHosted_AppendsTheOpenAiCompatiblePaths()
         {
-            _speech.selfHostedBaseUrl = "https://beta-red.capybara-ulmer.ts.net:18000";
-            Assert.AreEqual("https://beta-red.capybara-ulmer.ts.net:18000/v1/audio/transcriptions", _speech.ResolveSttEndpoint(false, NoHosts).Url.ToString());
-            Assert.AreEqual("https://beta-red.capybara-ulmer.ts.net:18000/v1/audio/speech", _speech.ResolveTtsEndpoint(false, NoHosts).Url.ToString());
+            _speech.selfHostedBaseUrl = "https://speech.example.ts.net:18000";
+            Assert.AreEqual("https://speech.example.ts.net:18000/v1/audio/transcriptions", _speech.ResolveSttEndpoint(false, NoHosts).Url.ToString());
+            Assert.AreEqual("https://speech.example.ts.net:18000/v1/audio/speech", _speech.ResolveTtsEndpoint(false, NoHosts).Url.ToString());
 
             _speech.selfHostedBaseUrl = "https://hub.example.lan/api";
             Assert.AreEqual("https://hub.example.lan/api/v1/audio/transcriptions", _speech.ResolveSttEndpoint(false, NoHosts).Url.ToString());

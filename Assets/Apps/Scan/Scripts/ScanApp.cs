@@ -729,11 +729,11 @@ namespace Companion.Apps.Scan
 
         private void OnStart()
         {
-            // No address is built in. With none usable there is nothing to ask about, and the consent page would name a
-            // stand-in server. A device that only keeps its poses needs no server.
-            if (!PosesOnly && !_capture.Client.IsUsable)
+            // No address is built in, and with none set there is nothing to ask about. One that is set but cannot be used is
+            // asked about as before, and the consent page says so. A device that only keeps its poses needs no server.
+            if (!PosesOnly && _endpoints.Resolve(CompanionService.ScanServer).Status == EndpointStatus.NotConfigured)
             {
-                _notice = "no usable Scan server: set it in Settings with Type address";
+                _notice = "no Scan server is set: set it in Settings with Type address";
                 Refresh();
                 return;
             }
@@ -1672,10 +1672,19 @@ namespace Companion.Apps.Scan
             if (!posesOnly)
             {
                 foreach (string line in ScanConsent.Details) sb.AppendLine(line);
-                sb.AppendLine("Server: " + _capture.ServerAddress);
+                // Start opens this page whatever the server's state, and it named the stand-in address
+                // (https://scan-server.endpoint-unavailable.invalid) when none was usable (code review of #27, 2026-12-02).
+                sb.AppendLine("Server: " + ServerShown(_endpoints.Resolve(CompanionService.ScanServer), "not usable (Settings says why)"));
             }
             _panel.Body.text = sb.ToString();
         }
+
+        /// <summary>
+        /// The Scan server as a page names it: its address when it is usable, else "not set" or <paramref name="notUsable"/>.
+        /// Never the stand-in address a refused or missing server gets.
+        /// </summary>
+        private string ServerShown(EndpointCheck check, string notUsable) =>
+            check.IsUsable ? _capture.ServerAddress : check.Status == EndpointStatus.NotConfigured ? "not set" : notUsable;
 
         private void RefreshSettings()
         {
@@ -1683,8 +1692,8 @@ namespace Companion.Apps.Scan
             _panel.Title.text = "Settings";
             EndpointCheck check = _endpoints.Resolve(CompanionService.ScanServer);
             string source = check.Source == ConfigOverrides.SourceAsset && _serverFromBuild ? "this build" : check.Source == ConfigOverrides.SourcePlayerPrefs ? "typed in this app" : check.Source;
-            // Never the stand-in address a refused or missing server gets: the lines below say why there is none.
-            sb.AppendLine("Scan server: " + (check.IsUsable ? _capture.ServerAddress : check.Status == EndpointStatus.NotConfigured ? "not set" : "not usable (see below)"));
+            // The lines below say why there is none.
+            sb.AppendLine("Scan server: " + ServerShown(check, "not usable (see below)"));
             sb.AppendLine("From: " + source);
             sb.AppendLine("Connection: " + _health.Describe());
             if (!check.IsUsable) sb.AppendLine(check.ToString());

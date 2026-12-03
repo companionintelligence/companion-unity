@@ -163,7 +163,14 @@ namespace Companion.AI.Tests
             var llm = Row(model, SettingId.LlmEndpoint);
             Assert.AreEqual(AiSettingsModel.NotSet, llm.Value);
             Assert.IsTrue(llm.IsWarning);
-            Assert.IsTrue(Row(model, SettingId.SpeechServer).IsWarning);
+            var speech = Row(model, SettingId.SpeechServer);
+            Assert.IsTrue(speech.IsWarning);
+            // No server ships with an app, so an unset row says what to type, not where a developer could set it.
+            foreach (var row in new[] { llm, speech })
+            {
+                StringAssert.StartsWith("Edit to type your", row.Detail);
+                StringAssert.DoesNotContain("PlayerPrefs", row.Detail);
+            }
             Assert.AreEqual("off", Row(model, SettingId.CloudOptIn).Value);
             StringAssert.Contains("https only", Row(model, SettingId.DevCleartextHosts).Detail);
             Assert.AreEqual(SettingId.ReportReply, model.BuildRows()[0].Id, "the report row is first");
@@ -173,15 +180,15 @@ namespace Companion.AI.Tests
         [Test]
         public void ConfiguredBackends_ShowWhereTheyComeFrom()
         {
-            _config.Llm.endpoint = "https://beta-red.capybara-ulmer.ts.net:11443";
-            _config.Speech.selfHostedBaseUrl = "https://beta-red.capybara-ulmer.ts.net:18000";
+            _config.Llm.endpoint = "https://llm.example.ts.net:11443";
+            _config.Speech.selfHostedBaseUrl = "https://speech.example.ts.net:18000";
             var model = Release();
             var llm = Row(model, SettingId.LlmEndpoint);
             Assert.IsFalse(llm.IsWarning);
             StringAssert.Contains(Companion.Core.Settings.ConfigOverrides.SourceAsset, llm.Detail);
             StringAssert.Contains("/v1/audio/transcriptions", Row(model, SettingId.SpeechServer).Detail);
             Assert.IsFalse(_config.NeedsSetup(false, NoHosts));
-            Assert.AreEqual("https://beta-red.capybara-ulmer.ts.net:11443", model.BeginTextEntry(SettingId.LlmEndpoint).InitialText);
+            Assert.AreEqual("https://llm.example.ts.net:11443", model.BeginTextEntry(SettingId.LlmEndpoint).InitialText);
             Assert.IsTrue(model.BeginTextEntry(SettingId.LlmEndpoint).Url);
         }
 

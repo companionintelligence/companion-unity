@@ -247,8 +247,9 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             _app.TypedSearchForTests("palace");
             yield return Until(() => ListNames().Any(n => n.StartsWith("Photo at Palac", StringComparison.Ordinal)), 5f, "Memory's results");
             FakeMemoryServer.Request asked = _server.Operations("CompanionCompassSearch").Last();
-            Assert.AreEqual("palace", asked.Variables["input"]["query"].AsString());
-            Assert.AreEqual(4, asked.Variables["input"]["bbox"].Count, "around the user");
+            Assert.AreEqual("palace", asked.Variables["input"]["places"][0].AsString(), "the words, as a place name");
+            Assert.IsTrue(asked.Variables["input"]["query"].IsMissing, "no query, which a CI Portal sign-in may not send");
+            Assert.IsTrue(asked.Variables["input"]["bbox"].IsMissing, "no box, which Memory would take as well as the name: the radius is kept in Compass");
             StringAssert.StartsWith("Wiki Palace · ", ListNames()[0], "the place around first");
 
             yield return Press(ListButtons()[0]);

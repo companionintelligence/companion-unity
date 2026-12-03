@@ -6,6 +6,7 @@ using System.IO;
 using System.Linq;
 using Companion.Core.Auth;
 using Companion.Core.Devices;
+using Companion.Core.Net;
 using Companion.Core.Settings;
 using Companion.Core.Tests.PlayMode;
 using Companion.Core.UI;
@@ -22,9 +23,10 @@ using UnityEngine.UI;
 namespace Companion.Apps.Compass.Tests.PlayMode
 {
     /// <summary>
-    /// Pictures of Compass's pages, from synthetic data only (<see cref="FakeMemoryServer"/>, public landmarks): on a
-    /// Quest 3 rig, seen from the viewer's eye by a camera of its own, and on a phone's screen through core's screen test
-    /// surface (<see cref="WorldUi.ScreenForTests"/>, a 6.4 inch phone held upright). They are written as PNGs under
+    /// Pictures of Compass's pages, from synthetic data only (<see cref="FakeMemoryServer"/>, core's <see cref="FakePortal"/>
+    /// for the Companion Account, public landmarks): on a Quest 3 rig, seen from the viewer's eye by a camera of its own,
+    /// and on a phone's screen through core's screen test surface (<see cref="WorldUi.ScreenForTests"/>, a 6.4 inch phone
+    /// held upright). They are written as PNGs under
     /// <c>COMPASS_SCREENSHOT_DIR</c> when it is set; either way each picture must show the page (it is not one colour).
     /// </summary>
     public class CompassScreenshotTests : InputTestFixture
@@ -39,6 +41,8 @@ namespace Companion.Apps.Compass.Tests.PlayMode
         private CompassSettings _compass;
         private CompassApp _app;
         private ScreenTestSurface _surface;
+        private FakePortal _portal;
+        private PortalWithMemories _portalLists;
         private readonly List<string> _written = new List<string>();
 
         public override void Setup()
@@ -76,6 +80,7 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             GeoWeb.TransportForTests = null;
             PhotoViewer.OpenUrl = Application.OpenURL;
             CompassApp.PortalTransportForTests = null;
+            CompassApp.PortalSettingsForTests = null;
             ConfigOverrides.ResetToDefaults();
             if (_written.Count > 0) Debug.Log("[CompassScreenshots] wrote " + _written.Count + " pictures:\n" + string.Join("\n", _written));
             base.TearDown();
@@ -234,6 +239,78 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             yield return Press("Back");
             yield return Press("Position");
             yield return CaptureShown(device, "26-position-with-ground-and-depth");
+        }
+
+        [UnityTest]
+        public IEnumerator AccountPages_OnAQuest()
+        {
+            yield return StartCompassSignedOut(CompanionDevice.Quest3);
+            yield return WalkTheAccountPages("quest", CaptureQuest);
+        }
+
+        [UnityTest]
+        public IEnumerator AccountPages_OnAPhone()
+        {
+            yield return StartCompassSignedOut(CompanionDevice.AndroidPhone);
+            yield return WalkTheAccountPages("phone", CapturePhone);
+        }
+
+        /// <summary>
+        /// Settings > Companion Account from no CI Portal address to the Memory read with the sign-in: the page asking for
+        /// an address, the code and its QR code, signed in for a Memory the Portal does not list (Find my Memory), signed in
+        /// with it found, and Settings after.
+        /// </summary>
+        private IEnumerator WalkTheAccountPages(string device, Func<string, string, IEnumerator> capture)
+        {
+            IEnumerator Shot(string name)
+            {
+                yield return capture(device, name);
+                AssertTheTextFits(device, name);
+            }
+
+            yield return Press("Settings");
+            yield return Shot("27-settings-not-signed-in");
+            yield return Press("Companion Account");
+            yield return Shot("28-account-no-portal-address");
+
+            _app.TypedPortalAddressForTests("portal.example.org");
+            yield return Until(() => _app.AccountPage.Qr != null, 5f, "the code and its QR code");
+            yield return Shot("29-account-code-and-qr");
+
+            _portal.Approve();
+            yield return Until(() => _app.Portal.SignedIn && _app.Portal.State == CompassPortal.MemoryState.Failed, 5f, "the sign-in, its Memory not listed");
+            yield return Shot("30-account-memory-not-found");
+
+            _portalLists.ListsTheMemory = true;
+            yield return Press("Find my Memory");
+            yield return Until(() => _app.Portal.State == CompassPortal.MemoryState.Found && _app.Memory.UsesPortalSignIn, 5f, "the Memory");
+            yield return Shot("31-account-signed-in");
+
+            yield return Press("Back");
+            yield return Shot("32-settings-signed-in");
+        }
+
+        /// <summary>
+        /// The page's text all shows. The panel cuts its body off past a greatest height, with no sign that it did (the
+        /// sign-in page lost its last lines that way), so a page keeps its text within it.
+        /// </summary>
+        private void AssertTheTextFits(string device, string name)
+        {
+            Text body = _app.Ui.Panel.Body;
+            Assert.LessOrEqual(body.preferredHeight, body.rectTransform.rect.height + 1f, name + " on " + device + ": the text is cut off:\n" + body.text);
+        }
+
+        /// <summary>Compass with no CI Portal address and no Memory yet: the Portal is core's, with the person's Memories.</summary>
+        private IEnumerator StartCompassSignedOut(CompanionDevice device)
+        {
+            // The Portal's clock is the wall clock, as the sign-in's is, so the tokens' iat and exp are real times.
+            _portal = new FakePortal { Interval = 1, PickedMemory = "dev-2", Clock = () => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() };
+            _portalLists = new PortalWithMemories(_portal) { ListsTheMemory = false };
+            CompassApp.PortalTransportForTests = _portalLists;
+            CompassApp.PortalSettingsForTests = _settings;
+            _server.AcceptsToken = token => token == _portal.LastAccessToken;
+            yield return StartCompass(device, memoryAddress: false);
+            yield return Until(() => _app.Portal.Address.Status == EndpointStatus.NotConfigured, 5f, "no CI Portal address");
         }
 
         private IEnumerator CaptureShown(string device, string name) =>
@@ -439,11 +516,11 @@ namespace Companion.Apps.Compass.Tests.PlayMode
 
         // ---- Helpers -----------------------------------------------------------------------------------------------
 
-        private IEnumerator StartCompass(CompanionDevice device)
+        private IEnumerator StartCompass(CompanionDevice device, bool memoryAddress = true)
         {
             _settings.SetString(LaunchOptions.PositionPrefsKey,
                 Palace.LatitudeDeg.ToString("R", CultureInfo.InvariantCulture) + "," + Palace.LongitudeDeg.ToString("R", CultureInfo.InvariantCulture) + ",20");
-            _settings.SetString(LaunchOptions.MemoryUrlPrefsKey, FakeMemoryServer.Origin);
+            if (memoryAddress) _settings.SetString(LaunchOptions.MemoryUrlPrefsKey, FakeMemoryServer.Origin);
             QuestInputDriver.BuildRig(device, out _root);
             if (device == CompanionDevice.AndroidPhone)
             {

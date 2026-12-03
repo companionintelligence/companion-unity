@@ -123,6 +123,33 @@ namespace Companion.Apps.Scan.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator Consent_WithNoUsableServer_SaysSo_InsteadOfAStandInAddress()
+        {
+            // Start opens the consent page whatever the server's state, and it said "Server:
+            // https://scan-server.endpoint-unavailable.invalid" (code review of #27, 2026-12-02).
+            yield return ScanTestScene.Load(CompanionDevice.Quest3, "http://scan.example.org:8000");
+            yield return ScanTestScene.WaitForButton("Start");
+            ScanApp app = ScanTestScene.App();
+            var controller = _driver.AddTouchPlusController(right: true);
+            yield return Press(controller, "Start");
+            Assert.AreEqual("Consent", app.Page);
+            StringAssert.Contains("Server: not usable (Settings says why)", app.Panel.Body.text);
+            StringAssert.DoesNotContain("endpoint-unavailable", app.Panel.Body.text);
+        }
+
+        [UnityTest]
+        public IEnumerator Consent_WithAUsableServer_NamesIt()
+        {
+            yield return ScanTestScene.Load(CompanionDevice.Quest3, "https://scan.example.org");
+            yield return ScanTestScene.WaitForButton("Start");
+            ScanApp app = ScanTestScene.App();
+            var controller = _driver.AddTouchPlusController(right: true);
+            yield return Press(controller, "Start");
+            Assert.AreEqual("Consent", app.Page);
+            StringAssert.Contains("Server: https://scan.example.org", app.Panel.Body.text);
+        }
+
+        [UnityTest]
         public IEnumerator Quest_TheRay_OpensTheSignInPage_GetsANewCode_SignsIn_AndSignsOut()
         {
             yield return ScanTestScene.Load(CompanionDevice.Quest3, ScanTestScene.TestServer);

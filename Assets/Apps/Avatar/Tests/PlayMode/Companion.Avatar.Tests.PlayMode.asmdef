@@ -4,6 +4,7 @@
     "references": [
         "Companion.Avatar.App",
         "Companion.AI",
+        "Companion.AI.Avatar",
         "Companion.AI.Unity",
         "Companion.Core",
         "Companion.Core.Shared",

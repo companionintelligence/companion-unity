@@ -498,10 +498,13 @@ namespace Companion.Apps.Compass
             List<LabelledPlace> chosen = PlaceSelection.Select(VisiblePlaces(), here.Value, options);
             if (_selected != null && chosen.All(l => l.Place.Id != _selected.Id))
             {
-                // The selected place keeps its pin whatever the filters or the radius say.
+                // The selected place keeps its pin whatever the filters or the radius say, at the lowest level the labels
+                // within a card's width leave free. At level 0 it sat on whatever label was there, or on the card of a
+                // namesake that the selection kept in its place (code review of #27, 2026-12-02).
+                double bearing = Geodesy.BearingDeg(here.Value.LatitudeDeg, here.Value.LongitudeDeg, _selected.LatitudeDeg, _selected.LongitudeDeg);
                 chosen.Add(new LabelledPlace(_selected,
                     Geodesy.HaversineDistanceM(here.Value.LatitudeDeg, here.Value.LongitudeDeg, _selected.LatitudeDeg, _selected.LongitudeDeg),
-                    Geodesy.BearingDeg(here.Value.LatitudeDeg, here.Value.LongitudeDeg, _selected.LatitudeDeg, _selected.LongitudeDeg), 0));
+                    bearing, PlaceSelection.LowestFreeStack(chosen, bearing, options.MinSeparationDeg)));
             }
             var keep = new HashSet<string>();
             foreach (LabelledPlace l in chosen)

@@ -16,8 +16,8 @@ namespace Companion.Avatar.EditorTools
     /// or Companion > Avatar > Rebuild scene. The scene has the core rig (built for the device at start), the avatar
     /// (<c>CI_Companion.glb</c> with lip sync, gaze, blinks and conversation-state body motion, and the Green Orb that Settings can show in its place),
     /// the language model and its reply check, speech in and out,
-    /// the conversation loop, the app and its settings panel. The config assets preset the tailnet servers from the repo
-    /// README; the settings panel, PlayerPrefs and the environment override them.
+    /// the conversation loop, the app and its settings panel. The config assets name no server (the repo is public): the
+    /// LLM and speech addresses are typed in the settings panel, or come from PlayerPrefs or the environment.
     /// </summary>
     public static class AvatarSceneBuilder
     {
@@ -30,9 +30,6 @@ namespace Companion.Avatar.EditorTools
         public const string ModelPath = "Packages/com.companionintelligence.ai/Runtime/Avatar/Models/CI_Companion.glb";
         public const string OrbShaderPath = "Packages/com.companionintelligence.ai/Runtime/Avatar/Shaders/CompanionOrb.shader";
         public const string SceneListPath = AppFolder + "/build-scenes.txt";
-
-        public const string LlmServer = "https://beta-red.capybara-ulmer.ts.net:11443";
-        public const string SpeechServer = "https://beta-red.capybara-ulmer.ts.net:18000";
 
         [MenuItem("Companion/Avatar/Rebuild scene")]
         public static void BuildFromMenu() => Build();
@@ -49,12 +46,12 @@ namespace Companion.Avatar.EditorTools
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
 
             var llm = LoadOrCreate<LlmConfig>(LlmPath);
-            llm.settings.endpoint = LlmServer;
+            llm.settings.endpoint = string.Empty;
             llm.settings.defaultModel = "llava:7b";
             EditorUtility.SetDirty(llm);
 
             var voice = LoadOrCreate<VoiceConfig>(VoicePath);
-            voice.settings.selfHostedBaseUrl = SpeechServer;
+            voice.settings.selfHostedBaseUrl = string.Empty;
             EditorUtility.SetDirty(voice);
 
             var ai = LoadOrCreate<AiConfig>(AiPath);

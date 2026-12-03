@@ -425,10 +425,14 @@ namespace Companion.Perception
             Changed?.Invoke();
         }
 
-        /// <summary>Casts each box into the room, fuses the hits into tracks, and gives the tag book each sighting. Returns how many were placed.</summary>
+        /// <summary>
+        /// Casts each box into the room, fuses the hits into tracks, and gives the tag book each sighting. A box the reply
+        /// gives twice, under two labels or one, is placed once (<see cref="OneBoxOneTag"/>). Returns how many were placed.
+        /// </summary>
         private int Place(CapturedFrame frame, int index, int captureIndex, int frameWidth, int frameHeight,
                           List<(Detection2D box, NormalizedBox image, ObjectFacts facts, string description)> boxes)
         {
+            boxes = OneBoxOneTag(boxes, index);
             PinholeIntrinsics pinhole = frame.RayPinhole();
             PinholeIntrinsics inFrame = frameWidth == pinhole.Width && frameHeight == pinhole.Height ? pinhole : pinhole.ScaledTo(frameWidth, frameHeight);
             var hits = new List<Detection3D>(boxes.Count);
@@ -516,6 +520,39 @@ namespace Companion.Perception
             _lastPlacedByDepth = byDepth;
             DepthPlaced += byDepth;
             return hits.Count;
+        }
+
+        /// <summary>
+        /// A reply's boxes without any box it gives twice (<see cref="OneTagPerBox"/>): the vision model sometimes names one
+        /// thing two ways on one box, and the tracker, which joins only sightings of one tag, would make each a tag. Each
+        /// box set aside is logged with the one kept.
+        /// </summary>
+        private static List<(Detection2D box, NormalizedBox image, ObjectFacts facts, string description)> OneBoxOneTag(
+            List<(Detection2D box, NormalizedBox image, ObjectFacts facts, string description)> boxes, int index)
+        {
+            if (boxes.Count < 2) return boxes;
+            var images = new List<NormalizedBox>(boxes.Count);
+            var scores = new List<double>(boxes.Count);
+            foreach (var b in boxes)
+            {
+                images.Add(b.image);
+                scores.Add(b.box.Confidence);
+            }
+            var setAside = new List<(int SetAside, int Kept)>();
+            List<int> keep = OneTagPerBox.Keep(images, scores, setAside);
+            if (setAside.Count == 0) return boxes;
+            foreach ((int aside, int kept) in setAside)
+            {
+                Detection2D a = boxes[aside].box;
+                Detection2D k = boxes[kept].box;
+                bool sameLabel = string.Equals(a.Label, k.Label, StringComparison.OrdinalIgnoreCase);
+                Debug.Log("[scan] one box " + (sameLabel ? "given twice" : "under two labels") + " in kf " + index + ": kept \"" + k.Label + "\" " +
+                          k.Confidence.ToString("0.00", CultureInfo.InvariantCulture) + ", set aside \"" + a.Label + "\" " +
+                          a.Confidence.ToString("0.00", CultureInfo.InvariantCulture));
+            }
+            var placed = new List<(Detection2D box, NormalizedBox image, ObjectFacts facts, string description)>(keep.Count);
+            foreach (int i in keep) placed.Add(boxes[i]);
+            return placed;
         }
 
         /// <summary>"3 placed (2 by depth)": how many a reply's boxes were placed, and how many of those by the picture's depth.</summary>

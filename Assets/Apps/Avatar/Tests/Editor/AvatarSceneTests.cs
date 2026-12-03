@@ -7,7 +7,6 @@ using Companion.AI.Unity;
 using Companion.Avatar.EditorTools;
 using Companion.Core.XR;
 using Companion.AI.Net;
-using Companion.Core.Net;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEditor.SceneManagement;
@@ -17,7 +16,7 @@ namespace Companion.Avatar.Tests
 {
     /// <summary>
     /// The scene the Avatar builds ship (Assets/Apps/Avatar/Scenes/Avatar.unity): every component is there and wired, the
-    /// avatar is the companion model with lip sync on its face, and the config presets the tailnet servers over https.
+    /// avatar is the companion model with lip sync on its face, and the config ships no server address.
     /// </summary>
     public class AvatarSceneTests
     {
@@ -183,16 +182,18 @@ namespace Companion.Avatar.Tests
         }
 
         [Test]
-        public void TheConfig_PresetsTheTailnetServers_OverHttps_WithTheContextWindow()
+        public void TheConfig_ShipsNoServerAddress_AndKeepsTheContextWindow()
         {
+            // The repo is public and every install has its own servers: each address is typed in Settings (which opens by
+            // itself until one is usable), or comes from PlayerPrefs or the environment.
             var config = AssetDatabase.LoadAssetAtPath<AiConfig>(AvatarSceneBuilder.AiPath);
             Assert.IsNotNull(config);
             var llm = config.llm.settings;
             var speech = config.voice.settings;
-            Assert.AreEqual(AvatarSceneBuilder.LlmServer, llm.endpoint);
-            Assert.AreEqual(AvatarSceneBuilder.SpeechServer, speech.selfHostedBaseUrl);
-            Assert.IsTrue(CleartextPolicy.Evaluate(llm.endpoint, false, new string[0], "test").IsUsable, "a release build reaches it");
-            Assert.IsTrue(CleartextPolicy.Evaluate(speech.selfHostedBaseUrl, false, new string[0], "test").IsUsable);
+            Assert.AreEqual(string.Empty, llm.endpoint, "no LLM server is committed");
+            Assert.AreEqual(string.Empty, llm.host);
+            Assert.AreEqual(string.Empty, speech.selfHostedBaseUrl, "no speech server is committed");
+            Assert.IsTrue(config.openSettingsWhenUnconfigured, "the app asks for the addresses itself");
             Assert.AreEqual(4096, llm.ContextLength);
             Assert.AreEqual(4096, llm.SafetyContextLength);
             Assert.AreEqual(LlmSettings.DefaultSafetyModel, llm.safetyModel);

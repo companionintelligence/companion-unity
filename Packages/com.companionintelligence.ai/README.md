@@ -22,8 +22,8 @@ cannot judge, is withheld and replaced by a fixed line. `Tests/Editor/ReplyCheck
 ## Context window
 
 Every Ollama request asks for `options.num_ctx` (4096 by default, `LlmSettings.contextLength` and
-`safetyContextLength`). Without it, beta-red's 32k default made llava:7b and the guardian evict each other on every
-reply. The app also warms both models up at start (`OllamaClient.WarmUp`), at the same size.
+`safetyContextLength`). Without it, a server's 32k default made llava:7b and the guardian evict each other on a
+10 GB graphics card on every reply. The app also warms both models up at start (`OllamaClient.WarmUp`), at the same size.
 
 ## Tests
 

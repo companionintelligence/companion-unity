@@ -8,11 +8,11 @@ folder holds only what the Avatar app uses: its scene, app UI and config. The in
 | --- | --- |
 | `Scenes/Avatar.unity` | The start scene: the core rig, the avatar (`CI_Companion.glb`), the language model and its reply check, speech in and out, the conversation loop, the app and its settings panel. Made by `Editor/AvatarSceneBuilder.cs`; do not edit it by hand, rebuild it. |
 | `build-scenes.txt` | The scenes the builder ships (the first is the start scene). |
-| `Config/` | `AvatarLlm` (Ollama at `https://beta-red.capybara-ulmer.ts.net:11443`, llava:7b, `num_ctx` 4096, reply check `granite3-guardian:2b`), `AvatarVoice` (Speaches at `https://beta-red.capybara-ulmer.ts.net:18000`, self-hosted), `AvatarAi` (both, the model names offered before the server's list is read, the report address). |
+| `Config/` | `AvatarLlm` (an Ollama server, llava:7b, `num_ctx` 4096, reply check `granite3-guardian:2b`), `AvatarVoice` (a self-hosted speech server with OpenAI-style routes, such as Speaches), `AvatarAi` (both, the model names offered before the server's list is read, the report address). No server address is committed. |
 | `Scripts/AvatarApp.cs` | Start-up: the transport policy, the first-run AI notice, the avatar placed in front of the user, push-to-talk, the main panel. |
 | `Scripts/AvatarSettingsPanel.cs` | The settings, on core's world-space UI: the avatar row (`AvatarStylePreference`), the Companion Account row (core's sign-in page), then the rows of `AiSettingsModel`. |
 | `Editor/OrbPreviewCapture.cs` | Renders the Green Orb at rest, listening, thinking and speaking to PNG files (Companion > Avatar > Capture orb preview). |
-| `Tests/Editor` | The scene's wiring and the config's presets. |
+| `Tests/Editor` | The scene's wiring, the config (no server address) and the transcript. |
 
 Rebuild the scene and the config assets:
 
@@ -33,8 +33,10 @@ Build for a device with the core builder, for example `tools/build.sh avatar que
   kept in PlayerPrefs (`orb:green` or `model`), Reset puts the model back, and `-companionAvatar orb` chooses the orb
   from the command line. The orb reads the speech's AudioSource, so its voice and the model's lip sync are the same
   signal.
-- **Settings:** the panel's Settings button, the left controller's menu button, or F1. It opens by itself while the LLM
-  or speech server is not usable. The addresses typed there are PlayerPrefs overrides, and Reset removes them.
+- **Settings:** the Settings button, the left controller's menu button, or F1. It opens by itself while the LLM or
+  speech server is not usable. **No server address is built in:** on a first run, type the LLM server (an Ollama) and
+  the speech server there. A release build takes only https addresses. What is typed is kept in PlayerPrefs, which wins
+  over `COMPANION_LLM_URL` and `COMPANION_SPEECH_URL` in the environment, and Reset removes it.
 - **Companion Account:** the second row of Settings opens core's sign-in page (`AccountPage`; see the core package's
   README) in the panel, against the Scan server's address (`Companion.Url.ScanServer`, `COMPANION_SCAN_SERVER_URL`, or a
   build's `-scanServerUrl`); without one, the page says sign-in needs one. The client id is `companion-unity-avatar`. The

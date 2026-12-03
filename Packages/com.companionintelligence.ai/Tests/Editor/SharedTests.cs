@@ -90,33 +90,33 @@ namespace Companion.AI.Tests
     }
 
     /// <summary>
-    /// The avatar's side of the HTTPS-only policy; the policy itself is the core package's and has its own tests. The
-    /// tailnet servers the config presets pass a release build, and speech never treats a cloud provider as self-hosted.
+    /// The avatar's side of the HTTPS-only policy; the policy itself is the core package's and has its own tests. An
+    /// HTTPS server on a tailnet passes a release build, and speech never treats a cloud provider as self-hosted.
     /// </summary>
     public class AvatarEndpointTests
     {
         private static readonly string[] NoHosts = new string[0];
 
         [Test]
-        public void TheTailnetServers_PassAReleaseBuild()
+        public void ATailnetServer_PassesAReleaseBuild()
         {
-            Assert.IsTrue(EndpointUrl.TryParse("https://beta-red.capybara-ulmer.ts.net:11443", out var llm, out _));
-            Assert.AreEqual("https://beta-red.capybara-ulmer.ts.net:11443/api/generate", llm.Combine("/api/generate"));
-            Assert.IsTrue(CleartextPolicy.Evaluate("beta-red.capybara-ulmer.ts.net:18000", false, NoHosts, "test").IsUsable);
-            Assert.IsFalse(CleartextPolicy.IsLanHost("beta-red.capybara-ulmer.ts.net"), "a tailnet name is not a LAN host: http stays off");
+            Assert.IsTrue(EndpointUrl.TryParse("https://llm.example.ts.net:11443", out var llm, out _));
+            Assert.AreEqual("https://llm.example.ts.net:11443/api/generate", llm.Combine("/api/generate"));
+            Assert.IsTrue(CleartextPolicy.Evaluate("speech.example.ts.net:18000", false, NoHosts, "test").IsUsable);
+            Assert.IsFalse(CleartextPolicy.IsLanHost("llm.example.ts.net"), "a tailnet name is not a LAN host: http stays off");
         }
 
         [TestCase("api.openai.com", true)]
         [TestCase("speech.googleapis.com", true)]
         [TestCase("openai.com.example.lan", false)]
         [TestCase("hub.local", false)]
-        [TestCase("beta-red.capybara-ulmer.ts.net", false)]
+        [TestCase("llm.example.ts.net", false)]
         public void CloudProviderHosts_AreRecognized(string host, bool expected)
         {
             Assert.AreEqual(expected, CloudProviderHosts.IsKnownCloudHost(host));
         }
 
-        [TestCase("https://beta-red.capybara-ulmer.ts.net:11443/api/generate", false, true)]
+        [TestCase("https://llm.example.ts.net:11443/api/generate", false, true)]
         [TestCase("http://192.168.1.20:11434/api/generate", true, true)]
         [TestCase("http://192.168.1.20:11434/api/generate", false, false)]
         [TestCase("http://llm.example.org/api/generate", true, false)]

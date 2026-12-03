@@ -111,11 +111,42 @@ namespace Companion.Apps.Scan.Tests
             Assert.AreEqual(UiSound.Error, ScanFeedback.Sound(ScanCue.FinalizeFailed));
         }
 
+        [Test]
+        public void DepthMeasuredAtTheStart_IsHeardOnce_WhileRecording()
+        {
+            var cues = new ScanCues();
+            cues.Observe(Idle());
+            CollectionAssert.AreEqual(new[] { ScanCue.ScanStarted }, cues.Observe(Recording()), "the step starts with the scan, silently");
+            var ready = Recording(sent: 1);
+            ready.DepthReady = true;
+            CollectionAssert.AreEqual(new[] { ScanCue.DepthReady, ScanCue.KeyframeSent }, cues.Observe(ready));
+            CollectionAssert.IsEmpty(cues.Observe(ready), "heard once");
+
+            // Stopping ends the step; the next scan's step is heard again when its own depth is measured.
+            cues.Observe(new ScanSnapshot { Phase = ScanCapture.Phase.Finalizing, Sent = 1, ServerReachable = true });
+            cues.Observe(Idle());
+            cues.Observe(Recording());
+            var again = Recording();
+            again.DepthReady = true;
+            CollectionAssert.AreEqual(new[] { ScanCue.DepthReady }, cues.Observe(again));
+            Assert.AreEqual(UiSound.Success, ScanFeedback.Sound(ScanCue.DepthReady));
+        }
+
+        [Test]
+        public void DepthReady_OutsideAScan_IsNotNews()
+        {
+            var cues = new ScanCues();
+            cues.Observe(Idle());
+            var stale = new ScanSnapshot { Phase = ScanCapture.Phase.Finalizing, DepthReady = true, ServerReachable = true };
+            CollectionAssert.IsEmpty(cues.Observe(stale));
+        }
+
         [TestCase(ScanCue.ScanStarted, UiSound.Start)]
         [TestCase(ScanCue.ScanStopped, UiSound.Stop)]
         [TestCase(ScanCue.KeyframeSent, UiSound.Tick)]
         [TestCase(ScanCue.ObjectsFound, UiSound.Found)]
         [TestCase(ScanCue.ScanUploaded, UiSound.Success)]
+        [TestCase(ScanCue.DepthReady, UiSound.Success)]
         [TestCase(ScanCue.KeyframeFailed, UiSound.Error)]
         [TestCase(ScanCue.ScanUploadFailed, UiSound.Error)]
         [TestCase(ScanCue.ServerLost, UiSound.Error)]

@@ -90,6 +90,12 @@ Camera frames with poses on each device, keyframe selection, and Scan server ses
   S9 Ultra the first measured one came 2 to 10 s after Start), so the detector waits for a keyframe whose map is measured
   (`DepthExpected`, `ScanCapture.KeyframesCarryDepth`, and `DetectorDepthWait` in the perception package). The scan itself
   does not wait.
+- **The step at the start of a phone's scan** (`DepthStartStep`, `ScanCapture.DepthStep`). ARCore works depth out from
+  the camera's motion, so a device held still gets none. While a scan's keyframes should carry depth, `ScanCapture` asks
+  the person to move the device slowly from side to side, and reads how much of the newest map is measured
+  (`ArDepthReader.MeasuredShareNow`) every 0.2 s until it is a quarter (`FrameDepth.ReadyShare`, the share a box's
+  placement needs): then the status says depth is measured, and the log how long it took. After 15 s without it the
+  status says depth is slow here, and the step still watches. Nothing is held back meanwhile: keyframes go up as before.
 
 - **`ScanCapture.ResaveScan`** sends a stopped scan again with the changes made to its tags since Stop
   (`HasScanToResave`, `CanResave`, `IsResaving`). The `Finisher` builds and uploads the scan anew, the session is

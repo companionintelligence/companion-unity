@@ -18,7 +18,9 @@ namespace Companion.Capture
     ///   without it and its tags are placed from the planes, as before. Why says which, and the log says it once in a while.
     /// - ARCore's first depth maps after its depth starts hold no measurements, and on a Galaxy Tab S9 Ultra the first
     ///   measured one came 2 to 10 s after Start. The detector waits for a keyframe whose map is measured (DepthExpected;
-    ///   DetectorDepthWait, in the perception package); the scan itself does not wait.
+    ///   DetectorDepthWait, in the perception package); the scan itself does not wait. Meanwhile the scan asks the person
+    ///   to move the device, which is what ARCore measures depth from, and watches the newest map (MeasuredShareNow,
+    ///   DepthStartStep).
     public sealed class ArDepthReader : IDisposable
     {
         /// How far apart in time the depth image and the camera image may be, seconds. Each is the newest ARCore has;
@@ -130,19 +132,6 @@ namespace Companion.Capture
 
             try
             {
-                DepthSampleFormat format;
-                switch (image.format)
-                {
-                    case XRCpuImage.Format.DepthUint16:
-                        format = DepthSampleFormat.Uint16Millimetres;
-                        break;
-                    case XRCpuImage.Format.DepthFloat32:
-                        format = DepthSampleFormat.Float32Metres;
-                        break;
-                    default:
-                        return Missing("the depth image's format is " + image.format);
-                }
-                if (image.planeCount < 1) return Missing("the depth image has no plane");
                 if (!FrameDepth.SameView(image.width, image.height, imageWidth, imageHeight))
                 {
                     return Missing("the depth image (" + image.width + "x" + image.height + ") is not the camera image's shape (" +
@@ -154,16 +143,8 @@ namespace Companion.Capture
                     return Missing("the depth image is " + skew.ToString("0.00") + " s from the camera image");
                 }
 
-                XRCpuImage.Plane plane = image.GetPlane(0);
-                NativeArray<byte> data = plane.data;
-                if (_buffer.Length != data.Length) _buffer = new byte[data.Length];
-                data.CopyTo(_buffer);
-                ushort[] map = FrameDepth.ReadPlane(_buffer, image.width, image.height, plane.rowStride, plane.pixelStride, format);
-                if (map == null)
-                {
-                    return Missing("the depth image's rows are not laid out as " + format + " (row " + plane.rowStride + " bytes, sample " +
-                                   plane.pixelStride + " bytes)");
-                }
+                ushort[] map = Map(image, out string why);
+                if (map == null) return Missing(why);
 
                 var depth = new FrameDepth(image.width, image.height, map, FrameDepth.ArCoreSource, image.timestamp > 0 ? image.timestamp : (double?)null)
                     .Turned(rotationDegrees);
@@ -186,6 +167,71 @@ namespace Companion.Capture
             {
                 image.Dispose();
             }
+        }
+
+        /// How much of ARCore's newest depth image is measured, 0 to 1, without taking it for a keyframe or counting it:
+        /// 0 while there is none. The step at the start of a scan watches it (DepthStartStep).
+        public double MeasuredShareNow()
+        {
+            if (!_active || _manager == null) return 0;
+            XROcclusionSubsystem subsystem = _manager.subsystem;
+            if (subsystem == null || !subsystem.running) return 0;
+            XRCpuImage image;
+            try
+            {
+                if (!_manager.TryAcquireEnvironmentDepthCpuImage(out image)) return 0;
+            }
+            catch (Exception)
+            {
+                return 0;
+            }
+            try
+            {
+                ushort[] map = Map(image, out _);
+                return map == null ? 0 : new FrameDepth(image.width, image.height, map, FrameDepth.ArCoreSource).MeasuredShare;
+            }
+            catch (Exception)
+            {
+                return 0;
+            }
+            finally
+            {
+                image.Dispose();
+            }
+        }
+
+        /// The samples of a depth image's first plane, row 0 first, in the sensor's orientation. Null, with why, when its
+        /// format or its rows cannot be read.
+        private ushort[] Map(XRCpuImage image, out string why)
+        {
+            DepthSampleFormat format;
+            switch (image.format)
+            {
+                case XRCpuImage.Format.DepthUint16:
+                    format = DepthSampleFormat.Uint16Millimetres;
+                    break;
+                case XRCpuImage.Format.DepthFloat32:
+                    format = DepthSampleFormat.Float32Metres;
+                    break;
+                default:
+                    why = "the depth image's format is " + image.format;
+                    return null;
+            }
+            if (image.planeCount < 1)
+            {
+                why = "the depth image has no plane";
+                return null;
+            }
+
+            XRCpuImage.Plane plane = image.GetPlane(0);
+            NativeArray<byte> data = plane.data;
+            if (_buffer.Length != data.Length) _buffer = new byte[data.Length];
+            data.CopyTo(_buffer);
+            ushort[] map = FrameDepth.ReadPlane(_buffer, image.width, image.height, plane.rowStride, plane.pixelStride, format);
+            why = map == null
+                ? "the depth image's rows are not laid out as " + format + " (row " + plane.rowStride + " bytes, sample " + plane.pixelStride + " bytes)"
+                : null;
+            return map;
         }
 
         private string Modes()

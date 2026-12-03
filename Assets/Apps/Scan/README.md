@@ -155,10 +155,13 @@ The main page shows the scan's state at a glance: the badge, then the server (`G
 while recording, and at once after the address changes; while recording the keyframe uploads speak for the
 connection), keyframes sent and failed, tagging (asking the vision model, objects found, the last reply), the room
 (planes, volumes, meshes) and the scan's upload (building the glTF, uploading, uploaded as which file, or why not).
+On a phone or tablet a scan starts with a step: the dock's chip asks the person to move the device slowly from side to
+side until ARCore has measured depth (`DepthStartStep`, in the capture package), then an arpeggio and a pulse say it has,
+and the vision model's first look waits for a picture with depth.
 The scan's main events sound and vibrate: a rising chime and a pulse in both hands at start, a soft tick and a faint
-pulse per keyframe that lands, a bell when tagging finds new objects, a falling chime at stop, an arpeggio when the
-model is uploaded, and a low double tone with two firm pulses for a failure (a keyframe upload, the upload, the
-session's finalize, or the server going away).
+pulse per keyframe that lands, a bell when tagging finds new objects, a falling chime at stop, an arpeggio when depth
+is measured at the start and when the model is uploaded, and a low double tone with two firm pulses for a failure (a
+keyframe upload, the upload, the session's finalize, or the server going away).
 
 The builder renders Quest builds at render scale 1.25 with 4x MSAA (Companion.Build's `BuildMatrix.QuestRender`, set on
 the URP asset for the build only): before this the URP mobile asset's 0.8 and no MSAA made everything look soft.

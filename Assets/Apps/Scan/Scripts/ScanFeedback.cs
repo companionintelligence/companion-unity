@@ -37,6 +37,8 @@ namespace Companion.Apps.Scan
         ServerBack,
         /// Consent was withdrawn: sending stopped and the scan is being deleted.
         Withdrawn,
+        /// The step at the start of a scan is done: depth is measured, so the person can scan normally.
+        DepthReady,
     }
 
     /// What the scan looks like at one moment, as far as its cues care.
@@ -52,6 +54,8 @@ namespace Companion.Apps.Scan
         public bool FinalizeFailed;
         /// Null until the server's health is known.
         public bool? ServerReachable;
+        /// The step at the start of the scan saw depth measured (ScanCapture.DepthStep is Ready).
+        public bool DepthReady;
     }
 
     /// Turns a stream of snapshots into cues: each cue is a change from the last snapshot (a count that went up, a phase
@@ -81,6 +85,7 @@ namespace Companion.Apps.Scan
                     cues.Add(ScanCue.CouldNotStart);
             }
             // Counts restart with each session: only a rise within one is news.
+            if (now.DepthReady && !was.DepthReady && now.Phase == ScanCapture.Phase.Recording) cues.Add(ScanCue.DepthReady);
             if (now.Sent > was.Sent && now.Phase == ScanCapture.Phase.Recording) cues.Add(ScanCue.KeyframeSent);
             if (now.Failed > was.Failed) cues.Add(ScanCue.KeyframeFailed);
             if (now.Objects > was.Objects && now.Phase == ScanCapture.Phase.Recording) cues.Add(ScanCue.ObjectsFound);
@@ -145,7 +150,8 @@ namespace Companion.Apps.Scan
                 case ScanCue.ScanStopped: return UiSound.Stop;
                 case ScanCue.KeyframeSent: return UiSound.Tick;
                 case ScanCue.ObjectsFound: return UiSound.Found;
-                case ScanCue.ScanUploaded: return UiSound.Success;
+                case ScanCue.ScanUploaded:
+                case ScanCue.DepthReady: return UiSound.Success;
                 case ScanCue.ServerBack:
                 case ScanCue.TaggingFailed: return UiSound.Notice;
                 case ScanCue.Withdrawn: return UiSound.Hide;
@@ -172,6 +178,7 @@ namespace Companion.Apps.Scan
                     break;
                 case ScanCue.ObjectsFound:
                 case ScanCue.TaggingFailed:
+                case ScanCue.DepthReady:
                     haptics.Pulse(panelLeft, 0.3f, 0.04f);
                     break;
                 case ScanCue.ScanUploaded:

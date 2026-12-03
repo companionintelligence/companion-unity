@@ -137,7 +137,7 @@ namespace Companion.Perception.Tagging
     /// <summary>
     /// Every object of one scan, from the three places objects come from: vision tracks (the track table's tracks, with
     /// the model's facts), the room's scene volumes (Space Setup's boxes, with measured sizes), and tags a person places.
-    /// A person can rename, confirm or delete any of them (see <see cref="Recording"/> for when); a person's label is
+    /// A person can rename, confirm or delete any of them (see <see cref="Recording"/> and <see cref="Resavable"/> for when); a person's label is
     /// never replaced by a later detection, a deleted object stays deleted, and a vision track whose hits fall inside a
     /// scene volume of the same kind is adopted onto it, so one table is one object. Engine-free: the scanner feeds it and
     /// reads it back for pins and the export.
@@ -163,17 +163,26 @@ namespace Companion.Perception.Tagging
 
         /// <summary>
         /// Whether the scan is recording. The scan's own objects, its vision tracks and the tags a person places, are
-        /// uploaded at Stop and dropped at the next Start, so a person may add, rename, confirm or delete them only while
-        /// it records: a change at any other time would never reach the server. The room's scene volumes stay from scan
-        /// to scan, so they can be changed at any time; a change made while no scan records goes into the next one. True
-        /// until the scanner says otherwise.
+        /// uploaded at Stop and dropped at the next Start, so a person may add them only while it records, and change
+        /// them while it records or while the stopped scan can be sent again (<see cref="Resavable"/>): a change at any
+        /// other time would never reach the server. The room's scene volumes stay from scan to scan, so they can be
+        /// changed at any time; a change made while no scan can take it goes into the next one. True until the scanner
+        /// says otherwise.
         /// </summary>
         public bool Recording { get; set; } = true;
 
-        /// <summary>Whether a person may rename, confirm or delete this object now (see <see cref="Recording"/>).</summary>
+        /// <summary>
+        /// Whether a scan that has stopped can be sent again with changes: the scanner says so from Stop until the next
+        /// Start or a withdrawal, while the scan's tags are still held and its server has the scan. A change after Stop
+        /// reaches the server by sending the scan again, so while this is true a person may rename, confirm or delete
+        /// the scan's objects after Stop too. Adding a tag still takes a recording scan: it needs the camera.
+        /// </summary>
+        public bool Resavable { get; set; }
+
+        /// <summary>Whether a person may rename, confirm or delete this object now (see <see cref="Recording"/> and <see cref="Resavable"/>).</summary>
         public bool CanEdit(TaggedObject item)
         {
-            return item != null && !item.Deleted && (Recording || item.Origin == ObjectOrigin.Scene);
+            return item != null && !item.Deleted && (Recording || Resavable || item.Origin == ObjectOrigin.Scene);
         }
 
         public static string TrackKey(int trackId)

@@ -67,8 +67,15 @@ namespace Companion.Perception
         private Camera _viewer;
         private UiTheme _theme;
         private TrackTable _table = new TrackTable();
-        // A person's changes to the scan's own tags are taken only while it records (TagBook.Recording): OnCaptureChanged keeps it in step.
+        // A person's changes to the scan's own tags are taken while it records (TagBook.Recording) and, after Stop, while the
+        // scan can be sent again (TagBook.Resavable): OnCaptureChanged keeps both in step.
         private readonly TagBook _book = new TagBook { Recording = false };
+        // How many of the book's edits the last scan the server took held: the edits after that are not in the uploaded scan yet.
+        // _editsBuilt is how many the scan being built holds; it becomes _editsExported once the server has the scan.
+        private int _editsExported;
+        private int _editsBuilt;
+        // The device copy of the last built scan (its GLB and sidecar), so a scan sent again leaves one copy there.
+        private string[] _localCopy = new string[0];
         private readonly Dictionary<string, PinView> _pins = new Dictionary<string, PinView>(StringComparer.Ordinal);
         private readonly HashSet<int> _lostTracks = new HashSet<int>();
         private readonly List<ScanFrame> _frames = new List<ScanFrame>();
@@ -88,6 +95,9 @@ namespace Companion.Perception
         public int Requests { get; private set; }
         public int Boxes { get; private set; }
         public int Placed { get; private set; }
+        /// <summary>How many of <see cref="Placed"/> were placed by their picture's own depth map (<see cref="DepthPlacement"/>).</summary>
+        public int DepthPlaced { get; private set; }
+        private int _lastPlacedByDepth;
         public int PinCount => _pins.Count;
         public string Status { get; private set; } = "";
         /// <summary>What the last finished scan's upload did, for the status panel.</summary>
@@ -118,6 +128,13 @@ namespace Companion.Perception
 
         /// <summary>True while a tagging request (the vision model, or detection) is out.</summary>
         public bool InFlight => _inFlight;
+
+        /// <summary>
+        /// True when a person changed tags after the scan the server holds was built, or the scan never reached the server,
+        /// so the uploaded scan does not hold the change: <see cref="ScanCapture.ResaveScan"/> sends it again. False while
+        /// a scan records, and before any scan stopped.
+        /// </summary>
+        public bool HasUnsavedEdits => _book.Resavable && (_book.Edits.Count > _editsExported || Export == ExportStep.Failed);
 
         /// <summary>Tagging requests that failed in this session.</summary>
         public int Failures { get; private set; }
@@ -306,7 +323,7 @@ namespace Companion.Perception
                 if (d.FactProblems.Count > 0) Debug.Log("[scan] facts of " + d.Label + ": " + string.Join("; ", d.FactProblems));
             }
             int placed = Place(frame, index, captureIndex, frame.Width, frame.Height, boxes);
-            Status = reply.Detections.Count + " found, " + placed + " placed in kf " + index;
+            Status = reply.Detections.Count + " found, " + PlacedText(placed) + " in kf " + index;
             Changed?.Invoke();
         }
 
@@ -341,7 +358,7 @@ namespace Companion.Perception
                 if (d.TryNormalize(reply.FrameWidth, reply.FrameHeight, out NormalizedBox image)) boxes.Add((d, image, null, null));
             }
             int placed = Place(frame, index, captureIndex, reply.FrameWidth, reply.FrameHeight, boxes);
-            Status = reply.Detections.Count + " found, " + placed + " placed in kf " + index +
+            Status = reply.Detections.Count + " found, " + PlacedText(placed) + " in kf " + index +
                      (double.IsNaN(reply.InferenceMs) ? "" : " (" + reply.InferenceMs.ToString("0", CultureInfo.InvariantCulture) + " ms)");
             Changed?.Invoke();
         }
@@ -354,17 +371,41 @@ namespace Companion.Perception
             PinholeIntrinsics inFrame = frameWidth == pinhole.Width && frameHeight == pinhole.Height ? pinhole : pinhole.ScaledTo(frameWidth, frameHeight);
             var hits = new List<Detection3D>(boxes.Count);
             var sightings = new List<Sighting>(boxes.Count);
+            int byDepth = 0;
             foreach ((Detection2D box, NormalizedBox image, ObjectFacts facts, string description) in boxes)
             {
                 if (!DetectionRay.TryDetectionRay(box, frameWidth, frameHeight, pinhole, frame.CameraPose, out Ray3 ray)) continue;
-                if (_probe == null || !_probe.TryHit(ray, out Vec3 point, out Vec3 normal)) continue;
+                Vec3 point;
+                Vec3 normal;
+                string placement;
+                float distance;
+                // The picture's own depth map first (a phone or tablet takes one with each keyframe): it is what the camera
+                // saw. A ray cast now, some seconds on, meets the planes, and the depth ARCore holds now is not the picture's.
+                if (frame.Depth != null &&
+                    DepthPlacement.TryPlace(frame.Depth, inFrame, frame.CameraPose, box, frameWidth, frameHeight, SceneProbe.MaxDistance, out DepthPlacement.Hit depthHit))
+                {
+                    point = depthHit.Point;
+                    normal = depthHit.Normal;
+                    placement = DepthPlacement.PlacementWord;
+                    distance = (float)depthHit.Distance;
+                    byDepth++;
+                }
+                else if (_probe != null && _probe.TryHit(ray, out point, out normal))
+                {
+                    placement = _probe.LastPlacement;
+                    distance = _probe.LastDistance;
+                }
+                else
+                {
+                    continue;
+                }
                 hits.Add(DetectionRay.ToDetection3D(box, frameWidth, frameHeight, point, normal, SceneDocument.FrameId(index)));
                 sightings.Add(new Sighting
                 {
                     Point = point,
                     Ray = ray,
-                    Placement = _probe.LastPlacement,
-                    Distance = _probe.LastDistance,
+                    Placement = placement,
+                    Distance = distance,
                     Box = box,
                     ImageBox = image,
                     Facts = facts,
@@ -410,7 +451,15 @@ namespace Companion.Perception
                         break;
                 }
             }
+            _lastPlacedByDepth = byDepth;
+            DepthPlaced += byDepth;
             return hits.Count;
+        }
+
+        /// <summary>"3 placed (2 by depth)": how many a reply's boxes were placed, and how many of those by the picture's depth.</summary>
+        private string PlacedText(int placed)
+        {
+            return placed + " placed" + (_lastPlacedByDepth > 0 ? " (" + _lastPlacedByDepth + " by depth)" : "");
         }
 
         private void Update()
@@ -520,6 +569,8 @@ namespace Companion.Perception
         {
             ScanCapture.Phase phase = _capture.CurrentPhase;
             _book.Recording = phase == ScanCapture.Phase.Recording;
+            // From Stop to the next Start or a withdrawal, a changed scan can be sent again; the book takes the changes then.
+            _book.Resavable = phase == ScanCapture.Phase.Idle && _finishedSession != null && _finishedSession == _sessionId && _capture.HasScanToResave;
             if (phase == ScanCapture.Phase.Recording && _lastPhase != ScanCapture.Phase.Recording)
             {
                 BeginSession(_capture.SessionId);
@@ -540,6 +591,9 @@ namespace Companion.Perception
                 _lostTracks.Clear();
                 if (!string.IsNullOrEmpty(withdrawn)) DeleteSessionFolder(withdrawn);
                 _sessionId = null;
+                _editsExported = 0;
+                _editsBuilt = 0;
+                _localCopy = new string[0];
                 ExportStatus = "";
                 Export = ExportStep.None;
                 UploadedFile = null;
@@ -555,10 +609,15 @@ namespace Companion.Perception
             _lostTracks.Clear();
             _sessionId = sessionId;
             _sessionStartedUtc = Iso(DateTimeOffset.UtcNow);
+            _editsExported = 0;
+            _editsBuilt = 0;
+            _localCopy = new string[0];
             _captureIndex = 0;
             Requests = 0;
             Boxes = 0;
             Placed = 0;
+            DepthPlaced = 0;
+            _lastPlacedByDepth = 0;
             Failures = 0;
             ExportStatus = "";
             Export = ExportStep.None;
@@ -625,6 +684,7 @@ namespace Companion.Perception
                     OriginFloorY = floorY,
                 };
                 export = ScanExport.Build(input);
+                _editsBuilt = _book.Edits.Count;
                 sidecar = export.Sidecar.ToString(Formatting.None);
                 Debug.Log("[scan] built " + fileName + ": " + export.Glb.Length + " bytes, " + export.DetectionCount + " objects, " +
                           export.PlaneCount + " planes, " + export.MeshesWritten + " meshes (" + export.MeshVerticesWritten + " vertices" +
@@ -668,6 +728,7 @@ namespace Companion.Perception
             ExportStatus = finish.Status;
             Export = result.Ok ? ExportStep.Uploaded : ExportStep.Failed;
             UploadedFile = result.Ok ? stored : null;
+            if (result.Ok) _editsExported = _editsBuilt;
             Changed?.Invoke();
             done(finish);
         }
@@ -732,14 +793,22 @@ namespace Companion.Perception
             }
         }
 
-        private static void SaveLocalCopy(string sessionId, string fileName, byte[] glb, string sidecar)
+        private void SaveLocalCopy(string sessionId, string fileName, byte[] glb, string sidecar)
         {
             try
             {
                 string folder = SessionFolder(sessionId);
                 Directory.CreateDirectory(folder);
-                File.WriteAllBytes(Path.Combine(folder, fileName), glb);
-                File.WriteAllText(Path.Combine(folder, Path.ChangeExtension(fileName, ".json")), sidecar);
+                string glbPath = Path.Combine(folder, fileName);
+                string jsonPath = Path.Combine(folder, Path.ChangeExtension(fileName, ".json"));
+                File.WriteAllBytes(glbPath, glb);
+                File.WriteAllText(jsonPath, sidecar);
+                // A scan sent again with changes leaves only its latest copy on the device.
+                foreach (string earlier in _localCopy)
+                {
+                    if (earlier != glbPath && earlier != jsonPath && File.Exists(earlier)) File.Delete(earlier);
+                }
+                _localCopy = new[] { glbPath, jsonPath };
             }
             catch (Exception e)
             {

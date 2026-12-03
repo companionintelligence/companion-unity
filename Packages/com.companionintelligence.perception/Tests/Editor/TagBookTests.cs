@@ -310,6 +310,36 @@ namespace Companion.Perception.Tests
         }
 
         [Test]
+        public void AfterStop_TheScansTagsCanBeChanged_WhileTheScanCanBeSentAgain()
+        {
+            var book = new TagBook();
+            book.ObserveTrack(1, "wall", 0.6, Vec3.Zero, null, Sighting(0.6));
+            Assert.IsNotNull(book.AddUser("u1", "plant", Vec3.Zero, null, 0, At));
+            book.TryGet("track-1", out TaggedObject wall);
+            book.TryGet("user-u1", out TaggedObject plant);
+
+            book.Recording = false; // Stop
+            Assert.IsFalse(book.CanEdit(wall), "a change now would never reach the server");
+            book.Resavable = true; // the scan was uploaded and can be sent again with changes
+            Assert.IsTrue(book.CanEdit(wall));
+            Assert.IsTrue(book.CanEdit(plant));
+            Assert.IsTrue(book.Rename("track-1", "monitor stand", At), "the type of a tag can be changed after Stop");
+            Assert.AreEqual("monitor stand", wall.Label);
+            Assert.AreEqual("wall", wall.AiLabel, "the model's word is kept beside the person's");
+            Assert.IsTrue(book.Confirm("user-u1", At));
+            Assert.IsTrue(book.Delete("user-u1", At));
+            Assert.IsTrue(plant.Deleted);
+            Assert.AreEqual(4, book.Edits.Count, "the tag placed while recording and each change after Stop are logged, to go into the scan's edits");
+            Assert.AreEqual(new[] { "add", "relabel", "confirm", "delete" }, book.Edits.Select(e => e.Action).ToArray());
+            Assert.IsNull(book.AddUser("u2", "lamp", Vec3.Zero, null, 0, At), "a new tag still needs a recording scan: it is placed with the camera");
+
+            book.Resavable = false; // the next Start, or a withdrawal
+            Assert.IsFalse(book.CanEdit(wall));
+            Assert.IsFalse(book.Rename("track-1", "desk", At));
+            Assert.AreEqual("monitor stand", wall.Label);
+        }
+
+        [Test]
         public void TheSummaryLine_HasTheLabelAndTheFacts()
         {
             var book = new TagBook();

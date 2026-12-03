@@ -5,11 +5,14 @@ using System.Text;
 using Companion.Core.Devices;
 using Companion.Core.UI;
 using Companion.Core.XR;
+using Companion.Perception.Tagging;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.TestTools;
 using UnityEngine.UI;
+using UnityEngine.XR.ARFoundation;
+using UnityEngine.XR.ARSubsystems;
 
 namespace Companion.Apps.Scan.Tests.PlayMode
 {
@@ -88,6 +91,57 @@ namespace Companion.Apps.Scan.Tests.PlayMode
         /// Every root canvas in the scene: what could lie over the camera view.
         private static Canvas[] RootCanvases() =>
             Object.FindObjectsByType<Canvas>().Where(c => c.isRootCanvas && c.isActiveAndEnabled).ToArray();
+
+        [UnityTest]
+        public IEnumerator ThePhone_ReadsDepthOnlyWhileScanning_AndHidesNothingBehindIt()
+        {
+            yield return LoadPhone(null);
+            yield return null;
+            var depth = CompanionRig.Instance.Camera.GetComponent<AROcclusionManager>();
+            Assert.IsNotNull(depth, "without depth a tag lands on the plane behind or under its object");
+            Assert.IsFalse(depth.enabled, "depth is read while a scan records, and costs nothing otherwise");
+            Assert.AreNotEqual(EnvironmentDepthMode.Disabled, depth.requestedEnvironmentDepthMode);
+            Assert.AreEqual(OcclusionPreferenceMode.NoOcclusion, depth.requestedOcclusionPreferenceMode,
+                            "the depth is read, never drawn, so no pin or label is hidden behind it");
+        }
+
+        /// The panel redraws from the scan's state twice a second, and a test that opens a page without a refresh waits for it.
+        private static IEnumerator WaitForARefresh()
+        {
+            yield return new WaitForSecondsRealtime(0.8f);
+        }
+
+        [UnityTest]
+        public IEnumerator AfterAScanStops_ATagsTypeCanStillBeChanged_ByTouch_UntilTheNextScan()
+        {
+            yield return LoadPhone(null);
+            ScanApp app = ScanTestScene.App();
+            string tag = AddTag(app);
+            Assert.IsTrue(app.Pinner.Book.TryGet(tag, out TaggedObject item));
+
+            // Stop: the scan was uploaded, and a changed scan can be sent again. The tag page used to grey out every button.
+            app.Pinner.Book.Recording = false;
+            app.Pinner.Book.Resavable = true;
+            app.ShowTagForTests(tag);
+            yield return WaitForARefresh();
+            Button window = ScanTestScene.FindButton("Label window");
+            Assert.IsNotNull(window, "the tag page has the label buttons");
+            Assert.IsTrue(window.interactable, "after Stop the tag's buttons work: the changed scan is sent again");
+            Assert.IsTrue(ScanTestScene.FindButton("Keyboard").interactable);
+            yield return Tap(window, "the window label");
+            Assert.AreEqual("window", item.Label, "the type changed");
+
+            yield return Tap("Done");
+            Assert.IsNotNull(ScanTestScene.FindButton("Start"), "Done goes back to the main page");
+
+            // The next scan, or a withdrawal, fixes the tags again: nothing could send a change to the server.
+            app.Pinner.Book.Resavable = false;
+            app.ShowTagForTests(tag);
+            yield return WaitForARefresh();
+            Assert.IsFalse(ScanTestScene.FindButton("Label window").interactable);
+            Assert.IsFalse(ScanTestScene.FindButton("Keyboard").interactable);
+            Assert.IsTrue(ScanTestScene.FindButton("Done").interactable, "Done always works");
+        }
 
         [UnityTest]
         public IEnumerator Tap_OpensSettings_AndComesBack()

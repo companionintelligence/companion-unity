@@ -1,4 +1,7 @@
+using System;
 using System.Collections.Generic;
+using System.IO;
+using Companion.AI.Avatar;
 using Companion.AI;
 using Companion.AI.Unity;
 using Companion.Core.Auth;
@@ -17,9 +20,9 @@ namespace Companion.Avatar
     /// The avatar's settings, on the core package's UI: a world panel on headsets, the Aura's glasses and the desktop (the
     /// old panel was uGUI driven by thumbsticks; the scanner found IMGUI does not draw on the glasses at all), and a
     /// full-screen card with a scrolling list on phones and tablets (the world panel was about 85 degrees tall there). The
-    /// first row chooses the avatar (the CI Companion model or the Green Orb, <see cref="AvatarStylePreference"/>). Where a
-    /// Scan server's address is set, the second opens the Companion Account's sign-in page (core's
-    /// <see cref="AccountPage"/>, in this panel). Every other row comes from <see cref="AiSettingsModel"/>: the LLM server
+    /// first row chooses the shared web avatar catalog, bundled CI Companion or Green Orb. The second opens CI Portal's
+    /// Companion Account page. Personality and voice rows then tune the conversation and animation; other rows come from
+    /// <see cref="AiSettingsModel"/>: the LLM server
     /// and model (the server's own list, read when the panel opens), the reply check, speech, the cloud opt-in, report a
     /// reply, the AI line, and Reset. Rays, hands, touch and the mouse press its buttons. An address is typed in a field
     /// that opens the system keyboard where there is one.
@@ -27,9 +30,8 @@ namespace Companion.Avatar
     public sealed class AvatarSettingsPanel : MonoBehaviour
     {
         /// <summary>What signing in does in the avatar today, on the sign-in page.</summary>
-        public const string AccountPurpose = "The avatar does not use your Companion Account yet: its language model and voice servers " +
-                                             "keep their own settings, and your sign-in is never sent to them. Signing in only links " +
-                                             "this device to your account on the Scan server.";
+        public const string AccountPurpose = "This signs the app in to your Companion Intelligence account. The avatar currently uses " +
+                                             "this account for its profile only; AI and voice server settings stay on this device.";
 
         // A phone's sizes, in dp: text, the 48 dp buttons (a finger's size), the column they stand in beside a row's text.
         private const int PhoneLabelSize = 15;
@@ -58,14 +60,63 @@ namespace Companion.Avatar
         private InputField _editor;
         private SettingId _editing;
         private bool _listing;
+        private bool _editingAvatarUrl;
         private CompanionAccount _account;
         private AccountPage _accountPage;
+        // The OAuth session is runtime-only. Signing in again after an app restart avoids storing tokens in plain-text PlayerPrefs.
+        private readonly MemorySettingsStore _portalSessionStore = new MemorySettingsStore();
         private GameObject _saveButton;
         private GameObject _closeButton;
         private bool _aura;
         private bool _phone;
         private ScrollRect _scroll;
         private readonly List<PhoneRow> _phoneRows = new List<PhoneRow>();
+
+        private static readonly string[] TtsVoices =
+        {
+            "alloy", "ash", "coral", "echo", "fable", "nova", "onyx", "sage", "shimmer"
+        };
+
+        private static readonly AvatarModelChoice[] AvatarModels =
+        {
+            new AvatarModelChoice("Anselm / RPM Mixamo T-Pose", "rpm-mixamo-t-posed.glb"),
+            new AvatarModelChoice("Aria", "humgen-aria-01.vrm"),
+            new AvatarModelChoice("Ash", "25-1-3_CI_model_female_Ash.glb"),
+            new AvatarModelChoice("Cara", "25-1-3_CI_model_female_Cara.glb"),
+            new AvatarModelChoice("Greg", "25-1-3_CI_model_male_Greg.glb"),
+            new AvatarModelChoice("Brit", "25-1-3_CI_model_female_Brit.glb"),
+            new AvatarModelChoice("Jack", "25-1-3_CI_model_male_Jack.glb"),
+            new AvatarModelChoice("Courtney", "25-1-3_CI_model_female_Courtney.glb"),
+            new AvatarModelChoice("Liam", "LiamCES2.glb"),
+            new AvatarModelChoice("Glasses Short Hair", "25-1-3_CI_model_female_glasses_short_hair.glb"),
+            new AvatarModelChoice("Liam CES", "LiamCES.glb"),
+            new AvatarModelChoice("Shanee", "25-1-3_CI_model_female_Shanee.glb"),
+            new AvatarModelChoice("Brad", "25-1-3_CI_model_male_Brad.glb"),
+            new AvatarModelChoice("Unbranded Woman Short Hair", "unbranded-woman-short-hair.glb"),
+            new AvatarModelChoice("Work Boy", "vrm/workboy.vrm"),
+            new AvatarModelChoice("Casual Person", "vrm/casualperson.vrm"),
+            new AvatarModelChoice("Erik", "vrm/erik.vrm"),
+            new AvatarModelChoice("Yuki", "vrm/yuki.vrm"),
+            new AvatarModelChoice("Sport Woman", "vrm/sportwoman.vrm"),
+            new AvatarModelChoice("Casual Man", "vrm/casualman.vrm"),
+            new AvatarModelChoice("Scout", "vrm/scout.vrm"),
+            new AvatarModelChoice("Maya", "vrm/maya.vrm"),
+            new AvatarModelChoice("Sport Boy", "vrm/sportboy.vrm"),
+            new AvatarModelChoice("Kenji", "vrm/kenji.vrm"),
+        };
+
+        public readonly struct AvatarModelChoice
+        {
+            public AvatarModelChoice(string name, string path) { Name = name; Path = path; }
+            public string Name { get; }
+            public string Path { get; }
+        }
+
+        /// <summary>The 24 unique model files offered by the web and native settings catalog.</summary>
+        public static IReadOnlyList<AvatarModelChoice> SharedAvatarCatalog => AvatarModels;
+
+        /// <summary>Common OpenAI-compatible TTS voice IDs exposed in the web/native settings.</summary>
+        public static IReadOnlyList<string> SharedVoiceCatalog => TtsVoices;
 
         public bool IsOpen => _panel != null && _panel.gameObject.activeSelf;
 
@@ -79,8 +130,7 @@ namespace Companion.Avatar
         internal InputField Editor => _editor;
 
         /// <summary>
-        /// The Companion Account on the Scan server's address (PlayerPrefs, the environment or the build: the avatar has no
-        /// Scan server of its own). The avatar sends its token nowhere. Made at start, so a kept sign-in is checked then.
+        /// The Companion Account on CI Portal (the environment or build). Portal OAuth tokens stay in memory and renew during this app run.
         /// </summary>
         public CompanionAccount Account
         {
@@ -92,28 +142,16 @@ namespace Companion.Avatar
                     if (isActiveAndEnabled)
                     {
                         _account.Changed += RefreshRowsIfOpen;
-                        StartCoroutine(_account.UseScanServerOf(null));
+                        StartCoroutine(_account.UsePortalServerOf(null, _portalSessionStore));
                     }
                     else
                     {
-                        _account.SetServer(ServiceEndpoints.CreateEmpty().Resolve(CompanionService.ScanServer));
+                        ServiceEndpoints endpoints = ServiceEndpoints.CreateEmpty();
+                        endpoints.SetAssetValue(CompanionService.Portal, "https://hub.ci.computer");
+                        _account.SetPortalServer(endpoints.Resolve(CompanionService.Portal), _portalSessionStore);
                     }
                 }
                 return _account;
-            }
-        }
-
-        /// <summary>
-        /// Whether a Scan server address is set anywhere (the in-app setting, the environment or a build's), usable or
-        /// refused. Without one the account row is left out: an iOS build has no way to set one, and the avatar sends the
-        /// sign-in nowhere yet.
-        /// </summary>
-        private bool HasScanServer
-        {
-            get
-            {
-                EndpointCheck server = Account.Server;
-                return server.IsUsable || server.Status == EndpointStatus.Invalid || server.Status == EndpointStatus.CleartextBlocked;
             }
         }
 
@@ -202,8 +240,7 @@ namespace Companion.Avatar
             _rowHeight = aura ? 44 : 92;
             _labelFontSize = aura ? 18 : 24;
             _detailFontSize = aura ? 14 : 18;
-            // Twelve rows (the avatar, the Companion Account, then the AI settings) fit above the endpoint editor and Close
-            // button, on Aura's narrower optical display too: one row taller than before the account row.
+            // The avatar, account, personality and voice rows fit above the endpoint editor and Close button on Aura too.
             var size = aura ? new Vector2(520f, 844f) : new Vector2(1000f, 1382f);
             _panel = WorldPanel.Create("Settings", size, traits.Display, viewer);
             _panel.transform.SetParent(transform, false);
@@ -283,20 +320,22 @@ namespace Companion.Avatar
         private void AddAccountRow(int index)
         {
             var line = AddLine("CompanionAccount", index, "Companion Account:  " + AccountValue(),
-                               "Sign in with a code on the Scan server. The avatar sends your sign-in nowhere yet.", false);
+                               "Sign in to CI Portal with a short code. Profile only; AI server settings stay on this device.", false);
             AddButton(line, "Open", WorldButtonsFrom, 1f, OpenAccount, name: "Account");
         }
 
         private string AccountValue()
         {
-            DeviceSignIn signIn = Account.SignIn;
+            CompanionAccount account = Account;
+            if (!account.Server.IsUsable) return "needs a CI Portal address";
+            DeviceSignIn signIn = account.SignIn;
             if (signIn == null) return "not set up";
             switch (signIn.State)
             {
                 case DeviceSignInState.SignedIn: return "signed in as " + signIn.Account;
-                case DeviceSignInState.NotNeeded: return "the Scan server needs no sign-in";
+                case DeviceSignInState.NotNeeded: return "the account server needs no sign-in";
                 case DeviceSignInState.ShowingCode: return "waiting for the code to be approved";
-                default: return signIn.Problem == DeviceSignInProblem.NoServer ? "needs a Scan server address" : "not signed in";
+                default: return signIn.Problem == DeviceSignInProblem.NoServer ? "needs a CI Portal address" : "not signed in";
             }
         }
 
@@ -360,7 +399,9 @@ namespace Companion.Avatar
 
             int index = 0;
             AddAvatarRow(index++);
-            if (HasScanServer) AddAccountRow(index++);
+            AddAccountRow(index++);
+            AddPersonalityRow(index++);
+            AddVoiceRow(index++);
             foreach (SettingRow row in Model.BuildRows()) AddRow(row, index++);
             LayoutPhone();
         }
@@ -382,19 +423,122 @@ namespace Companion.Avatar
             return line.transform;
         }
 
-        /// <summary>The avatar: the CI Companion model or the Green Orb. The app follows the choice at once.</summary>
+        /// <summary>The shared web GLB/VRM catalog, bundled CI Companion, or Green Orb.</summary>
         private void AddAvatarRow(int index)
         {
             var style = AvatarStylePreference.Current;
-            var line = AddLine("AvatarStyle", index, "Avatar:  " + AvatarStyles.Label(style), AvatarStyles.Detail(style), false);
+            string label = CurrentAvatarLabel(style);
+            string detail = style == AvatarStyle.GreenOrb
+                ? "Animated Green Orb. Use arrows to select one of the 24 shared GLB/VRM models."
+                : string.IsNullOrWhiteSpace(AvatarModelSourcePreference.Url)
+                    ? "Bundled model or 24 shared GLB/VRM models. URL imports must use HTTPS and stay under 64 MB."
+                    : "Shared catalog or custom URL avatar. File downloads from the configured public avatar host.";
+            var line = AddLine("AvatarStyle", index, "Avatar:  " + label, detail, false);
             AddButton(line, "<", WorldButtonsFrom, 0.86f, () => ChangeAvatar(-1));
             AddButton(line, ">", 0.88f, 1f, () => ChangeAvatar(1));
+            AddButton(line, "URL", WorldButtonsFrom, 1f, BeginAvatarUrlEdit, lower: true);
         }
 
         private void ChangeAvatar(int step)
         {
-            AvatarStylePreference.Current = AvatarStyles.Cycle(AvatarStylePreference.Current, step);
-            SetNotice("The avatar is now " + AvatarStyles.Label(AvatarStylePreference.Current) + ".");
+            int orbIndex = AvatarModels.Length + 1;
+            int current = AvatarStylePreference.Current == AvatarStyle.GreenOrb
+                ? orbIndex
+                : FindAvatarModel(AvatarModelSourcePreference.Url) + 1;
+            int next = (current + step + AvatarModels.Length + 2) % (AvatarModels.Length + 2);
+            if (next == orbIndex)
+            {
+                AvatarStylePreference.Current = AvatarStyle.GreenOrb;
+                SetNotice("The avatar is now the Green Orb.");
+            }
+            else
+            {
+                string url = next == 0 ? string.Empty : CatalogUrl(AvatarModels[next - 1].Path);
+                if (!AvatarModelSourcePreference.TrySetUrl(url, out string message))
+                    SetNotice(message);
+                else
+                {
+                    AvatarStylePreference.Current = AvatarStyle.Model;
+                    SetNotice("Loading " + (next == 0 ? "CI Companion" : AvatarModels[next - 1].Name) + "…");
+                }
+            }
+            Refresh();
+        }
+
+        private static int FindAvatarModel(string url)
+        {
+            for (int i = 0; i < AvatarModels.Length; i++)
+                if (string.Equals(url, CatalogUrl(AvatarModels[i].Path), StringComparison.OrdinalIgnoreCase)) return i;
+            return -1;
+        }
+
+        private static string CatalogUrl(string path) => "https://avatar.ci.computer/assets/avatars/" + path;
+
+        private static string CurrentAvatarLabel(AvatarStyle style)
+        {
+            if (style == AvatarStyle.GreenOrb) return AvatarStyles.Label(style);
+            string url = AvatarModelSourcePreference.Url;
+            int catalogIndex = FindAvatarModel(url);
+            if (catalogIndex >= 0) return AvatarModels[catalogIndex].Name;
+            if (string.IsNullOrWhiteSpace(url)) return "CI Companion";
+            return Path.GetFileNameWithoutExtension(url);
+        }
+
+        private void BeginAvatarUrlEdit()
+        {
+            EndEdit();
+            _editingAvatarUrl = true;
+            _editor.text = AvatarModelSourcePreference.Url;
+            SetEditorPlaceholder("https://example/avatar.glb");
+            _editor.gameObject.SetActive(true);
+            _saveButton.SetActive(true);
+            _editor.Select();
+            _editor.ActivateInputField();
+            SetNotice("Paste an HTTPS .glb or .vrm URL. Files over 64 MB are rejected.");
+        }
+
+        private void SetEditorPlaceholder(string value)
+        {
+            var placeholder = _editor != null ? _editor.placeholder as Text : null;
+            if (placeholder != null) placeholder.text = value;
+        }
+
+        private void AddPersonalityRow(int index)
+        {
+            var line = AddLine("Personality", index, "Personality:  " + CompanionPersonalityPreference.Label,
+                "Sets the conversation tone and the avatar's gesture energy.", false);
+            AddButton(line, "<", WorldButtonsFrom, 0.86f, () => ChangePersonality(-1));
+            AddButton(line, ">", 0.88f, 1f, () => ChangePersonality(1));
+        }
+
+        private void ChangePersonality(int step)
+        {
+            CompanionPersonalityPreference.Cycle(step);
+            SetNotice("Personality set to " + CompanionPersonalityPreference.Label + ".");
+            Refresh();
+        }
+
+        private void AddVoiceRow(int index)
+        {
+            string voice = config != null && config.Configuration.Speech != null
+                ? config.Configuration.Speech.EffectiveTtsVoice
+                : TtsVoices[0];
+            var line = AddLine("SpeechVoice", index, "Voice:  " + voice,
+                "OpenAI-compatible TTS voice. The speech server may offer a smaller set.", false);
+            AddButton(line, "<", WorldButtonsFrom, 0.86f, () => ChangeVoice(-1));
+            AddButton(line, ">", 0.88f, 1f, () => ChangeVoice(1));
+        }
+
+        private void ChangeVoice(int step)
+        {
+            string current = config != null && config.Configuration.Speech != null
+                ? config.Configuration.Speech.EffectiveTtsVoice
+                : TtsVoices[0];
+            int index = Array.IndexOf(TtsVoices, current);
+            if (index < 0) index = 0;
+            int next = (index + step + TtsVoices.Length) % TtsVoices.Length;
+            ConfigOverrides.SetOverride(AiKeys.SpeechVoice, TtsVoices[next]);
+            SetNotice("Voice set to " + TtsVoices[next] + ". The speech service must support this ID.");
             Refresh();
         }
 
@@ -568,6 +712,7 @@ namespace Companion.Avatar
             if (changed == SettingId.ResetAll)
             {
                 AvatarStylePreference.Current = AvatarStyle.Model; // Reset removes every change made here, the avatar too
+                AvatarModelSourcePreference.TrySetUrl(string.Empty, out _);
                 languageModel?.Reconnect();
                 ListServerModels();
             }
@@ -579,6 +724,7 @@ namespace Companion.Avatar
             var entry = Model.BeginTextEntry(id);
             _editing = id;
             _editor.text = entry.InitialText;
+            SetEditorPlaceholder("https://host:port");
             _editor.gameObject.SetActive(true);
             _saveButton.SetActive(true);
             SetNotice("Type the address, then Save. Saving it empty removes what was typed here.");
@@ -589,6 +735,18 @@ namespace Companion.Avatar
         private void CommitEdit()
         {
             if (!_editor.gameObject.activeSelf) return;
+            if (_editingAvatarUrl)
+            {
+                bool savedAvatar = AvatarModelSourcePreference.TrySetUrl(_editor.text, out string avatarMessage);
+                SetNotice(avatarMessage);
+                if (savedAvatar)
+                {
+                    AvatarStylePreference.Current = AvatarStyle.Model;
+                    EndEdit();
+                }
+                Refresh();
+                return;
+            }
             var id = _editing;
             bool saved = Model.TrySetEndpoint(id, _editor.text, out string message);
             _notice.text = message;
@@ -604,6 +762,8 @@ namespace Companion.Avatar
         private void EndEdit()
         {
             if (_editor == null) return;
+            _editingAvatarUrl = false;
+            SetEditorPlaceholder("https://host:port");
             _editor.DeactivateInputField();
             _editor.gameObject.SetActive(false);
             _saveButton.SetActive(false);

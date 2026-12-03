@@ -55,6 +55,7 @@ namespace Companion.Avatar
         private InputAction _menu;
         private bool _talking;
         private bool _placed;
+        private AvatarModelUrlLoader _avatarModelLoader;
         private string _toast;
         private float _toastUntil;
         // What the headset's hands held when the status line was last written: its hint names their control.
@@ -123,6 +124,7 @@ namespace Companion.Avatar
             AiReplies.HideRequested += OnReply;
             if (conversation != null) conversation.Changed += RefreshStatus;
             AvatarStylePreference.Changed += ApplyAvatarStyle;
+            AvatarModelSourcePreference.Changed += LoadAvatarSource;
         }
 
         private void OnDisable()
@@ -135,10 +137,12 @@ namespace Companion.Avatar
             AiReplies.HideRequested -= OnReply;
             if (conversation != null) conversation.Changed -= RefreshStatus;
             AvatarStylePreference.Changed -= ApplyAvatarStyle;
+            AvatarModelSourcePreference.Changed -= LoadAvatarSource;
         }
 
         private void OnDestroy()
         {
+            _avatarModelLoader?.CancelPending();
             _talk.Dispose();
             _menu.Dispose();
         }
@@ -152,6 +156,16 @@ namespace Companion.Avatar
             if (!string.IsNullOrWhiteSpace(style)) AvatarStylePreference.Current = AvatarStyles.Parse(style);
             ApplyAvatarStyle(AvatarStylePreference.Current);
             BuildMainPanel();
+
+            string modelUrl = CommandLineValue("-companionAvatarUrl");
+            if (!string.IsNullOrWhiteSpace(modelUrl))
+            {
+                bool alreadySelected = string.Equals(modelUrl.Trim(), AvatarModelSourcePreference.Url, System.StringComparison.Ordinal);
+                if (!AvatarModelSourcePreference.TrySetUrl(modelUrl, out string urlMessage)) OnNotice(urlMessage);
+                else if (alreadySelected) LoadAvatarSource(AvatarModelSourcePreference.Url);
+            }
+            else if (!string.IsNullOrWhiteSpace(AvatarModelSourcePreference.Url))
+                LoadAvatarSource(AvatarModelSourcePreference.Url);
 
             // The AI notice comes first, whatever the server settings are.
             if (AiDisclosure.NoticeNeeded) ShowNotice();
@@ -204,6 +218,45 @@ namespace Companion.Avatar
             if (blink != null) blink.Configure(avatar.Face);
             if (bodyMotion != null) bodyMotion.Configure(avatar, conversation);
             if (gaze != null) gaze.SetRig(avatar.AvatarRoot != null ? avatar.AvatarRoot : avatar.transform, avatar.Head);
+        }
+
+        private void LoadAvatarSource(string url)
+        {
+            if (avatar == null) return;
+            if (string.IsNullOrWhiteSpace(url))
+            {
+                _avatarModelLoader?.CancelPending();
+                avatar.RestoreDefaultAvatar();
+                BindAvatar();
+                ApplyAvatarStyle(AvatarStylePreference.Current);
+                return;
+            }
+
+            if (_avatarModelLoader == null)
+                _avatarModelLoader = GetComponent<AvatarModelUrlLoader>() ?? gameObject.AddComponent<AvatarModelUrlLoader>();
+            OnNotice("Loading avatar model over HTTPS…");
+            StartCoroutine(_avatarModelLoader.Load(url, OnAvatarModelLoaded, OnAvatarModelLoadFailed));
+        }
+
+        private void OnAvatarModelLoaded(GameObject model)
+        {
+            if (model == null) return;
+            if (avatar == null || !avatar.UseRuntimeAvatar(model))
+            {
+                Destroy(model);
+                OnNotice("The avatar loaded, but the scene has no avatar rig to display it.");
+                return;
+            }
+
+            AvatarStylePreference.Current = AvatarStyle.Model;
+            BindAvatar();
+            if (bodyMotion != null && bodyMotion.isActiveAndEnabled) bodyMotion.TriggerGreeting();
+            OnNotice(model.name + " ready. " + avatar.Status);
+        }
+
+        private void OnAvatarModelLoadFailed(string message)
+        {
+            OnNotice(message + " The current avatar is still active.");
         }
 
         /// <summary>

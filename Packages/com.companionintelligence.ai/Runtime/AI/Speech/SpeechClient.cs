@@ -133,7 +133,7 @@ namespace Companion.AI
             new JsonWriter().BeginObject()
                 .Property("model", settings.ttsModel)
                 .Property("input", text ?? string.Empty)
-                .Property("voice", settings.ttsVoice)
+                .Property("voice", settings.EffectiveTtsVoice)
                 .Property("response_format", settings.WantsWav ? "wav" : "mp3")
                 .Property("speed", 1f)
                 .EndObject().ToString();

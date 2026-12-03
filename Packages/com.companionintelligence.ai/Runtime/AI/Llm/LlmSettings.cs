@@ -115,9 +115,14 @@ namespace Companion.AI
         public static int ClampContextLength(int tokens) =>
             tokens < MinContextLength ? MinContextLength : tokens > MaxContextLength ? MaxContextLength : tokens;
 
-        /// <summary>The system message of every request: the fixed <see cref="SafetyPrompt.Text"/>, then <see cref="systemPrompt"/>.</summary>
-        public string BuildSystemMessage() =>
-            string.IsNullOrWhiteSpace(systemPrompt) ? SafetyPrompt.Text : SafetyPrompt.Text + "\n\n" + systemPrompt.Trim();
+        /// <summary>The system message: fixed safety rules, configured role, and selected conversation style.</summary>
+        public string BuildSystemMessage()
+        {
+            string message = string.IsNullOrWhiteSpace(systemPrompt)
+                ? SafetyPrompt.Text
+                : SafetyPrompt.Text + "\n\n" + systemPrompt.Trim();
+            return message + "\n\n## Conversation style\n" + CompanionPersonalityPreference.Instruction;
+        }
 
         /// <summary>Effective endpoint under the current build type and allowlist.</summary>
         public EndpointCheck ResolveEndpoint() => ResolveEndpoint(CleartextPolicy.IsDevelopmentBuild, CleartextPolicy.DevAllowlist);
@@ -174,5 +179,57 @@ namespace Companion.AI
             string scheme = useHttps ? "https" : "http";
             return scheme + "://" + h + (hasPort || port <= 0 ? string.Empty : ":" + port);
         }
+    }
+
+    /// <summary>One shared preference for conversational tone and avatar motion.</summary>
+    public static class CompanionPersonalityPreference
+    {
+        private sealed class Option
+        {
+            public string Id;
+            public string Label;
+            public string Instruction;
+            public float MotionScale;
+        }
+
+        private static readonly Option[] Options =
+        {
+            new Option { Id = "friendly", Label = "Friendly", Instruction = "Use a warm, approachable tone. Be encouraging without being overly familiar.", MotionScale = 1f },
+            new Option { Id = "energetic", Label = "Energetic", Instruction = "Use an upbeat, lively tone and concise sentences. Keep enthusiasm grounded.", MotionScale = 1.28f },
+            new Option { Id = "calm", Label = "Calm", Instruction = "Use a calm, patient tone and measured pacing.", MotionScale = 0.72f },
+            new Option { Id = "professional", Label = "Professional", Instruction = "Use a polished, respectful tone. Lead with useful facts and restrained humor.", MotionScale = 0.86f },
+            new Option { Id = "playful", Label = "Playful", Instruction = "Use light wit when the context invites it. Keep accuracy and respect first.", MotionScale = 1.16f },
+            new Option { Id = "thoughtful", Label = "Thoughtful", Instruction = "Use a reflective, considerate tone. Surface useful nuance without overexplaining.", MotionScale = 0.8f },
+        };
+
+        public static string Current
+        {
+            get
+            {
+                string value = ConfigOverrides.GetOverride(AiKeys.Personality);
+                for (int i = 0; i < Options.Length; i++) if (Options[i].Id == value) return value;
+                return "friendly";
+            }
+        }
+
+        public static string Label => Find(Current).Label;
+        public static string Instruction => Find(Current).Instruction;
+        public static float MotionScale => Find(Current).MotionScale;
+
+        public static void Cycle(int step)
+        {
+            int index = Array.FindIndex(Options, option => option.Id == Current);
+            int next = (Math.Max(0, index) + step) % Options.Length;
+            if (next < 0) next += Options.Length;
+            ConfigOverrides.SetOverride(AiKeys.Personality, Options[next].Id);
+        }
+
+        public static void Set(string id)
+        {
+            if (Array.Exists(Options, option => option.Id == id))
+                ConfigOverrides.SetOverride(AiKeys.Personality, id);
+        }
+
+        private static Option Find(string id) => Array.Find(Options, option => option.Id == id) ?? Options[0];
     }
 }

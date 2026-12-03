@@ -8,7 +8,7 @@ Account's sign-in with a code and a world-space UI kit. Owned by the core sessio
 | Assembly | Folder | What it holds |
 | --- | --- | --- |
 | `Companion.Core.Shared` | `Runtime/Shared/` | Engine-free (`noEngineReferences`), so a plain .NET harness can compile it: `ConfigOverrides`, `ISettingsStore`, `MemorySettingsStore`, `CompanionSetting`; `EndpointUrl`, `EndpointCheck`, `CleartextPolicy`; the HTTP seam `IHttpTransport`, `HttpCall`, `HttpReply`; `Pkce`, `SignInReturn`, `ShellSignIn`; the sign-in with a code, `DeviceSignIn`, `DeviceSignInEndpoints` and `SettingsSignInStore`; the CI Portal sign-in for Companion Memory, `PortalSignIn` and `IBearerTokenSource`; the QR encoder `QrCode`; `DeviceCatalog`. |
-| `Companion.Core` | `Runtime/` | The engine side: `PlayerPrefsSettingsStore`, `ServiceEndpoints`, `HttpsRequests`, `UnityHttpTransport`, `BuildIdentity`, `CompanionAccount` (an app's Companion Account on its Scan server), and `CoreRuntime`, which at start makes PlayerPrefs the settings store and `Debug.isDebugBuild` the development flag. |
+| `Companion.Core` | `Runtime/` | The engine side: `PlayerPrefsSettingsStore`, `ServiceEndpoints`, `HttpsRequests`, `UnityHttpTransport`, `BuildIdentity`, `CompanionAccount` (an app's Companion Account on Scan or CI Portal), and `CoreRuntime`, which at start makes PlayerPrefs the settings store and `Debug.isDebugBuild` the development flag. |
 | `Companion.Core.UI` | `Runtime/UI/` | World-space uGUI: `WorldUi`, `WorldPanel` (with `PanelStyle.Wide` and `.Handheld`), `UiTheme`, `UiSounds`; the sign-in page `AccountPage` and `QrTexture`. |
 | `Companion.Core.XR` | `Runtime/XR/` | `CompanionRig`, `RigInput`, `HandDeviceSelector`, `HandPanelAnchor`, `RigHaptics`, `UiFeedback`, `XrInputDiagnostics`, `PhoneTrackingFallback`, `DesktopLook`, `XrRuntimeInfo`, `ProductInfoPanel`. |
 | `Companion.Core.XrOperator` | `Runtime/XrOperator/` | Quest development builds only (compiles when the Meta XR Core SDK is installed): Meta XR Operator's Unity scene tools plus `Companion_InputState`, `Companion_Buttons` and `Companion_Panel`, for agents and `tools/quest/quest-ui-test.ps1`. |
@@ -131,9 +131,10 @@ and `PlayerPrefs` is not a secure token store.
 
 ## Sign in with a code (Companion Account)
 
-The apps sign in to a Companion Account through their Companion Scan server, with the OAuth device authorization grant
-(RFC 8628): the app shows a short code, and the person approves it on their phone. Nothing is typed on the headset, and
-no browser opens on it. The server's routes, which the client follows as a contract:
+Scan and Compass sign in to a Companion Account through their Companion Scan server. Avatar signs in to CI Portal using
+its public OAuth device-grant client. Both flows use RFC 8628: the app shows a short code and the person approves it on
+another screen. No browser opens on the headset. The following routes describe the Scan-server contract; the Portal's
+routes and renewable token contract are documented in the CI Portal section below.
 
 | Route | Sends | Answers |
 | --- | --- | --- |
@@ -155,10 +156,11 @@ no browser opens on it. The server's routes, which the client follows as a contr
   store: PlayerPrefs on a device, under `Companion.Account.<client id>.<escaped origin>.Session` (the token, email and
   name). A token is only read back for the origin that issued it. PlayerPrefs is plain text in the app's private
   storage, as for the Portal sign-in; the Android Keystore and the iOS Keychain are a follow-up.
-- **`CompanionAccount`** (engine) is one app's account: it sits on the app's own object, ticks the sign-in (so polls go
-  on while a hand panel is put away), checks a kept token with whoami when the app starts or the Scan server changes, and
-  gives `TokenFor(server)`, the token for that server only. `UseScanServerOf` reads the build's addresses for apps whose
-  start-up does not.
+- **`CompanionAccount`** (engine) is one app's account: it sits on the app's own object and ticks polling while a hand panel
+  is put away. Scan-server accounts validate a kept token with whoami and expose `TokenFor(server)` only to that server.
+  Portal accounts use `PortalSignIn`, refresh an expiring access token in the background and expose the device-grant state
+  to the same `AccountPage`. `UseScanServerOf` and `UsePortalServerOf` read build addresses; Avatar defaults Portal to
+  `https://hub.ci.computer`.
 - **`AccountPage`** (UI) is the page, "Sign in to Companion", built into a panel's content, so the same page works in a
   headset's hand panel, on a phone's screen card and on a desktop panel. With a code: the code grouped `XXXX-XXXX` in
   large letters; the QR code of `verification_uri_complete` with the code again beside it, the short
@@ -176,10 +178,11 @@ What each app does with it:
 | --- | --- | --- |
 | Scan | Settings > Companion Account (and by itself after a 401 when the server has sign-in on) | as `Authorization: Bearer` on every request to that Scan server: sessions, keyframes, finalize, the scan upload, `/infer`, the session list and keyframe images, deletes. Not to `/health`, and never to the detection service. With sign-in off, nothing is sent, as before. |
 | Compass | Settings > Companion Account | nowhere yet: places come from Wikipedia and OpenStreetMap, memories from the person's CI-Server with its own key |
-| Avatar | Settings, the Companion Account row | nowhere yet: the LLM and speech servers keep their own settings |
+| Avatar | Settings, the Companion Account row | profile only; AI and speech server settings stay local. The account uses CI Portal's `companion-unity-avatar` client. |
 
-Compass and Avatar sign in against the Scan server's address in `ServiceEndpoints` (`Companion.Url.ScanServer`,
-`COMPANION_SCAN_SERVER_URL`, or a build's `-scanServerUrl`); without one, the page says sign-in needs one.
+Compass signs in against the Scan server's address in `ServiceEndpoints` (`Companion.Url.ScanServer`,
+`COMPANION_SCAN_SERVER_URL`, or a build's `-scanServerUrl`). Avatar signs in to the CI Portal address in
+`Companion.Url.Portal` / `COMPANION_PORTAL_URL`, defaulting to `https://hub.ci.computer`.
 
 **Tests.** `DeviceSignInTests` (the client against an in-memory server, `Tests/PlayMode/FakeSignInServer.cs`, on a test
 clock), `SignInStoreTests`, `QrCodeTests` (the golden matrices in `Tests/Fixtures~/qr-golden`) and `AccountPageTests`

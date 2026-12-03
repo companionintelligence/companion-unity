@@ -69,6 +69,16 @@ namespace Companion.Build
             return log.ToString();
         }
 
+        /// <summary>Configures Standalone OpenXR for Meta XR Simulator Play Mode without changing Android device builds.</summary>
+        public static string ApplyMetaXrSimulator()
+        {
+            var profile = BuildMatrix.MetaXrSimulator(Companion.Core.Devices.CompanionProduct.Avatar);
+            var log = Apply(profile);
+            var issues = ValidationIssues(profile.Group, applyAutomaticFixes: true, out int errors);
+            if (errors > 0) throw new InvalidOperationException("Meta XR Simulator OpenXR validation failed: " + string.Join("; ", issues));
+            return log + string.Join("; ", issues);
+        }
+
         /// <summary>Makes <paramref name="loaderTypes"/>, in order, the only loaders of the group.</summary>
         static void SetLoaders(XRManagerSettings manager, BuildTargetGroup group, IReadOnlyList<string> loaderTypes, StringBuilder log)
         {

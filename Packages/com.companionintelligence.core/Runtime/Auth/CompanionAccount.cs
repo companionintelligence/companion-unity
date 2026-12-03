@@ -8,12 +8,12 @@ using UnityEngine;
 namespace Companion.Core.Auth
 {
     /// <summary>
-    /// An app's Companion Account on its Scan server: one <see cref="DeviceSignIn"/> for the app's client id
-    /// (<see cref="DeviceClientIds"/>) and the Scan server's address now, ticked every frame, with the token kept per app and
+    /// An app's Companion Account on its identity server: a Scan-server <see cref="DeviceSignIn"/> or renewable CI Portal
+    /// <see cref="PortalSignIn"/> for the app's client id (<see cref="DeviceClientIds"/>), ticked every frame, with the token kept per app and
     /// server origin in the settings store (PlayerPrefs; <see cref="SettingsSignInStore"/>). It lives on the app's own
     /// object, so polling goes on while the sign-in page is hidden (a hand panel put away). Core's <c>AccountPage</c> shows it.
-    /// <para>The token is a Scan-server session: an app sends it to that server only (<see cref="TokenFor"/>), never to
-    /// another service.</para>
+    /// <para>Portal sessions renew through OAuth. Scan-server tokens are exposed only to their issuing server through
+    /// <see cref="TokenFor"/>.</para>
     /// </summary>
     [DisallowMultipleComponent]
     public sealed class CompanionAccount : MonoBehaviour
@@ -25,6 +25,11 @@ namespace Companion.Core.Auth
         internal static Func<long> ClockForTests;
 
         private static IHttpTransport s_transport;
+        private PortalSignIn _portalSignIn;
+        private float _nextPortalSessionCheck;
+
+        /// <summary>The Portal OAuth session when this account uses CI Portal; null for a Scan-server account.</summary>
+        public PortalSignIn Portal => _portalSignIn;
 
         /// <summary>The app's sign-in client id, such as <c>companion-unity-scan</c>.</summary>
         public string ClientId { get; private set; }
@@ -32,12 +37,14 @@ namespace Companion.Core.Auth
         /// <summary>What signing in does in this app, in plain words: the sign-in page shows it.</summary>
         public string Purpose { get; set; } = string.Empty;
 
-        /// <summary>How to give this app a Scan server address, for the page to say when it has none.</summary>
-        public string ServerHint { get; set; } = "Set the Scan server's address (Companion.Url.ScanServer or COMPANION_SCAN_SERVER_URL), " +
-                                                  "or build with -scanServerUrl.";
+        /// <summary>How to give this app an identity server address, for the page to say when it has none.</summary>
+        public string ServerHint { get; set; } = "Set the CI Portal address (Companion.Url.Portal or COMPANION_PORTAL_URL).";
 
-        /// <summary>The Scan server's address as the app resolved it (PlayerPrefs, the environment, the build, the asset).</summary>
+        /// <summary>The identity server's address as resolved from settings, environment, build values and the asset.</summary>
         public EndpointCheck Server { get; private set; }
+
+        /// <summary>The identity server's plain-language name for the account page.</summary>
+        public string ServerLabel { get; private set; } = "Scan server";
 
         /// <summary>The sign-in for <see cref="Server"/>; it reports a missing server itself (<see cref="DeviceSignInProblem.NoServer"/>).</summary>
         public DeviceSignIn SignIn { get; private set; }
@@ -71,14 +78,17 @@ namespace Companion.Core.Auth
         public void SetServer(EndpointCheck server, bool validate = true)
         {
             if (string.IsNullOrEmpty(ClientId)) throw new InvalidOperationException("Attach the account with a client id first.");
+            ServerLabel = "Scan server";
             EndpointUrl url = server.IsUsable ? server.Url : default;
-            if (SignIn != null && SignIn.Server.ToString() == url.ToString())
+            if (_portalSignIn == null && SignIn != null && SignIn.Server.ToString() == url.ToString())
             {
                 // The same address (or still none): the sign-in carries on; only the reason an address is unusable may differ.
                 Server = server;
                 Changed?.Invoke();
                 return;
             }
+            if (_portalSignIn != null) _portalSignIn.Changed -= OnSignInChanged;
+            _portalSignIn = null;
             if (SignIn != null)
             {
                 SignIn.Changed -= OnSignInChanged;
@@ -90,6 +100,39 @@ namespace Companion.Core.Auth
             SignIn.Changed += OnSignInChanged;
             if (validate && SignIn.HasToken) SignIn.ValidateStoredSession();
             Changed?.Invoke();
+        }
+
+        /// <summary>Points this account at CI Portal, using its device-grant flow and renewable OAuth session.</summary>
+        public void SetPortalServer(EndpointCheck portal, ISettingsStore sessionStore = null)
+        {
+            if (string.IsNullOrEmpty(ClientId)) throw new InvalidOperationException("Attach the account with a client id first.");
+            ServerLabel = "CI Portal";
+            EndpointUrl url = portal.IsUsable ? portal.Url : default;
+            if (_portalSignIn != null && _portalSignIn.Portal.ToString() == url.ToString())
+            {
+                Server = portal;
+                Changed?.Invoke();
+                return;
+            }
+            if (SignIn != null)
+            {
+                SignIn.Changed -= OnSignInChanged;
+                SignIn.Cancel();
+            }
+
+            Server = portal;
+            _portalSignIn = new PortalSignIn(Transport, sessionStore, ClientId, url, SystemInfo.deviceModel,
+                SystemInfo.operatingSystem, ClockForTests);
+            SignIn = _portalSignIn.SignIn;
+            _portalSignIn.Changed += OnSignInChanged;
+            Changed?.Invoke();
+        }
+
+        /// <summary>Signs out and clears the complete session, including a Portal refresh token.</summary>
+        public void SignOut()
+        {
+            if (_portalSignIn != null) _portalSignIn.SignOut();
+            else SignIn?.SignOut();
         }
 
         /// <summary>
@@ -110,13 +153,30 @@ namespace Companion.Core.Auth
             SetServer(resolved.Resolve(CompanionService.ScanServer));
         }
 
+        /// <summary>Reads configured build values and uses CI Portal, defaulting to its public origin.</summary>
+        public IEnumerator UsePortalServerOf(ServiceEndpoints endpoints, ISettingsStore sessionStore = null)
+        {
+            ServiceEndpoints defaults = ServiceEndpoints.CreateEmpty();
+            string configured = endpoints != null ? endpoints.AssetValue(CompanionService.Portal) : string.Empty;
+            defaults.SetAssetValue(CompanionService.Portal,
+                string.IsNullOrWhiteSpace(configured) ? "https://hub.ci.computer" : configured);
+            Dictionary<string, string> addresses = null;
+            yield return BuildOverridesFile.Load((found, problem) =>
+            {
+                addresses = found;
+                if (problem != null) Debug.LogWarning("[account] " + problem);
+            });
+            ServiceEndpoints resolved = addresses != null && addresses.Count > 0 ? defaults.WithBuildValues(addresses) : defaults;
+            SetPortalServer(resolved.Resolve(CompanionService.Portal), sessionStore);
+        }
+
         /// <summary>
         /// The token to send to <paramref name="server"/> as <c>Authorization: Bearer</c>: the one kept for this app on that
         /// server's origin, or null. Null too while that server says it needs no sign-in. Never log it.
         /// </summary>
         public string TokenFor(EndpointCheck server)
         {
-            if (!server.IsUsable) return null;
+            if (!server.IsUsable || _portalSignIn != null) return null;
             if (SignIn != null && SignIn.Enabled == false && SettingsSignInStore.OriginOf(SignIn.Server) == SettingsSignInStore.OriginOf(server.Url)) return null;
             return SettingsSignInStore.TokenFor(null, ClientId, server.Url);
         }
@@ -125,12 +185,28 @@ namespace Companion.Core.Auth
 
         private void OnSignInChanged() => Changed?.Invoke();
 
-        private void Update() => SignIn?.Tick();
+        private void Update()
+        {
+            if (_portalSignIn == null)
+            {
+                SignIn?.Tick();
+                return;
+            }
+
+            _portalSignIn.Tick();
+            if (Time.unscaledTime < _nextPortalSessionCheck) return;
+            _nextPortalSessionCheck = Time.unscaledTime + 15f;
+            long expiresAt = _portalSignIn.AccessTokenExpiresAtUnixMs;
+            long remaining = expiresAt - DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            if (expiresAt > 0 && remaining <= PortalSignIn.RefreshMarginSeconds * 1000L && !_portalSignIn.Renewing)
+                _ = _portalSignIn.GetAccessTokenAsync(); // refresh stays in the Portal session store; the token is not logged or displayed
+        }
 
         private void OnDestroy()
         {
             if (SignIn == null) return;
             SignIn.Changed -= OnSignInChanged;
+            if (_portalSignIn != null) _portalSignIn.Changed -= OnSignInChanged;
             // Stops a poll in flight; the kept token stays.
             SignIn.Cancel();
         }

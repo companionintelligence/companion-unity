@@ -51,6 +51,19 @@ namespace Companion.Build
             Exit(code);
         }
 
+        /// <summary>Entry point for <c>-executeMethod Companion.Build.CLI.ConfigureXrSimulator</c>.</summary>
+        public static void ConfigureXrSimulator()
+        {
+            int code = ExitBuilt;
+            try
+            {
+                string setup = XrConfigurator.ApplyMetaXrSimulator();
+                Debug.Log("[Companion.Build] Meta XR Simulator Standalone profile configured: " + setup);
+            }
+            catch (Exception e) { Debug.LogException(e); code = ExitFailed; }
+            Exit(code);
+        }
+
         /// <summary>Entry point for <c>-executeMethod Companion.Build.CLI.ListProfiles</c>.</summary>
         public static void ListProfiles()
         {
@@ -652,7 +665,8 @@ namespace Companion.Build
             }
             if (profile.Target == UnityEditor.BuildTarget.iOS)
                 yield return "Unity writes an Xcode project; tools/build-matrix.sh compiles it with xcodebuild.";
-            yield return "Portal sign-in: client code only; the server needs a shell value and return scheme for each Unity app.";
+            // These clients use the OAuth device authorization grant and open the verification URL in a browser.
+            // They do not redirect back into the app, so a shell name or custom return scheme is not required.
         }
     }
 }

@@ -192,6 +192,15 @@ namespace Companion.Build
         public static BuildProfile Get(CompanionProduct product, CompanionDevice device, bool development = false) =>
             Create(product, device, PicoRoute, development);
 
+        /// <summary>
+        /// Standalone OpenXR profile for running the Unity Editor under Meta XR Simulator. It uses standard OpenXR
+        /// controller and hand profiles while BuildIdentity selects the Quest 3 rig through an explicit editor env var.
+        /// This profile is for simulation only and is not part of the release build matrix.
+        /// </summary>
+        public static BuildProfile MetaXrSimulator(CompanionProduct product) =>
+            new BuildProfile(product, CompanionDevice.MacOS, XrRoute.KhronosOpenXR, new[] { OpenXRLoader }, null,
+                KhronosFeatures, null, "Meta XR Simulator editor profile (simulation only): Standalone OpenXR with Quest 3 input profiles.");
+
         public static BuildProfile Create(CompanionProduct product, CompanionDevice device, XrRoute picoRoute, bool development = false)
         {
             switch (device)

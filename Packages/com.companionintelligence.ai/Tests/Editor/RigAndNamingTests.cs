@@ -73,6 +73,18 @@ namespace Companion.AI.Tests
         }
 
         [Test]
+        public void FacialChannels_ResolveReadyPlayerMeAndVrmStyleAliases()
+        {
+            var names = new[] { "Fcl_EYE_Close_L", "vrc.v_aa", "ih", "vrc.v_ou", "Fcl_EYE_Close_R" };
+            Assert.AreEqual(0, Visemes.FindShapeIndex(names, Visemes.BlinkLeft));
+            Assert.AreEqual(1, Visemes.FindShapeIndex(names, "viseme_aa"));
+            Assert.AreEqual(2, Visemes.FindShapeIndex(names, "viseme_I"));
+            Assert.AreEqual(3, Visemes.FindShapeIndex(names, "viseme_U"));
+            Assert.AreEqual(4, Visemes.FindShapeIndex(names, Visemes.BlinkRight));
+            Assert.AreEqual(-1, Visemes.FindShapeIndex(names, "viseme_FF"));
+        }
+
+        [Test]
         public void PickFaceMesh_PrefersAFaceOrHeadName_ThenTheMostShapes()
         {
             var meshes = new List<KeyValuePair<string, int>>

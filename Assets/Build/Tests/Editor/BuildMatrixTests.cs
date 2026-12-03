@@ -52,6 +52,17 @@ namespace Companion.Build.Tests
         }
 
         [Test]
+        public void MetaXrSimulator_UsesStandaloneOpenXRAndQuestInputProfiles()
+        {
+            var profile = BuildMatrix.MetaXrSimulator(CompanionProduct.Avatar);
+            Assert.AreEqual(BuildTarget.StandaloneOSX, profile.Target);
+            Assert.AreEqual(XrRoute.KhronosOpenXR, profile.Route);
+            CollectionAssert.AreEqual(new[] { BuildMatrix.OpenXRLoader }, profile.Loaders);
+            CollectionAssert.Contains(profile.Features, "com.unity.openxr.feature.input.oculustouch");
+            StringAssert.Contains("simulation only", profile.Notes.ToLowerInvariant());
+        }
+
+        [Test]
         public void Pico_HasTwoRoutes_AndOnlyTheIntegrationRouteAddsPicosSdk()
         {
             var khronos = BuildMatrix.Create(CompanionProduct.Compass, CompanionDevice.Pico4Pro, XrRoute.KhronosOpenXR);
@@ -915,6 +926,16 @@ namespace Companion.Build.Tests
             var own = KnownGaps.For(profile, false, new[] { "Assets/Apps/Avatar/Scenes/Avatar.unity" }).First();
             StringAssert.Contains("Assets/Apps/Avatar/build-scenes.txt", own);
             StringAssert.Contains("Avatar.unity", own);
+        }
+
+        [TestCase(CompanionDevice.Quest3)]
+        [TestCase(CompanionDevice.XrealAura)]
+        public void AvatarDeviceCodeSignIn_DoesNotClaimAnOidcCallbackIsRequired(CompanionDevice device)
+        {
+            var profile = BuildMatrix.Get(CompanionProduct.Avatar, device);
+            var gaps = KnownGaps.For(profile, false, new[] { "Assets/Apps/Avatar/Scenes/Avatar.unity" });
+            Assert.IsFalse(gaps.Any(g => g.Contains("shell value") || g.Contains("return scheme")),
+                           string.Join("\n", gaps));
         }
     }
 }

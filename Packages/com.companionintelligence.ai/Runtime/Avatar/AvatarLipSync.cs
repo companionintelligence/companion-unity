@@ -60,9 +60,11 @@ namespace Companion.AI.Avatar
                 return;
             }
             var mesh = faceRenderer.sharedMesh;
-            _mouthOpen = mesh.GetBlendShapeIndex(Visemes.MouthOpen);
-            if (_mouthOpen < 0) _mouthOpen = mesh.GetBlendShapeIndex(Visemes.JawOpen);
-            _aa = mesh.GetBlendShapeIndex("viseme_aa");
+            _mouthOpen = FindShapeIndex(mesh, Visemes.MouthOpen);
+            if (_mouthOpen < 0) _mouthOpen = FindShapeIndex(mesh, Visemes.JawOpen);
+            _aa = FindShapeIndex(mesh, "viseme_aa");
+            if (_mouthOpen < 0 && _aa < 0 && mesh.blendShapeCount == 0)
+                Debug.LogWarning("[AvatarLipSync] This avatar has no facial blend shapes; mouth movement is unavailable.");
 
 #if COMPANION_ULIPSYNC
             if (audioSource != null) UsesPhonemes = BindPhonemes(mesh);
@@ -83,10 +85,42 @@ namespace Companion.AI.Avatar
                 return false;
             }
 
+#if COMPANION_VRM0
+            var vrm0Proxy = faceRenderer.GetComponentInParent<VRM.VRMBlendShapeProxy>();
+            if (vrm0Proxy != null)
+            {
+                var vrm0Driver = vrm0Proxy.GetComponent<AvatarVrm0LipSyncDriver>();
+                if (vrm0Driver == null) vrm0Driver = vrm0Proxy.gameObject.AddComponent<AvatarVrm0LipSyncDriver>();
+                if (vrm0Driver.Configure(vrm0Proxy, activeProfile, maxWeight, smoothness))
+                {
+                    analyzer.profile = activeProfile;
+                    analyzer.onLipSyncUpdate.RemoveListener(vrm0Driver.OnLipSyncUpdate);
+                    analyzer.onLipSyncUpdate.AddListener(vrm0Driver.OnLipSyncUpdate);
+                    return true;
+                }
+            }
+#endif
+
+#if COMPANION_VRM1
+            var vrm1Instance = faceRenderer.GetComponentInParent<UniVRM10.Vrm10Instance>();
+            if (vrm1Instance != null)
+            {
+                var vrm1Driver = vrm1Instance.GetComponent<AvatarVrm1LipSyncDriver>();
+                if (vrm1Driver == null) vrm1Driver = vrm1Instance.gameObject.AddComponent<AvatarVrm1LipSyncDriver>();
+                if (vrm1Driver.Configure(vrm1Instance, activeProfile, maxWeight, smoothness))
+                {
+                    analyzer.profile = activeProfile;
+                    analyzer.onLipSyncUpdate.RemoveListener(vrm1Driver.OnLipSyncUpdate);
+                    analyzer.onLipSyncUpdate.AddListener(vrm1Driver.OnLipSyncUpdate);
+                    return true;
+                }
+            }
+#endif
+
             var mappedShapes = new System.Collections.Generic.List<uLipSync.uLipSyncBlendShape.BlendShapeInfo>();
             foreach (var pair in Visemes.PhonemeMap)
             {
-                int index = mesh.GetBlendShapeIndex(pair.Value);
+                int index = FindShapeIndex(mesh, pair.Value);
                 if (index < 0 || !activeProfile.mfccs.Exists(data => data.name == pair.Key)) continue;
                 mappedShapes.Add(new uLipSync.uLipSyncBlendShape.BlendShapeInfo { phoneme = pair.Key, index = index, maxWeight = maxWeight });
             }
@@ -112,6 +146,14 @@ namespace Companion.AI.Avatar
         }
 #endif
 
+        private static int FindShapeIndex(Mesh mesh, string channel)
+        {
+            if (mesh == null) return -1;
+            var names = new string[mesh.blendShapeCount];
+            for (int i = 0; i < names.Length; i++) names[i] = mesh.GetBlendShapeName(i);
+            return Visemes.FindShapeIndex(names, channel);
+        }
+
         private void Update()
         {
             if (UsesPhonemes || faceRenderer == null || (_mouthOpen < 0 && _aa < 0)) return;
@@ -126,7 +168,7 @@ namespace Companion.AI.Avatar
             }
             _current = Mathf.Lerp(_current, target, Time.deltaTime * response);
             if (_mouthOpen >= 0) faceRenderer.SetBlendShapeWeight(_mouthOpen, _current * maxWeight);
-            if (_aa >= 0) faceRenderer.SetBlendShapeWeight(_aa, _current * 0.4f * maxWeight);
+            if (_aa >= 0 && _aa != _mouthOpen) faceRenderer.SetBlendShapeWeight(_aa, _current * 0.4f * maxWeight);
         }
     }
 }

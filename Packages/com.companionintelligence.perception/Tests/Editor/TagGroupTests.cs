@@ -117,6 +117,11 @@ namespace Companion.Perception.Tests
         [TestCase("washing machines", "washer", TagGroup.Appliances)]
         [TestCase("dish washer", "dishwasher", TagGroup.Appliances)]
         [TestCase("mice", "mouse", TagGroup.Devices)]
+        [TestCase("headphones", "headphones", TagGroup.Devices)]
+        [TestCase("Earbuds", "headphones", TagGroup.Devices)]
+        [TestCase("webcams", "camera", TagGroup.Devices)]
+        [TestCase("hair drier", "hair dryer", TagGroup.Appliances)]
+        [TestCase("Blenders", "blender", TagGroup.Appliances)]
         [TestCase("tools", "tool", TagGroup.Stuff)]
         [TestCase("hammer", "tool", TagGroup.Stuff)]
         [TestCase("dishes", "dish", TagGroup.Stuff)]
@@ -130,7 +135,7 @@ namespace Companion.Perception.Tests
         }
 
         [TestCase("unicorn")]
-        [TestCase("hair dryer")]
+        [TestCase("hat stand")]
         [TestCase("kitchen cabinets")]
         [TestCase("")]
         [TestCase("123")]

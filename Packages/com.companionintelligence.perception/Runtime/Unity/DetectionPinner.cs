@@ -734,7 +734,7 @@ namespace Companion.Perception
                     : item.Label;
                 // The pin a finger moves stays under the finger until it is dropped, whatever a reply meanwhile says.
                 Vector3 shown = item.Key == _movingKey ? (_movingTo ?? pin.transform.position) : new Vector3((float)p.X, (float)p.Y, (float)p.Z);
-                pin.Show(text, FactsText.Summary(item.Facts.Facts), shown, item.ReviewedByUser);
+                pin.Show(text, TagIcons.For(item.Label), FactsText.Summary(item.Facts.Facts), shown, item.ReviewedByUser);
                 if (item.TrackId.HasValue && _lostTracks.Contains(item.TrackId.Value) && item.Key != _movingKey) pin.SetLost(true);
             }
             foreach (string key in _pins.Keys.ToList())

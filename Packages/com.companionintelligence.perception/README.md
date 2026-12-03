@@ -8,7 +8,7 @@ across captures, and the scan extras v2 (a glTF `extras` block) with a v1 reader
 | Folder | Assembly | What |
 | --- | --- | --- |
 | `Runtime/Core` | `Companion.Perception` (no engine references) | `Geometry`, `Vocabulary`, `Tracking`, `Extras` (from companion-scan-unity #34), `Detection` (the `/detect` contract and the ray from a box into the room) and `Scene` (a session's extras document) |
-| `Runtime/Unity` | `Companion.Perception.Runtime` (Editor and Scan builds) | `DetectionClient`, `SceneProbe`, `PinView`, `DetectionPinner` |
+| `Runtime/Unity` | `Companion.Perception.Runtime` (Editor and Scan builds) | `DetectionClient`, `SceneProbe`, `PinView`, `DetectionPinner`, `TagIcons` |
 | `Tests/Editor` | `Companion.Perception.Tests` (EditMode, NUnit) | #34's 600 tests, and the detection tests |
 | `Tests~/DotNet` | (not imported by Unity) | Runs `Tests/Editor` with `dotnet`, outside Unity |
 | `Documentation~` | | `CONTRACT.md` and `scan-extras.v2.schema.json`, from #34 |
@@ -121,7 +121,7 @@ where the picture has no depth, `SceneProbe` finds where the ray meets the room 
 feature points and depth; then physics colliders, which the Scan app's plane prefab gives each plane; then the floor: the
 XR Origin's height on a headset, or the lowest horizontal plane on a phone). The raycast is made when the detector answers,
 about 18 s after the picture, so it can meet the depth of the present, not the picture's. Hits further than 8 m are dropped. The `TrackTable` fuses the hits, and each track is a `PinView`: a label
-that faces the viewer, dimmed while its track is lost. When a session is finalized, `SceneDocument` writes its frames,
+with its kind's icon that faces the viewer, dimmed while its track is lost. When a session is finalized, `SceneDocument` writes its frames,
 objects and planes as scan extras v2 to `scan-sessions/<session>/extras.json` on the device. The Scan server has no
 route for it, so it is not uploaded.
 
@@ -172,6 +172,11 @@ use either word for one thing, so both stay `shelf` to the tracker. `TagGroups.C
 scan app's type page offers in each group, in order; each is a phrase of its group, and every tag a person can choose is
 offered in one (the tests check both). A group is only for finding a type: it follows from the tag, so no object, track
 or export holds one, and the scan app's type page opens on the group of the tag it shows.
+
+A type has an icon: `TagIcons.For(label)` gives the icon core's `UiIcons` draws for the word itself (every type the
+groups offer has one; things alike in life share one, as a washer and a dryer do), else its tag's, so a detector's
+other words for a type show the type ("sofa bed" is a couch, "cell phone" a phone), else a plain tag. A pin shows it
+beside its label, which for the vision model's objects carries the model's confidence too.
 
 ## Track table
 

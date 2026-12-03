@@ -103,6 +103,10 @@ namespace Companion.Perception.Vocabulary
             new TagEntry("speaker", MetaLabels.Other, TagGroup.Devices, "loudspeaker", "smart speaker", "bluetooth speaker", "sound bar", "soundbar"),
             new TagEntry("game console", MetaLabels.Other, TagGroup.Devices, "games console", "video game console", "gaming console"),
             new TagEntry("router", MetaLabels.Other, TagGroup.Devices, "wifi router", "wi fi router", "wireless router", "modem"),
+            new TagEntry("camera", MetaLabels.Other, TagGroup.Devices, "digital camera", "webcam", "web cam", "web camera", "security camera", "video camera", "camcorder"),
+            // A pair by name, as "stairs" is: its tag keeps the "s" (TagText).
+            new TagEntry("headphones", MetaLabels.Other, TagGroup.Devices, "headphone", "headset", "gaming headset", "earphones", "earphone", "earbud"),
+            new TagEntry("projector", MetaLabels.Other, TagGroup.Devices, "video projector", "beamer"),
 
             // "refridgerator" is a common misspelling, and what a person may type.
             new TagEntry("refrigerator", MetaLabels.Other, TagGroup.Appliances, "fridge", "refridgerator", "fridge freezer", "freezer", "refrigerator freezer", "mini fridge", "minifridge"),
@@ -119,6 +123,9 @@ namespace Companion.Perception.Vocabulary
             new TagEntry("air conditioner", MetaLabels.Other, TagGroup.Appliances, "air conditioning", "air conditioning unit", "aircon", "ac unit"),
             new TagEntry("heater", MetaLabels.Other, TagGroup.Appliances, "space heater", "electric heater", "portable heater"),
             new TagEntry("vacuum", MetaLabels.Other, TagGroup.Appliances, "vacuum cleaner", "hoover", "robot vacuum"),
+            new TagEntry("blender", MetaLabels.Other, TagGroup.Appliances, "food processor", "smoothie maker", "hand blender", "immersion blender"),
+            // "hair drier" is how COCO-trained detectors spell it.
+            new TagEntry("hair dryer", MetaLabels.Other, TagGroup.Appliances, "hair drier", "hairdryer", "blow dryer", "blow drier", "blowdryer"),
 
             // A dishcloth and a towel are one thing to tracking; "dish clothes" is how it is often written.
             new TagEntry("tool", MetaLabels.Other, TagGroup.Stuff, "hand tool", "power tool", "toolbox", "tool box", "toolkit", "tool kit", "hammer", "screwdriver", "wrench", "spanner", "drill", "pliers", "saw"),
@@ -140,8 +147,8 @@ namespace Companion.Perception.Vocabulary
             { TagGroup.Architecture, Array.AsReadOnly(new[] { "door", "window", "shelf", "fireplace", "stairs", "sink", "cabinet", "counter", "toilet", "bathtub", "shower", "radiator" }) },
             { TagGroup.Furniture, Array.AsReadOnly(new[] { "table", "chair", "couch", "bed", "bookcase", "desk", "dresser", "wardrobe", "nightstand", "stool", "bench", "ottoman" }) },
             { TagGroup.Decor, Array.AsReadOnly(new[] { "lamp", "vase", "picture", "rug", "clock", "plant", "mirror", "pillow", "curtain", "candle", "tree", "bush" }) },
-            { TagGroup.Devices, Array.AsReadOnly(new[] { "laptop", "keyboard", "mouse", "monitor", "tv", "phone", "tablet", "computer", "printer", "speaker", "game console", "router", "remote control" }) },
-            { TagGroup.Appliances, Array.AsReadOnly(new[] { "refrigerator", "stove", "dryer", "washer", "oven", "microwave", "dishwasher", "toaster", "kettle", "coffee maker", "fan", "air conditioner", "heater", "vacuum" }) },
+            { TagGroup.Devices, Array.AsReadOnly(new[] { "laptop", "keyboard", "mouse", "monitor", "tv", "phone", "tablet", "computer", "printer", "speaker", "headphones", "camera", "projector", "game console", "router", "remote control" }) },
+            { TagGroup.Appliances, Array.AsReadOnly(new[] { "refrigerator", "stove", "dryer", "washer", "oven", "microwave", "dishwasher", "toaster", "kettle", "coffee maker", "blender", "fan", "air conditioner", "heater", "vacuum", "hair dryer" }) },
             { TagGroup.Stuff, Array.AsReadOnly(new[] { "tools", "mug", "dishes", "clothes", "dishcloth", "towel", "cup", "bottle", "bowl", "book", "box", "bag", "basket", "toy", "shoe", "trash can", "cable" }) },
             { TagGroup.Other, Array.AsReadOnly(new string[0]) },
         };

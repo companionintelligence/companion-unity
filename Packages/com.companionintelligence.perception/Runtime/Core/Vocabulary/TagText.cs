@@ -191,6 +191,8 @@ namespace Companion.Perception.Vocabulary
                 case "trousers":
                 case "stairs":
                 case "binoculars":
+                case "headphones":
+                case "earphones":
                     return true;
                 default:
                     return false;

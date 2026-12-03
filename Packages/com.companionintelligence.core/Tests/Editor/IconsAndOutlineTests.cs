@@ -89,11 +89,56 @@ namespace Companion.Core.Tests
         [TestCase("monitor", UiIcon.Tv)]
         [TestCase("window", UiIcon.Window)]
         [TestCase("other", UiIcon.Other)]
-        [TestCase("vase", UiIcon.Tag)]
+        [TestCase(" Vase ", UiIcon.Vase)]
+        [TestCase("stool", UiIcon.Stool)]
+        [TestCase("dresser", UiIcon.Dresser)]
+        [TestCase("cabinet", UiIcon.Cabinet)]
+        [TestCase("bookcase", UiIcon.Shelf)]
+        [TestCase("wall art", UiIcon.Picture)]
+        [TestCase("washer", UiIcon.Laundry)]
+        [TestCase("dryer", UiIcon.Laundry)]
+        [TestCase("camera", UiIcon.Keyframes)]
+        [TestCase("trash can", UiIcon.Delete)]
+        [TestCase("wall", UiIcon.Room)]
+        [TestCase("hat stand", UiIcon.Tag)]
+        [TestCase("", UiIcon.Tag)]
         [TestCase(null, UiIcon.Tag)]
         public void ALabel_GetsItsKindsIcon(string label, UiIcon expected)
         {
             Assert.AreEqual(expected, UiIcons.ForLabel(label));
+        }
+
+        [Test]
+        public void EveryWordTheIconsKnow_DrawsSomethingOfItsOwn()
+        {
+            Assert.Greater(UiIcons.LabelWords.Count, 80);
+            foreach (KeyValuePair<string, UiIcon> word in UiIcons.LabelWords)
+            {
+                Assert.AreEqual(word.Key.Trim().ToLowerInvariant(), word.Key, "\"" + word.Key + "\" is looked up trimmed and in lower case");
+                Assert.AreNotEqual(UiIcon.Tag, word.Value, word.Key + " would show the plain tag anyway");
+                Assert.IsTrue(UiIcons.All.Contains(word.Value), word.Key + " has no icon");
+            }
+        }
+
+        [Test]
+        public void TheAtlas_DrawsEachIcon_AsItsShapeSays()
+        {
+            // The atlas skips the blocks of a cell its shape is far from (UiIcons.Draw): every pixel is still the one the
+            // shape's distance gives, edges and all.
+            Texture2D atlas = UiIcons.Atlas;
+            Color32[] pixels = atlas.GetPixels32();
+            foreach (UiIcon icon in UiIcons.All)
+            {
+                Rect cell = UiIcons.Get(icon).rect;
+                for (int y = 0; y < UiIcons.Cell; y += 3)
+                for (int x = 0; x < UiIcons.Cell; x += 3)
+                {
+                    var p = new Vector2((x + 0.5f) * UiIcons.GridUnits / UiIcons.Cell, (y + 0.5f) * UiIcons.GridUnits / UiIcons.Cell);
+                    int expected = Mathf.RoundToInt(UiIcons.Coverage(UiIcons.Distance(icon, p)) * 255f);
+                    int drawn = pixels[((int)cell.y + y) * atlas.width + (int)cell.x + x].a;
+                    Assert.AreEqual(expected, drawn, icon + " at (" + x + ", " + y + ")");
+                }
+            }
         }
 
         [Test]

@@ -6,6 +6,7 @@ using System.Text;
 using Companion.Capture;
 using Companion.Core.Settings;
 using Companion.Core.UI;
+using Companion.Perception;
 using Companion.Perception.Facts;
 using Companion.Perception.Tagging;
 using Companion.Perception.Vocabulary;
@@ -898,6 +899,8 @@ namespace Companion.Apps.Scan
                 case TagGroup.Furniture: return UiIcon.Sofa;
                 case TagGroup.Decor: return UiIcon.Lamp;
                 case TagGroup.Devices: return UiIcon.Tv;
+                case TagGroup.Appliances: return UiIcon.Fridge;
+                case TagGroup.Stuff: return UiIcon.Box;
                 default: return UiIcon.Tag;
             }
         }
@@ -929,7 +932,7 @@ namespace Companion.Apps.Scan
                 {
                     string label = quick[i];
                     bool current = item != null && label == item.Label;
-                    Chip(Mode.TagType, "Label " + label, label, UiIcons.ForLabel(label), current ? ButtonTone.Primary : ButtonTone.Normal,
+                    Chip(Mode.TagType, "Label " + label, label, TagIcons.For(label), current ? ButtonTone.Primary : ButtonTone.Normal,
                          rows, i, columns, () => OnTypeChosen(label));
                 }
             }
@@ -970,7 +973,7 @@ namespace Companion.Apps.Scan
             {
                 string label = shown[i];
                 bool current = item != null && label == item.Label;
-                Chip(Mode.TagType, "Label " + label, label, UiIcons.ForLabel(label), current ? ButtonTone.Primary : ButtonTone.Normal,
+                Chip(Mode.TagType, "Label " + label, label, TagIcons.For(label), current ? ButtonTone.Primary : ButtonTone.Normal,
                      rows - i / columns, i % columns, columns, () => OnTypeChosen(label));
             }
             if (pages > 1) AddPager(Mode.TagType, pages, 1, 4);
@@ -1552,7 +1555,7 @@ namespace Companion.Apps.Scan
             bool editable = _pinner.Book.CanEdit(item);
             foreach (Button button in _buttons[Mode.Tag]) button.interactable = editable || button.name == "Done" || button.name == "More";
             _panel.Title.text = TagTitle(item);
-            _panel.SetTitleIcon(UiIcons.ForLabel(item.Label));
+            _panel.SetTitleIcon(TagIcons.For(item.Label));
             var sb = new StringBuilder();
             if (!string.IsNullOrEmpty(_notice)) sb.AppendLine(_notice);
             if (!editable)
@@ -1594,7 +1597,7 @@ namespace Companion.Apps.Scan
             {
                 button.interactable = !_deadEnds.Contains(button) && (editable || button.name == "Back" || button.name == "Previous" || button.name == "Next");
             }
-            _panel.SetTitleIcon(UiIcons.ForLabel(item.Label));
+            _panel.SetTitleIcon(TagIcons.For(item.Label));
             var sb = new StringBuilder();
             bool rich = false;
             switch (_mode)

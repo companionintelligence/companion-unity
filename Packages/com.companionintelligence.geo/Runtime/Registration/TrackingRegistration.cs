@@ -80,7 +80,11 @@ namespace Companion.Geo.Registration
         /// <summary>The walked track sets north only once it is this good or better, degrees (1 sigma).</summary>
         public double MaxTrajectorySigmaDeg { get; set; } = 25;
 
-        /// <summary>Whether the compass keeps a say after the user has aimed. Off: an aim wins until it is cleared.</summary>
+        /// <summary>
+        /// Whether the compass always keeps a say after the user has aimed. Off: an aim wins while it is better than a
+        /// compass reading, so a rough aim ("I face north") or one the tracking frame's drift has made worse than a
+        /// reading sits beside the compass instead. Either way, beside an aim the compass counts as one reading.
+        /// </summary>
         public bool CompassAfterAim { get; set; }
 
         /// <summary>How fast an aim's variance grows, deg^2 per second: the tracking frame's own yaw drift.</summary>
@@ -135,7 +139,7 @@ namespace Companion.Geo.Registration
     /// North comes from up to three sources, combined by their information (1 / variance):
     /// <list type="bullet">
     /// <item>a compass (a magnetometer and the declination), through a gated <see cref="YawFilter"/>;</item>
-    /// <item>an aim at the sun or at a place, which wins over the compass unless
+    /// <item>an aim at the sun or at a place, which wins over the compass while it is the better of the two, unless
     /// <see cref="RegistrationSettings.CompassAfterAim"/>;</item>
     /// <item>the walked track: positions over time against the tracking frame's own path, a 2D Procrustes fit, which
     /// needs no magnetometer and takes over as the user walks.</item>
@@ -235,6 +239,19 @@ namespace Companion.Geo.Registration
         public void ClearAim() => _hasAim = false;
 
         /// <summary>
+        /// Whether the compass counts towards north, given the aim's variance now. An aim silences it only while the aim
+        /// is the better of the two: a fresh aim at the sun or a place (about 1.5 to 3 degrees) wins over a compass reading
+        /// (4 to 15), until the tracking frame's drift makes it worse than one. A rough aim, such as "I face north" at
+        /// 20 degrees, never silences it.
+        /// </summary>
+        private bool CompassCounts(double aimVarianceDeg2)
+        {
+            if (!_hasAim || _settings.CompassAfterAim) return true;
+            double reading = _compass.LastMeasurementSigmaDeg;
+            return aimVarianceDeg2 > reading * reading;
+        }
+
+        /// <summary>
         /// The tracking frame was reset (a new AR session, a headset recentre): every tracking position and yaw so far is
         /// meaningless. Fixes and north are dropped; a manual position is kept only when the caller says the user has not
         /// moved, and then it is tied to where the device is now.
@@ -283,16 +300,20 @@ namespace Companion.Geo.Registration
             var sources = new List<(double deg, double weight)>();
             YawSource source = YawSource.None;
             int count = 0;
+            double aimVariance = double.PositiveInfinity;
             if (_hasAim)
             {
-                double variance = _aimVarianceDeg2 + _settings.AimDriftDeg2PerS * Math.Max(0, nowS - _aimTimeS);
-                sources.Add((_aimYawDeg, 1 / variance));
+                aimVariance = _aimVarianceDeg2 + _settings.AimDriftDeg2PerS * Math.Max(0, nowS - _aimTimeS);
+                sources.Add((_aimYawDeg, 1 / aimVariance));
                 source = YawSource.Aim;
                 count++;
             }
-            if (_compass.HasValue && (!_hasAim || _settings.CompassAfterAim))
+            if (_compass.HasValue && CompassCounts(aimVariance))
             {
                 double sigma = _compass.SigmaAt(nowS);
+                // Beside an aim the compass is worth one reading: its readings share their bias, which no number of them
+                // averages away, and the filter's own sigma would let ten readings a second drown the aim.
+                if (_hasAim) sigma = Math.Max(sigma, _compass.LastMeasurementSigmaDeg);
                 sources.Add((_compass.YawDeg, 1 / (sigma * sigma)));
                 source = YawSource.Compass;
                 count++;

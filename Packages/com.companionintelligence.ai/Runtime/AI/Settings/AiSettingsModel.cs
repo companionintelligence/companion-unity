@@ -154,7 +154,7 @@ namespace Companion.AI
             var llm = _config.Llm;
             if (llm != null)
             {
-                rows.Add(EndpointRow(SettingId.LlmEndpoint, "LLM server", llm.ResolveEndpoint(_isDevelopmentBuild, _devAllowlist)));
+                rows.Add(EndpointRow(SettingId.LlmEndpoint, "LLM server", "Ollama server", llm.ResolveEndpoint(_isDevelopmentBuild, _devAllowlist)));
                 rows.Add(ModelRow(llm));
                 rows.Add(ReplyCheckRow(llm));
             }
@@ -168,7 +168,8 @@ namespace Companion.AI
 
                 string speechDetail = cloud
                     ? "Not used while the cloud provider is selected."
-                    : stt.IsUsable ? "OK: " + stt.Url : stt.Message;
+                    : stt.IsUsable ? "OK: " + stt.Url
+                    : stt.Status == EndpointStatus.NotConfigured ? TypeAddress("speech server") : stt.Message;
                 rows.Add(new SettingRow(SettingId.SpeechServer, SettingKind.Endpoint, "Speech server",
                     string.IsNullOrEmpty(baseUrl) ? NotSet : baseUrl, speechDetail, !cloud && !stt.IsUsable));
 
@@ -334,7 +335,7 @@ namespace Companion.AI
 
         /// <summary>
         /// The Report control. The first press hides the latest AI reply at once (it stops being spoken) and shows what a
-        /// report sends and where; left / right picks the reason; a second press sends it through <see cref="SendReport"/>.
+        /// report sends and where; left / right picks the reason; Send (a second press) sends it through <see cref="SendReport"/>.
         /// </summary>
         private SettingRow ReportRow()
         {
@@ -345,7 +346,7 @@ namespace Companion.AI
                 string detail = report.Channel == ReplyReportChannel.Unavailable
                     ? "It cannot be sent: " + report.Error
                     : "Sends " + ReplyReporting.Contents + " (model " + _reportedReply.Model + ", version " + AppVersion +
-                      ") to " + report.Recipient + ". Left / right: reason. Select: send. Back: cancel.";
+                      ") to " + report.Recipient + ". < >: reason. Send: send it. Close: cancel.";
                 return new SettingRow(SettingId.ReportReply, SettingKind.Choice, label, "reason: " + ReportReason, detail, true);
             }
 
@@ -358,7 +359,7 @@ namespace Companion.AI
 
             return new SettingRow(SettingId.ReportReply, SettingKind.Action, label,
                 reply.Hidden ? "hidden" : Excerpt(reply.Reply),
-                "Select: hide this reply, then report it to Companion Intelligence.", false);
+                "Report: hide this reply, then report it to Companion Intelligence.", false);
         }
 
         private string ActivateReport()
@@ -371,7 +372,7 @@ namespace Companion.AI
                 AiReplies.Hide(reply);
                 _reportedReply = reply;
                 _reasonIndex = 0;
-                return "Reply hidden. Pick a reason with left / right, then select again to send the report.";
+                return "Reply hidden. Pick a reason with < and >, then Send.";
             }
 
             var report = BuildReport(_reportedReply);
@@ -528,12 +529,19 @@ namespace Companion.AI
             return new SettingRow(SettingId.ReplyCheck, SettingKind.Info, label, model, detail, false);
         }
 
-        private static SettingRow EndpointRow(SettingId id, string label, EndpointCheck check)
+        private static SettingRow EndpointRow(SettingId id, string label, string server, EndpointCheck check)
         {
             string value = check.Url.IsValid ? check.Url.ToString() : NotSet;
-            string detail = check.IsUsable ? "OK (from " + check.Source + ")." : check.Message;
+            string detail = check.IsUsable ? "OK (from " + check.Source + ")."
+                : check.Status == EndpointStatus.NotConfigured ? TypeAddress(server) : check.Message;
             return new SettingRow(id, SettingKind.Endpoint, label, value, detail, !check.IsUsable);
         }
+
+        /// <summary>
+        /// What an unset server row says: no server ships with the app, so on a first run this is the instruction. (The
+        /// transport check's own words name PlayerPrefs keys and assets, which a user cannot reach.)
+        /// </summary>
+        private static string TypeAddress(string server) => "Edit to type your " + server + "'s address, such as https://host:port.";
 
         private static string UrlOf(EndpointCheck check) => check.Url.IsValid ? check.Url.ToString() : string.Empty;
 

@@ -73,21 +73,21 @@ sit beside today's apps on the same device.
 
 ## Servers the apps call
 
-All are HTTPS on the tailnet. Release builds refuse plain HTTP.
+Release builds refuse plain HTTP. The avatar ships with no server address: its LLM and speech servers are typed in
+its Settings. The scanner's presets are on the tailnet.
 
 | What | Address |
 | --- | --- |
 | Scan server (sessions, keyframes) | `https://beta-glass.capybara-ulmer.ts.net:5173` |
 | Detection (`POST /detect`) | `https://beta-glass.capybara-ulmer.ts.net:8010` |
-| LLM (Ollama; send `num_ctx` 4096) | `https://beta-red.capybara-ulmer.ts.net:11443` |
-| Speech (OpenAI-style `/v1/audio/*`) | `https://beta-red.capybara-ulmer.ts.net:18000` |
-| Avatar proxy | `https://liambook.capybara-ulmer.ts.net:18787/api/chat` |
+| LLM (Ollama; send `num_ctx` 4096) | none: set in the app |
+| Speech (OpenAI-style `/v1/audio/*`) | none: set in the app |
 
 Sign-in goes through CI Portal, and memories come from CI-Server (Companion Memory).
 
 ## Where the code comes from
 
-- **Device setup and rigs:** CI-AR-Common (`/Users/liam/devel/UNITY/CI-AR-Common`). It belongs to the owner's
+- **Device setup and rigs:** CI-AR-Common (a separate repository). It belongs to the owner's
   "LAR workspace setup" session, so read it and copy from it; never edit or build there.
 - **Avatar:** companion-agent-unity (local `CI-Spatial-Agent-Unity/`, main f49ab18). The avatar-setup session's
   phase 1 branch adds `num_ctx`.

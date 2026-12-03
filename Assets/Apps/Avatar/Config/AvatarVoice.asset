@@ -15,7 +15,7 @@ MonoBehaviour:
   settings:
     provider: 0
     cloudOptIn: 0
-    selfHostedBaseUrl: https://beta-red.capybara-ulmer.ts.net:18000
+    selfHostedBaseUrl: 
     sttPath: /v1/audio/transcriptions
     ttsPath: /v1/audio/speech
     selfHostedRequiresToken: 0

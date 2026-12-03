@@ -35,10 +35,10 @@ namespace Companion.AI
 
         /// <summary>
         /// The context window every Ollama request asks for (<c>options.num_ctx</c>), in tokens. Without it Ollama uses its
-        /// server-wide OLLAMA_CONTEXT_LENGTH. On beta-red that is 32768, at which llava:7b alone takes 8.06 GB of the
-        /// RTX 3080's 10 GB, so the language model and the reply check's model unloaded each other on every reply: 37 s for
-        /// a first reply and 42 s for its check (2026-11-25). At 4096 they take 4.9 GB and 3.0 GB, both stay loaded, and a
-        /// warm reply and its check take about a second.
+        /// server-wide OLLAMA_CONTEXT_LENGTH. Measured on a server where that was 32768, llava:7b alone took 8.06 GB of a
+        /// 10 GB graphics card, so the language model and the reply check's model unloaded each other on every reply: 37 s
+        /// for a first reply and 42 s for its check (2026-11-25). At 4096 they take 4.9 GB and 3.0 GB, both stay loaded,
+        /// and a warm reply and its check take about a second.
         /// </summary>
         public const int DefaultContextLength = 4096;
 

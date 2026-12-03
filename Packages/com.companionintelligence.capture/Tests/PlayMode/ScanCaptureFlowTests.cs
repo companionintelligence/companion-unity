@@ -276,6 +276,115 @@ namespace Companion.Capture.Tests.PlayMode
             Assert.IsNull(_capture.LastGlbFilename);
         }
 
+        /// Records a finished scan with an UploadingFinisher, and waits for it to be finalized: the state a person is in when
+        /// they look at their tags and change one.
+        private IEnumerator FinishAScan(Action<string, MockScanServer.Upload> done)
+        {
+            _capture.Finisher = new UploadingFinisher();
+            _capture.StartScan();
+            yield return Until(() => _capture.CurrentPhase == ScanCapture.Phase.Recording, 10f, "the session to open");
+            string session = _capture.SessionId;
+            yield return Walk(2);
+            _capture.StopScan();
+            yield return Until(() => _capture.CurrentPhase == ScanCapture.Phase.Idle, 20f, "the scan to upload and finalize");
+            done(session, _server.Uploads.Single());
+        }
+
+        [UnityTest]
+        public IEnumerator AChangedScan_IsSentAgain_AndTheEarlierCopyIsReplaced()
+        {
+            string session = null;
+            MockScanServer.Upload first = null;
+            yield return FinishAScan((s, u) =>
+            {
+                session = s;
+                first = u;
+            });
+            Assert.AreEqual(first.StoredName, _capture.LastGlbFilename);
+            Assert.IsTrue(_capture.HasScanToResave, "from Stop until the next Start, the scan can be sent again");
+            Assert.IsTrue(_capture.CanResave);
+
+            _capture.ResaveScan();
+            Assert.IsTrue(_capture.IsResaving);
+            Assert.IsFalse(_capture.CanResave, "one at a time");
+            _capture.StartScan();
+            Assert.AreEqual(ScanCapture.Phase.Idle, _capture.CurrentPhase, "a new scan waits for the changes to be sent");
+            StringAssert.Contains("still being sent", _capture.Status);
+            yield return Until(() => !_capture.IsResaving, 20f, "the scan to be sent again");
+
+            Assert.AreEqual(2, _server.Uploads.Length, "the scan is uploaded anew");
+            string second = _server.Uploads[1].StoredName;
+            Assert.AreNotEqual(first.StoredName, second);
+            Assert.AreEqual(second, _capture.LastGlbFilename, "the copy the session names now");
+            Assert.AreEqual(2, _server.FinalizeBodies.Length, "the session is finalized again");
+            StringAssert.Contains(second, _server.FinalizeBodies[1], "naming the new copy");
+            CollectionAssert.AreEqual(new[] { first.StoredName }, _server.DeletedScans, "and only then is the earlier copy deleted");
+            Assert.IsEmpty(_server.Deleted, "the session's frames stay");
+            StringAssert.Contains("saved in the scan", _capture.Status);
+            Assert.IsTrue(_capture.CanResave, "and a later change can be sent too");
+
+            // A withdrawal now deletes the one copy the server holds, and the session's frames.
+            _capture.WithdrawConsent();
+            yield return Until(() => _capture.CurrentPhase == ScanCapture.Phase.Idle, 10f, "the withdrawal");
+            CollectionAssert.AreEqual(new[] { first.StoredName, second }, _server.DeletedScans);
+            CollectionAssert.AreEqual(new[] { session }, _server.Deleted);
+            Assert.IsFalse(_capture.HasScanToResave, "a withdrawn scan has nothing to send");
+        }
+
+        [UnityTest]
+        public IEnumerator AChangedScanThatCannotBeFinalized_LeavesTheScanAsItWas()
+        {
+            MockScanServer.Upload first = null;
+            yield return FinishAScan((s, u) => first = u);
+
+            _server.FailNextFinalizes(1);
+            _capture.ResaveScan();
+            yield return Until(() => !_capture.IsResaving, 20f, "the attempt to end");
+
+            Assert.AreEqual(2, _server.Uploads.Length, "the new copy was uploaded");
+            Assert.AreEqual(first.StoredName, _capture.LastGlbFilename, "but the session still names the first");
+            CollectionAssert.AreEqual(new[] { _server.Uploads[1].StoredName }, _server.DeletedScans, "so the new copy, which nothing names, goes");
+            StringAssert.Contains("kept on this device", _capture.Status);
+            Assert.IsTrue(_capture.CanResave, "and the changes can be sent again");
+        }
+
+        [UnityTest]
+        public IEnumerator AnEarlierCopyThatCannotBeDeleted_IsDeletedByTheWithdrawal()
+        {
+            MockScanServer.Upload first = null;
+            yield return FinishAScan((s, u) => first = u);
+
+            _server.FailNextScanDeletes(1);
+            _capture.ResaveScan();
+            yield return Until(() => !_capture.IsResaving, 20f, "the scan to be sent again");
+            string second = _server.Uploads[1].StoredName;
+            Assert.AreEqual(second, _capture.LastGlbFilename);
+            Assert.IsEmpty(_server.DeletedScans, "the earlier copy could not be deleted");
+            StringAssert.Contains("earlier copy is still on the server", _capture.Status);
+
+            _capture.WithdrawConsent();
+            yield return Until(() => _capture.CurrentPhase == ScanCapture.Phase.Idle, 10f, "the withdrawal");
+            CollectionAssert.AreEquivalent(new[] { first.StoredName, second }, _server.DeletedScans, "no copy of a withdrawn scan is left");
+            StringAssert.Contains("model are deleted", _capture.Status);
+        }
+
+        [UnityTest]
+        public IEnumerator ThereIsNothingToSendAgain_BeforeAScan_WhileItRecords_Or_WithoutAFinisher()
+        {
+            Assert.IsFalse(_capture.HasScanToResave, "no scan yet");
+            _capture.ResaveScan();
+            Assert.IsFalse(_capture.IsResaving);
+
+            _capture.StartScan();
+            yield return Until(() => _capture.CurrentPhase == ScanCapture.Phase.Recording, 10f, "the session to open");
+            Assert.IsFalse(_capture.HasScanToResave, "a scan that records is not finished");
+            yield return Walk(1);
+            _capture.StopScan();
+            yield return Until(() => _capture.CurrentPhase == ScanCapture.Phase.Idle, 10f, "the session to finalize");
+            Assert.IsFalse(_capture.HasScanToResave, "a scan with no finisher built no model to send again");
+            Assert.IsFalse(_capture.CanResave);
+        }
+
         [UnityTest]
         public IEnumerator WithoutAFinisher_FinalizeSendsTheEmptyBody()
         {

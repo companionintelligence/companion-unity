@@ -46,6 +46,10 @@ namespace Companion.Capture
         /// The encoder's main-thread half; ScanCapture pumps it every frame.
         public FrameEncoder Encoder => _encoder;
 
+        /// Reads the depth map each keyframe carries, on a phone or tablet whose profile has one
+        /// (CaptureProfile.ArDepthImage); null elsewhere.
+        public ArDepthReader Depth { get; set; }
+
         public bool Start()
         {
             if (_camera == null)
@@ -101,6 +105,8 @@ namespace Companion.Capture
             int sourceHeight;
             double imageTimestamp;
             long? frameTimestampNs = _lastFrameTimestampNs;
+            int rotation = _phone ? FrameOrientation.CpuImageRotationDegrees(CurrentOrientation()) : 0;
+            FrameDepth depth = null;
             try
             {
                 if (image.timestamp == _lastImageTimestamp) return false; // the same frame as last time
@@ -111,6 +117,9 @@ namespace Companion.Capture
                     Status = "the CPU image (" + image.format + ") cannot be converted to RGBA32";
                     return false;
                 }
+
+                // The depth of the same moment, read before the picture is converted so it is the one nearest it.
+                if (Depth != null) depth = Depth.ReadFor(image.width, image.height, image.timestamp, rotation);
 
                 sourceWidth = image.width;
                 sourceHeight = image.height;
@@ -138,7 +147,6 @@ namespace Companion.Capture
                 image.Dispose();
             }
 
-            int rotation = _phone ? FrameOrientation.CpuImageRotationDegrees(CurrentOrientation()) : 0;
             PinholeIntrinsics? pinhole = RuntimePinhole(sourceWidth, sourceHeight, width, height, rotation);
             if (!_reportedFirst)
             {
@@ -169,6 +177,7 @@ namespace Companion.Capture
                     FrameTimestampNs = frameTimestampNs,
                     // Meta OpenXR's CPU image is the left passthrough camera; a phone's is its one camera.
                     Camera = _phone ? null : "left",
+                    Depth = depth,
                 }, null);
             });
             return queued;

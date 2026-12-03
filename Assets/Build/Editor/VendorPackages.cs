@@ -49,7 +49,9 @@ namespace Companion.Build
         {
             Directory.CreateDirectory(BackupDir);
             var backup = Path.Combine(BackupDir, "manifest.json");
-            if (!File.Exists(backup))
+            // A backup is good only while the manifest still holds the vendor package it was taken for. With none there, a
+            // backup found here is left over from a run that never cleaned up: take a fresh one.
+            if (!File.Exists(backup) || !HoldsVendorPackage(File.ReadAllText(ManifestPath)))
             {
                 File.Copy(ManifestPath, backup, true);
                 if (File.Exists(LockPath)) File.Copy(LockPath, Path.Combine(BackupDir, "packages-lock.json"), true);
@@ -74,6 +76,14 @@ namespace Companion.Build
         {
             var backup = Path.Combine(BackupDir, "manifest.json");
             if (!File.Exists(backup)) return false;
+            if (!HoldsVendorPackage(File.ReadAllText(ManifestPath)))
+            {
+                // Left over from a failed run whose manifest was already put back. Restoring it, or deleting what is new
+                // since its inventory, would undo later work.
+                Directory.Delete(BackupDir, true);
+                Debug.Log("[Companion.Build] Discarded a stale package backup; the manifest and project files are left as they are.");
+                return false;
+            }
             File.Copy(backup, ManifestPath, true);
             var lockBackup = Path.Combine(BackupDir, "packages-lock.json");
             if (File.Exists(lockBackup)) File.Copy(lockBackup, LockPath, true);
@@ -83,6 +93,9 @@ namespace Companion.Build
             Debug.Log("[Companion.Build] Put Packages/manifest.json back; Unity resolves the committed package set when it next starts.");
             return true;
         }
+
+        static bool HoldsVendorPackage(string manifestJson) =>
+            BuildMatrix.AllVendorPackages().Any(p => InManifest(manifestJson, p.Name));
 
         /// <summary>Every file under the roots, and every folder as "path/".</summary>
         static IEnumerable<string> Inventory() =>

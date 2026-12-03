@@ -27,11 +27,12 @@ namespace Companion.Perception
     /// <see cref="minSecondsBetween"/>; each box becomes a ray from the camera through its centre, the SceneProbe finds
     /// where the ray meets the room, and the TrackTable fuses the hits across keyframes. The <see cref="TagBook"/> holds
     /// every object: the tracks with the model's facts, the room's Space Setup volumes with their measured sizes, and
-    /// the tags a person places; a person can rename, confirm or delete any of them through its pin. When the session
-    /// ends it is the scan's <see cref="IScanFinisher"/>: it builds the GLB and its sidecar (<see cref="ScanExport"/>)
+    /// the tags a person places; a person can rename, confirm or delete any of them through its pin, and, with
+    /// <see cref="holdToMove"/>, hold a pin for a second and drag it to move the object (<see cref="PinDrag"/>). When the
+    /// session ends it is the scan's <see cref="IScanFinisher"/>: it builds the GLB and its sidecar (<see cref="ScanExport"/>)
     /// and uploads them, and writes the session's extras v2 document beside the session's files on the device.
     /// </summary>
-    public sealed class DetectionPinner : MonoBehaviour, IScanFinisher
+    public sealed class DetectionPinner : MonoBehaviour, IScanFinisher, IPinMover
     {
         /// <summary>Where keyframes go to be tagged.</summary>
         public enum Backend
@@ -57,6 +58,23 @@ namespace Companion.Perception
         public float adoptMarginMetres = 0.15f;
         [Tooltip("Keep a copy of each scan's GLB and sidecar in the session's folder on the device.")]
         public bool keepLocalCopy = true;
+        [Tooltip("Hold a pin for a second, then drag it, to move its object: on a touchscreen or with the mouse (phones, tablets, the Editor). A headset's ray does not hold to move.")]
+        public bool holdToMove;
+
+        /// <summary>What came of holding a pin to move it.</summary>
+        public enum PinMove
+        {
+            /// <summary>Dropped on a surface: the object is there now (<see cref="TagBook.Move"/>).</summary>
+            Moved,
+            /// <summary>Dropped where the finger's ray met no surface: it stays where it was.</summary>
+            NoSurface,
+            /// <summary>Lifted without dragging, or the move was cut off: it stays where it was.</summary>
+            Unmoved,
+            /// <summary>No scan records: the scan's tags move only while it records, as they are added (<see cref="TagBook.CanMove"/>).</summary>
+            NotRecording,
+            /// <summary>A Space Setup object: the headset measured it, so it stays.</summary>
+            Measured,
+        }
 
         private ScanCapture _capture;
         private InferClient _infer;
@@ -67,8 +85,15 @@ namespace Companion.Perception
         private Camera _viewer;
         private UiTheme _theme;
         private TrackTable _table = new TrackTable();
-        // A person's changes to the scan's own tags are taken only while it records (TagBook.Recording): OnCaptureChanged keeps it in step.
+        // A person's changes to the scan's own tags are taken while it records (TagBook.Recording) and, after Stop, while the
+        // scan can be sent again (TagBook.Resavable): OnCaptureChanged keeps both in step.
         private readonly TagBook _book = new TagBook { Recording = false };
+        // How many of the book's edits the last scan the server took held: the edits after that are not in the uploaded scan yet.
+        // _editsBuilt is how many the scan being built holds; it becomes _editsExported once the server has the scan.
+        private int _editsExported;
+        private int _editsBuilt;
+        // The device copy of the last built scan (its GLB and sidecar), so a scan sent again leaves one copy there.
+        private string[] _localCopy = new string[0];
         private readonly Dictionary<string, PinView> _pins = new Dictionary<string, PinView>(StringComparer.Ordinal);
         private readonly HashSet<int> _lostTracks = new HashSet<int>();
         private readonly List<ScanFrame> _frames = new List<ScanFrame>();
@@ -84,10 +109,18 @@ namespace Companion.Perception
         private int _captureIndex;
         private ScanCapture.Phase _lastPhase = ScanCapture.Phase.Idle;
         private ScanConsent _consent;
+        // The pin a finger moves: its key, the screen offset from the finger to the pin's point when the hold began (so
+        // the point keeps its place under the finger, not the card's), and where the finger's ray last met the room.
+        private string _movingKey;
+        private Vector2 _grabOffset;
+        private Vector3? _movingTo;
 
         public int Requests { get; private set; }
         public int Boxes { get; private set; }
         public int Placed { get; private set; }
+        /// <summary>How many of <see cref="Placed"/> were placed by their picture's own depth map (<see cref="DepthPlacement"/>).</summary>
+        public int DepthPlaced { get; private set; }
+        private int _lastPlacedByDepth;
         public int PinCount => _pins.Count;
         public string Status { get; private set; } = "";
         /// <summary>What the last finished scan's upload did, for the status panel.</summary>
@@ -119,6 +152,13 @@ namespace Companion.Perception
         /// <summary>True while a tagging request (the vision model, or detection) is out.</summary>
         public bool InFlight => _inFlight;
 
+        /// <summary>
+        /// True when a person changed tags after the scan the server holds was built, or the scan never reached the server,
+        /// so the uploaded scan does not hold the change: <see cref="ScanCapture.ResaveScan"/> sends it again. False while
+        /// a scan records, and before any scan stopped.
+        /// </summary>
+        public bool HasUnsavedEdits => _book.Resavable && (_book.Edits.Count > _editsExported || Export == ExportStep.Failed);
+
         /// <summary>Tagging requests that failed in this session.</summary>
         public int Failures { get; private set; }
         /// <summary>The last extras document written, for the status panel.</summary>
@@ -139,6 +179,15 @@ namespace Companion.Perception
 
         /// <summary>A pin's card was pressed: the object's key.</summary>
         public event Action<string> PinSelected;
+
+        /// <summary>A pin was held long enough to move: it follows the finger now (the object's key).</summary>
+        public event Action<string> MoveStarted;
+
+        /// <summary>A held pin was let go, or could not be moved: the object's key, and what came of it.</summary>
+        public event Action<string, PinMove> MoveEnded;
+
+        /// <summary>The key of the object whose pin a finger is moving; null when none is.</summary>
+        public string MovingKey => _movingKey;
 
         /// <summary>The tag book or the status changed.</summary>
         public event Action Changed;
@@ -306,7 +355,7 @@ namespace Companion.Perception
                 if (d.FactProblems.Count > 0) Debug.Log("[scan] facts of " + d.Label + ": " + string.Join("; ", d.FactProblems));
             }
             int placed = Place(frame, index, captureIndex, frame.Width, frame.Height, boxes);
-            Status = reply.Detections.Count + " found, " + placed + " placed in kf " + index;
+            Status = reply.Detections.Count + " found, " + PlacedText(placed) + " in kf " + index;
             Changed?.Invoke();
         }
 
@@ -341,7 +390,7 @@ namespace Companion.Perception
                 if (d.TryNormalize(reply.FrameWidth, reply.FrameHeight, out NormalizedBox image)) boxes.Add((d, image, null, null));
             }
             int placed = Place(frame, index, captureIndex, reply.FrameWidth, reply.FrameHeight, boxes);
-            Status = reply.Detections.Count + " found, " + placed + " placed in kf " + index +
+            Status = reply.Detections.Count + " found, " + PlacedText(placed) + " in kf " + index +
                      (double.IsNaN(reply.InferenceMs) ? "" : " (" + reply.InferenceMs.ToString("0", CultureInfo.InvariantCulture) + " ms)");
             Changed?.Invoke();
         }
@@ -354,17 +403,41 @@ namespace Companion.Perception
             PinholeIntrinsics inFrame = frameWidth == pinhole.Width && frameHeight == pinhole.Height ? pinhole : pinhole.ScaledTo(frameWidth, frameHeight);
             var hits = new List<Detection3D>(boxes.Count);
             var sightings = new List<Sighting>(boxes.Count);
+            int byDepth = 0;
             foreach ((Detection2D box, NormalizedBox image, ObjectFacts facts, string description) in boxes)
             {
                 if (!DetectionRay.TryDetectionRay(box, frameWidth, frameHeight, pinhole, frame.CameraPose, out Ray3 ray)) continue;
-                if (_probe == null || !_probe.TryHit(ray, out Vec3 point, out Vec3 normal)) continue;
+                Vec3 point;
+                Vec3 normal;
+                string placement;
+                float distance;
+                // The picture's own depth map first (a phone or tablet takes one with each keyframe): it is what the camera
+                // saw. A ray cast now, some seconds on, meets the planes, and the depth ARCore holds now is not the picture's.
+                if (frame.Depth != null &&
+                    DepthPlacement.TryPlace(frame.Depth, inFrame, frame.CameraPose, box, frameWidth, frameHeight, SceneProbe.MaxDistance, out DepthPlacement.Hit depthHit))
+                {
+                    point = depthHit.Point;
+                    normal = depthHit.Normal;
+                    placement = DepthPlacement.PlacementWord;
+                    distance = (float)depthHit.Distance;
+                    byDepth++;
+                }
+                else if (_probe != null && _probe.TryHit(ray, out point, out normal))
+                {
+                    placement = _probe.LastPlacement;
+                    distance = _probe.LastDistance;
+                }
+                else
+                {
+                    continue;
+                }
                 hits.Add(DetectionRay.ToDetection3D(box, frameWidth, frameHeight, point, normal, SceneDocument.FrameId(index)));
                 sightings.Add(new Sighting
                 {
                     Point = point,
                     Ray = ray,
-                    Placement = _probe.LastPlacement,
-                    Distance = _probe.LastDistance,
+                    Placement = placement,
+                    Distance = distance,
                     Box = box,
                     ImageBox = image,
                     Facts = facts,
@@ -410,7 +483,15 @@ namespace Companion.Perception
                         break;
                 }
             }
+            _lastPlacedByDepth = byDepth;
+            DepthPlaced += byDepth;
             return hits.Count;
+        }
+
+        /// <summary>"3 placed (2 by depth)": how many a reply's boxes were placed, and how many of those by the picture's depth.</summary>
+        private string PlacedText(int placed)
+        {
+            return placed + " placed" + (_lastPlacedByDepth > 0 ? " (" + _lastPlacedByDepth + " by depth)" : "");
         }
 
         private void Update()
@@ -477,6 +558,130 @@ namespace Companion.Perception
             return done;
         }
 
+        /// <summary>Sets facts a person chose (<see cref="TagBook.SetFacts"/>): each key takes its value in <paramref name="values"/>, or is cleared.</summary>
+        public bool SetFacts(string key, ObjectFacts values, params string[] factKeys)
+        {
+            bool done = _book.SetFacts(key, values, factKeys, Iso(DateTimeOffset.UtcNow));
+            Changed?.Invoke();
+            return done;
+        }
+
+        /// <summary>The person's description of the object (<see cref="TagBook.SetDescription"/>); empty clears it.</summary>
+        public bool SetDescription(string key, string text)
+        {
+            bool done = _book.SetDescription(key, text, Iso(DateTimeOffset.UtcNow));
+            Changed?.Invoke();
+            return done;
+        }
+
+        /// <summary>Adds or changes one of the person's own fields (<see cref="TagBook.SetField"/>).</summary>
+        public bool SetField(string key, string fieldKey, FieldType type, object value)
+        {
+            bool done = _book.SetField(key, fieldKey, type, value, Iso(DateTimeOffset.UtcNow));
+            Changed?.Invoke();
+            return done;
+        }
+
+        /// <summary>Removes one of the person's own fields (<see cref="TagBook.RemoveField"/>).</summary>
+        public bool RemoveField(string key, string fieldKey)
+        {
+            bool done = _book.RemoveField(key, fieldKey, Iso(DateTimeOffset.UtcNow));
+            Changed?.Invoke();
+            return done;
+        }
+
+        /// <summary>
+        /// Moves the object to <paramref name="point"/> (Unity's frame): its place is the person's from now on
+        /// (<see cref="TagBook.Move"/>). False when it cannot be moved now (<see cref="TagBook.CanMove"/>).
+        /// </summary>
+        public bool Move(string key, Vector3 point, Vector3 normal)
+        {
+            bool done = _book.Move(key, new Vec3(point.x, point.y, point.z), new Vec3(normal.x, normal.y, normal.z), Iso(DateTimeOffset.UtcNow));
+            Changed?.Invoke();
+            return done;
+        }
+
+        // ── Moving a pin by holding it (PinDrag) ─────────────────────────────────────────────────────────────────────
+
+        bool IPinMover.BeginMove(string key, Vector2 screenPoint)
+        {
+            if (_movingKey != null || !_book.TryGet(key, out TaggedObject item) || !item.IsListed) return false;
+            if (!_book.CanMove(item))
+            {
+                MoveEnded?.Invoke(key, item.Origin == ObjectOrigin.Scene ? PinMove.Measured : PinMove.NotRecording);
+                return false;
+            }
+            if (_viewer == null || !_pins.TryGetValue(key, out PinView pin) || pin == null) return false;
+            // The finger is on the card, which floats above the point: the point keeps its offset from the finger.
+            Vec3 at = item.PinPosition;
+            Vector3 onScreen = _viewer.WorldToScreenPoint(new Vector3((float)at.X, (float)at.Y, (float)at.Z));
+            _grabOffset = onScreen.z > 0f ? (Vector2)onScreen - screenPoint : Vector2.zero;
+            _movingKey = key;
+            _movingTo = null;
+            pin.SetMoving(true);
+            MoveStarted?.Invoke(key);
+            return true;
+        }
+
+        void IPinMover.Move(string key, Vector2 screenPoint)
+        {
+            if (key != _movingKey || !_pins.TryGetValue(key, out PinView pin) || pin == null) return;
+            if (TryHitUnder(screenPoint, out Vector3 point, out _))
+            {
+                _movingTo = point;
+                pin.MoveTo(point);
+                pin.SetLost(false);
+            }
+            else
+            {
+                // No surface under the finger: the pin waits at the last one, dimmed.
+                pin.SetLost(true);
+            }
+        }
+
+        void IPinMover.EndMove(string key, Vector2 screenPoint, bool drop)
+        {
+            if (key != _movingKey) return;
+            _movingKey = null;
+            _movingTo = null;
+            if (_pins.TryGetValue(key, out PinView pin) && pin != null) pin.SetMoving(false);
+            PinMove outcome;
+            if (!drop)
+            {
+                outcome = PinMove.Unmoved;
+            }
+            else if (!TryHitUnder(screenPoint, out Vector3 point, out Vector3 normal))
+            {
+                outcome = PinMove.NoSurface;
+            }
+            else if (Move(key, point, normal))
+            {
+                outcome = PinMove.Moved;
+            }
+            else
+            {
+                // The scan stopped while the finger held the pin (Stop with another finger, or the keyframe limit).
+                outcome = _book.TryGet(key, out TaggedObject item) && item.Origin == ObjectOrigin.Scene ? PinMove.Measured : PinMove.NotRecording;
+            }
+            // The pin goes to the book's place: the new one, or back where it was.
+            _shownVersion = -1;
+            Changed?.Invoke();
+            MoveEnded?.Invoke(key, outcome);
+        }
+
+        /// <summary>Where the ray through <paramref name="screenPoint"/> (with the grab's offset) meets the room, as Add tag finds it.</summary>
+        private bool TryHitUnder(Vector2 screenPoint, out Vector3 point, out Vector3 normal)
+        {
+            point = normal = default;
+            if (_probe == null || _viewer == null) return false;
+            Ray ray = _viewer.ScreenPointToRay(screenPoint + _grabOffset);
+            var ray3 = new Ray3(new Vec3(ray.origin.x, ray.origin.y, ray.origin.z), new Vec3(ray.direction.x, ray.direction.y, ray.direction.z).Normalized());
+            if (!_probe.TryHit(ray3, out Vec3 hit, out Vec3 up)) return false;
+            point = new Vector3((float)hit.X, (float)hit.Y, (float)hit.Z);
+            normal = new Vector3((float)up.X, (float)up.Y, (float)up.Z);
+            return true;
+        }
+
         // ── Pins ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
         private void RefreshPins()
@@ -492,12 +697,15 @@ namespace Companion.Perception
                     pin.Selected += key => PinSelected?.Invoke(key);
                     _pins[item.Key] = pin;
                 }
+                pin.Mover = holdToMove ? this : null;
                 Vec3 p = item.PinPosition;
                 string text = item.Origin == ObjectOrigin.Vision && item.LabelSource == Tagging.LabelSource.Vision
                     ? item.Label + " " + item.Confidence.ToString("0.00", CultureInfo.InvariantCulture)
                     : item.Label;
-                pin.Show(text, FactsText.Summary(item.Facts.Facts), new Vector3((float)p.X, (float)p.Y, (float)p.Z), item.ReviewedByUser);
-                if (item.TrackId.HasValue && _lostTracks.Contains(item.TrackId.Value)) pin.SetLost(true);
+                // The pin a finger moves stays under the finger until it is dropped, whatever a reply meanwhile says.
+                Vector3 shown = item.Key == _movingKey ? (_movingTo ?? pin.transform.position) : new Vector3((float)p.X, (float)p.Y, (float)p.Z);
+                pin.Show(text, FactsText.Summary(item.Facts.Facts), shown, item.ReviewedByUser);
+                if (item.TrackId.HasValue && _lostTracks.Contains(item.TrackId.Value) && item.Key != _movingKey) pin.SetLost(true);
             }
             foreach (string key in _pins.Keys.ToList())
             {
@@ -520,6 +728,8 @@ namespace Companion.Perception
         {
             ScanCapture.Phase phase = _capture.CurrentPhase;
             _book.Recording = phase == ScanCapture.Phase.Recording;
+            // From Stop to the next Start or a withdrawal, a changed scan can be sent again; the book takes the changes then.
+            _book.Resavable = phase == ScanCapture.Phase.Idle && _finishedSession != null && _finishedSession == _sessionId && _capture.HasScanToResave;
             if (phase == ScanCapture.Phase.Recording && _lastPhase != ScanCapture.Phase.Recording)
             {
                 BeginSession(_capture.SessionId);
@@ -540,6 +750,9 @@ namespace Companion.Perception
                 _lostTracks.Clear();
                 if (!string.IsNullOrEmpty(withdrawn)) DeleteSessionFolder(withdrawn);
                 _sessionId = null;
+                _editsExported = 0;
+                _editsBuilt = 0;
+                _localCopy = new string[0];
                 ExportStatus = "";
                 Export = ExportStep.None;
                 UploadedFile = null;
@@ -555,10 +768,15 @@ namespace Companion.Perception
             _lostTracks.Clear();
             _sessionId = sessionId;
             _sessionStartedUtc = Iso(DateTimeOffset.UtcNow);
+            _editsExported = 0;
+            _editsBuilt = 0;
+            _localCopy = new string[0];
             _captureIndex = 0;
             Requests = 0;
             Boxes = 0;
             Placed = 0;
+            DepthPlaced = 0;
+            _lastPlacedByDepth = 0;
             Failures = 0;
             ExportStatus = "";
             Export = ExportStep.None;
@@ -625,6 +843,7 @@ namespace Companion.Perception
                     OriginFloorY = floorY,
                 };
                 export = ScanExport.Build(input);
+                _editsBuilt = _book.Edits.Count;
                 sidecar = export.Sidecar.ToString(Formatting.None);
                 Debug.Log("[scan] built " + fileName + ": " + export.Glb.Length + " bytes, " + export.DetectionCount + " objects, " +
                           export.PlaneCount + " planes, " + export.MeshesWritten + " meshes (" + export.MeshVerticesWritten + " vertices" +
@@ -668,6 +887,7 @@ namespace Companion.Perception
             ExportStatus = finish.Status;
             Export = result.Ok ? ExportStep.Uploaded : ExportStep.Failed;
             UploadedFile = result.Ok ? stored : null;
+            if (result.Ok) _editsExported = _editsBuilt;
             Changed?.Invoke();
             done(finish);
         }
@@ -707,14 +927,30 @@ namespace Companion.Perception
                     var edits = new JArray();
                     foreach (TagEdit edit in _book.Edits)
                     {
-                        edits.Add(new JObject
+                        var entry = new JObject
                         {
                             ["object_id"] = edit.ObjectKey,
                             ["action"] = edit.Action,
                             ["before"] = edit.Before,
                             ["after"] = edit.After,
-                            ["at_utc"] = edit.AtUtc,
-                        });
+                        };
+                        // A fact's or a person's own field's change: its name, its type for a field, its values (JSON, null for none).
+                        if (edit.Field != null)
+                        {
+                            entry["field"] = edit.Field;
+                            if (edit.Action == "field")
+                            {
+                                entry["type_before"] = edit.FieldTypeBefore;
+                                entry["type_after"] = edit.FieldTypeAfter;
+                            }
+                            entry["value_before"] = edit.ValueBefore != null ? edit.ValueBefore.DeepClone() : JValue.CreateNull();
+                            entry["value_after"] = edit.ValueAfter != null ? edit.ValueAfter.DeepClone() : JValue.CreateNull();
+                        }
+                        // A move's places, in the document's frame (unity-world), as the objects' poses are.
+                        if (edit.From.HasValue) entry["from"] = PointJson(edit.From.Value);
+                        if (edit.To.HasValue) entry["to"] = PointJson(edit.To.Value);
+                        entry["at_utc"] = edit.AtUtc;
+                        edits.Add(entry);
                     }
                     extras.Unknown["edits"] = edits;
                 }
@@ -732,14 +968,27 @@ namespace Companion.Perception
             }
         }
 
-        private static void SaveLocalCopy(string sessionId, string fileName, byte[] glb, string sidecar)
+        private static JObject PointJson(Vec3 p)
+        {
+            return new JObject { ["x"] = p.X, ["y"] = p.Y, ["z"] = p.Z };
+        }
+
+        private void SaveLocalCopy(string sessionId, string fileName, byte[] glb, string sidecar)
         {
             try
             {
                 string folder = SessionFolder(sessionId);
                 Directory.CreateDirectory(folder);
-                File.WriteAllBytes(Path.Combine(folder, fileName), glb);
-                File.WriteAllText(Path.Combine(folder, Path.ChangeExtension(fileName, ".json")), sidecar);
+                string glbPath = Path.Combine(folder, fileName);
+                string jsonPath = Path.Combine(folder, Path.ChangeExtension(fileName, ".json"));
+                File.WriteAllBytes(glbPath, glb);
+                File.WriteAllText(jsonPath, sidecar);
+                // A scan sent again with changes leaves only its latest copy on the device.
+                foreach (string earlier in _localCopy)
+                {
+                    if (earlier != glbPath && earlier != jsonPath && File.Exists(earlier)) File.Delete(earlier);
+                }
+                _localCopy = new[] { glbPath, jsonPath };
             }
             catch (Exception e)
             {

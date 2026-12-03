@@ -46,6 +46,13 @@ Camera frames with poses on each device, keyframe selection, and Scan server ses
   lines the two up. Values become metres as AR Foundation linearises them to draw occlusion
   (`DepthMath.DepthBufferToMetres`), and nearer than 0.2 m is no data. The build removes the person's hands from the
   depth. Companion-Scan's `docs/pipelines/keyframe-depth.md` is the contract.
+- **A phone or tablet keyframe keeps a depth map on the device.** `CaptureProfile.ArDepthImage` (Android) makes each
+  keyframe also take ARCore's environment depth image (`DepthUint16`, millimetres) beside the camera image, as a
+  `FrameDepth` on the `CapturedFrame`: turned upright with the picture, 0 for no data, nearer than 0.2 m dropped, row 0 at
+  the top. It is not uploaded. The detector answers about 18 s after the picture, when ARCore holds only the depth of the
+  present, so the picture keeps its own, and the perception package's `DepthPlacement` places each box from it. A
+  depth image of another shape than the camera image, or more than 0.25 s from it, is not used; a keyframe without
+  depth is placed from the planes as before.
 - **Epochs also move on a tracking jump** (0.30 m or 25° between samples less than 100 ms apart), the Quest app's rule,
   not only after a loss, and they start at 0 in each session.
 - **No address handling here.** Addresses come from Companion Core's `ServiceEndpoints`, whose cleartext policy keeps a
@@ -60,7 +67,7 @@ Camera frames with poses on each device, keyframe selection, and Scan server ses
 | `quest3` | AR Foundation CPU image from Meta OpenXR 2.7 (the left passthrough camera; "Camera Image Support" on, API 32+) | OpenXR head pose with the lens offset from Camera2 `LENS_POSE_*` | Meta OpenXR's `TryGetIntrinsics` | environment depth through "Meta Quest: Occlusion", hands removed | yes |
 | `pico4pro` | none: PICO gives a consumer app no camera frames (Camera Pack is for its enterprise headsets) | OpenXR head pose | none | none | no: poses and scene data stay on the headset |
 | `aura` | `WebCamTexture` on camera 0 (Unity's Android XR camera subsystem has no image capture) | OpenXR head pose; the HAL reports no lens pose | Camera2 focal-length estimate | environment depth through "Android XR: Occlusion" (not checked on a device) | yes |
-| `android` | ARCore CPU image | the AR camera's pose | ARCore's | none | yes |
+| `android` | ARCore CPU image | the AR camera's pose | ARCore's | ARCore's depth image of each keyframe, kept on the device to place its tags (`ArDepthImage`); not uploaded | yes |
 | `ios` | ARKit CPU image | the AR camera's pose | ARKit's | none | yes |
 | `macos` | none: the viewer | none | none | none | no |
 
@@ -73,6 +80,19 @@ Camera frames with poses on each device, keyframe selection, and Scan server ses
   planes), and on each keyframe reads the left eye's slice back from the GPU. The view's pose is taken into world space
   by the camera's parent, as the camera's own pose is. A device without depth, a frame not yet received or a readback
   that fails sends the keyframe without it.
+
+- **`ArDepthReader`** is the phone's counterpart (`CaptureProfile.ArDepthImage`). It runs an `AROcclusionManager` on the rig
+  camera only while a scan records, with occlusion off so nothing is drawn behind the depth, and `ArCpuImageFrameSource`
+  asks it for the newest depth image as it takes each camera image. It checks the shape and the time against the camera
+  image, copies the plane out (`FrameDepth.ReadPlane`) and turns it with the picture. The log says why a keyframe went
+  without depth, and at Stop how many carried one.
+
+- **`ScanCapture.ResaveScan`** sends a stopped scan again with the changes made to its tags since Stop
+  (`HasScanToResave`, `CanResave`, `IsResaving`). The `Finisher` builds and uploads the scan anew, the session is
+  finalized again naming the new copy, and only then is the earlier copy deleted (`DELETE /scans/:filename`: the server
+  keeps a session another scan still names), so the server holds one copy and a step that fails leaves the scan as it
+  was. A copy that cannot be deleted is remembered and deleted by a withdrawal too. Start waits for it; a withdrawal
+  during it deletes the copy it was sending.
 
 - **`ScanCapture`** runs one scan: Start (after the app's consent step) opens a Scan server session, each frame asks
   `KeyframeGate` whether to take a keyframe, the frame source encodes it off the main thread, and `ScanServerClient`

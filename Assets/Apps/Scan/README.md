@@ -39,11 +39,14 @@ environment variable `COMPANION_BUILD_SCAN_SERVER_URL`) writes the address into 
 `companion-build.json`; the app reads it at start and uses it in place of the committed asset's value. The order is
 PlayerPrefs (what a person types in Settings), then the environment, then the build's address, then the asset. No
 committed file changes, a release build still refuses plain http, and the build record names only the scheme and port.
+A development build's own plain-http address counts as allow-listed when it is on the local network (a test server on
+the same Wi-Fi, or `127.0.0.1` through `adb reverse`); before, the build refused the very address it was made for.
 
 **Settings in the headset.** Settings shows where the Scan server's address comes from; "Type address" opens the
 system keyboard (Quest builds declare `oculus.software.overlay_keyboard`) and stores the address as the PlayerPrefs
-override, "Use build's" clears it. Tagging goes to the Scan server's vision model (`POST /infer`, as the web
-scanner) by default; Settings can switch to the Grounding DINO service (`POST /detect`).
+override, "Use build's" clears it. With no usable address it says "not set", or "not usable (see below)" followed by
+the reason, and never the stand-in address a missing server gets. Tagging goes to the Scan server's vision model
+(`POST /infer`, as the web scanner) by default; Settings can switch to the Grounding DINO service (`POST /detect`).
 
 ## Companion Account (sign in with a code)
 
@@ -96,8 +99,8 @@ Hands' joints): a finger reaching for a button stays visible in front of it. A h
 ring at the controller's touch point instead.
 
 **Pages.** Every button has an icon (drawn in code by core's `UiIcons`: filled shapes on Meta's 24 dp grid) and a
-label; buttons are 30 mm tall (26 mm for the quick labels), 12 mm apart, in a grid along the bottom of the panel, with a
-way back in the bottom-left corner:
+label; buttons are 30 mm tall (26 mm for the tag pages' rows and chips), 12 mm apart, in a grid along the bottom of the
+panel, with a way back in the bottom-left corner:
 
 | Page | Buttons, bottom row first |
 | --- | --- |
@@ -105,10 +108,29 @@ way back in the bottom-left corner:
 | Consent | Allow, Not now |
 | Settings | Back, Type address, Use build's; Tagging: /infer or /detect; Companion Account |
 | Companion Account | Cancel (Back when nothing is under way), New code, Sign out |
-| Tag | Done, Type, Confirm, Delete; the twelve quick labels, each with its object's icon |
+| Tag (the tag's sheet) | Done, Confirm, Delete; above them a row per field: Type, Name, Colour, Size, Memory's other fields and the person's own once they have a value, and + Add field (More fields when they need another page) |
+| Tag: type | Back, ‹, ›, Other; the types as chips with their icons: the vision model's nouns first, then the vocabulary's |
+| Tag: a field | Back, Clear (Remove for an own field), Type, Done; above them the field's editor (see below) |
+| Tag: add a field | Back, (‹, ›,) Own field; the person's own fields this device remembers, then Memory's not yet set |
+| Tag: a new field | Back; Text, Number, Whole number, Date, Yes / no |
 | Placing | Cancel |
 
 Start and Allow are filled in the accent colour, Stop in red; Withdraw and Delete have red icons and labels.
+
+**The tag sheet** (`ScanApp.TagSheet.cs`) is a tag's fields as rows to tap, built for a hand panel and for a phone held
+up to the room: on a phone it is a sheet along the screen's lower edge, only as high as the page needs (at most 500 dp),
+so the object stays in view above it.
+Each row is the field's name on the left and its value on the right, the whole row one target. The type is the tag's
+label (what it is: chips, or Other, which makes it "other" and offers the keyboard to name it); the name is Memory's
+`name` fact, a field of its own, and titles the sheet once given. A value the vision model gave says "· AI" beside its
+name, a measurement's "· measured", until a person sets it. Editors avoid the keyboard: − and + in two steps for numbers
+in their unit (kg, L, cm; money in its currency), day, month and year steps with Yesterday and Today for dates, chips for
+colours (with swatches, up to four, the main one first), materials, condition, how it was acquired and the currency,
+and the texts given before on this device for a text. The keyboard is for names, notes and new words. A yes/no field
+flips with a tap on its row; a field that can go has a × beside it, which turns into a bin on the first tap and removes
+it on the second. A person's own fields (`fields` in the GLB's node extras, the sidecar and `extras.json`) and the texts
+they gave are remembered on the device (`Companion.Scan.TagFields` in PlayerPrefs, never sent), and offered on the next
+tag, the ones used on that kind of object first.
 
 The main page shows the scan's state at a glance: the badge, then the server (`GET /health` every 10 s while idle, 30 s
 while recording, and at once after the address changes; while recording the keyframe uploads speak for the
@@ -134,12 +156,21 @@ the URP asset for the build only): before this the URP mobile asset's 0.8 and no
    battery and heat. A keyframe goes to `/infer` when none is in flight and 2 s have passed since the last; its objects
    are placed by ray and fused into tracks, with the model's facts (name, colours, materials, size, mass).
    A track whose hit falls inside a Space Setup volume of its kind is adopted onto it: one table is one object.
-4. Select a pin to rename it (the editor's quick list, or the keyboard), confirm it (later detections keep that label)
-   or delete it (twice). "Add tag" places a tag where a controller or hand ray meets the room. A scan's own tags
-   (the vision model's and hand-placed ones) are added and changed only while it records: Stop uploads them and the
-   next Start drops them, so outside a recording the panel shows them but does not change them, and says why. Space
-   Setup objects stay from scan to scan and can be changed at any time; a change made while no scan records goes into
-   the next scan.
+4. Select a pin to open its sheet: change its type, give it a name, set its colour, size and Memory's other fields or
+   fields of the person's own, confirm it (later detections keep that label) or delete it (twice). On a phone or tablet, hold a pin for a second, then drag it, to move its object: the pin
+   follows the finger over the room's surfaces and drops where the finger lifts, and a tap still opens the tag. A moved
+   tag keeps its place when the vision model sees the object again (its box goes with it), and the move is logged in
+   the extras' `edits` with both places. Tags move only while the scan records, as they are added (after Stop the depth
+   is off); Space Setup objects do not move. "Add tag" places a tag where a controller or hand ray meets the room. A scan's own tags
+   (the vision model's and hand-placed ones) are added only while it records. They can be changed while it records
+   and after Stop, until the next Start or a withdrawal: a change after Stop reaches the server by sending the scan
+   again, when the person taps Done on the tag (or confirms or deletes it). The scan is built anew from the tag book,
+   uploaded as a new copy, the session is finalized naming it, and only then is the earlier copy deleted, so the server
+   holds one (a copy that cannot be deleted is kept in mind, and a withdrawal deletes it too). If the scan cannot be
+   sent, the change stays on the tablet and the panel says so; the next Done tries again. While a scan is being sent
+   again a new one waits. Outside those times (a withdrawn scan, one kept only on the device, or while the scan is being
+   saved) the panel shows the tags but does not change them, and says why. Space Setup objects stay from scan to scan
+   and can be changed at any time; a change made while no scan can take it goes into the next scan.
 5. Stop waits for the vision model's reply still in flight (at most its 75 s timeout), then builds the scan's GLB and
    sidecar in the web exporter's shape (detections with facts, `scene-planes`, `scene-meshes`, the camera path),
    uploads them with `POST /upload-scan`, then finalizes the session naming that GLB. A copy stays on the headset. The

@@ -77,8 +77,7 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             var report = new StringBuilder();
             foreach (KeyValuePair<string, IReadOnlyList<Button>> page in app.ButtonsByPage())
             {
-                if (page.Key == "Tag") app.ShowTagForTests(tag);
-                else app.ShowForTests(page.Key);
+                ScanTestScene.ShowPage(app, page.Key, tag);
                 yield return null;
                 Assert.AreEqual(page.Key, app.Page, "the " + page.Key + " page opened");
                 foreach (Button button in page.Value)
@@ -112,8 +111,9 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             Assert.AreEqual(app.ButtonsByPage().Values.Sum(b => b.Count), pressed.Count, "every button was touched");
             CollectionAssert.IsSubsetOf(new[] { "Main/Start", "Main/Stop", "Main/AddTag", "Main/Detect", "Main/SpaceSetup", "Main/Settings", "Main/Withdraw",
                                                 "Consent/Allow", "Consent/Decline", "Settings/Back", "Settings/EditServer", "Settings/ResetServer",
-                                                "Settings/Backend", "Tag/Done", "Tag/Keyboard", "Tag/Confirm", "Tag/Delete", "Tag/Label window",
-                                                "Placing/Cancel" }, pressed);
+                                                "Settings/Backend", "Tag/Done", "Tag/Confirm", "Tag/Delete", "Tag/Row type", "Tag/Row name",
+                                                "TagType/Back", "TagType/Other", "TagType/Label chair", "TagField/StepUp", "TagField/Done",
+                                                "TagAdd/OwnField", "TagNewType/Type float", "Placing/Cancel" }, pressed);
         }
 
         [UnityTest]

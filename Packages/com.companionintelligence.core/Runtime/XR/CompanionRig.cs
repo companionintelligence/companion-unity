@@ -48,7 +48,28 @@ namespace Companion.Core.XR
         /// </summary>
         public const float PokeReach = 0.1f;
 
+        /// <summary>How far a hand's ray reaches when nothing has asked for more, in metres: panels within reach of a person.</summary>
+        public const float DefaultRayReach = 20f;
+
         public static CompanionRig Instance { get; private set; }
+
+        private float _rayReach = DefaultRayReach;
+
+        /// <summary>
+        /// How far each hand's ray reaches, in metres (headsets): the farthest UI it can press. An app that draws something
+        /// to press farther away sets it to cover that, as Compass does for its place labels (drawn up to 60 m away; the
+        /// default 20 m ray passed under every far label in the 2026-12-01 simulator test). The drawn ray stays its own length.
+        /// </summary>
+        public float RayReach
+        {
+            get => _rayReach;
+            set
+            {
+                _rayReach = Mathf.Max(0.5f, value);
+                if (LeftRay != null) LeftRay.maxRaycastDistance = _rayReach;
+                if (RightRay != null) RightRay.maxRaycastDistance = _rayReach;
+            }
+        }
 
         /// <summary>
         /// Tests only: the device Awake builds the rig for, in place of the build's own (the Editor builds the desktop
@@ -295,7 +316,7 @@ namespace Companion.Core.XR
             var ray = handGo.AddComponent<XRRayInteractor>();
             ray.interactionManager = manager;
             ray.enableUIInteraction = true;
-            ray.maxRaycastDistance = 20f;
+            ray.maxRaycastDistance = _rayReach;
             UseActions(ray.selectInput, actions[RigInput.HandAction.Select], actions[RigInput.HandAction.SelectValue]);
             UseActions(ray.uiPressInput, actions[RigInput.HandAction.UiPress], actions[RigInput.HandAction.UiPressValue]);
             selector = handGo.AddComponent<HandDeviceSelector>();

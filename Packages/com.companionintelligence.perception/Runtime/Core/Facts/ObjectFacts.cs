@@ -60,26 +60,79 @@ namespace Companion.Perception.Facts
     }
 
     /// <summary>
-    /// The physical facts of one object in Companion Memory's names and canonical units: millimetres, grams and
-    /// millilitres. It is Companion-Scan's <c>ObjectFacts</c> (src/world/types.ts) field for field, with the same JSON
-    /// names, so the GLB extras and the upload sidecar carry what the web scanner writes. Every field is optional: absent
-    /// means unknown. <see cref="FactsNormalizer"/> fills it from the vision model's words; <see cref="FromBox"/> from a
-    /// measured box.
+    /// The facts of one object in Companion Memory's names and canonical units: millimetres, grams and millilitres. The
+    /// first <see cref="ScanKeyCount"/> are Companion-Scan's <c>ObjectFacts</c> (src/world/types.ts) field for field, with
+    /// the same JSON names, so the GLB extras and the upload sidecar carry what the web scanner writes. The rest are
+    /// Memory's other item fields a person can fill in on a tag (purchase price, quantity, when and how it was acquired,
+    /// from whom, made and expiry dates): the Scan server's <c>readFacts</c> reads only its own keys and passes over these,
+    /// so they travel in the GLB's extras until it reads them too. Every field is optional: absent means unknown.
+    /// <see cref="FactsNormalizer"/> fills it from the vision model's words; <see cref="FromBox"/> from a measured box.
     /// </summary>
     public sealed class ObjectFacts
     {
-        /// <summary>The fact names in Companion-Scan's order (<c>OBJECT_FACT_KEYS</c>), which is also the JSON order.</summary>
+        /// <summary>
+        /// The fact names, which is also the JSON order: Companion-Scan's <c>OBJECT_FACT_KEYS</c> in its order, then Memory's
+        /// other item fields.
+        /// </summary>
         public static readonly IReadOnlyList<string> Keys = Array.AsReadOnly(new[]
         {
             "name", "category", "subcategory", "brand", "model", "condition", "colors", "colorHex", "materials",
             "composition", "lengthMm", "widthMm", "heightMm", "massG", "volumeMl", "estimatedValue", "currency",
+            "purchasePrice", "quantity", "acquiredAt", "acquisitionMethod", "acquiredFrom", "manufacturedAt", "expiresAt",
         });
+
+        /// <summary>How many of <see cref="Keys"/>, from the first, are Companion-Scan's <c>OBJECT_FACT_KEYS</c>.</summary>
+        public const int ScanKeyCount = 17;
 
         /// <summary>Memory's condition values (<c>OBJECT_CONDITIONS</c>).</summary>
         public static readonly IReadOnlyList<string> Conditions = Array.AsReadOnly(new[]
         {
             "new", "like_new", "good", "fair", "poor", "broken", "n/a",
         });
+
+        /// <summary>Memory's ways an item was acquired (its <c>acquisitionMethod</c> values).</summary>
+        public static readonly IReadOnlyList<string> AcquisitionMethods = Array.AsReadOnly(new[]
+        {
+            "purchased", "gift", "inherited", "found", "made", "borrowed", "traded", "sample", "unknown",
+        });
+
+        /// <summary>The facts that hold a number: sizes, mass, volume, money and the quantity.</summary>
+        public static bool IsNumber(string key)
+        {
+            switch (key)
+            {
+                case "lengthMm":
+                case "widthMm":
+                case "heightMm":
+                case "massG":
+                case "volumeMl":
+                case "estimatedValue":
+                case "purchasePrice":
+                case "quantity":
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        /// <summary>The facts that hold a calendar day, written <c>yyyy-MM-dd</c>.</summary>
+        public static bool IsDate(string key)
+        {
+            return key == "acquiredAt" || key == "manufacturedAt" || key == "expiresAt";
+        }
+
+        /// <summary>True when <paramref name="text"/> is a calendar day written <c>yyyy-MM-dd</c>.</summary>
+        public static bool IsDateText(string text)
+        {
+            return text != null && text.Length == 10 &&
+                   DateTime.TryParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _);
+        }
+
+        /// <summary>A day as the date facts write it: <c>yyyy-MM-dd</c>.</summary>
+        public static string DateText(DateTime day)
+        {
+            return day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        }
 
         private readonly Dictionary<string, object> _values = new Dictionary<string, object>(StringComparer.Ordinal);
 
@@ -139,6 +192,35 @@ namespace Companion.Perception.Facts
         /// <summary>ISO 4217 code.</summary>
         public string Currency { get => Text("currency"); set => SetText("currency", value); }
 
+        /// <summary>What it cost, in <see cref="Currency"/>.</summary>
+        public double? PurchasePrice { get => Number("purchasePrice"); set => SetNumber("purchasePrice", value); }
+
+        /// <summary>How many of it there are, 0 or more.</summary>
+        public int? Quantity
+        {
+            get
+            {
+                double? count = Number("quantity");
+                return count.HasValue ? (int)count.Value : (int?)null;
+            }
+            set => SetNumber("quantity", value.HasValue && value.Value >= 0 ? value.Value : (double?)null);
+        }
+
+        /// <summary>When it was acquired, <c>yyyy-MM-dd</c>.</summary>
+        public string AcquiredAt { get => Text("acquiredAt"); set => SetDate("acquiredAt", value); }
+
+        /// <summary>One of <see cref="AcquisitionMethods"/>.</summary>
+        public string AcquisitionMethod { get => Text("acquisitionMethod"); set => SetText("acquisitionMethod", value); }
+
+        /// <summary>Who or where it came from: a shop, a person.</summary>
+        public string AcquiredFrom { get => Text("acquiredFrom"); set => SetText("acquiredFrom", value); }
+
+        /// <summary>When it was made, <c>yyyy-MM-dd</c>.</summary>
+        public string ManufacturedAt { get => Text("manufacturedAt"); set => SetDate("manufacturedAt", value); }
+
+        /// <summary>When it expires, <c>yyyy-MM-dd</c>.</summary>
+        public string ExpiresAt { get => Text("expiresAt"); set => SetDate("expiresAt", value); }
+
         /// <summary>True when no fact is known.</summary>
         public bool IsEmpty => _values.Count == 0;
 
@@ -161,6 +243,65 @@ namespace Companion.Perception.Facts
         public void Remove(string key)
         {
             if (key != null) _values.Remove(key);
+        }
+
+        /// <summary>A number fact's value by its name (<see cref="IsNumber"/>); null when it has none.</summary>
+        public double? NumberOf(string key)
+        {
+            return key != null ? Number(key) : null;
+        }
+
+        /// <summary>A text or date fact's value by its name; null when it has none.</summary>
+        public string TextOf(string key)
+        {
+            return key != null ? Text(key) : null;
+        }
+
+        /// <summary>A word list's value by its name ("colors" or "materials"); null when it has none.</summary>
+        public IReadOnlyList<string> WordsOf(string key)
+        {
+            return key != null ? Words(key) : null;
+        }
+
+        /// <summary>
+        /// Sets a number fact by its name (<see cref="IsNumber"/>); null, or a quantity below 0, clears it, and a quantity
+        /// is rounded to a whole number. False when <paramref name="key"/> is not a number fact.
+        /// </summary>
+        public bool SetNumberOf(string key, double? value)
+        {
+            if (!IsNumber(key)) return false;
+            if (key == "quantity" && value.HasValue) value = value.Value >= 0 ? Math.Round(value.Value) : (double?)null;
+            SetNumber(key, value);
+            return true;
+        }
+
+        /// <summary>
+        /// Sets a text fact by its name, or a date fact (<see cref="IsDate"/>) to a <c>yyyy-MM-dd</c> day; null, empty or
+        /// (for a date) anything but a day clears it. False when <paramref name="key"/> is not a text or date fact.
+        /// </summary>
+        public bool SetTextOf(string key, string value)
+        {
+            if (key == null || IsNumber(key) || key == "colors" || key == "materials" || key == "composition" || !IsKey(key)) return false;
+            if (IsDate(key)) SetDate(key, value);
+            else SetText(key, value);
+            return true;
+        }
+
+        /// <summary>Sets a word list by its name ("colors" or "materials"); none clears it. False for any other name.</summary>
+        public bool SetWordsOf(string key, IEnumerable<string> words)
+        {
+            if (key != "colors" && key != "materials") return false;
+            SetWords(key, words);
+            return true;
+        }
+
+        private static bool IsKey(string key)
+        {
+            foreach (string known in Keys)
+            {
+                if (known == key) return true;
+            }
+            return false;
         }
 
         /// <summary>A copy that shares nothing with this one.</summary>
@@ -186,26 +327,31 @@ namespace Companion.Perception.Facts
             var json = new JObject();
             foreach (string key in Keys)
             {
-                if (!_values.TryGetValue(key, out object value)) continue;
-                switch (value)
-                {
-                    case string text:
-                        json[key] = text;
-                        break;
-                    case double number:
-                        json[key] = JsonNumber(number);
-                        break;
-                    case IReadOnlyList<string> words:
-                        json[key] = new JArray(words);
-                        break;
-                    case IReadOnlyList<KeyValuePair<string, double>> parts:
-                        var composition = new JObject();
-                        foreach (KeyValuePair<string, double> part in parts) composition[part.Key] = JsonNumber(part.Value);
-                        json[key] = composition;
-                        break;
-                }
+                JToken value = ValueJson(key);
+                if (value != null) json[key] = value;
             }
             return json;
+        }
+
+        /// <summary>One fact's value as <see cref="ToJson"/> writes it; null when it has none.</summary>
+        public JToken ValueJson(string key)
+        {
+            if (key == null || !_values.TryGetValue(key, out object value)) return null;
+            switch (value)
+            {
+                case string text:
+                    return new JValue(text);
+                case double number:
+                    return JsonNumber(number);
+                case IReadOnlyList<string> words:
+                    return new JArray(words);
+                case IReadOnlyList<KeyValuePair<string, double>> parts:
+                    var composition = new JObject();
+                    foreach (KeyValuePair<string, double> part in parts) composition[part.Key] = JsonNumber(part.Value);
+                    return composition;
+                default:
+                    return null;
+            }
         }
 
         /// <summary>
@@ -254,7 +400,21 @@ namespace Companion.Perception.Facts
                     case "massG":
                     case "volumeMl":
                     case "estimatedValue":
+                    case "purchasePrice":
                         if (token.Type == JTokenType.Float || token.Type == JTokenType.Integer) facts.SetNumber(key, token.Value<double>());
+                        break;
+                    case "quantity":
+                        if (token.Type == JTokenType.Float || token.Type == JTokenType.Integer)
+                        {
+                            double count = token.Value<double>();
+                            if (count >= 0 && count <= int.MaxValue && Math.Floor(count) == count) facts.SetNumber(key, count);
+                        }
+                        break;
+                    case "acquiredAt":
+                    case "manufacturedAt":
+                    case "expiresAt":
+                        if (token.Type == JTokenType.String && IsDateText((string)token)) facts.SetText(key, (string)token);
+                        else if (token.Type == JTokenType.Date) facts.SetText(key, DateText(token.Value<DateTime>()));
                         break;
                     default:
                         if (token.Type == JTokenType.String) facts.SetText(key, (string)token);
@@ -309,6 +469,13 @@ namespace Companion.Perception.Facts
         {
             if (string.IsNullOrEmpty(value)) _values.Remove(key);
             else _values[key] = value;
+        }
+
+        /// <summary>A day, <c>yyyy-MM-dd</c>; anything else clears it.</summary>
+        private void SetDate(string key, string value)
+        {
+            if (IsDateText(value)) _values[key] = value;
+            else _values.Remove(key);
         }
 
         private IReadOnlyList<string> Words(string key)
@@ -391,10 +558,34 @@ namespace Companion.Perception.Facts
             return result;
         }
 
+        /// <summary>True when a person cleared the fact <paramref name="key"/>: it has no value, and nothing but a person fills it again.</summary>
+        public bool ClearedByUser(string key)
+        {
+            return key != null && !Facts.Has(key) && _sources.TryGetValue(key, out FactSource source) && source == FactSource.User;
+        }
+
+        /// <summary>
+        /// A copy in which a person set the fact <paramref name="key"/> to its value in <paramref name="from"/>, or cleared
+        /// it when <paramref name="from"/> has none. Either way it is theirs now: a later merge from the vision model or a
+        /// measurement leaves the value, and leaves a cleared fact empty.
+        /// </summary>
+        public SourcedFacts WithUser(string key, ObjectFacts from)
+        {
+            var result = new SourcedFacts { Facts = Facts.Clone() };
+            foreach (KeyValuePair<string, FactSource> pair in _sources) result._sources[pair.Key] = pair.Value;
+            if (key == null) return result;
+            if (from != null && from.Has(key)) result.Facts.CopyFrom(from, key);
+            else result.Facts.Remove(key);
+            result._sources[key] = FactSource.User;
+            return result;
+        }
+
         /// <summary>
         /// One value per field (<c>mergeFacts</c>): a field takes the incoming value when it has none, or when the
         /// incoming source ranks higher. At equal rank it keeps its own unless <paramref name="replaceSameRank"/> is set
-        /// (a newer, more confident capture). A person's value is never replaced by anything but another person's.
+        /// (a newer, more confident capture). A person's value is never replaced by anything but another person's, and a
+        /// fact a person cleared (<see cref="ClearedByUser"/>) counts as theirs: it stays empty, and moves with a merge as
+        /// a value does.
         /// </summary>
         public SourcedFacts MergedWith(SourcedFacts incoming, bool replaceSameRank)
         {
@@ -403,29 +594,33 @@ namespace Companion.Perception.Facts
             if (incoming == null) return result;
             foreach (string key in ObjectFacts.Keys)
             {
-                if (!incoming.Facts.Has(key)) continue;
+                bool cleared = incoming.ClearedByUser(key);
+                if (!incoming.Facts.Has(key) && !cleared) continue;
                 FactSource inSource = incoming.SourceOf(key);
-                bool have = result.Facts.Has(key);
+                bool have = result.Facts.Has(key) || result.ClearedByUser(key);
                 FactSource baseSource = result.SourceOf(key);
                 bool take = !have || (int)inSource > (int)baseSource || ((int)inSource == (int)baseSource && replaceSameRank);
                 if (!take) continue;
-                result.Facts.CopyFrom(incoming.Facts, key);
+                if (cleared) result.Facts.Remove(key);
+                else result.Facts.CopyFrom(incoming.Facts, key);
                 result._sources[key] = inSource;
             }
             return result;
         }
 
         /// <summary>
-        /// A copy without the facts that came from <paramref name="source"/>; the others keep their values and sources. A
-        /// fact whose source was never said counts as the vision model's, as <see cref="SourceOf"/> reads it.
+        /// A copy without the facts that came from <paramref name="source"/>; the others keep their values and sources, and
+        /// a fact a person cleared stays cleared unless <paramref name="source"/> is the person's. A fact whose source was
+        /// never said counts as the vision model's, as <see cref="SourceOf"/> reads it.
         /// </summary>
         public SourcedFacts Without(FactSource source)
         {
             var result = new SourcedFacts();
             foreach (string key in ObjectFacts.Keys)
             {
-                if (!Facts.Has(key) || SourceOf(key) == source) continue;
-                result.Facts.CopyFrom(Facts, key);
+                bool cleared = ClearedByUser(key);
+                if ((!Facts.Has(key) && !cleared) || SourceOf(key) == source) continue;
+                if (!cleared) result.Facts.CopyFrom(Facts, key);
                 if (_sources.TryGetValue(key, out FactSource kept)) result._sources[key] = kept;
             }
             return result;

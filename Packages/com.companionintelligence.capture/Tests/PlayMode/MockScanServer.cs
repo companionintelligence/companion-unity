@@ -43,6 +43,8 @@ namespace Companion.Capture.Tests.PlayMode
         private readonly List<Upload> _uploads = new List<Upload>();
         private readonly List<string> _deletedScans = new List<string>();
         private int _failKeyframes;
+        private int _failFinalizes;
+        private int _failScanDeletes;
         private readonly List<KeyValuePair<string, string>> _authorizations = new List<KeyValuePair<string, string>>();
         private string _requiredToken;
         private volatile bool _running = true;
@@ -76,6 +78,18 @@ namespace Companion.Capture.Tests.PlayMode
         public void FailNextKeyframes(int count)
         {
             lock (_lock) _failKeyframes = count;
+        }
+
+        /// The next `count` finalize calls answer 503, and are not recorded as finalized.
+        public void FailNextFinalizes(int count)
+        {
+            lock (_lock) _failFinalizes = count;
+        }
+
+        /// The next `count` scan deletions answer 503, and delete nothing.
+        public void FailNextScanDeletes(int count)
+        {
+            lock (_lock) _failScanDeletes = count;
         }
 
         /// Every request's "METHOD /path" and its Authorization header (null when it had none), in order.
@@ -169,10 +183,21 @@ namespace Companion.Capture.Tests.PlayMode
             {
                 string name = Uri.UnescapeDataString(parts[1]);
                 bool known;
+                bool refuse = false;
                 lock (_lock)
                 {
-                    known = _uploads.Exists(u => u.StoredName == name) && !_deletedScans.Contains(name);
+                    if (_failScanDeletes > 0)
+                    {
+                        _failScanDeletes--;
+                        refuse = true;
+                    }
+                    known = !refuse && _uploads.Exists(u => u.StoredName == name) && !_deletedScans.Contains(name);
                     if (known) _deletedScans.Add(name);
+                }
+                if (refuse)
+                {
+                    Reply(context, 503, "{\"error\":\"down for a moment\"}");
+                    return;
                 }
                 Reply(context, known ? 200 : 404, known ? "{\"deleted\":true}" : "{\"error\":\"Scan not found\"}");
                 return;
@@ -224,13 +249,27 @@ namespace Companion.Capture.Tests.PlayMode
                 }
                 if (method == "POST" && parts.Length == 3 && parts[2] == "finalize")
                 {
-                    int count;
+                    int count = 0;
+                    bool refuse = false;
                     string body = Encoding.UTF8.GetString(ReadAll(request.InputStream));
                     lock (_lock)
                     {
-                        _finalized.Add(id);
-                        _finalizeBodies.Add(body);
-                        count = _keyframes.FindAll(k => k.SessionId == id).Count;
+                        if (_failFinalizes > 0)
+                        {
+                            _failFinalizes--;
+                            refuse = true;
+                        }
+                        else
+                        {
+                            _finalized.Add(id);
+                            _finalizeBodies.Add(body);
+                            count = _keyframes.FindAll(k => k.SessionId == id).Count;
+                        }
+                    }
+                    if (refuse)
+                    {
+                        Reply(context, 503, "{\"error\":\"down for a moment\"}");
+                        return;
                     }
                     Reply(context, 200, "{\"sessionId\":\"" + id + "\",\"keyframeCount\":" + count + ",\"finalizedAt\":\"2026-11-25T00:00:01.000Z\"}");
                     return;

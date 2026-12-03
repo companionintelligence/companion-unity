@@ -58,6 +58,8 @@ if ($gate) {
   if ($LASTEXITCODE -ne 0) { Write-Output "the heavy-job gate was not acquired (exit $LASTEXITCODE)"; exit 2 }
 }
 $code = -1
+# A record older than this run belongs to an earlier build: it must not be reported as this one's result.
+$started = Get-Date
 try {
   if ($ScanServerUrl) { $env:COMPANION_BUILD_SCAN_SERVER_URL = $ScanServerUrl }
   $clock = [Diagnostics.Stopwatch]::StartNew()
@@ -66,7 +68,9 @@ try {
     $unityArgs = @('-batchmode', '-quit', '-projectPath', $root, '-buildTarget', $target,
       '-executeMethod', 'Companion.Build.CLI.Build', '-product', $Product, '-device', $Device, '-out', $Out, '-logFile', $log)
     if ($Development) { $unityArgs += '-development' }
-    $p = Start-Process -FilePath $unity -ArgumentList $unityArgs -Wait -PassThru -NoNewWindow
+    # Start-Process joins the arguments with spaces and quotes none, so quote the paths that hold one.
+    $quoted = $unityArgs | ForEach-Object { if ($_ -match '\s') { '"' + $_ + '"' } else { $_ } }
+    $p = Start-Process -FilePath $unity -ArgumentList $quoted -Wait -PassThru -NoNewWindow
     $code = $p.ExitCode
     Write-Output ("{0}: pass {1} exit {2} after {3}" -f $stem, $pass, $code, $clock.Elapsed.ToString('mm\:ss'))
     if ($code -ne 3) { break }
@@ -79,6 +83,8 @@ try {
     Copy-Item (Join-Path $backup 'manifest.json') (Join-Path $root 'Packages/manifest.json') -Force
     if (Test-Path (Join-Path $backup 'packages-lock.json')) { Copy-Item (Join-Path $backup 'packages-lock.json') (Join-Path $root 'Packages/packages-lock.json') -Force }
     Write-Output "${stem}: restored Packages/manifest.json after the failed run; check git status for files a vendor SDK wrote"
+    # The backup must not outlive this run: a later build would restore it over newer files.
+    Remove-Item $backup -Recurse -Force
   }
 }
 finally {
@@ -87,7 +93,10 @@ finally {
 }
 
 $record = Join-Path $Out "$stem.build.json"
-if (Test-Path $record) {
+if ((Test-Path $record) -and (Get-Item $record).LastWriteTime -lt $started) {
+  Write-Output "${stem}: no new build: Unity exited with $code before writing a build record (the record and package in $Out are from an earlier build)"
+}
+elseif (Test-Path $record) {
   $b = Get-Content -Raw $record | ConvertFrom-Json
   Write-Output ("{0}: {1}, {2:N1} MiB, sha256 {3}" -f $stem, $b.result, ($b.sizeBytes / 1MB), $b.sha256)
   if ($b.minSdk) { Write-Output ("  minSdk {0}, targetSdk {1}" -f $b.minSdk, $b.targetSdk) }
@@ -100,10 +109,10 @@ if (Test-Path $record) {
 else {
   Write-Output "${stem}: no build record in $Out"
 }
-# Compile errors from the last log. The lines holding the access token are never printed.
+# Compile errors, or a missing license, from the last log. The lines holding the access token are never printed.
 $last = Get-ChildItem $Out -Filter "$stem.unity-*.log" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1
 if ($last) {
-  Select-String -Path $last.FullName -Pattern 'error CS\d+' | Where-Object { $_.Line -notmatch 'accessToken|hubSessionId' } |
+  Select-String -Path $last.FullName -Pattern 'error CS\d+|No valid Unity Editor license found' | Where-Object { $_.Line -notmatch 'accessToken|hubSessionId' } |
     Select-Object -First 15 | ForEach-Object { '  ' + $_.Line.Trim() }
 }
 exit $code

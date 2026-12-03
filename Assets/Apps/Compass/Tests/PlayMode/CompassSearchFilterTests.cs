@@ -39,7 +39,7 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             _settings = new MemorySettingsStore();
             ConfigOverrides.Store = _settings;
             ConfigOverrides.EnvironmentReader = _ => null;
-            CompanionAccount.TransportForTests = new FakeSignInServer();
+            CompassApp.PortalTransportForTests = new FakePortal();
             _server = new FakeMemoryServer();
             GeoWeb.TransportForTests = _server;
             PhotoViewer.OpenUrl = _ => { };
@@ -51,7 +51,7 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             QuestInputDriver.DestroyEventSystems();
             GeoWeb.TransportForTests = null;
             PhotoViewer.OpenUrl = Application.OpenURL;
-            CompanionAccount.TransportForTests = null;
+            CompassApp.PortalTransportForTests = null;
             ConfigOverrides.ResetToDefaults();
             base.TearDown();
         }
@@ -128,8 +128,8 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             yield return Press("Filters");
             yield return Press("Memories from: any time");
             yield return Press("The past week");
-            yield return Until(() => _server.Operations("CompanionCompassMemories").Last().Variables["startTime"].AsString() != null, 5f, "a new ask");
-            DateTime since = DateTime.Parse(_server.Operations("CompanionCompassMemories").Last().Variables["startTime"].AsString(), CultureInfo.InvariantCulture,
+            yield return Until(() => _server.Operations("CompanionCompassPins").Last().Variables["startTime"].AsString() != null, 5f, "a new ask");
+            DateTime since = DateTime.Parse(_server.Operations("CompanionCompassPins").Last().Variables["startTime"].AsString(), CultureInfo.InvariantCulture,
                 DateTimeStyles.AdjustToUniversal);
             Assert.AreEqual(7, (DateTime.UtcNow - since).TotalDays, 0.01, "Memory is asked for the past week");
             yield return Until(() => MemoryLabels().Count > 0 && MemoryLabels().All(l => !l.Place.WhenUtc.HasValue || l.Place.WhenUtc >= DateTime.UtcNow.AddDays(-7)),
@@ -141,8 +141,8 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             CollectionAssert.AreEquivalent(new[] { "photo", "visited" }, CheckedButtons(), "all on");
             yield return Press("visited");
             CollectionAssert.AreEqual(new[] { "photo" }, CheckedButtons());
-            yield return Until(() => _server.Operations("CompanionCompassMemories").Last().Variables["eventTypes"].Count == 1, 5f, "the kinds asked");
-            Assert.AreEqual("photo", _server.Operations("CompanionCompassMemories").Last().Variables["eventTypes"][0].AsString());
+            yield return Until(() => _server.Operations("CompanionCompassPins").Last().Variables["eventTypes"].Count == 1, 5f, "the kinds asked");
+            Assert.AreEqual("photo", _server.Operations("CompanionCompassPins").Last().Variables["eventTypes"][0].AsString());
             yield return Until(() => MemoryLabels().Count > 0 && MemoryLabels().All(l => l.Place.Kind != "visited"), 5f, "the visits' labels gone");
             Assert.Less(MemoryPins().Count(p => _app.Filters.Accepts(p, DateTime.UtcNow)), all);
         }

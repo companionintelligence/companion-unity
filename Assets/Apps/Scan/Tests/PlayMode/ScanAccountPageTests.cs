@@ -107,6 +107,22 @@ namespace Companion.Apps.Scan.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator Settings_WithNoUsableServer_SaysSo_InsteadOfAStandInAddress()
+        {
+            // Plain http off the local network: refused. Settings showed "Scan server: https://Scan
+            // server.endpoint-unavailable.invalid" (Meta XR Simulator, 2026-12-01).
+            yield return ScanTestScene.Load(CompanionDevice.Quest3, "http://scan.example.org:8000");
+            yield return ScanTestScene.WaitForButton("Settings");
+            ScanApp app = ScanTestScene.App();
+            var controller = _driver.AddTouchPlusController(right: true);
+            yield return Press(controller, "Settings");
+            Assert.AreEqual("Settings", app.Page);
+            StringAssert.Contains("Scan server: not usable (see below)", app.Panel.Body.text);
+            StringAssert.Contains("Tagging: needs a usable Scan server", app.Panel.Body.text);
+            StringAssert.DoesNotContain("endpoint-unavailable", app.Panel.Body.text);
+        }
+
+        [UnityTest]
         public IEnumerator Quest_TheRay_OpensTheSignInPage_GetsANewCode_SignsIn_AndSignsOut()
         {
             yield return ScanTestScene.Load(CompanionDevice.Quest3, ScanTestScene.TestServer);

@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using NUnit.Framework;
 using UnityEngine;
 
@@ -6,6 +7,52 @@ namespace Companion.Apps.Compass.Tests
     /// <summary>The pins' bands, and reading environment depth: where a point falls in a depth image, and what hides it.</summary>
     public class CompassPinsEditTests
     {
+        [Test]
+        public void StackedCards_NeverOverlap_WhateverTheirBands()
+        {
+            // Near and mid cards are 64 mm tall at 1 m, far labels 0.6 of that; near and mid stand CardAboveEyeDeg above eye
+            // level and far ones at it. Any two levels of one stack must clear each other by half of both heights.
+            float tall = Mathf.Atan(0.064f) * Mathf.Rad2Deg, small = 0.6f * tall;
+            float[] bases = { PlaceLabel.CardAboveEyeDeg, PlaceLabel.CardAboveEyeDeg, 0f };
+            float[] heights = { tall, tall, small };
+            for (int a = 0; a < 3; a++)
+            for (int b = 0; b < 3; b++)
+            for (int i = 0; i < 3; i++)
+            for (int j = 0; j < 3; j++)
+            {
+                if (i == j) continue;
+                float gap = Mathf.Abs(bases[a] + i * PlaceLabel.StackStepDeg - (bases[b] + j * PlaceLabel.StackStepDeg));
+                Assert.GreaterOrEqual(gap, (heights[a] + heights[b]) / 2f + 0.05f, $"band {a} level {i} against band {b} level {j}");
+            }
+            Assert.AreEqual(13.1f, PlaceLabel.CardWidthDeg, 0.1f, "labels closer than a card's width (230 mm at 1 m) stack");
+        }
+
+        [Test]
+        public void TheStatusLine_SaysEachSourceShortly_WithTheMapLayersAsOne()
+        {
+            var failed = new List<KeyValuePair<string, string>>
+            {
+                new KeyValuePair<string, string>("Memories", "54"),
+                new KeyValuePair<string, string>("Wikipedia", "50"),
+                new KeyValuePair<string, string>("OpenStreetMap nature", "failed (Request timeout)"),
+                new KeyValuePair<string, string>("OpenStreetMap infrastructure", "failed (Request timeout)"),
+                new KeyValuePair<string, string>("OpenStreetMap buildings", "failed (Request timeout)"),
+                new KeyValuePair<string, string>("Selected", "0"),
+            };
+            Assert.AreEqual("Memories 54 · Wikipedia 50 · OpenStreetMap failed (Request timeout)",
+                Companion.Geo.Unity.PlaceFeed.Summarize(failed, new[] { "Selected" }));
+
+            var some = new List<KeyValuePair<string, string>>
+            {
+                new KeyValuePair<string, string>("OpenStreetMap nature", "12"),
+                new KeyValuePair<string, string>("OpenStreetMap infrastructure", "failed (HTTP 502); showing the last 4"),
+                new KeyValuePair<string, string>("OpenStreetMap buildings", "3"),
+                new KeyValuePair<string, string>("Memories", "300 (the newest 300 of 900 pins)"),
+            };
+            Assert.AreEqual("OpenStreetMap 15, infrastructure failed (HTTP 502); showing the last 4 · Memories 300 (the newest 300 of 900 pins)",
+                Companion.Geo.Unity.PlaceFeed.Summarize(some));
+        }
+
         [Test]
         public void APlace_IsNearWithin50m_MidTo2km_FarBeyond()
         {

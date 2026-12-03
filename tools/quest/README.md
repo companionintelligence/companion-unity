@@ -1,7 +1,8 @@
 # Quest 3 UI tests
 
-How the Scan app's panel is tested against the headset's real input path, in the Editor and on a Quest 3, with
-Meta's agent tools (`metavr`, Meta XR Operator, Tapedeck).
+How the apps' panels are tested against the headset's real input path, in the Editor (play-mode rigs and Meta XR
+Simulator) and on a Quest 3, with Meta's agent tools (`metavr`, Meta XR Operator, Tapedeck). The rules these tests keep
+finding broken are in the core package's README, under "World-space UI".
 
 ## What the app writes
 
@@ -77,6 +78,67 @@ so no permission dialog takes focus during a run.
 
 A Tapedeck APK is re-signed with metavr's own key, so it cannot install over a build signed with Unity's debug key:
 uninstalling first deletes the app's data on the headset.
+
+## In Meta XR Simulator (no headset)
+
+The Editor's Play mode runs an app against Meta XR Simulator, and Meta XR Operator inside the Editor answers on
+`http://127.0.0.1:8720/mcp` with the same tools as a headset build (below). It is the fastest check of a UI change, and
+it found the 2026-12-01 Compass bugs (far labels out of the rays' reach, the panel blocking pins, overlapping cards, the
+status band cutting the credit, a recentre message at every launch).
+
+The set-up changes project files that must never be committed, so make it in a scratch worktree:
+
+1. Add the Meta XR Core SDK the Quest development build uses (`BuildMatrix.MetaXrCoreSdk`, `com.meta.xr.sdk.core`), so
+   `Companion.Core.XrOperator` compiles.
+2. In XR Plug-in Management, turn on OpenXR for Standalone with the Meta XR and API Layers features, and register the XR
+   Operator layer (Meta's Project Setup Tool does both). If the first Play fails with
+   `xrCreateInstance: XR_ERROR_API_LAYER_NOT_PRESENT`, copy the layer's JSON and DLL from the SDK into
+   `Assets/XR/APILayers~/WindowsLayers/x64`.
+3. Start the simulator's frontend (`metavr xrsim app launch`). To change rooms, run `metavr xrsim env set --id <room>`,
+   then quit and launch the frontend again.
+4. Start the Editor with the simulator as the OpenXR runtime of that process only: set `XR_RUNTIME_JSON`,
+   `XR_SELECTED_RUNTIME_JSON` and `OTHER_XR_RUNTIME_JSON` to the simulator's `meta_openxr_simulator.json` in the Editor's
+   environment. Unity OpenXR's Play mode runtime selector rewrites `XR_RUNTIME_JSON`, hence the other two. The system's
+   active OpenXR runtime stays as it is.
+5. Give launch options as environment variables of the Editor, for example `COMPANION_COMPASS_POSITION=37.8029,-122.4484,20`
+   or `COMPANION_MEMORY_URL`, and enter Play mode.
+
+Drive it as on a headset: `Companion_Buttons` gives each button's aiming pose, `openxr_set_controller_pose` and
+`openxr_set_controller_input` press it, `openxr_capture_composited_image` takes the picture, and the `[xr-input] click`
+line confirms each press. A label in the world is pressed the same way, by aiming at its card.
+
+The simulator has limits:
+- It gives the app no camera images, planes or volumes.
+- Its hand source draws XR Operator's synthetic hands, but it has no system keyboard (`TouchScreenKeyboard.isSupported` is
+  false in the Editor), so apps fall back to their test hooks or say so.
+- Version 207.1 has no MP4 recorder (`metavr xrsim record` refuses); capture frames instead.
+
+Captures show only the simulator's synthetic rooms.
+
+## The AI Tools panel and port 8720
+
+Meta XR SDK > AI Tools > XR Operator > **Set up headset** does four things on the device:
+- forwards this computer's port 8720 to it (`adb forward tcp:8720 tcp:8720`);
+- sets `debug.oculus.experimentalEnabled`;
+- sets `debug.meta_xr_operator.request_capture_permission`;
+- turns the proximity sensor off (`prox_close`).
+
+**While an Editor on this computer is in Play mode with XR Operator active, that Editor already listens on 8720.** The
+forward then fails with "adb forward tcp:8720 exited 1", although the panel shows XR Operator as activated and the
+Editor's own tools answer. Either of these fixes it:
+- Stop Play mode, then set up the headset.
+- Forward another port, `adb -s <serial> forward tcp:8721 tcp:8720`, and point the client at
+  `http://127.0.0.1:8721/mcp`. The panel and `metavr xroperator` keep using 8720, so they reach the Editor.
+
+A development build must be running on the headset for its end of the forward to answer.
+
+**Undo setup** (or `quest-ui-test.ps1 -UndoSetup`) turns the sensor back on and clears the properties. None of the
+settings survive a reboot. If Unity's Android preference to kill the adb server on exit is on, quitting any Editor drops
+every forward.
+
+Meta's in-Editor AI features (the AI Agent Bridge behind the Device Readiness check and the Immersive Debugger
+assistant) start Claude Code with its permission prompts turned off (`--dangerously-skip-permissions`). Prefer an
+ordinary agent session that calls XR Operator, through `metavr` or any MCP client.
 
 ## Meta XR Operator in development builds
 

@@ -87,11 +87,15 @@ namespace Companion.Geo.Places
             foreach (var c in candidates.OrderBy(c => c.place.Id == options.PreferredId ? -1 : Rank(c.place)).ThenBy(c => c.distance))
             {
                 if (chosen.Count >= options.MaxLabels) break;
-                int stack = 0;
+                // The lowest level no label close in bearing already takes: two labels 12° apart either side of this one
+                // need not push it above both of them, as each only overlaps this one.
+                var taken = new HashSet<int>();
                 foreach (LabelledPlace l in chosen)
                 {
-                    if (Angles.Between(l.BearingDeg, c.bearing) < options.MinSeparationDeg) stack = Math.Max(stack, l.Stack + 1);
+                    if (Angles.Between(l.BearingDeg, c.bearing) < options.MinSeparationDeg) taken.Add(l.Stack);
                 }
+                int stack = 0;
+                while (taken.Contains(stack)) stack++;
                 if (stack >= options.MaxStack) continue;
                 chosen.Add(new LabelledPlace(c.place, c.distance, c.bearing, stack));
             }

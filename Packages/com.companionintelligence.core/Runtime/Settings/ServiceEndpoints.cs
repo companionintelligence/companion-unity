@@ -111,9 +111,25 @@ namespace Companion.Core.Settings
                 if (addresses.TryGetValue(service.ToString(), out string url) && !string.IsNullOrWhiteSpace(url))
                 {
                     copy.SetAssetValue(service, url.Trim());
+                    AllowTheBuildsOwnHost(copy, url.Trim());
                 }
             }
             return copy;
+        }
+
+        /// <summary>
+        /// A plain-http address the build itself was given (<c>-scanServerUrl</c>, which the builder accepts for
+        /// development builds only) counts as allowlisted when it is on the local network: someone chose it for this
+        /// build, as they would by adding it to <see cref="devCleartextHosts"/>. Without this a development build refused
+        /// the very address it was built for, with the list empty. A release build still refuses plain http whatever
+        /// the list says (<see cref="CleartextPolicy.Evaluate"/>), and a host off the local network is never added.
+        /// </summary>
+        private static void AllowTheBuildsOwnHost(ServiceEndpoints copy, string url)
+        {
+            if (!EndpointUrl.TryParse(url, out EndpointUrl parsed, out _) || parsed.IsHttps) return;
+            if (!CleartextPolicy.IsLanHost(parsed.Host)) return;
+            if (copy.devCleartextHosts == null) copy.devCleartextHosts = new List<string>();
+            if (!copy.devCleartextHosts.Contains(parsed.Host)) copy.devCleartextHosts.Add(parsed.Host);
         }
 
         internal static string UpperSnake(string pascal)

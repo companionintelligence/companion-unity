@@ -42,7 +42,7 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             _settings = new MemorySettingsStore();
             ConfigOverrides.Store = _settings;
             ConfigOverrides.EnvironmentReader = _ => null;
-            CompanionAccount.TransportForTests = new FakeSignInServer();
+            CompassApp.PortalTransportForTests = new FakePortal();
             _server = new FakeMemoryServer();
             GeoWeb.TransportForTests = _server;
             PhotoViewer.OpenUrl = url => _opened.Add(url);
@@ -67,7 +67,7 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             QuestInputDriver.DestroyEventSystems();
             GeoWeb.TransportForTests = null;
             PhotoViewer.OpenUrl = Application.OpenURL;
-            CompanionAccount.TransportForTests = null;
+            CompassApp.PortalTransportForTests = null;
             ConfigOverrides.ResetToDefaults();
             base.TearDown();
         }
@@ -83,7 +83,8 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             yield return Press("Settings");
             StringAssert.Contains("Memory address: memory.example.org (set in Settings)", Body());
             StringAssert.Contains("Memory key: none set", Body());
-            StringAssert.Contains("History and your memories need both", Body(), "no claim of a key that is missing (F10)");
+            StringAssert.Contains("History and your memories need your Companion Account, or a Memory address and a read-only key.", Body(),
+                "no claim of a key that is missing (F10)");
 
             yield return Press("Memory key");
             if (!SystemKeyboard.IsSupported) StringAssert.Contains("no system keyboard here: give the key at launch", Body());
@@ -280,6 +281,10 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             yield return Until(() => ListButtons().Count > 0, 5f, "the memories here");
             StringAssert.Contains("Memories within " + Geodesy.FormatDistance(200) + " of here, newest first", Body());
             StringAssert.Contains("Places you know here: Palace of Fine Arts", Body());
+            // Memory may answer with a place beyond the 200 m (the fake adds 400 m, as a place's own area would): it is
+            // nearby, not here.
+            StringAssert.Contains("Nearby: Marina Green", Body());
+            StringAssert.DoesNotContain("Palace of Fine Arts (0m), Marina Green", Body());
             StringAssert.StartsWith(DateTime.Today.ToString("d MMM yyyy", CultureInfo.InvariantCulture), ListButtons()[0].name, "today's first");
             FakeMemoryServer.Request asked = _server.Operations("CompanionCompassHereBefore").Single();
             Assert.AreEqual("desc", asked.Variables["input"]["sortOrder"].AsString());
@@ -316,7 +321,8 @@ namespace Companion.Apps.Compass.Tests.PlayMode
         {
             yield return StartCompass(withKey: false, withAddress: false);
             yield return Press("History");
-            StringAssert.Contains("Set its address and a read-only key in Settings", Body());
+            StringAssert.Contains("Sign in with your Companion Account in Settings and pick your Memory", Body());
+            StringAssert.Contains("set its address and a read-only key there (Memory address, Memory key)", Body());
             Assert.AreEqual(0, _server.Requests.Count, "nothing asked");
             yield return Press("Settings");
             Assert.AreEqual("Settings", Title());

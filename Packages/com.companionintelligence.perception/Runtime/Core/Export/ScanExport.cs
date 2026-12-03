@@ -21,6 +21,10 @@ namespace Companion.Perception.Export
         public string Label { get; set; } = string.Empty;
         public double Confidence { get; set; }
         public string Description { get; set; } = string.Empty;
+        /// <summary>A person wrote the description: written as <c>descriptionSource: "user"</c>.</summary>
+        public bool DescriptionByUser { get; set; }
+        /// <summary>A person's own fields (<see cref="TaggedObject.Fields"/>), written as <c>fields</c> when there are any.</summary>
+        public IReadOnlyList<TagField> Fields { get; set; } = new TagField[0];
         public Vec3 WorldPos { get; set; }
         public Quat WorldRot { get; set; } = Quat.Identity;
         /// <summary>The 2D box of the sighting it came from, fractions of the frame; null for a scene or hand-placed object.</summary>
@@ -76,6 +80,8 @@ namespace Companion.Perception.Export
                 Label = item.Label ?? string.Empty,
                 Confidence = item.Confidence,
                 Description = item.Description ?? string.Empty,
+                DescriptionByUser = item.DescriptionByUser,
+                Fields = item.Fields,
                 WorldPos = ScanCoordinates.Point(item.Origin == ObjectOrigin.Scene && item.Box.HasValue ? item.Box.Value.Center : item.Position),
                 WorldRot = ScanCoordinates.Rotation(SceneMath.Normalized(item.Rotation)),
                 ImageBox = item.ImageBox,
@@ -607,6 +613,8 @@ namespace Companion.Perception.Export
                 target["facts"] = o.Facts.Facts.ToJson();
                 target["factSources"] = o.Facts.SourcesJson();
             }
+            if (o.DescriptionByUser && !string.IsNullOrEmpty(o.Description)) target["descriptionSource"] = "user";
+            if (o.Fields != null && o.Fields.Count > 0) target["fields"] = TagFields.ToJson(o.Fields);
             if (!string.IsNullOrEmpty(o.AiLabel)) target["aiLabel"] = o.AiLabel;
             target["labelSource"] = o.LabelSource;
             target["origin"] = o.Origin;

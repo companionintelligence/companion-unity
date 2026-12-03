@@ -43,7 +43,7 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             ConfigOverrides.Store = _settings;
             // Nothing from this process's environment (a COMPANION_COMPASS_POSITION left set, say) reaches the app.
             ConfigOverrides.EnvironmentReader = _ => null;
-            CompanionAccount.TransportForTests = new FakeSignInServer();
+            CompassApp.PortalTransportForTests = new FakePortal();
         }
 
         public override void TearDown()
@@ -59,7 +59,7 @@ namespace Companion.Apps.Compass.Tests.PlayMode
                 if (canvas != null && canvas.isRootCanvas) UnityEngine.Object.DestroyImmediate(canvas.gameObject);
             }
             QuestInputDriver.DestroyEventSystems();
-            CompanionAccount.TransportForTests = null;
+            CompassApp.PortalTransportForTests = null;
             ConfigOverrides.ResetToDefaults();
             base.TearDown();
         }
@@ -170,6 +170,27 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             StringAssert.Contains("Now find north", _app.Ui.Panel.Body.text, "and what to do instead");
             yield return new WaitForSecondsRealtime(0.6f); // Home's text is refreshed twice a second
             StringAssert.Contains("The sun is too low to aim at", _app.Ui.Panel.Body.text, "it stays");
+        }
+
+        [UnityTest]
+        public IEnumerator ARecentreBeforeNorth_SaysNothing_AndOneOnSettings_LeavesSettingsOpen()
+        {
+            yield return StartCompass(Launch, withPlaces: false);
+            // The XR start-up reports a new tracking origin just after Compass starts: every headset launch said "The view
+            // was recentred" before anything had happened (Meta XR Simulator, 2026-12-01).
+            _app.RecentredForTests();
+            yield return null;
+            StringAssert.DoesNotContain("recentred", _app.Ui.Panel.Body.text, "nothing was lost");
+            StringAssert.Contains("Now find north", _app.Ui.Panel.Body.text);
+
+            yield return FaceNorth();
+            yield return Press("Settings");
+            _app.RecentredForTests();
+            yield return null;
+            Assert.AreEqual("Settings", _app.Ui.Panel.Title.text, "a page that does not aim stays open");
+            Assert.IsFalse(_app.Session.Estimate.HasYaw, "north is void all the same");
+            yield return Press("Back");
+            StringAssert.Contains("Now find north", _app.Ui.Panel.Body.text, "Home asks for north again");
         }
 
         [UnityTest]

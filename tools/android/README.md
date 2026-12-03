@@ -66,8 +66,8 @@ The Aura build's simulator is therefore the Editor: `Assets/Apps/Scan/Tests/Play
   - **No ARCore.** ARCore needs Google Play Services for AR on the emulator (Google's `…_x86_for_emulator.apk`, a
     download). Without it there are no camera frames and no planes. Google's ARCore emulator page supports x86 apps
     only, so ARCore through translation may still fail.
-  - **No tailnet names.** The emulator's network does not resolve `*.ts.net` names, even with `-dns-server`, so the
-    committed Scan server shows as unreachable.
+  - **No tailnet names.** The emulator's network does not resolve `*.ts.net` names, even with `-dns-server`, so a Scan
+    server on a tailnet shows as unreachable.
   - **Taps.** `adb shell input tap` is too quick for the translated app. Use `input swipe X Y X Y 300`.
   - **OpenGL ES.** Unity needs ES 3.1, so the emulator must use the host GPU (`-gpu host`). Its software renderer
     gives 3.0, and Unity then cannot start its graphics.
@@ -101,8 +101,8 @@ Keep `adb logcat -v time -s Unity:V` running throughout. The app's lines start w
    - `[xr-input]` lines name the device that pressed.
 6. **The panel.** Can it be read on the additive display, at the clearest and darkest dimming levels?
 7. **The Scan server.**
-   - The status row reads the server as reachable.
-   - The committed address is a tailnet host, so the puck needs Tailscale, or build with `-ScanServerUrl`.
+   - No Scan server address is committed: build with `-ScanServerUrl`, or type it in Settings (Type address).
+   - The status row reads the server as reachable. A server on a tailnet needs Tailscale on the puck.
 8. **Camera.**
    - Start scan, allow the consent, then the camera.
    - The log shows `[scan] camera ... of N`, the Camera2 facts line, and `[scan] frame WxH, rotation R, mirrored M`.
@@ -131,7 +131,8 @@ The app id is the same as the older companion-scan-unity phone builds' (`com.com
    - `adb shell am start -n com.companionintelligence.scan.unity/com.unity3d.player.UnityPlayerActivity`
    - ARCore's camera prompt appears, then the camera feed, with the bar along the lower edge.
    - The log shows `[CompanionRig] Built the Android phone or tablet rig (ARCore, Screen)`.
-3. **Touch.** Tap Settings, then Back. Tap the chip at the top: Status opens. Tap Start scan, then Allow.
+3. **Touch.** Tap Settings, then Back. Tap the chip at the top: Status opens. Set the Scan server's address if the build
+   has none (Settings > Type address). Then tap Start scan, then Allow.
 4. **Frames.**
    - `[scan] CPU image WxH ...` shows a 1280 px or larger long edge.
    - Keyframes are upright in portrait and in landscape, and `fx` and `fy` swap between the two.

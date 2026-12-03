@@ -74,7 +74,7 @@ namespace Companion.Apps.Scan
         private const float HealthEveryIdle = 10f;
         private const float HealthEveryRecording = 30f;
 
-        /// Tests only: no /health requests, so a test run sends nothing to the committed server's address.
+        /// Tests only: no /health requests from a test run.
         internal static bool HealthChecksOffForTests;
 
         /// The button grid (canvas units): a button's height, the tag page's quick-label height, the gap between buttons
@@ -186,6 +186,11 @@ namespace Companion.Apps.Scan
         private Button _addTag;
         private Button _spaceSetup;
         private Button _deleteTag;
+        // Settings' middle rows, which move to make room for the detection address (LayoutSettings).
+        private Button _backend;
+        private Button _accountEntry;
+        private Button _editDetection;
+        private Button _clearDetection;
         private Mode _mode = Mode.Main;
         private string _tagKey;
         private bool _confirmDelete;
@@ -276,8 +281,7 @@ namespace Companion.Apps.Scan
             _scene = gameObject.AddComponent<SceneGraphRecorder>();
             _scene.Changed += RefreshSoon;
             _pinner = gameObject.AddComponent<DetectionPinner>();
-            var detection = new DetectionClient(_endpoints.Resolve(CompanionService.Detection), Token(DetectTokenKey, DetectTokenEnv));
-            _pinner.Configure(_capture, new InferClient(client), detection, null, null, _scene, _rig.Camera, UiTheme.For(_traits.Display));
+            _pinner.Configure(_capture, new InferClient(client), NewDetectionClient(), null, null, _scene, _rig.Camera, UiTheme.For(_traits.Display));
             _pinner.detect = _profile.UploadsKeyframes || _capture.placeholderFrames;
             _pinner.ReportedPermissions = _profile.Permissions.Concat(_profile.ScenePermissions).ToArray();
             _pinner.PinSelected += OnPinSelected;
@@ -384,7 +388,8 @@ namespace Companion.Apps.Scan
         /// <list type="bullet">
         /// <item>Main: Start or Stop (the same place), Add tag, Detect; above them Space Setup, Settings, Withdraw.</item>
         /// <item>Consent: Allow, Not now.</item>
-        /// <item>Settings: Back, Type address, Use build's; above them the tagging service, across the panel.</item>
+        /// <item>Settings: Back, Type address, Use build's; above them the tagging service, across the panel (on /detect,
+        /// beside Detection address and Clear); above that Companion Account.</item>
         /// <item>Tag: Done, Confirm, Delete (and More when its fields need a second page); above them the tag's fields, a
         /// row each, and the pages they open (ScanApp.TagSheet.cs).</item>
         /// <item>Placing: Cancel.</item>
@@ -419,18 +424,43 @@ namespace Companion.Apps.Scan
             Add(Mode.Settings, "Back", "Back", UiIcon.Back, ButtonTone.Normal, theme, 0, 0, 3, () => Show(Mode.Main));
             Add(Mode.Settings, "EditServer", "Type address", UiIcon.Keyboard, ButtonTone.Normal, theme, 0, 1, 3, OnEditServer);
             Add(Mode.Settings, "ResetServer", "Use build's", UiIcon.Reset, ButtonTone.Normal, theme, 0, 2, 3, () => SetServer(null));
-            Add(Mode.Settings, "Backend", "Tagging: /infer", UiIcon.Swap, ButtonTone.Normal, theme, 1, 0, 3, ToggleBackend, 3);
+            _backend = Add(Mode.Settings, "Backend", "Tagging: /infer", UiIcon.Swap, ButtonTone.Normal, theme, 1, 0, 3, ToggleBackend, 3);
+            AddDetectionButtons(theme);
             AddAccountPage(theme);
             AddTagPage(theme);
             Add(Mode.Placing, "Cancel", "Cancel", UiIcon.Close, ButtonTone.Normal, theme, 0, 0, 3, () => Show(Mode.Main));
             Show(Mode.Main);
         }
 
-        /// Settings' "Companion Account" entry, across the top row, and the sign-in page it opens (core's AccountPage, in this
-        /// panel's content, measured like the panel's own pages). Cancel or Back on it comes back to Settings.
+        /// The detection service's address and Clear, beside the tagging service while that is /detect (LayoutSettings).
+        /// The service has no default and no build setting, so this is how a phone or headset gets its address.
+        private void AddDetectionButtons(UiTheme theme)
+        {
+            _editDetection = Add(Mode.Settings, "EditDetection", "Detection address", UiIcon.Keyboard, ButtonTone.Normal, theme, 1, 1, 3, OnEditDetection);
+            _clearDetection = Add(Mode.Settings, "ClearDetection", "Clear", UiIcon.Close, ButtonTone.Normal, theme, 1, 2, 3, () => SetDetection(null));
+        }
+
+        /// Settings' middle rows for the tagging service. On /detect the tagging service shares its row with the detection
+        /// address's buttons, and a phone's Withdraw moves up beside Companion Account to make the room: a row more would
+        /// take the page's text from the hand panel and from a phone held sideways.
+        private void LayoutSettings()
+        {
+            bool detect = _pinner.backend == DetectionPinner.Backend.Detect;
+            bool phone = _dock != null;
+            _editDetection.gameObject.SetActive(detect);
+            _clearDetection.gameObject.SetActive(detect);
+            PlaceInGrid((RectTransform)_backend.transform, Mode.Settings, 1, 0, 3, detect ? 1 : phone ? 2 : 3);
+            if (!phone) return;
+            PlaceInGrid((RectTransform)_withdraw.transform, Mode.Settings, detect ? 2 : 1, 2, 3, 1);
+            PlaceInGrid((RectTransform)_accountEntry.transform, Mode.Settings, 2, 0, 3, detect ? 2 : 3);
+        }
+
+        /// Settings' "Companion Account" entry, across the top row (a phone on /detect has Withdraw beside it), and the
+        /// sign-in page it opens (core's AccountPage, in this panel's content, measured like the panel's own pages). Cancel or
+        /// Back on it comes back to Settings.
         private void AddAccountPage(UiTheme theme)
         {
-            Add(Mode.Settings, "Account", "Companion Account", UiIcon.Account, ButtonTone.Normal, theme, 2, 0, 3, OpenAccount, 3);
+            _accountEntry = Add(Mode.Settings, "Account", "Companion Account", UiIcon.Account, ButtonTone.Normal, theme, 2, 0, 3, OpenAccount, 3);
             var metrics = AccountPage.Metrics.For(_panel.Style, _layout.Button, _layout.Gap, _layout.Font, _layout.Icon, _layout.Corner);
             _accountPage = AccountPage.Create(_panel.Content, theme, metrics, _account);
             // "Companion Account" once signed in, "Sign in to Companion" until then, as the page changes.
@@ -491,8 +521,9 @@ namespace Companion.Apps.Scan
             Add(Mode.Settings, "Back", "Back", UiIcon.Back, ButtonTone.Normal, theme, 0, 0, 3, () => Show(Mode.Main));
             Add(Mode.Settings, "EditServer", "Type address", UiIcon.Keyboard, ButtonTone.Normal, theme, 0, 1, 3, OnEditServer);
             Add(Mode.Settings, "ResetServer", "Use build's", UiIcon.Reset, ButtonTone.Normal, theme, 0, 2, 3, () => SetServer(null));
-            Add(Mode.Settings, "Backend", "Tagging: /infer", UiIcon.Swap, ButtonTone.Normal, theme, 1, 0, 3, ToggleBackend, 2);
+            _backend = Add(Mode.Settings, "Backend", "Tagging: /infer", UiIcon.Swap, ButtonTone.Normal, theme, 1, 0, 3, ToggleBackend, 2);
             _withdraw = Add(Mode.Settings, "Withdraw", "Withdraw", UiIcon.Withdraw, ButtonTone.Caution, theme, 1, 2, 3, OnWithdraw);
+            AddDetectionButtons(theme);
             AddAccountPage(theme);
             AddTagPage(theme);
             Add(Mode.Placing, "Cancel", "Cancel", UiIcon.Close, ButtonTone.Normal, theme, 0, 0, 3, () => Show(Mode.Main));
@@ -521,7 +552,8 @@ namespace Companion.Apps.Scan
         private void ToggleBackend()
         {
             _pinner.backend = _pinner.backend == DetectionPinner.Backend.Infer ? DetectionPinner.Backend.Detect : DetectionPinner.Backend.Infer;
-            Refresh();
+            // The detection address's buttons come and go with /detect.
+            Show(_mode);
         }
 
         /// A button in column <paramref name="column"/> of the phone's bar, on the main page.
@@ -603,6 +635,8 @@ namespace Companion.Apps.Scan
             }
             // The sign-in page shows its own buttons for its state (after the loop above showed them all).
             if (_accountPage != null) _accountPage.SetVisible(mode == Mode.Account);
+            // Settings shows the detection address's buttons only on /detect (likewise after the loop).
+            if (mode == Mode.Settings) LayoutSettings();
             // The phone's main page has no card: its buttons are in the dock.
             if (_dock == null || mode != Mode.Main)
                 WorldUi.Stretch(_panel.Body.rectTransform, Vector2.zero, Vector2.one, new Vector2(0, ButtonsTop(mode)), Vector2.zero);
@@ -695,6 +729,14 @@ namespace Companion.Apps.Scan
 
         private void OnStart()
         {
+            // No address is built in, and with none set there is nothing to ask about. One that is set but cannot be used is
+            // asked about as before, and the consent page says so. A device that only keeps its poses needs no server.
+            if (!PosesOnly && _endpoints.Resolve(CompanionService.ScanServer).Status == EndpointStatus.NotConfigured)
+            {
+                _notice = "no Scan server is set: set it in Settings with Type address";
+                Refresh();
+                return;
+            }
             if (!ScanConsent.IsGranted(_capture.ServerAddress))
             {
                 // The page does not show which version of the words it asks about; the device log does.
@@ -712,8 +754,16 @@ namespace Companion.Apps.Scan
             {
                 _pinner.SetConsent(ScanConsent.CopyVersion.ToString(System.Globalization.CultureInfo.InvariantCulture), agreedAt, _capture.ServerAddress);
             }
-            _notice = "";
+            _notice = StartNotice();
             _capture.StartScan();
+        }
+
+        /// What a scan says as it starts: that it runs without tags when /detect has nowhere to send frames, since no
+        /// request would fail and say so; otherwise nothing.
+        internal string StartNotice()
+        {
+            string problem = _pinner.detect ? DetectionProblem() : null;
+            return problem != null ? "not tagging: " + problem + " (Settings > Detection address)" : "";
         }
 
         /// Withdraw deletes the scan with one press, so what the panel says next is the withdrawal's own (deleting, then
@@ -977,24 +1027,13 @@ namespace Companion.Apps.Scan
                 Refresh();
                 return;
             }
-            string key = ServiceEndpoints.PrefsKey(CompanionService.ScanServer);
-            if (!string.IsNullOrWhiteSpace(url))
+            if (!string.IsNullOrWhiteSpace(url) && AddressProblem(url) is string problem)
             {
-                if (!BuildOverrides.IsUsableUrl(url, out string why))
-                {
-                    _notice = "not a server address: " + why;
-                    Refresh();
-                    return;
-                }
-                EndpointCheck check = CleartextPolicy.Evaluate(url.Trim(), CleartextPolicy.IsDevelopmentBuild, _endpoints.devCleartextHosts, ConfigOverrides.SourcePlayerPrefs);
-                if (!check.IsUsable)
-                {
-                    _notice = check.ToString();
-                    Refresh();
-                    return;
-                }
+                _notice = problem;
+                Refresh();
+                return;
             }
-            ConfigOverrides.SetOverride(key, url);
+            ConfigOverrides.SetOverride(ServiceEndpoints.PrefsKey(CompanionService.ScanServer), url);
             // The sign-in follows the server: a token is kept per server, so a new one has its own (or none yet).
             _account.SetServer(_endpoints.Resolve(CompanionService.ScanServer));
             ScanServerClient client = NewScanClient();
@@ -1003,6 +1042,54 @@ namespace Companion.Apps.Scan
             _notice = string.IsNullOrWhiteSpace(url) ? "using the build's address" : "the Scan server is set";
             _checkHealthNow = true;
             Refresh();
+        }
+
+        private void OnEditDetection()
+        {
+            string current = ConfigOverrides.GetOverride(ServiceEndpoints.PrefsKey(CompanionService.Detection)) ?? "https://";
+            OpenKeyboard(current, TouchScreenKeyboardType.URL, "The detection service's https address", SetDetection);
+        }
+
+        /// Stores the detection service's address as the in-app setting (PlayerPrefs), or clears it with null, and points
+        /// /detect tagging at it. Only while no scan is running.
+        private void SetDetection(string url)
+        {
+            if (_capture.CurrentPhase != ScanCapture.Phase.Idle)
+            {
+                _notice = "stop the scan before changing the detection address";
+                Refresh();
+                return;
+            }
+            if (!string.IsNullOrWhiteSpace(url) && AddressProblem(url) is string problem)
+            {
+                _notice = problem;
+                Refresh();
+                return;
+            }
+            ConfigOverrides.SetOverride(ServiceEndpoints.PrefsKey(CompanionService.Detection), url);
+            _pinner.SetDetectionClient(NewDetectionClient());
+            _notice = string.IsNullOrWhiteSpace(url) ? "the typed detection address is cleared" : "the detection address is set";
+            Refresh();
+        }
+
+        private DetectionClient NewDetectionClient() =>
+            new DetectionClient(_endpoints.Resolve(CompanionService.Detection), Token(DetectTokenKey, DetectTokenEnv));
+
+        /// Why a typed address cannot be used (not an http(s) address, or one the transport policy refuses); null when it can.
+        private string AddressProblem(string url)
+        {
+            if (!BuildOverrides.IsUsableUrl(url, out string why)) return "not a server address: " + why;
+            EndpointCheck check = CleartextPolicy.Evaluate(url.Trim(), CleartextPolicy.IsDevelopmentBuild, _endpoints.devCleartextHosts, ConfigOverrides.SourcePlayerPrefs);
+            return check.IsUsable ? null : check.ToString();
+        }
+
+        /// Why keyframes cannot go to /detect, in words; null when they can, or Tagging is /infer.
+        private string DetectionProblem()
+        {
+            if (_pinner.backend != DetectionPinner.Backend.Detect) return null;
+            EndpointCheck check = _endpoints.Resolve(CompanionService.Detection);
+            if (check.IsUsable) return null;
+            return check.Status == EndpointStatus.NotConfigured ? "/detect has no address" : "the detection address is not usable";
         }
 
         // ── The Companion Account ────────────────────────────────────────────────────────────────────────────────────
@@ -1467,7 +1554,8 @@ namespace Companion.Apps.Scan
             }
             if (!_pinner.BackendUsable)
             {
-                _status.SetRow(ScanStatusView.Tagging, "cannot tag: " + _pinner.Status, StatusTone.Bad);
+                string problem = DetectionProblem();
+                _status.SetRow(ScanStatusView.Tagging, "cannot tag: " + (problem != null ? problem + " (Settings > Detection address)" : _pinner.Status), StatusTone.Bad);
                 return;
             }
             string backend = _pinner.backend == DetectionPinner.Backend.Infer ? "the vision model" : "detection";
@@ -1616,12 +1704,20 @@ namespace Companion.Apps.Scan
             if (!check.IsUsable) sb.AppendLine(check.ToString());
             if (_buildProblem != null) sb.AppendLine(_buildProblem);
             sb.AppendLine("Companion Account: " + AccountLine());
-            string tagging = _pinner.BackendAddress;
-            string noTagging = _pinner.backend == DetectionPinner.Backend.Infer ? "needs a usable Scan server" : "needs a usable detection service";
-            sb.AppendLine("Tagging: " + (EndpointCheck.IsUnavailableUrl(tagging) ? noTagging : tagging + (_pinner.BackendUsable ? "" : " (not usable)")));
+            string problem = DetectionProblem();
+            if (problem != null)
+            {
+                sb.AppendLine("Tagging: " + problem + ". Set it with Detection address.");
+                EndpointCheck detection = _endpoints.Resolve(CompanionService.Detection);
+                if (detection.Status != EndpointStatus.NotConfigured) sb.AppendLine(detection.ToString());
+            }
+            else
+            {
+                string tagging = _pinner.BackendAddress;
+                sb.AppendLine("Tagging: " + (EndpointCheck.IsUnavailableUrl(tagging) ? "needs a usable Scan server" : tagging + (_pinner.BackendUsable ? "" : " (not usable)")));
+            }
             if (!string.IsNullOrEmpty(_notice)) sb.AppendLine(_notice);
-            SetLabel(_buttons[Mode.Settings].First(b => b.name == "Backend"),
-                     "Tagging: " + (_pinner.backend == DetectionPinner.Backend.Infer ? "/infer (vision model)" : "/detect (Grounding DINO)"));
+            SetLabel(_backend, "Tagging: " + (_pinner.backend == DetectionPinner.Backend.Infer ? "/infer (vision model)" : "/detect"));
             // The phone's Withdraw is on this page.
             _withdraw.interactable = _capture.CanWithdraw;
             _panel.Body.text = sb.ToString();

@@ -14,7 +14,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: Companion.Core::Companion.Core.Settings.ServiceEndpoints
   endpoints:
   - service: 0
-    url: https://beta-glass.capybara-ulmer.ts.net:5173
+    url: 
   - service: 1
-    url: https://beta-glass.capybara-ulmer.ts.net:8010
+    url: 
   devCleartextHosts: []

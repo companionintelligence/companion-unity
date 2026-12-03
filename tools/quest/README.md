@@ -61,6 +61,9 @@ pwsh tools/quest/quest-ui-test.ps1 -Mode drive -NoLaunch -Both -PageShots -Press
 pwsh tools/quest/quest-ui-test.ps1 -UndoSetup
 ```
 
+Pressing Start opens the consent page (with its Not now button) only when a Scan server is set: build with
+`-ScanServerUrl`, or type the address in Settings first. No Scan server address is committed.
+
 **Touch.** With `-Touch` (or `-Both`, ray first, then touch), `drive` presses each button by touching it: `Companion_Buttons`
 gives each button a `pokeRight`/`pokeLeft` path (the controller's aim pose with its tip 5 cm in front of the button's
 face, and 1 cm through it), and the runner moves the simulated controller along it in six steps and back, as a

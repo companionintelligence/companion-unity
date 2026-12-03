@@ -7,7 +7,7 @@ using UnityEngine.Networking;
 
 namespace Companion.Perception
 {
-    /// The detection service (Grounding DINO behind POST /detect on beta-glass :8010), as a coroutine. The address is an
+    /// The detection service (Grounding DINO behind POST /detect), as a coroutine. The address is an
     /// EndpointCheck from Companion Core's ServiceEndpoints (CompanionService.Detection), so a release build only sends to
     /// an https address. DetectService holds the request and reply shapes.
     public sealed class DetectionClient

@@ -498,7 +498,7 @@ namespace Companion.Capture.Tests.PlayMode
         public void PlainHttp_ToAnotherHost_IsRefused()
         {
             ServiceEndpoints endpoints = ServiceEndpoints.CreateEmpty();
-            endpoints.SetAssetValue(CompanionService.ScanServer, "http://beta-glass.capybara-ulmer.ts.net:5173");
+            endpoints.SetAssetValue(CompanionService.ScanServer, "http://scan.example.ts.net:5173");
             var client = new ScanServerClient(endpoints.Resolve(CompanionService.ScanServer), "");
             Assert.IsFalse(client.IsUsable, "only allow-listed LAN hosts may use http, and only in development");
         }

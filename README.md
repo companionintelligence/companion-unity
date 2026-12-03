@@ -73,13 +73,13 @@ sit beside today's apps on the same device.
 
 ## Servers the apps call
 
-Release builds refuse plain HTTP. The avatar ships with no server address: its LLM and speech servers are typed in
-its Settings. The scanner's presets are on the tailnet.
+Release builds refuse plain HTTP. The avatar and the scanner ship with no server address: each one's servers are
+typed in its Settings.
 
 | What | Address |
 | --- | --- |
-| Scan server (sessions, keyframes) | `https://beta-glass.capybara-ulmer.ts.net:5173` |
-| Detection (`POST /detect`) | `https://beta-glass.capybara-ulmer.ts.net:8010` |
+| Scan server (sessions, keyframes) | none: set in the app, or `-scanServerUrl` for an Android build |
+| Detection (`POST /detect`) | none: set in the app, for Tagging on `/detect` |
 | LLM (Ollama; send `num_ctx` 4096) | none: set in the app |
 | Speech (OpenAI-style `/v1/audio/*`) | none: set in the app |
 

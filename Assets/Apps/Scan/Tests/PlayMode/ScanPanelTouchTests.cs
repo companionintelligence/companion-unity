@@ -6,6 +6,7 @@ using Companion.Core.Devices;
 using Companion.Core.Tests.PlayMode;
 using Companion.Core.UI;
 using Companion.Core.XR;
+using Companion.Perception;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.InputSystem;
@@ -68,6 +69,8 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             CompanionRig rig = CompanionRig.Instance;
             string tag = AddTag(app, rig.Head.position + new Vector3(0.5f, 0f, 1.5f));
             var right = _driver.AddTouchPlusController(right: true);
+            // On /detect, Settings also has the buttons for its address.
+            app.Pinner.backend = DetectionPinner.Backend.Detect;
             // The app stops refreshing (its own updates and the capture's events), so each page stays as shown while its
             // buttons are touched one by one.
             app.enabled = false;
@@ -111,7 +114,8 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             Assert.AreEqual(app.ButtonsByPage().Values.Sum(b => b.Count), pressed.Count, "every button was touched");
             CollectionAssert.IsSubsetOf(new[] { "Main/Start", "Main/Stop", "Main/AddTag", "Main/Detect", "Main/SpaceSetup", "Main/Settings", "Main/Withdraw",
                                                 "Consent/Allow", "Consent/Decline", "Settings/Back", "Settings/EditServer", "Settings/ResetServer",
-                                                "Settings/Backend", "Tag/Done", "Tag/Confirm", "Tag/Delete", "Tag/Row type", "Tag/Row name",
+                                                "Settings/Backend", "Settings/EditDetection", "Settings/ClearDetection",
+                                                "Tag/Done", "Tag/Confirm", "Tag/Delete", "Tag/Row type", "Tag/Row name",
                                                 "TagType/Back", "TagType/Other", "TagType/Label chair", "TagField/StepUp", "TagField/Done",
                                                 "TagAdd/OwnField", "TagNewType/Type float", "Placing/Cancel" }, pressed);
         }
@@ -168,33 +172,52 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             Assert.AreEqual(ButtonTone.Caution, ScanTestScene.FindButton("Withdraw").GetComponent<IconButton>().Tone, "it deletes on the server");
         }
 
+        /// Meta's sizes for hands: each button at least 22 mm and 2.5 degrees where the hand panel is read, 12 mm apart.
+        private static void AssertSizedAndSpacedForHands(string page, IEnumerable<Button> buttons)
+        {
+            float distance = PanelStyle.HandheldDistance;
+            var rects = new List<KeyValuePair<string, Rect>>();
+            foreach (Button button in buttons)
+            {
+                var rt = (RectTransform)button.transform;
+                Rect r = rt.rect;
+                r.position += (Vector2)rt.localPosition;
+                Assert.GreaterOrEqual(Mathf.Min(r.width, r.height), 22f, page + "/" + button.name + ": Meta's 22 mm minimum target for hands");
+                float degrees = 2f * Mathf.Atan(Mathf.Min(r.width, r.height) * 0.001f * 0.5f / distance) * Mathf.Rad2Deg;
+                Assert.GreaterOrEqual(degrees, 2.5f, page + "/" + button.name + ": at least 2.5 degrees at " + distance + " m");
+                if (button.name != "Stop") rects.Add(new KeyValuePair<string, Rect>(button.name, r)); // Stop takes Start's place
+            }
+            for (int i = 0; i < rects.Count; i++)
+            for (int j = i + 1; j < rects.Count; j++)
+            {
+                Rect a = rects[i].Value, b = rects[j].Value;
+                float gapX = Mathf.Max(b.xMin - a.xMax, a.xMin - b.xMax);
+                float gapY = Mathf.Max(b.yMin - a.yMax, a.yMin - b.yMax);
+                Assert.GreaterOrEqual(Mathf.Max(gapX, gapY), 12f - 1e-3f, page + ": " + rects[i].Key + " and " + rects[j].Key + " are closer than Meta's 12 mm");
+            }
+        }
+
         [UnityTest]
         public IEnumerator TheButtons_AreAsLargeAndAsFarApart_AsMetaAsksForHands()
         {
             yield return ScanTestScene.Load(CompanionDevice.Quest3);
             yield return ScanTestScene.WaitForButton("Settings");
             ScanApp app = ScanTestScene.App();
-            float distance = PanelStyle.HandheldDistance;
             foreach (KeyValuePair<string, IReadOnlyList<Button>> page in app.ButtonsByPage())
             {
-                var rects = new List<KeyValuePair<string, Rect>>();
-                foreach (Button button in page.Value)
+                if (page.Key != "Settings")
                 {
-                    var rt = (RectTransform)button.transform;
-                    Rect r = rt.rect;
-                    r.position += (Vector2)rt.localPosition;
-                    Assert.GreaterOrEqual(Mathf.Min(r.width, r.height), 22f, page.Key + "/" + button.name + ": Meta's 22 mm minimum target for hands");
-                    float degrees = 2f * Mathf.Atan(Mathf.Min(r.width, r.height) * 0.001f * 0.5f / distance) * Mathf.Rad2Deg;
-                    Assert.GreaterOrEqual(degrees, 2.5f, page.Key + "/" + button.name + ": at least 2.5 degrees at " + distance + " m");
-                    if (button.name != "Stop") rects.Add(new KeyValuePair<string, Rect>(button.name, r)); // Stop takes Start's place
+                    AssertSizedAndSpacedForHands(page.Key, page.Value);
+                    continue;
                 }
-                for (int i = 0; i < rects.Count; i++)
-                for (int j = i + 1; j < rects.Count; j++)
+                // Settings has two layouts: on /detect the detection address's buttons join the tagging service's row.
+                foreach (DetectionPinner.Backend backend in new[] { DetectionPinner.Backend.Infer, DetectionPinner.Backend.Detect })
                 {
-                    Rect a = rects[i].Value, b = rects[j].Value;
-                    float gapX = Mathf.Max(b.xMin - a.xMax, a.xMin - b.xMax);
-                    float gapY = Mathf.Max(b.yMin - a.yMax, a.yMin - b.yMax);
-                    Assert.GreaterOrEqual(Mathf.Max(gapX, gapY), 12f - 1e-3f, page.Key + ": " + rects[i].Key + " and " + rects[j].Key + " are closer than Meta's 12 mm");
+                    app.Pinner.backend = backend;
+                    app.ShowForTests(page.Key);
+                    CollectionAssert.AreEquivalent(backend == DetectionPinner.Backend.Detect ? new string[0] : new[] { "EditDetection", "ClearDetection" },
+                                                   page.Value.Where(b => !b.gameObject.activeSelf).Select(b => b.name), "hidden on " + backend);
+                    AssertSizedAndSpacedForHands(page.Key + " on /" + backend, page.Value.Where(b => b.gameObject.activeSelf));
                 }
             }
             RectTransform panel = (RectTransform)app.Panel.transform;

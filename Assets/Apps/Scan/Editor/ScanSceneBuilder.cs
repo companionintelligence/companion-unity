@@ -21,10 +21,6 @@ namespace Companion.Apps.Scan.Editor
         public const string EndpointsPath = AppFolder + "/Settings/ScanEndpoints.asset";
         public const string SceneListPath = AppFolder + "/build-scenes.txt";
 
-        /// The kit's servers (xr-device-builds-2026-11-25/README.md). PlayerPrefs and the environment override them.
-        public const string ScanServerUrl = "https://beta-glass.capybara-ulmer.ts.net:5173";
-        public const string DetectionUrl = "https://beta-glass.capybara-ulmer.ts.net:8010";
-
         [MenuItem("Companion/Scan/Write the Scan scene")]
         public static void Build()
         {
@@ -46,8 +42,10 @@ namespace Companion.Apps.Scan.Editor
                 endpoints = ScriptableObject.CreateInstance<ServiceEndpoints>();
                 AssetDatabase.CreateAsset(endpoints, EndpointsPath);
             }
-            endpoints.SetAssetValue(CompanionService.ScanServer, ScanServerUrl);
-            endpoints.SetAssetValue(CompanionService.Detection, DetectionUrl);
+            // No server is named: the repository is public. Each address is typed in Settings, or comes from the environment
+            // (the Scan server's also from a build's -scanServerUrl).
+            endpoints.SetAssetValue(CompanionService.ScanServer, string.Empty);
+            endpoints.SetAssetValue(CompanionService.Detection, string.Empty);
             EditorUtility.SetDirty(endpoints);
             AssetDatabase.SaveAssets();
             return endpoints;

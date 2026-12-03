@@ -40,6 +40,21 @@ the team's Scan server, and the detection service runs without a token. A Compan
 (below) comes before the configured Scan-server token. Portal sign-in for the Scan server (the Quest app's
 `shell=quest` route) is not wired in.
 
+**The configured Scan-server token is a pasted session token.** The Scan server has no token of its own for
+`Companion.Token.ScanServer` (or `COMPANION_SCAN_SERVER_TOKEN`): the only bearer it takes is a session token of an
+allowlisted account, the one its device sign-in hands out, which is what a Companion Account here gets with a code. The
+setting is for a run that does not sign in with a code (the Editor, the macOS app, an automated test), and it goes only
+while no Companion Account is signed in on that server. To get one without the app, run the device grant from a
+terminal with Scan's client id: `POST /authenticate/device/code` with `client_id=companion-unity-scan`, approve its
+`verification_uri_complete` in a browser signed in with an allowlisted account, then `POST /authenticate/device/token`
+with `grant_type=urn:ietf:params:oauth:grant-type:device_code`, the `device_code` and the same `client_id`, no faster
+than every 5 seconds, until the answer carries `access_token`. Paste that. It lasts seven days and outlives a server
+restart (the server keeps the key that signs it). It stops working sooner when that key changes (`.session-secret`
+deleted or `SESSION_SECRET` changed, which ends every session) or when its account leaves
+`PORTAL_OIDC_ALLOWED_EMAILS`, and the app then gets 401s as for any ended sign-in. One token alone cannot be revoked:
+the server has no device keys, and whether to build them is the owners' decision (Companion-Scan's README, "A pasted
+session token"; review of the iOS clients, 2026-12-02, C-07).
+
 **Setting the Scan server.** On a phone or headset: Settings > Type address, which is kept in PlayerPrefs. For a test
 build (Android, iOS or macOS): `-scanServerUrl` (below). For the Editor, or a macOS app built without it (it has no
 Settings page): `COMPANION_SCAN_SERVER_URL` in the environment. Until one is set, a device that sends keyframes reads
@@ -80,6 +95,14 @@ code), the polls (`POST /authenticate/device/token`) bring the token, and the pa
 Cancel stops it and goes back to Settings; New code asks for another; Sign out forgets the token (the server keeps no
 list to revoke). Settings shows the account's state in a line.
 
+On a phone or tablet the code is approved on the device itself: while a code shows, the page has Open in Safari (Open
+link on Android, as on Compass's sign-in page) in Sign out's place, and says "Tap Open in Safari to approve on this device, then come back
+here. Or open this address on another device and enter the code". The button opens the address with the code in it
+(`verification_uri_complete`) in the device's browser: on iOS that is Safari unless the person chose another default
+browser. The page keeps polling, a poll missed while the browser had the screen is tried again, and the person comes
+back to the account signed in (review of the iOS clients, 2026-12-02, U-06; `AccountPageTests`, core package, and
+`ScanPanelPhoneTouchTests`).
+
 - **Where the token goes:** as `Authorization: Bearer` on every request to that Scan server: sessions, keyframes,
   finalize, the scan upload, `/infer`, the session list and keyframe images (the macOS viewer), and deletes. It is read
   at each request, so a sign-in during a scan reaches its next keyframe. Not to `/health`, which is open, and never to the
@@ -89,6 +112,21 @@ list to revoke). Settings shows the account's state in a line.
   off before the 401 arrives, so a keyframe or scan upload that gets no answer twice asks `/authenticate/status`, then
   whoami: a 401 or 403 there ends the upload and opens the sign-in the same way, with no third attempt
   (`ScanServerTokenTests`, capture package).
+- **A 401 while a scan records:** the scan goes on. The refused keyframe is kept on the device, and so is each one after
+  it, without a try and with no pause (`ScanCapture.HeldForSignIn`): before, each keyframe was tried with the refused
+  token, asked for the sign-in again, and paused capture for 10 s. On a phone the sign-in page would cover the view being
+  scanned, so the chip says "Sign in at Stop" with the keyframes waiting, the message under it says the frames wait on
+  the phone, and the page opens at Stop; signing in meanwhile (Settings > Companion Account) ends the ask. A headset
+  opens the page at once, beside the view. Once the token changes (looked at every 0.5 s) the next keyframe goes up and
+  the kept ones follow between later keyframes; at Stop they go up before the finalize, or the finalize waits for the
+  sign-in with them. Not yet: the scan's model, built and uploaded at Stop, is refused too while the sign-in waits, and
+  nothing sends it again after the sign-in, so that scan is finalized without its model (review of the iOS clients,
+  2026-12-02, U-11; `ScanCaptureQueueTests`, capture package, and `ScanPanelPhoneTouchTests`, `ScanAccountPageTests`).
+- **An http address from an https server:** the page shows no code, and says the address is not https and that the
+  server's owner sets it (`DeviceSignInProblem.InsecureAddress`). A Scan server behind its Vite proxy without
+  `APP_BASE_URL` gave `http://localhost:8000/authenticate/device`, which no phone can open, and an http address would
+  carry the sign-in in the clear. A Scan server on plain http may still give an http address (review of the iOS
+  clients, 2026-12-02, C-02; `DeviceSignInTests` and `AccountPageTests`, core package).
 - **Sign-in off** (`{"enabled": false}`): the page says the server needs no sign-in, and requests go without a token,
   as before.
 - **Kept per server:** the token is kept for this app and the server's origin (in the Keychain on an iPhone, in
@@ -141,7 +179,7 @@ way back in the bottom-left corner:
 | Main | Start scan / Stop scan, Add tag, Detect; Space Setup, Settings, Withdraw |
 | Consent | Allow, Not now |
 | Settings | Back, Type address, Use build's; Tagging: /infer or /detect (on /detect with Detection address and Clear beside it); Companion Account |
-| Companion Account | Cancel (Back when nothing is under way), New code, Sign out |
+| Companion Account | Cancel (Back when nothing is under way), New code, Sign out; on a phone or tablet, Open in Safari (Open link on Android) in Sign out's place while a code shows |
 | Tag (the tag's sheet) | Done, Confirm, Delete; above them a row per field: Type, Name, Colour, Size, Memory's other fields and the person's own once they have a value, and + Add field (More fields when they need another page) |
 | Tag: type (all the groups) | Back, Other; the groups (Architecture, Furniture, Decor, Devices, Appliances, Stuff), above them the tag's own type and the vision model's, to keep with one tap. The type row opens the tag's own group (next row) instead, and its Back comes here; a type in no group opens here |
 | Tag: a type's group | Back (to the groups), (‹, ›,) Other; the group's types as chips with their icons (`TagGroups.Choices`), the tag's type lit and on the page shown, four across, or three where four would break one of the group's words in two (on a phone held upright, "nightstand" would be); a type of two words may take two lines |

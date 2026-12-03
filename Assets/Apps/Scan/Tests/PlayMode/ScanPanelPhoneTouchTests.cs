@@ -2,7 +2,9 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
+using Companion.Core.Auth;
 using Companion.Core.Devices;
+using Companion.Core.Tests.PlayMode;
 using Companion.Core.UI;
 using Companion.Core.XR;
 using Companion.Perception;
@@ -104,8 +106,9 @@ namespace Companion.Apps.Scan.Tests.PlayMode
         }
 
         /// Loads the scene as on the fixture's phone: on the Editor's own screen (no <paramref name="portrait"/>), or on the
-        /// phone's screen held upright or sideways, with an optional safe area (pixels from the lower left).
-        private IEnumerator LoadPhone(bool? portrait, Rect safeArea = default)
+        /// phone's screen held upright or sideways, with an optional safe area (pixels from the lower left), and the Scan
+        /// server <paramref name="scanServer"/> typed in Settings (none: the build's).
+        private IEnumerator LoadPhone(bool? portrait, Rect safeArea = default, string scanServer = null)
         {
             _touch = InputSystem.AddDevice<Touchscreen>();
             if (portrait.HasValue)
@@ -113,7 +116,7 @@ namespace Companion.Apps.Scan.Tests.PlayMode
                 _surface = _phone.Surface(portrait.Value, safeArea);
                 WorldUi.ScreenForTests = _surface;
             }
-            yield return ScanTestScene.Load(_device);
+            yield return ScanTestScene.Load(_device, scanServer);
             Assert.IsNull(CompanionRig.Instance.RightRay, "phones have no rays; touch drives the panel");
             yield return ScanTestScene.WaitForButton("Settings");
             // The canvases lay out at the end of a frame.
@@ -571,6 +574,10 @@ namespace Companion.Apps.Scan.Tests.PlayMode
         [UnityTest]
         public IEnumerator EveryButtonOnEveryPage_IsTapped_InLandscape() => TapEveryButtonOnEveryPage(false);
 
+        /// Buttons drawn in one place, one at a time: Start and Stop, and the sign-in page's Sign out and open button.
+        private static bool SharesAPlace(string name) =>
+            name == "Start" || name == "Stop" || name == AccountPage.SignOutName || name == AccountPage.OpenInBrowserName;
+
         private IEnumerator TapEveryButtonOnEveryPage(bool portrait)
         {
             yield return LoadPhone(portrait);
@@ -598,9 +605,9 @@ namespace Companion.Apps.Scan.Tests.PlayMode
                 Assert.AreEqual(page.Key != "Main", app.Panel.CardVisible, page.Key + ": only the main page leaves the camera view open");
                 foreach (Button button in page.Value)
                 {
-                    // Start and Stop share a place: show only the one under test. A button that cannot be pressed now
-                    // is made pressable.
-                    foreach (Button other in page.Value) other.gameObject.SetActive(other == button || (other.name != "Start" && other.name != "Stop"));
+                    // Start and Stop share a place, and so do the sign-in page's Sign out and open button: show only the
+                    // one under test. A button that cannot be pressed now is made pressable.
+                    foreach (Button other in page.Value) other.gameObject.SetActive(other == button || !SharesAPlace(other.name));
                     button.gameObject.SetActive(true);
                     button.interactable = true;
                     int clicks = 0;
@@ -719,6 +726,124 @@ namespace Companion.Apps.Scan.Tests.PlayMode
         /// True when <paramref name="inner"/> lies inside <paramref name="outer"/>, to within a pixel.
         private static bool Within(Rect inner, Rect outer) =>
             inner.xMin >= outer.xMin - 1f && inner.xMax <= outer.xMax + 1f && inner.yMin >= outer.yMin - 1f && inner.yMax <= outer.yMax + 1f;
+
+        private static IEnumerator Until(System.Func<bool> condition, float seconds, string what)
+        {
+            float deadline = Time.realtimeSinceStartup + seconds;
+            while (!condition())
+            {
+                if (Time.realtimeSinceStartup > deadline) Assert.Fail("timed out waiting for " + what);
+                yield return null;
+            }
+            yield return null; // the panel refreshes in its Update
+        }
+
+        [UnityTest]
+        public IEnumerator A401WhileRecording_AsksInTheChip_AndOpensTheSignInPageAtStop()
+        {
+            // A 401 while recording opened the sign-in page over the camera view being scanned (review of the iOS clients,
+            // 2026-12-02, U-11). On a phone the chip asks for the sign-in while the scan goes on (the capture keeps its
+            // keyframes on the phone: ScanCaptureQueueTests), and the page opens once the scan has stopped.
+            yield return LoadPhone(true, default, ScanTestScene.TestServer);
+            ScanApp app = ScanTestScene.App();
+            app.SetPhaseForTests("Recording");
+            app.UnauthorizedForTests();
+            yield return Until(() => app.SignInAtStopForTests, 2f, "the sign-in asked for at Stop");
+            Assert.AreEqual("Main", app.Page, "no page over the camera view");
+            Assert.IsFalse(app.Panel.CardVisible);
+            Assert.IsTrue(app.Dock.Visible);
+            StringAssert.StartsWith("● REC", app.Dock.ChipBadge, "the scan goes on");
+            Assert.AreEqual(ScanApp.SignInAtStopLine(0), app.Dock.ChipLine, "the chip asks for the sign-in");
+            Assert.IsTrue(app.Dock.MessageShown);
+            Assert.AreEqual(ScanApp.SignInAtStopNotice, app.Dock.MessageText, "and the message under it says what happens");
+            Rect screen = ScanTestScene.ScreenOf(app.Panel.Canvas);
+            Assert.IsTrue(Within(ScanTestScene.ScreenRect((RectTransform)app.Dock.Chip.transform), screen), "the chip is wholly on the screen");
+
+            // Another 401 meanwhile: still no page.
+            app.UnauthorizedForTests();
+            yield return new WaitForSecondsRealtime(0.3f);
+            Assert.AreEqual("Main", app.Page);
+
+            // Stop: the sign-in page opens, with a code to approve.
+            app.SetPhaseForTests("Finalizing");
+            Assert.AreEqual("Account", app.Page, "the sign-in page opens once the scan has stopped");
+            Assert.IsTrue(app.Panel.CardVisible, "and fills the screen now");
+            Assert.IsFalse(app.Dock.Visible);
+            Assert.IsFalse(app.SignInAtStopForTests, "it is asked for once");
+            yield return Until(() => app.Account.SignIn.State == DeviceSignInState.ShowingCode, 5f, "the code");
+            Assert.AreEqual("WDJB-MJHT", app.AccountPage.CodeText.text);
+        }
+
+        /// U-06 of the 2026-12-02 iOS review: the sign-in page opens the address with the code in it in the phone's browser,
+        /// and keeps polling while the browser has the screen.
+        [UnityTest]
+        public IEnumerator TheSignInPage_OpensTheAddressInThePhonesBrowser_AndIsSignedInOnReturn()
+        {
+            var opened = new List<string>();
+            AccountPage.OpenUrlForTests = opened.Add;
+            try
+            {
+                yield return LoadPhone(true, default, ScanTestScene.TestServer);
+                ScanApp app = ScanTestScene.App();
+                FakeSignInServer server = ScanTestScene.SignInServer;
+                server.Interval = 1;
+                yield return Tap("Settings");
+                yield return Tap("Account");
+                yield return Until(() => app.Account.SignIn.State == DeviceSignInState.ShowingCode, 5f, "the code");
+                string label = _device == CompanionDevice.IPhone ? "Open in Safari" : "Open link";
+                Button open = ScanTestScene.FindButton(AccountPage.OpenInBrowserName);
+                Assert.IsNotNull(open, "the open button shows with the code");
+                Assert.AreEqual(label, open.GetComponent<IconButton>().Label.text);
+                Assert.IsTrue(open.GetComponent<IconButton>().FitsOnOneLine(label), "its label on one line");
+                StringAssert.StartsWith("Tap " + label + " to approve on this device", app.AccountPage.AddressText.text);
+                Rect screen = ScanTestScene.ScreenOf(app.Panel.Canvas);
+                Graphic[] parts = { app.AccountPage.CodeText, app.AccountPage.QrImage, app.AccountPage.AddressText, app.AccountPage.UriText, app.AccountPage.StatusText };
+                foreach (Graphic part in parts)
+                    Assert.IsTrue(Within(ScanTestScene.ScreenRect(part.rectTransform), screen), part.name + " is not wholly on the screen");
+
+                yield return Tap(AccountPage.OpenInBrowserName);
+                CollectionAssert.AreEqual(new[] { ScanTestScene.TestServer + "/authenticate/device?user_code=WDJBMJHT" }, opened, "the address with the code");
+                Assert.AreEqual("Account", app.Page, "the page stays, and polls, while the browser has the screen");
+                server.Approve();
+                yield return Until(() => app.Account.SignIn.State == DeviceSignInState.SignedIn, 5f, "the sign-in, once approved");
+                Assert.IsNull(ScanTestScene.FindButton(AccountPage.OpenInBrowserName), "signed in: nothing to open");
+                Assert.IsNotNull(ScanTestScene.FindButton(AccountPage.SignOutName), "Sign out in its place");
+            }
+            finally
+            {
+                AccountPage.OpenUrlForTests = null;
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator ASignInMadeWhileRecording_EndsTheAsk_AndStopOpensNoPage()
+        {
+            // The chip asks for the sign-in at Stop, and the person signs in now all the same (Settings > Companion Account):
+            // the chip stops asking, and Stop opens no page.
+            yield return LoadPhone(true, default, ScanTestScene.TestServer);
+            ScanApp app = ScanTestScene.App();
+            FakeSignInServer server = ScanTestScene.SignInServer;
+            server.Interval = 1;
+            app.SetPhaseForTests("Recording");
+            app.UnauthorizedForTests();
+            yield return Until(() => app.SignInAtStopForTests, 2f, "the sign-in asked for at Stop");
+
+            yield return Tap("Settings");
+            yield return Tap("Account");
+            Assert.AreEqual("Account", app.Page, "the person's own choice opens the page while the scan records");
+            yield return Until(() => app.Account.SignIn.State == DeviceSignInState.ShowingCode, 5f, "the code");
+            server.Approve();
+            yield return Until(() => app.Account.SignIn.State == DeviceSignInState.SignedIn, 5f, "the approved sign-in");
+            Assert.IsFalse(app.SignInAtStopForTests, "nothing is left to ask at Stop");
+            yield return Tap(AccountPage.CancelName);
+            yield return Tap("Back");
+            Assert.AreEqual("Main", app.Page);
+            Assert.AreNotEqual(ScanApp.SignInAtStopLine(0), app.Dock.ChipLine, "the chip no longer asks");
+
+            app.SetPhaseForTests("Finalizing");
+            yield return null;
+            Assert.AreEqual("Main", app.Page, "Stop opens no page");
+        }
 
         [UnityTest]
         public IEnumerator TheDock_FollowsTheScreen_WhenThePhoneTurns()

@@ -150,8 +150,9 @@ namespace Companion.Capture.Tests
         [TestCase(403L)]
         public void NoAnswerOrASignIn_KeepsTheSession_WithoutUsingUpATry(long status)
         {
-            // Every launch and every sign-in retries (review 2026-12-02): a phone opened again and again away from the
-            // server's network, or before its person signs in, must not use up the tries. Only age gives the session up.
+            // Every launch retries (review 2026-12-02), and so does every sign-in in the Scan app
+            // (ScanCapture.RetryPendingNow, review of #44): a phone opened again and again away from the server's
+            // network, or before its person signs in, must not use up the tries. Only age gives the session up.
             _store.Put(Scan("sess-1"));
             int writes = _writes;
             for (int i = 0; i < PendingFinalizeStore.MaxAttempts + 2; i++)

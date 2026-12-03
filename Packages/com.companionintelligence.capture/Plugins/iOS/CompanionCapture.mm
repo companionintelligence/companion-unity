@@ -13,7 +13,9 @@
 // brings into the iOS players: without it, Unity would answer "refused" at every Start.
 //
 // UIKit and AVFoundation (FrameworkDependencies in the .meta). Unity compiles this file into Scan's iOS builds only (its
-// define constraint), and everything here runs on the main thread, which is Unity's player thread on iOS.
+// define constraint). The functions C# calls run on the main thread, which is Unity's player thread on iOS, and iOS calls
+// the background task's expiration handler there too. The camera-access completion runs on an arbitrary queue and only
+// logs: anything more in it would have to go to the main queue first.
 
 #import <AVFoundation/AVFoundation.h>
 #import <UIKit/UIKit.h>

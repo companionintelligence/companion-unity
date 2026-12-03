@@ -170,6 +170,24 @@ namespace Companion.Capture.Tests
                                             "OpenXR's head pose needs no permission; HEAD_TRACKING is Jetpack XR's");
         }
 
+        [TestCase("quest3", true, true)]
+        [TestCase("pico4pro", false, true)]
+        [TestCase("aura", false, true)]
+        [TestCase("android", false, true)]
+        [TestCase("ios", false, false)]
+        [TestCase("macos", false, false)]
+        [TestCase("editor", false, false)]
+        public void TheRoomMesh_IsRecordedOnQuest3_AndTheThermalState_ReadOnAndroid(string device, bool roomMesh, bool thermalState)
+        {
+            // The Scan app adds the mesh manager, and DeviceStatus reads the thermal state, only where these are set. On
+            // each device that sends frames, the app's consent words name the room mesh and the temperature exactly
+            // there (ScanConsentTests); the PICO 4 Pro sends none, and its words say that nothing is sent. Setting either
+            // for the iPhone changes its words, so it needs a new CopyVersion (review of #44, 2026-12-02).
+            CaptureProfile profile = CaptureProfile.ForDeviceId(device);
+            Assert.AreEqual(roomMesh, profile.RoomMesh, "room mesh");
+            Assert.AreEqual(thermalState, profile.ThermalState, "thermal state");
+        }
+
         [Test]
         public void ThePoseSource_FollowsWhatIsKnown()
         {

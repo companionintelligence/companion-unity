@@ -1,9 +1,9 @@
 // ScanCapture across the app's lifecycle, in the Editor against MockScanServer: the screen kept on while a scan runs, a
 // pause that goes on with the same session or ends the walk, background time for a request in flight, the last
 // keyframe's drain at Stop counted on the app's running time, and a session the app could not finalize, finalized at
-// the next launch (review 2026-12-02, U-01 and U-02). PauseForTests stands in for Unity's OnApplicationPause. The
-// Editor keeps running while the app is "away", which a phone does not, so the tests check what is sent rather than
-// what ran meanwhile.
+// the next launch (review 2026-12-02, U-01 and U-02) or at a sign-in (review of #44). PauseForTests stands in for Unity's
+// OnApplicationPause. The Editor keeps running while the app is "away", which a phone does not, so the tests check what
+// is sent rather than what ran meanwhile.
 
 using System;
 using System.Collections;
@@ -65,7 +65,10 @@ namespace Companion.Capture.Tests.PlayMode
             return capture;
         }
 
-        private static ScanServerClient ClientFor(MockScanServer server, string token = "")
+        private static ScanServerClient ClientFor(MockScanServer server, string token = "") => ClientFor(server, () => token);
+
+        /// A client that reads its token at each request, as the Scan app's does: a sign-in reaches its next request.
+        private static ScanServerClient ClientFor(MockScanServer server, Func<string> token)
         {
             ServiceEndpoints endpoints = ServiceEndpoints.CreateEmpty();
             endpoints.SetAssetValue(CompanionService.ScanServer, server.BaseUrl);
@@ -498,11 +501,59 @@ namespace Companion.Capture.Tests.PlayMode
             yield return ClientFor(_server, "token-1").CreateSession((r, id) => earlier = id);
             Assert.IsNotNull(earlier, "a session an earlier run left");
             ScanCapture.Pending.Put(new PendingFinalize { SessionId = earlier, Server = ClientFor(_server).Address, SavedAtUtc = DateTime.UtcNow });
-            Assert.IsTrue(_capture.SetClient(ClientFor(_server, "token-1")), "signed in now");
+            Assert.IsTrue(_capture.SetClient(ClientFor(_server, "token-1")), "the settings point the capture at the server again, now with a token");
             yield return Until(() => ScanCapture.Pending.Find(earlier) == null, 10f, "the earlier scan's finalize");
             CollectionAssert.AreEqual(new[] { earlier }, _server.Finalized);
             Assert.IsNotNull(ScanCapture.Pending.Find(own), "this run's own scan waits for the next launch");
             Assert.AreEqual(failed, _capture.Status, "and its failed finalize stays on the status line");
+        }
+
+        [UnityTest]
+        public IEnumerator RetryPendingNow_AfterASignIn_FinalizesWhatTheLaunchCouldNot()
+        {
+            // The kept sign-in has lapsed, so the launch's retry is refused (401) and the record waits, using none of its
+            // tries. Once the person signs in the Scan app calls RetryPendingNow, as this test does, and the finalize goes
+            // with the new token; before, it waited for the next launch (review of #44, 2026-12-02). The Scan app's own
+            // part, which sign-in asks for a retry, is ScanSignInRetryTests' and ScanAccountPageTests'.
+            _server.RequiredToken = "token-1";
+            string earlier = null;
+            yield return ClientFor(_server, "token-1").CreateSession((r, id) => earlier = id);
+            Assert.IsNotNull(earlier, "a session an earlier run left");
+            ScanCapture.Pending.Put(new PendingFinalize { SessionId = earlier, Server = ClientFor(_server).Address, SavedAtUtc = DateTime.UtcNow });
+
+            string token = "";
+            ScanCapture next = NewCapture(ClientFor(_server, () => token));
+            yield return Until(() => next.Status.Contains("(session " + earlier + ") is not finalized"), 10f, "the launch's retry to be refused");
+            StringAssert.Contains("the app tries again at its next launch or sign-in", next.Status);
+            Assert.IsEmpty(_server.Finalized);
+            Assert.AreEqual(0, ScanCapture.Pending.Find(earlier).Attempts, "waiting for a sign-in uses none of its tries");
+
+            token = "token-1"; // signed in
+            next.RetryPendingNow();
+            yield return Until(() => ScanCapture.Pending.Find(earlier) == null, 10f, "the finalize after the sign-in");
+            CollectionAssert.AreEqual(new[] { earlier }, _server.Finalized);
+            StringAssert.Contains("finalized now: session " + earlier, next.Status);
+        }
+
+        [UnityTest]
+        public IEnumerator ARetryAskedForWhileOneRuns_RunsOnceMore_WhenThatOneEnds()
+        {
+            // The person signs in while the launch's retry is out: its finalize went without the token and is refused. The
+            // retry asked for meanwhile runs when that one ends, with the token; it was dropped before.
+            _server.RequiredToken = "token-1";
+            string earlier = null;
+            yield return ClientFor(_server, "token-1").CreateSession((r, id) => earlier = id);
+            Assert.IsNotNull(earlier, "a session an earlier run left");
+            ScanCapture.Pending.Put(new PendingFinalize { SessionId = earlier, Server = ClientFor(_server).Address, SavedAtUtc = DateTime.UtcNow });
+
+            // The first request goes before the sign-in; every later one carries its token.
+            int requests = 0;
+            ScanCapture next = NewCapture(ClientFor(_server, () => requests++ == 0 ? "" : "token-1"));
+            next.RetryPendingNow(); // Configure's retry is still out: its request cannot be answered within this frame
+            yield return Until(() => ScanCapture.Pending.Find(earlier) == null, 10f, "the finalize after the sign-in");
+            string route = "POST /sessions/" + earlier + "/finalize";
+            CollectionAssert.AreEqual(new[] { null, "Bearer token-1" }, _server.Authorizations.Where(a => a.Key == route).Select(a => a.Value).ToArray());
+            CollectionAssert.AreEqual(new[] { earlier }, _server.Finalized);
         }
 
         [UnityTest]

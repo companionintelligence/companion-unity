@@ -76,6 +76,9 @@ namespace Companion.Capture
             }
         }
 
+        /// The share of the samples that hold a measurement, 0 to 1. ARCore's first maps after its depth starts hold none.
+        public double MeasuredShare => (double)ValidCount / _millimetres.Length;
+
         /// The map after the picture it lies over is turned clockwise by <paramref name="rotationDegrees"/> (a multiple of
         /// 90), the turn FrameOrientation.Upright makes of the picture's pixels. Rows run top-down before and after.
         public FrameDepth Turned(int rotationDegrees)

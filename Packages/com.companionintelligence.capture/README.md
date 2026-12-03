@@ -86,7 +86,10 @@ Camera frames with poses on each device, keyframe selection, and Scan server ses
   camera only while a scan records, with occlusion off so nothing is drawn behind the depth, and `ArCpuImageFrameSource`
   asks it for the newest depth image as it takes each camera image. It checks the shape and the time against the camera
   image, copies the plane out (`FrameDepth.ReadPlane`) and turns it with the picture. The log says why a keyframe went
-  without depth, and at Stop how many carried one.
+  without depth, and at Stop how many carried one. ARCore's first maps after Start hold no measurements (on a Galaxy Tab
+  S9 Ultra the first measured one came 2 to 10 s after Start), so the detector waits for a keyframe whose map is measured
+  (`DepthExpected`, `ScanCapture.KeyframesCarryDepth`, and `DetectorDepthWait` in the perception package). The scan itself
+  does not wait.
 
 - **`ScanCapture.ResaveScan`** sends a stopped scan again with the changes made to its tags since Stop
   (`HasScanToResave`, `CanResave`, `IsResaving`). The `Finisher` builds and uploads the scan anew, the session is

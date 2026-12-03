@@ -128,6 +128,11 @@ namespace Companion.Capture
         /// True while a changed scan is being sent again.
         public bool IsResaving => _resaving;
 
+        /// Whether this scan's keyframes should carry a depth map: a phone or tablet whose depth reader runs, on a device AR
+        /// Foundation does not say lacks depth (ArDepthReader.DepthExpected). The detector then waits for a keyframe whose
+        /// map is measured (DetectorDepthWait, in the perception package).
+        public bool KeyframesCarryDepth => _arDepth != null && _arDepth.DepthExpected;
+
         /// Whether ResaveScan would start now: a scan to send, nothing else uploading, and a server that can be reached.
         public bool CanResave
         {

@@ -135,7 +135,11 @@ the URP asset for the build only): before this the URP mobile asset's 0.8 and no
    are placed by ray and fused into tracks, with the model's facts (name, colours, materials, size, mass).
    A track whose hit falls inside a Space Setup volume of its kind is adopted onto it: one table is one object.
 4. Select a pin to rename it (the editor's quick list, or the keyboard), confirm it (later detections keep that label)
-   or delete it (twice). "Add tag" places a tag where a controller or hand ray meets the room. A scan's own tags
+   or delete it (twice). On a phone or tablet, hold a pin for a second, then drag it, to move its object: the pin
+   follows the finger over the room's surfaces and drops where the finger lifts, and a tap still opens the tag. A moved
+   tag keeps its place when the vision model sees the object again (its box goes with it), and the move is logged in
+   the extras' `edits` with both places. Tags move only while the scan records, as they are added (after Stop the depth
+   is off); Space Setup objects do not move. "Add tag" places a tag where a controller or hand ray meets the room. A scan's own tags
    (the vision model's and hand-placed ones) are added only while it records. They can be changed while it records
    and after Stop, until the next Start or a withdrawal: a change after Stop reaches the server by sending the scan
    again, when the person taps Done on the tag (or confirms or deletes it). The scan is built anew from the tag book,

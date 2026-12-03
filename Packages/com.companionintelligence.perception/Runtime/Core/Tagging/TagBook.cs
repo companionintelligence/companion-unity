@@ -84,10 +84,12 @@ namespace Companion.Perception.Tagging
         public string AiLabel { get; internal set; }
         /// <summary>The scene model's own label, for an object from the scene.</summary>
         public string SceneLabel { get; internal set; }
-        /// <summary>A person confirmed, renamed or placed it.</summary>
+        /// <summary>A person confirmed, renamed, placed or moved it.</summary>
         public bool Reviewed { get; internal set; }
         /// <summary>A person deleted it: it is not shown or exported, and later sightings do not bring it back.</summary>
         public bool Deleted { get; internal set; }
+        /// <summary>A person moved it (<see cref="TagBook.Move"/>): its place is theirs, and later sightings leave it there.</summary>
+        public bool Moved { get; internal set; }
         public string Description { get; internal set; }
         public SourcedFacts Facts { get; internal set; }
         /// <summary>Where it is, in Unity's world.</summary>
@@ -127,20 +129,25 @@ namespace Companion.Perception.Tagging
     public sealed class TagEdit
     {
         public string ObjectKey { get; set; }
-        /// <summary>"confirm", "relabel", "delete" or "add".</summary>
+        /// <summary>"confirm", "relabel", "delete", "add" or "move".</summary>
         public string Action { get; set; }
+        /// <summary>The label before and after; a move keeps it, so both are the label.</summary>
         public string Before { get; set; }
         public string After { get; set; }
+        /// <summary>A move's places, from and to (Unity's world, as the object's place); null for the other changes.</summary>
+        public Vec3? From { get; set; }
+        public Vec3? To { get; set; }
         public string AtUtc { get; set; }
     }
 
     /// <summary>
     /// Every object of one scan, from the three places objects come from: vision tracks (the track table's tracks, with
     /// the model's facts), the room's scene volumes (Space Setup's boxes, with measured sizes), and tags a person places.
-    /// A person can rename, confirm or delete any of them (see <see cref="Recording"/> and <see cref="Resavable"/> for when); a person's label is
-    /// never replaced by a later detection, a deleted object stays deleted, and a vision track whose hits fall inside a
-    /// scene volume of the same kind is adopted onto it, so one table is one object. Engine-free: the scanner feeds it and
-    /// reads it back for pins and the export.
+    /// A person can rename, confirm or delete any of them (see <see cref="Recording"/> and <see cref="Resavable"/> for when),
+    /// and move the scan's own tags while it records (<see cref="Move"/>); a person's label and place are never replaced
+    /// by a later detection, a deleted object stays deleted, and a vision track whose hits fall inside a scene volume of
+    /// the same kind is adopted onto it, so one table is one object. Engine-free: the scanner feeds it and reads it back
+    /// for pins and the export.
     /// </summary>
     public sealed class TagBook
     {
@@ -185,6 +192,17 @@ namespace Companion.Perception.Tagging
             return item != null && !item.Deleted && (Recording || Resavable || item.Origin == ObjectOrigin.Scene);
         }
 
+        /// <summary>
+        /// Whether a person may move this object now: one of the scan's own tags (a vision track or a person's tag) that is
+        /// shown, while the scan records. A tag is moved with the camera, as one is added, so not after Stop: the depth is
+        /// off by then, and nothing watches for the tracking to start over. A Space Setup volume never moves: the headset
+        /// measured it, and reports it again in every scan.
+        /// </summary>
+        public bool CanMove(TaggedObject item)
+        {
+            return item != null && item.IsListed && item.Origin != ObjectOrigin.Scene && Recording;
+        }
+
         public static string TrackKey(int trackId)
         {
             return "track-" + trackId.ToString(CultureInfo.InvariantCulture);
@@ -217,7 +235,8 @@ namespace Companion.Perception.Tagging
         /// <summary>
         /// One sighting of a vision track: its label (the track's winning spelling), its fused confidence and position.
         /// A new track becomes an object; a known one moves and takes the sighting's facts (a more confident sighting
-        /// replaces the model's earlier values, never a measured or a person's). A track adopted onto a scene volume
+        /// replaces the model's earlier values, never a measured or a person's). One a person moved stays where they put
+        /// it: it still takes the words, facts and a better box, set at their place. A track adopted onto a scene volume
         /// passes its words and facts to that volume. Returns the object that holds the sighting.
         /// </summary>
         public TaggedObject ObserveTrack(int trackId, string label, double confidence, Vec3 position, Vec3? normal, VisionSighting sighting)
@@ -238,13 +257,17 @@ namespace Companion.Perception.Tagging
                 if (item.LabelSource == LabelSource.Vision) item.Label = text;
             }
             item.Confidence = Clamp01(confidence);
-            if (position.IsFinite) item.Position = position;
-            if (normal.HasValue && normal.Value.IsFinite) item.Normal = normal;
+            // A place a person chose (Move) stays: the sighting says where the model sees the object, not where it is.
+            if (!item.Moved)
+            {
+                if (position.IsFinite) item.Position = position;
+                if (normal.HasValue && normal.Value.IsFinite) item.Normal = normal;
+            }
 
             bool best = sighting != null && sighting.Score > item.BestScore;
             if (sighting != null)
             {
-                if (sighting.Placement != null && (best || item.Placement == null)) item.Placement = sighting.Placement;
+                if (!item.Moved && sighting.Placement != null && (best || item.Placement == null)) item.Placement = sighting.Placement;
                 if (best)
                 {
                     item.BestScore = sighting.Score;
@@ -252,7 +275,10 @@ namespace Companion.Perception.Tagging
                     if (sighting.FrameId != null) item.FrameId = sighting.FrameId;
                     if (sighting.EstimatedBox.HasValue)
                     {
-                        item.Box = sighting.EstimatedBox;
+                        OrientedBox box = sighting.EstimatedBox.Value;
+                        // Moved: the better box keeps its size, set as far from the person's place as it lay from the track's.
+                        if (item.Moved && position.IsFinite) box = new OrientedBox(box.Center + (item.Position - position), box.Rotation, box.Size);
+                        item.Box = box;
                         item.BoxBasis = "bbox-at-distance";
                     }
                 }
@@ -321,13 +347,14 @@ namespace Companion.Perception.Tagging
         /// <summary>
         /// Adopts a vision track onto a scene volume: the volume takes the track's words and facts (its measured size
         /// and category stay), a person's label on the track moves to the volume, and the track is no longer listed on
-        /// its own. False when either is unknown, the track is deleted or already adopted.
+        /// its own. False when either is unknown, the track is deleted or already adopted, or a person moved it: they put
+        /// it somewhere else, so it stays an object of its own.
         /// </summary>
         public bool Adopt(int trackId, string volumeId)
         {
             if (!_byKey.TryGetValue(TrackKey(trackId), out TaggedObject track)) return false;
             if (!_byKey.TryGetValue(VolumeKey(volumeId), out TaggedObject volume)) return false;
-            if (track.Deleted || track.MergedInto != null || volume.Gone) return false;
+            if (track.Deleted || track.MergedInto != null || track.Moved || volume.Gone) return false;
             track.MergedInto = volume.Key;
             track.SceneObjectId = volumeId;
             if (track.AiLabel != null) volume.AiLabel = track.AiLabel;
@@ -430,6 +457,32 @@ namespace Companion.Perception.Tagging
             if (!_byKey.TryGetValue(key ?? string.Empty, out TaggedObject item) || !CanEdit(item)) return false;
             item.Deleted = true;
             _edits.Add(new TagEdit { ObjectKey = key, Action = "delete", Before = item.Label, AtUtc = atUtc });
+            Version++;
+            return true;
+        }
+
+        /// <summary>
+        /// A person moves the object to <paramref name="position"/> (Unity's frame), where their finger's ray met the
+        /// room. The place becomes theirs: later sightings of a vision track leave it there (the track still fuses them
+        /// where the model sees the object, so they join this object rather than make another), its estimated box moves
+        /// with it, its placement becomes "manual", and the move is logged with both places. Its label and who chose it
+        /// stay. False when it cannot be moved now (<see cref="CanMove"/>) or the place is not finite.
+        /// </summary>
+        public bool Move(string key, Vec3 position, Vec3? normal, string atUtc)
+        {
+            if (!position.IsFinite || !_byKey.TryGetValue(key ?? string.Empty, out TaggedObject item) || !CanMove(item)) return false;
+            Vec3 from = item.Position;
+            if (item.Box.HasValue)
+            {
+                OrientedBox box = item.Box.Value;
+                item.Box = new OrientedBox(box.Center + (position - from), box.Rotation, box.Size);
+            }
+            item.Position = position;
+            if (normal.HasValue && normal.Value.IsFinite) item.Normal = normal;
+            item.Placement = "manual";
+            item.Moved = true;
+            item.Reviewed = true;
+            _edits.Add(new TagEdit { ObjectKey = key, Action = "move", Before = item.Label, After = item.Label, From = from, To = position, AtUtc = atUtc });
             Version++;
             return true;
         }

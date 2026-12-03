@@ -8,11 +8,15 @@ namespace Companion.Perception
     /// <summary>
     /// A pin in the room: a label on a small world-space card that turns to face the viewer, placed where an object is,
     /// with a second line for its facts. The card is a button: a controller or hand ray (or a tap on a phone) selects
-    /// the object, so a person can rename, confirm or delete it. A lost track's pin dims and stays (a later sweep may find
-    /// the object again); a person's label shows with the accent frame.
+    /// the object, so a person can rename, confirm or delete it. With a <see cref="Mover"/>, holding the card for a
+    /// second on a touchscreen moves the pin (<see cref="PinDrag"/>). A lost track's pin dims and stays (a later sweep
+    /// may find the object again); a person's label shows with the accent frame.
     /// </summary>
     public sealed class PinView : MonoBehaviour
     {
+        /// <summary>How much larger a pin is drawn while a finger moves it, so it shows above the finger.</summary>
+        public const float MovingScale = 1.25f;
+
         /// <summary>The label card, in millimetres (WorldUi: 1 canvas unit is 1 mm).</summary>
         public static readonly Vector2 SizeMm = new Vector2(220f, 64f);
 
@@ -29,14 +33,29 @@ namespace Companion.Perception
         private Image _fill;
         private Image _frame;
         private UiTheme _theme;
+        private PinDrag _drag;
         private bool _lost;
         private bool _reviewed;
+        private bool _moving;
 
         /// <summary>The object's key in the tag book ("track-7", "volume-...", "user-...").</summary>
         public string Key { get; private set; }
 
         /// <summary>Called with <see cref="Key"/> when the card is pressed.</summary>
         public event Action<string> Selected;
+
+        /// <summary>Who moves the pin when its card is held; null (the default, and on headsets): holding it is a tap.</summary>
+        public IPinMover Mover
+        {
+            get => _drag != null ? _drag.Mover : null;
+            set
+            {
+                if (_drag != null) _drag.Mover = value;
+            }
+        }
+
+        /// <summary>True while a finger moves the pin.</summary>
+        public bool IsMoving => _drag != null && _drag.IsMoving;
 
         public static PinView Create(string key, Camera viewer, UiTheme theme, Transform parent)
         {
@@ -62,6 +81,9 @@ namespace Companion.Perception
             // The card is a button: a ray, a tap or a fingertip touching it selects the object.
             button.navigation = new Navigation { mode = Navigation.Mode.None };
             button.onClick.AddListener(() => pin.Selected?.Invoke(pin.Key));
+            // Held instead of tapped, the card moves the pin (when the pin has a mover).
+            pin._drag = pin._fill.gameObject.AddComponent<PinDrag>();
+            pin._drag.Key = key;
 
             // The object's kind as an icon at the card's left; the label and its facts beside it.
             pin._icon = WorldUi.AddIcon(pin._fill.transform, "Icon", UiIcon.Tag, theme.Accent, IconSize);
@@ -90,9 +112,23 @@ namespace Companion.Perception
             if (_reviewed != reviewed)
             {
                 _reviewed = reviewed;
-                _frame.enabled = reviewed;
+                _frame.enabled = reviewed || _moving;
             }
             SetLost(false);
+        }
+
+        /// <summary>Puts the pin at <paramref name="position"/> while a finger moves it; the tag book has not taken the place yet.</summary>
+        public void MoveTo(Vector3 position)
+        {
+            transform.position = position;
+        }
+
+        /// <summary>Shows the pin as being moved: drawn larger, with the accent frame, until it is dropped.</summary>
+        public void SetMoving(bool moving)
+        {
+            _moving = moving;
+            transform.localScale = Vector3.one * (moving ? MovingScale : 1f);
+            _frame.enabled = _reviewed || moving;
         }
 
         public void SetLost(bool lost)

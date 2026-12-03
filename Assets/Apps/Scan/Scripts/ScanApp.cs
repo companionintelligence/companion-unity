@@ -272,6 +272,11 @@ namespace Companion.Apps.Scan
             _pinner.detect = _profile.UploadsKeyframes || _capture.placeholderFrames;
             _pinner.ReportedPermissions = _profile.Permissions.Concat(_profile.ScenePermissions).ToArray();
             _pinner.PinSelected += OnPinSelected;
+            // On a phone or tablet (and with the Editor's mouse) a pin held for a second follows the finger. A headset's
+            // rays select pins only.
+            _pinner.holdToMove = _rig.LeftRay == null && _rig.RightRay == null;
+            _pinner.MoveStarted += OnPinMoveStarted;
+            _pinner.MoveEnded += OnPinMoveEnded;
             _pinner.Changed += RefreshSoon;
 
             BuildPanel();
@@ -768,6 +773,39 @@ namespace Companion.Apps.Scan
             // The hand panel shows itself where it is (a hidden one comes back on its hand); the phone's comes in front.
             if (_anchor != null) _anchor.Reveal();
             else _panel.PlaceInFront();
+        }
+
+        /// A pin was held for a second: it follows the finger until the finger lifts (DetectionPinner, PinDrag).
+        private void OnPinMoveStarted(string key)
+        {
+            string label = _pinner.Book.TryGet(key, out TaggedObject item) ? item.Label : "the tag";
+            if (_rig.Sounds != null) _rig.Sounds.Play(UiSound.Click);
+            _notice = "moving " + label + ": drag it onto its object, then lift your finger";
+            Refresh();
+        }
+
+        private void OnPinMoveEnded(string key, DetectionPinner.PinMove outcome)
+        {
+            string label = _pinner.Book.TryGet(key, out TaggedObject item) ? item.Label : "the tag";
+            switch (outcome)
+            {
+                case DetectionPinner.PinMove.Moved:
+                    _notice = "moved " + label + (item != null && item.Origin == ObjectOrigin.Vision ? ": it stays there when the vision model sees it again" : "");
+                    break;
+                case DetectionPinner.PinMove.NoSurface:
+                    _notice = "not moved: no surface under your finger within " + SceneProbe.MaxDistance + " m";
+                    break;
+                case DetectionPinner.PinMove.Unmoved:
+                    _notice = "not moved: " + label + " stays where it was";
+                    break;
+                case DetectionPinner.PinMove.NotRecording:
+                    _notice = "tags move while a scan records: start a scan, then hold a tag for a second and drag it";
+                    break;
+                case DetectionPinner.PinMove.Measured:
+                    _notice = "Space Setup objects stay where the headset measured them";
+                    break;
+            }
+            Refresh();
         }
 
         private bool Recording => Phase == ScanCapture.Phase.Recording;
@@ -1549,7 +1587,10 @@ namespace Companion.Apps.Scan
             var sb = new StringBuilder();
             _panel.Title.text = item.Label;
             _panel.SetTitleIcon(UiIcons.ForLabel(item.Label));
-            sb.AppendLine(Origin(item) + (item.ReviewedByUser ? "; checked by you" : ""));
+            // A move marks the object as a person's (the export's reviewedByUser), but says nothing about its label.
+            bool movedByYou = item.Moved && item.Origin != ObjectOrigin.User;
+            bool checkedByYou = item.LabelSource == LabelSource.User || item.Facts.AnyFromUser || (item.Reviewed && !movedByYou);
+            sb.AppendLine(Origin(item) + (movedByYou ? "; moved by you" : "") + (checkedByYou ? "; checked by you" : ""));
             if (!string.IsNullOrEmpty(item.AiLabel) && item.AiLabel != item.Label) sb.AppendLine("The vision model said: " + item.AiLabel);
             string facts = FactsText.Summary(item.Facts.Facts);
             if (facts.Length > 0) sb.AppendLine(facts);
@@ -1570,6 +1611,7 @@ namespace Companion.Apps.Scan
                         : "A Space Setup object: a change now goes into your next scan.");
                 }
                 sb.AppendLine("Choose a label below, type one, confirm it, or delete the object.");
+                if (_pinner.holdToMove && _pinner.Book.CanMove(item)) sb.AppendLine("To move it: tap Done, then hold the tag for a second and drag it.");
             }
             if (!string.IsNullOrEmpty(_notice)) sb.AppendLine(_notice);
             _panel.Body.text = sb.ToString();

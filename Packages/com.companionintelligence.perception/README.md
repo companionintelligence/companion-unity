@@ -72,7 +72,10 @@ it shows a web one:
   tags take a person's change while `Recording` is true or `Resavable` is true (the scanner keeps both in step with
   the capture: `Resavable` is true from Stop, once the scan is on the server, until the next Start or a withdrawal,
   when `ScanCapture.ResaveScan` sends the changed scan again); otherwise they take none, since Stop has uploaded
-  them. A tag is added only while `Recording`. Volumes take changes at any time. A new scan keeps the volumes without the last scan's
+  them. A tag is added only while `Recording`, and moved only then (`Move`): the place becomes the person's, so later
+  sightings no longer move it or its box (the track still takes them, so no second object appears), its placement is
+  `manual`, a moved track is not adopted onto a volume, and the edit (`move`) holds both places. Volumes never move.
+  Volumes take changes at any time. A new scan keeps the volumes without the last scan's
   frame references, and `Withdraw` also takes off them what the vision model said (its label, description and facts),
   keeping measured and a person's facts.
 - **`Export`**: `GlbWriter` is a small glTF 2.0 binary writer with per-node extras, which glTFast's exporter cannot write.
@@ -116,7 +119,12 @@ the `consent` they gave.
 
 When it is the capture's finisher, `DetectionPinner` builds the scan with `ScanExport` from the tag book, the scene and
 the camera path, uploads it, keeps a copy in `scan-sessions/<session>/`, and writes `extras.json` there. A pin's card is
-a button: pressing it raises `PinSelected`, and the Scan app's panel renames, confirms or deletes the object.
+a button: pressing it raises `PinSelected`, and the Scan app's panel renames, confirms or deletes the object. With
+`holdToMove` (the Scan app sets it on phones and tablets), holding the card for a second (`PinDrag`) moves the pin: it
+follows the ray through the finger, with the finger's offset from the point kept, wherever `SceneProbe` meets the room,
+and the tag book takes the place where the finger lifts (`TagBook.Move`). The tap that would follow is swallowed, and
+`MoveStarted` and `MoveEnded` tell the app what happened. In `extras.json` a move's edit has `from` and `to` places
+(unity-world, as the objects' poses).
 
 ## Running the tests
 

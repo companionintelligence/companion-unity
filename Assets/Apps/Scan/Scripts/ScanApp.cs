@@ -697,6 +697,9 @@ namespace Companion.Apps.Scan
         {
             if (!ScanConsent.IsGranted(_capture.ServerAddress))
             {
+                // The page does not show which version of the words it asks about; the device log does.
+                Debug.Log("[scan] asking for consent: version " + ScanConsent.CopyVersion.ToString(System.Globalization.CultureInfo.InvariantCulture) +
+                          " of the words, for " + _profile.DeviceId);
                 Show(Mode.Consent);
                 return;
             }
@@ -1575,15 +1578,17 @@ namespace Companion.Apps.Scan
             return line;
         }
 
+        /// The consent page in this device's own words (ScanConsent.For): a phone is asked about the phone, not a headset.
         private void RefreshConsent()
         {
             bool posesOnly = _profile != null && !_profile.UploadsKeyframes && !_capture.placeholderFrames;
+            ScanConsent.Words words = ScanConsent.For(_profile != null ? _profile.DeviceId : null, !posesOnly);
             var sb = new StringBuilder();
-            _panel.Title.text = posesOnly ? ScanConsent.PosesOnlyTitle : ScanConsent.Title;
-            sb.AppendLine(posesOnly ? ScanConsent.PosesOnlyLine : ScanConsent.Line);
+            _panel.Title.text = words.Title;
+            sb.AppendLine(words.Line);
             if (!posesOnly)
             {
-                foreach (string line in ScanConsent.Details) sb.AppendLine(line);
+                foreach (string line in words.Details) sb.AppendLine(line);
                 // Start opens this page whatever the server's state, and it named the stand-in address
                 // (https://scan-server.endpoint-unavailable.invalid) when none was usable (code review of #27, 2026-12-02).
                 sb.AppendLine("Server: " + ServerShown(_endpoints.Resolve(CompanionService.ScanServer), "not usable (Settings says why)"));

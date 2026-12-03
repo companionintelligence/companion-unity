@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using Companion.Core.Settings;
 
@@ -8,31 +9,111 @@ namespace Companion.Apps.Scan
     /// server, as the web client keeps it (Companion-Scan src/capture/keyframe-consent.ts): the answer, when, the version
     /// of the words, and the server it named. A yes for one server is not a yes for another, and a yes to older words is
     /// not a yes to these.
+    ///
+    /// Each device has its own words (<see cref="For"/>), and they say only what a scan does there: the frames and the
+    /// depth its capture profile sends (CaptureProfile), the room's layout the app records (Space Setup and its room mesh
+    /// on Quest, the flat surfaces the AR runtime finds elsewhere), and the device details DeviceStatus reads.
+    /// ScanConsentTests hold each device's words to its profile.
     public static class ScanConsent
     {
-        /// The version of the words below. Bump it when they change, so everyone is asked again. Version 2 adds the
-        /// room's layout (Space Setup and the room mesh), the device details that go with a scan, and depth.
-        public const int CopyVersion = 2;
+        /// The version of the words below. Bump it when they change, so everyone is asked again. Version 2 added the
+        /// room's layout (Space Setup and the room mesh), the device details that go with a scan, and depth. Version 3
+        /// gives each device its own words: version 2 asked every device about the headset, Space Setup and its depth
+        /// sensing, and said no depth images were sent, though the Quest 3 and the Aura send one with each keyframe.
+        public const int CopyVersion = 3;
 
-        public const string Title = "Send camera frames and the room?";
-        public const string Line = "While you scan, sends camera photos, where the headset was and the room's layout to your Scan server, to build a 3D model and a map of the room. Turn it off any time.";
-        public static readonly string[] Details =
-        {
-            "Photos can show people, screens and papers in the room.",
-            "The room's layout is Space Setup's walls, floor and furniture, and the headset's room mesh.",
-            "Device details go with each scan: the model, software versions, battery and temperature. Nothing names you.",
-            "The headset's depth sensing helps place tags; depth images are not sent.",
-            "It all goes only to your Scan server. Withdrawing stops sending at once and deletes this scan's frames and model there.",
-            "Earlier scans stay on your server until deleted.",
-        };
         public const string Allow = "Allow";
         public const string Decline = "Not now";
 
-        /// The words on a device that gives no camera frames: only where it was is kept, on the device.
-        public const string PosesOnlyTitle = "Record where the headset goes?";
-        public const string PosesOnlyLine = "This headset gives apps no camera frames, so a scan records only where the headset was, and keeps it on the headset. Nothing is sent.";
+        /// What the consent page says on one device: the question, the line under it, and the details (none where nothing
+        /// is sent).
+        public sealed class Words
+        {
+            public string Title { get; }
+            public string Line { get; }
+            public IReadOnlyList<string> Details { get; }
+
+            internal Words(string title, string line, params string[] details)
+            {
+                Title = title;
+                Line = line;
+                Details = Array.AsReadOnly(details);
+            }
+        }
+
+        private const string SendQuestion = "Send camera frames and the room?";
+        private const string Photos = "Photos can show people, screens and papers in the room.";
+        private const string NoDepth = "No depth images are sent.";
+        private const string DetailsWithTemperature = "Device details go with each scan: the model, software versions, battery and temperature. Nothing names you.";
+        private const string OnlyToYourServer = "It all goes only to your Scan server. Withdrawing stops sending at once and deletes this scan's frames and model there.";
+        private const string EarlierScans = "Earlier scans stay on your server until deleted.";
+
+        /// Quest 3: the left passthrough camera and the head pose; Space Setup's planes and volumes, and its room mesh (the
+        /// app adds the mesh manager on Quest only); the headset's environment depth with each keyframe (EnvironmentDepth).
+        private static readonly Words Quest3 = Sends("where the headset was",
+            "The room's layout is Space Setup's walls, floor and furniture, and the headset's room mesh.",
+            "Depth images from the headset's depth sensing go with the photos.",
+            DetailsWithTemperature);
+
+        /// XREAL Aura: camera 0 and the head pose; the planes Android XR finds; its environment depth with each keyframe,
+        /// when the runtime gives it (EnvironmentDepth).
+        private static readonly Words Aura = Sends("where the glasses were",
+            "The room's layout is the flat surfaces the glasses find: floor, walls and tables.",
+            "Depth images from the glasses' depth sensing go with the photos.",
+            DetailsWithTemperature);
+
+        /// An Android phone or tablet: ARCore's image and camera pose, and its planes. No depth goes with a keyframe.
+        private static readonly Words AndroidPhone = Sends("where the phone was",
+            "The room's layout is the flat surfaces the phone finds: floor, walls and tables.",
+            NoDepth,
+            DetailsWithTemperature);
+
+        /// An iPhone: ARKit's image and camera pose, and its planes. No depth goes with a keyframe, no room mesh is recorded
+        /// (the app adds the mesh manager on Quest only, so a LiDAR iPhone's mesh stays unread), and no temperature goes
+        /// with the device details: DeviceStatus reads the thermal state on Android only. Sending any of them changes these
+        /// words, so it needs a new CopyVersion.
+        private static readonly Words IPhone = Sends("where the phone was",
+            "The room's layout is the flat surfaces the phone finds: floor, walls and tables.",
+            NoDepth,
+            "Device details go with each scan: the model, software versions and battery. Nothing names you.");
+
+        /// Any other device that sends frames (the Editor's generated ones): all that a device may send, so none is told
+        /// less than it sends.
+        private static readonly Words AnyDevice = Sends("where the device was",
+            "The room's layout is the walls, floor and furniture the device finds.",
+            "Where the device senses depth, depth images go with the photos.",
+            DetailsWithTemperature);
+
+        /// A device that gives apps no camera frames (the PICO 4 Pro): only where it was is kept, on the device.
+        private static readonly Words PosesOnly = new Words("Record where the headset goes?",
+            "This headset gives apps no camera frames, so a scan records only where the headset was, and keeps it on the headset. Nothing is sent.");
 
         private const string Key = "Companion.Scan.Consent";
+
+        /// The words for the device a scan runs on, by its Companion Core id (CaptureProfile.DeviceId: quest3, aura,
+        /// android, ios, ...). Without <paramref name="sendsFrames"/> (a device that gives no camera frames) a scan sends
+        /// nothing, and the words say so.
+        public static Words For(string deviceId, bool sendsFrames)
+        {
+            if (!sendsFrames) return PosesOnly;
+            switch ((deviceId ?? "").Trim().ToLowerInvariant())
+            {
+                case "quest3": return Quest3;
+                case "aura": return Aura;
+                case "android": return AndroidPhone;
+                case "ios": return IPhone;
+                default: return AnyDevice;
+            }
+        }
+
+        /// The words of a device that sends its frames: where it was, the room's layout it records, whether depth images
+        /// go too, and its device details.
+        private static Words Sends(string where, string layout, string depth, string details)
+        {
+            return new Words(SendQuestion,
+                "While you scan, sends camera photos, " + where + " and the room's layout to your Scan server, to build a 3D model and a map of the room. Turn it off any time.",
+                Photos, layout, depth, details, OnlyToYourServer, EarlierScans);
+        }
 
         /// Whether the person said yes to these words for this server.
         public static bool IsGranted(string server)

@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -38,10 +39,18 @@ namespace Companion.Apps.Compass
     {
         public CompassSettings settings;
 
-        /// <summary>What signing in does in Compass today, on the sign-in page.</summary>
-        internal const string AccountPurpose = "Compass does not use your Companion Account yet: places come from Wikipedia and " +
-                                               "OpenStreetMap, and memories from your CI-Server with its own key. Your sign-in is never " +
-                                               "sent to them; signing in only links this device to your account on the Scan server.";
+        /// <summary>What signing in does in Compass, on the sign-in page.</summary>
+        internal const string AccountPurpose = "Signing in lets Compass read your history, places and photos from the Companion Memory " +
+                                               "you pick, read only. Wikipedia and OpenStreetMap never get your sign-in.";
+
+        /// <summary>
+        /// Tests only: the CI Portal's transport (an in-memory Portal) instead of the network, set before the app starts.
+        /// </summary>
+        internal static IHttpTransport PortalTransportForTests;
+
+        /// <summary>Tests only: the Portal sign-in's settings store (null: core's, PlayerPrefs) and clocks.</summary>
+        internal static ISettingsStore PortalSettingsForTests;
+        internal static Func<long> PortalClockForTests;
 
         /// <summary>The settings-store key a typed Memory address is kept under (read again at the next launch).</summary>
         public const string MemoryUrlPrefsKey = LaunchOptions.MemoryUrlPrefsKey;
@@ -63,7 +72,8 @@ namespace Companion.Apps.Compass
             Filters,
         }
 
-        private CompanionAccount _account;
+        private CompassPortal _portal;
+        private PortalAccountPage _accountPage;
         private CompanionRig _rig;
         private GeoSession _session;
         private PlaceFeed _feed;
@@ -99,6 +109,9 @@ namespace Companion.Apps.Compass
         private Place _selected;
         private string _memoryUrlSource;
         private string _memoryKeySource;
+        // The address and key typed in, given at launch or built in: Compass uses them while no Portal sign-in gives a Memory.
+        private string _typedUrl;
+        private string _typedKey;
         private float _nextStatus;
         private float _nextLayout;
         private bool _isHeadset;
@@ -175,17 +188,25 @@ namespace Companion.Apps.Compass
                 _mode = Mode.Home;
                 StartAimAtPlace(place);
             });
-            // The Companion Account on the Scan server (Settings > Companion Account). Compass sends the token nowhere: its
-            // own servers do not take it. A kept sign-in is checked with whoami once the address is known.
-            _account = CompanionAccount.Attach(gameObject, DeviceClientIds.Compass, AccountPurpose);
-            StartCoroutine(_account.UseScanServerOf(settings != null ? settings.endpoints : null));
+            // The Companion Account: a CI Portal sign-in (Settings > Companion Account) whose token reads the Memory the person
+            // picked, found through the Portal. A kept sign-in carries on, and its Memory is looked up, once the address is known.
+            _portal = new CompassPortal(PortalTransportForTests ?? new UnityHttpTransport(), PortalSettingsForTests, SystemInfo.deviceModel,
+                SystemInfo.operatingSystem, PortalClockForTests, PortalClockForTests);
+            _portal.Changed += OnPortalChanged;
+            _accountPage = new PortalAccountPage(_ui, _portal, AccountPurpose, !_isHeadset, () =>
+            {
+                _settingsNote = null;
+                ShowSettings();
+            }, TypePortalAddress);
+            StartCoroutine(UsePortalOf(settings != null ? settings.endpoints : null, launch.PortalUrl));
             ShowHome();
             WatchForRecentres();
             Debug.Log("[Compass] Started on " + traits.DisplayName + " with " + SourceList() + ".");
         }
 
-        /// <summary>The app's Companion Account on the Scan server, and its panel (tests read them).</summary>
-        public CompanionAccount Account => _account;
+        /// <summary>The app's Companion Account (a CI Portal sign-in) and its page (tests read them).</summary>
+        internal CompassPortal Portal => _portal;
+        internal PortalAccountPage AccountPage => _accountPage;
         public CompassUi Ui => _ui;
 
         /// <summary>The geo session and the place feed (tests read the position and put places in).</summary>
@@ -225,6 +246,9 @@ namespace Companion.Apps.Compass
         /// <summary>Tests only: the system keyboard came back with <paramref name="text"/> for the Memory address.</summary>
         internal void TypedMemoryAddressForTests(string text) => OnTypedMemoryAddress(text);
 
+        /// <summary>Tests only: the system keyboard came back with <paramref name="text"/> for the CI Portal's address.</summary>
+        internal void TypedPortalAddressForTests(string text) => OnTypedPortalAddress(text);
+
         /// <summary>Tests only: the headset was recentred.</summary>
         internal void RecentredForTests() => OnRecentred(null);
 
@@ -253,8 +277,9 @@ namespace Companion.Apps.Compass
         }
 
         /// <summary>
-        /// The connection to the user's Memory: always made, so an address or key typed in Settings later reaches every
-        /// user of it (the place feed, the trail, History). Unconfigured until both an address and a key are known.
+        /// The connection to the user's Memory: always made, so an address or key typed in Settings later, or a Portal
+        /// sign-in, reaches every user of it (the place feed, the trail, History). Unconfigured until both an address and a
+        /// key are known, or a Portal sign-in finds the person's Memory (<see cref="ApplyMemoryCredentials"/>).
         /// </summary>
         private MemoryConnection CreateMemoryConnection(LaunchOptions launch)
         {
@@ -270,7 +295,56 @@ namespace Companion.Apps.Compass
                 }
             }
             _memoryKeySource = launch.MemoryApiKeySource;
+            _typedUrl = url;
+            _typedKey = launch.MemoryApiKey;
             return new MemoryConnection(url, launch.MemoryApiKey);
+        }
+
+        /// <summary>
+        /// The CI Portal's address: the one given at launch (<c>portalUrl</c>), else core's order for a service (PlayerPrefs,
+        /// where Settings keeps a typed one, the environment, the build's file, the asset), each through the transport policy.
+        /// </summary>
+        private IEnumerator UsePortalOf(ServiceEndpoints endpoints, string launchUrl)
+        {
+            ServiceEndpoints asset = endpoints != null ? endpoints : ServiceEndpoints.CreateEmpty();
+            if (!string.IsNullOrEmpty(launchUrl))
+            {
+                _portal.SetAddress(CleartextPolicy.Evaluate(launchUrl, CleartextPolicy.IsDevelopmentBuild, asset.devCleartextHosts, LaunchOptions.FromLaunch));
+                yield break;
+            }
+            Dictionary<string, string> addresses = null;
+            yield return BuildOverridesFile.Load((found, problem) =>
+            {
+                addresses = found;
+                if (problem != null) Debug.LogWarning("[Compass] " + problem);
+            });
+            _portalEndpoints = addresses != null && addresses.Count > 0 ? asset.WithBuildValues(addresses) : asset;
+            _portal.SetAddress(_portalEndpoints.Resolve(CompanionService.Portal));
+        }
+
+        // The service addresses the Portal's was resolved from (with the build's), for an address typed or cleared later.
+        private ServiceEndpoints _portalEndpoints;
+
+        /// <summary>
+        /// Which credentials the Memory connection uses: the Portal sign-in's Memory when it has found one, otherwise the
+        /// address and key typed in or given at launch. A change asks for fresh memories and history.
+        /// </summary>
+        private void ApplyMemoryCredentials()
+        {
+            string url = _memory.ServerUrl;
+            bool portal = _memory.UsesPortalSignIn;
+            string key = _memory.ApiKey;
+            if (_portal != null && _portal.Memory != null) _memory.UseBearer(_portal.Memory.Url, _portal.SignIn);
+            else _memory.Configure(_typedUrl, _typedKey);
+            if (url != _memory.ServerUrl || portal != _memory.UsesPortalSignIn || key != _memory.ApiKey) MemoryChanged();
+        }
+
+        /// <summary>The sign-in or its Memory changed: the connection follows, and the page or Settings says so.</summary>
+        private void OnPortalChanged()
+        {
+            ApplyMemoryCredentials();
+            if (_mode == Mode.Account) _accountPage.Refresh();
+            else if (_mode == Mode.Settings) _ui.SetBody(SettingsBody());
         }
 
         /// <summary>
@@ -325,6 +399,7 @@ namespace Companion.Apps.Compass
         {
             if (_session == null) return;
             _keyboard.Update();
+            _portal?.Tick();
             GeoPoint? here = _session.DevicePosition;
             if (here.HasValue && _feed.NeedsRefresh(here.Value)) _ = _feed.RefreshAsync(here.Value);
 
@@ -346,6 +421,7 @@ namespace Companion.Apps.Compass
                     _depthSource.Active = _session.Estimate.IsPlaced && _labels.Values.Any(l => l.Band == PinBand.Near);
                 }
                 if (_mode == Mode.Home) _ui.SetBody(HomeBody());
+                else if (_mode == Mode.Account) _accountPage.Tick();
             }
         }
 
@@ -569,38 +645,45 @@ namespace Companion.Apps.Compass
             _mode = Mode.Settings;
             _ui.ReticleVisible = false;
             var screen = new CompassUi.Screen { Title = "Settings", Body = SettingsBody() };
+            screen.Actions.Add(("Companion Account", ShowAccount));
             screen.Actions.Add(("Memory address", TypeMemoryAddress));
             screen.Actions.Add(("Memory key", TypeMemoryKey));
-            screen.Actions.Add(("Companion Account", ShowAccount));
             screen.Actions.Add(("Back", ShowHome));
             _ui.Show(screen);
         }
 
         /// <summary>
-        /// Settings' text: the Memory's address, whether there is a key and where it came from (never the key itself), how
-        /// Memory last answered, then the Scan server and the account. Until 2026-12-01 it said "with its own key" whenever
-        /// an address was set, key or no key (UI inventory F10).
+        /// Settings' text: the Companion Account and the Memory it reads, then the Memory address and whether there is a key
+        /// and where they came from (never the key itself), and how Memory last answered. Until 2026-12-01 it said "with its
+        /// own key" whenever an address was set, key or no key (UI inventory F10).
         /// </summary>
         private string SettingsBody()
         {
-            DeviceSignIn signIn = _account != null ? _account.SignIn : null;
             string account;
-            if (signIn == null) account = "not set up";
-            else if (signIn.State == DeviceSignInState.SignedIn) account = "signed in as " + signIn.Account;
-            else if (signIn.Problem == DeviceSignInProblem.NoServer) account = "needs a Scan server address";
+            if (_portal == null || !_portal.HasAddress) account = "needs a CI Portal address";
+            else if (_portal.SignedIn) account = "signed in as " + _portal.SignIn.Account;
             else account = "not signed in";
-            string address = _memory.ServerUrl != null ? HostOf(_memory.ServerUrl) + (_memoryUrlSource != null ? " (" + _memoryUrlSource + ")" : "") : "none set";
-            string key = _memory.ApiKey != null ? _memoryKeySource ?? "set" : "none set";
-            string memories = !_memory.IsConfigured
-                ? "History and your memories need both, read-only (Memory address, Memory key)."
-                : "Your Memory: " + _memory.Status + ".";
-            return (string.IsNullOrEmpty(_settingsNote) ? string.Empty : _settingsNote + "\n") +
-                   "Memory address: " + address + "\n" +
-                   "Memory key: " + key + "\n" +
-                   memories + "\n" +
-                   "Scan server: " + (_account != null && _account.Server.IsUsable ? _account.Origin : "none set") + "\n" +
-                   "Companion Account: " + account + "\n" +
-                   "Compass sends your sign-in nowhere yet.";
+            bool fromPortal = _memory.UsesPortalSignIn;
+            string typedAddress = _typedUrl != null
+                ? HostOf(_typedUrl) + (_memoryUrlSource != null ? " (" + _memoryUrlSource + ")" : "")
+                : "none set";
+            string key = _typedKey != null ? _memoryKeySource ?? "set" : "none set";
+            string memories;
+            if (fromPortal) memories = "Your Memory: " + HostOf(_memory.ServerUrl) + ", from your Companion Account: " + _memory.Status + ".";
+            else if (_memory.IsConfigured) memories = "Your Memory: " + _memory.Status + ".";
+            else memories = "History and your memories need your Companion Account, or a Memory address and a read-only key.";
+            var lines = new List<string>();
+            if (!string.IsNullOrEmpty(_settingsNote)) lines.Add(_settingsNote);
+            lines.Add("Companion Account: " + account);
+            if (_portal != null && _portal.SignedIn && !fromPortal && _accountPage != null)
+            {
+                string why = _accountPage.MemoryLine();
+                if (!string.IsNullOrEmpty(why)) lines.Add(why);
+            }
+            lines.Add(memories);
+            lines.Add("Memory address: " + typedAddress + (fromPortal && _typedUrl != null ? ", used when signed out" : string.Empty));
+            lines.Add("Memory key: " + key);
+            return string.Join("\n", lines);
         }
 
         private static string HostOf(string url) =>
@@ -609,7 +692,7 @@ namespace Companion.Apps.Compass
         /// <summary>The system keyboard for the Memory's address, such as https://memory.example.org.</summary>
         private void TypeMemoryAddress()
         {
-            if (!_keyboard.Open("memory address", _memory.ServerUrl ?? "https://", TouchScreenKeyboardType.URL, false, "Memory address",
+            if (!_keyboard.Open("memory address", _typedUrl ?? "https://", TouchScreenKeyboardType.URL, false, "Memory address",
                     OnTypedMemoryAddress))
             {
                 _settingsNote = "This device has no system keyboard here: give the address at launch (memoryUrl).";
@@ -637,9 +720,10 @@ namespace Companion.Apps.Compass
             if (typed.Length == 0 || typed == "https://")
             {
                 ConfigOverrides.SetOverride(MemoryUrlPrefsKey, null);
-                _memory.Configure(null, _memory.ApiKey);
+                _typedUrl = null;
                 _memoryUrlSource = null;
                 _settingsNote = "The Memory address is cleared.";
+                ApplyMemoryCredentials();
             }
             else
             {
@@ -651,10 +735,12 @@ namespace Companion.Apps.Compass
                 else
                 {
                     ConfigOverrides.SetOverride(MemoryUrlPrefsKey, url);
-                    _memory.Configure(url, _memory.ApiKey);
+                    _typedUrl = url;
                     _memoryUrlSource = LaunchOptions.FromSettings;
-                    _settingsNote = "Memory address saved.";
-                    MemoryChanged();
+                    _settingsNote = _memory.UsesPortalSignIn
+                        ? "Memory address saved. Compass reads the Memory of your Companion Account while you are signed in."
+                        : "Memory address saved.";
+                    ApplyMemoryCredentials();
                 }
             }
             if (_mode == Mode.Settings) ShowSettings();
@@ -668,18 +754,24 @@ namespace Companion.Apps.Compass
         {
             string key = text == null ? string.Empty : text.Trim();
             ConfigOverrides.SetOverride(MemoryKeyPrefsKey, key.Length > 0 ? key : null);
-            _memory.Configure(_memory.ServerUrl, key);
+            _typedKey = key.Length > 0 ? key : null;
             _memoryKeySource = key.Length > 0 ? LaunchOptions.FromSettings : null;
             _settingsNote = key.Length > 0 ? "Memory key saved." : "The Memory key is removed.";
-            if (key.Length > 0) MemoryChanged();
+            if (key.Length > 0 && _memory.UsesPortalSignIn) _settingsNote += " Compass reads the Memory of your Companion Account while you are signed in.";
+            ApplyMemoryCredentials();
             if (_mode == Mode.Settings) ShowSettings();
         }
 
-        /// <summary>A new address or key: the trail source where it applies, fresh history, and the memories asked again.</summary>
+        /// <summary>
+        /// A new address, key or sign-in: the trail source where it applies, fresh history, the old credentials' memories
+        /// gone, and the memories asked again.
+        /// </summary>
         private void MemoryChanged()
         {
             EnsureTrailSource();
-            _history.ForgetAnswers();
+            _history?.ForgetAnswers();
+            _feed?.ForgetMemories();
+            if (_session == null || _feed == null) return;
             GeoPoint? here = _session.DevicePosition;
             if (here.HasValue && _memory.IsConfigured && settings != null && settings.memories) _ = _feed.RefreshAsync(here.Value);
         }
@@ -687,12 +779,40 @@ namespace Companion.Apps.Compass
         /// <summary>The ground's height in the geo session's content frame (east-up-north): see <see cref="GroundModel"/>.</summary>
         private float GroundY() => _ground != null ? _ground.GroundY() : 0f;
 
-        /// <summary>Core's sign-in page on the panel, against the Scan server; Cancel or Back returns to Settings.</summary>
+        /// <summary>The CI Portal sign-in page; Cancel or Back returns to Settings.</summary>
         private void ShowAccount()
         {
             _mode = Mode.Account;
             _ui.ReticleVisible = false;
-            _ui.ShowAccount(_account, ShowSettings);
+            _accountPage.Open();
+        }
+
+        /// <summary>The system keyboard for the CI Portal's address, such as https://hub.ci.computer.</summary>
+        private void TypePortalAddress()
+        {
+            string current = _portal.HasAddress ? _portal.Origin : "https://";
+            if (!_keyboard.Open("portal address", current, TouchScreenKeyboardType.URL, false, "CI Portal address", OnTypedPortalAddress))
+            {
+                _settingsNote = "This device has no system keyboard here: give the Portal's address at launch (portalUrl).";
+                ShowSettings();
+            }
+        }
+
+        /// <summary>
+        /// Keeps a typed Portal address in the settings store (as core's <c>Companion.Url.Portal</c>) and signs in there. A
+        /// blank one clears it; one the transport policy refuses is shown with why.
+        /// </summary>
+        private void OnTypedPortalAddress(string text)
+        {
+            string typed = text == null ? string.Empty : text.Trim();
+            if (typed == "https://") typed = string.Empty;
+            if (typed.Length > 0 && !typed.Contains("://")) typed = "https://" + typed;
+            ConfigOverrides.SetOverride(ServiceEndpoints.PrefsKey(CompanionService.Portal), typed.Length > 0 ? typed : null);
+            ServiceEndpoints endpoints = _portalEndpoints != null ? _portalEndpoints : settings != null && settings.endpoints != null
+                ? settings.endpoints
+                : ServiceEndpoints.CreateEmpty();
+            _portal.SetAddress(endpoints.Resolve(CompanionService.Portal));
+            if (_mode == Mode.Account) _accountPage.Open();
         }
 
         /// <summary>

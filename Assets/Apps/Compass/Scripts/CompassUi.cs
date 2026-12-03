@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using Companion.Core.Auth;
 using Companion.Core.Devices;
 using Companion.Core.UI;
 using UnityEngine;
@@ -40,6 +39,9 @@ namespace Companion.Apps.Compass
             public string Caption;
 
             public bool HasPicture => Picture != null || PictureExpected;
+
+            /// <summary>The icon before the title (the account page's); none by default.</summary>
+            public UiIcon TitleIcon = UiIcon.None;
         }
 
         /// <summary>The panel's size with nothing that needs more room; a long list or body makes it taller, never narrower.</summary>
@@ -66,13 +68,6 @@ namespace Companion.Apps.Compass
         public const float LargePictureMaxMm = 300f;
         private const float CaptionHeight = 40f;
 
-        /// <summary>
-        /// The sign-in page's measurements on this panel (canvas units, mm, read from 1.1 m): 40 mm buttons 8 mm apart, 16 mm
-        /// body text (about 0.8 degrees there), and the code in 40 mm letters, so the QR code gets about 120 mm of the 288 mm
-        /// content and the text beside it still fits.
-        /// </summary>
-        public static readonly AccountPage.Metrics AccountMetrics = new AccountPage.Metrics(40f, 8f, 20, 26f, 10f, 16, 24, 40);
-
         private readonly WorldPanel _panel;
         private readonly RectTransform _list;
         private readonly RectTransform _actions;
@@ -81,7 +76,6 @@ namespace Companion.Apps.Compass
         private readonly Image _pictureFrame;
         private readonly RawImage _picture;
         private readonly Text _caption;
-        private AccountPage _account;
         private int _rows;
         private int _actionCount;
         private float _statusHeight = StatusHeight;
@@ -89,9 +83,6 @@ namespace Companion.Apps.Compass
         private bool _pictureLarge;
 
         public WorldPanel Panel => _panel;
-
-        /// <summary>The sign-in page, once Settings opened it (null before).</summary>
-        public AccountPage AccountPage => _account;
 
         /// <summary>The list's buttons and the action row's, in order (tests press them and check where they are).</summary>
         public RectTransform List => _list;
@@ -185,9 +176,8 @@ namespace Companion.Apps.Compass
         public void Show(Screen screen)
         {
             ScreenVersion++;
-            if (_account != null) _account.SetVisible(false);
             ShowScreenParts(true);
-            _panel.SetTitleIcon(UiIcon.None);
+            _panel.SetTitleIcon(screen.TitleIcon);
             _panel.Title.text = screen.Title;
             _panel.Body.text = screen.Body ?? string.Empty;
             Fill(_list, screen.List, 18, screen.Checked);
@@ -344,33 +334,7 @@ namespace Companion.Apps.Compass
         private static void Place(RectTransform rect, float bottom, float height) =>
             WorldUi.Stretch(rect, Vector2.zero, new Vector2(1f, 0f), new Vector2(0f, bottom), new Vector2(0f, bottom + height));
 
-        /// <summary>
-        /// Shows core's sign-in page in place of the screen (made the first time) and starts the sign-in.
-        /// <paramref name="closed"/> runs when its Cancel or Back is pressed.
-        /// </summary>
-        public AccountPage ShowAccount(CompanionAccount account, Action closed)
-        {
-            ScreenVersion++;
-            if (_account == null)
-            {
-                _account = AccountPage.Create(_panel.Content, _panel.Theme, AccountMetrics, account);
-                _account.Closed += () => _accountClosed?.Invoke();
-                // "Companion Account" once signed in, "Sign in to Companion" until then, as the page changes.
-                _account.TitleTarget = _panel.Title;
-            }
-            _accountClosed = closed;
-            ShowScreenParts(false);
-            // The page is measured for the panel's own size (its 288 mm content), whatever the last screen needed.
-            SetHeight(PanelMm.y);
-            _panel.Title.text = _account.PageTitle;
-            _panel.SetTitleIcon(UiIcon.Account);
-            _account.Open();
-            return _account;
-        }
-
-        private Action _accountClosed;
-
-        /// <summary>The screen's own body, status, picture, list and actions: hidden while the sign-in page shows.</summary>
+        /// <summary>The screen's own body, status, picture, list and actions: shown with each screen.</summary>
         private void ShowScreenParts(bool visible)
         {
             _panel.Body.gameObject.SetActive(visible);

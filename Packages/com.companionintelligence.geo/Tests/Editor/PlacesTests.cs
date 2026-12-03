@@ -213,24 +213,152 @@ namespace Companion.Geo.Tests
         }
 
         [Test]
-        public void TheMemoriesRequestCarriesCompasssDocumentAndTheBox()
+        public void ThePlacesAndThePinsAreAskedForInSeparateDocuments()
         {
-            string body = CiServerMemories.BuildMemoriesRequest(37.8047, -122.443, 2000, new DateTime(2025, 11, 25, 0, 0, 0, DateTimeKind.Utc), 500, 0);
-            JsonNode root = JsonText.Parse(body);
-            Assert.AreEqual(CiServerMemories.MemoriesQuery, root["query"].AsString());
-            JsonNode v = root["variables"];
+            // One document per root field: Memory refuses a whole document when one field is outside what the sign-in may
+            // read, and a read-only Portal sign-in may read placesNear but not mapPins.
+            JsonNode places = JsonText.Parse(CiServerMemories.BuildPlacesRequest(37.8047, -122.443, 2000, 500));
+            Assert.AreEqual(CiServerMemories.PlacesQuery, places["query"].AsString());
+            StringAssert.Contains("placesNear(", CiServerMemories.PlacesQuery);
+            StringAssert.DoesNotContain("mapPins", CiServerMemories.PlacesQuery);
+            JsonNode v = places["variables"];
             Assert.AreEqual(37.8047, v["lat"].AsDouble());
             Assert.AreEqual(-122.443, v["lon"].AsDouble());
             Assert.AreEqual(2000, v["radiusMeters"].AsDouble());
+            Assert.AreEqual(200, v["placeLimit"].AsInt(), "placesNear clamps to 200");
+            Assert.IsTrue(v["bbox"].IsMissing, "the places document declares no box");
+
+            string body = CiServerMemories.BuildPinsRequest(37.8047, -122.443, 2000, new DateTime(2025, 11, 25, 0, 0, 0, DateTimeKind.Utc), null, null, 0);
+            JsonNode pins = JsonText.Parse(body);
+            Assert.AreEqual(CiServerMemories.PinsQuery, pins["query"].AsString());
+            StringAssert.Contains("mapPins(", CiServerMemories.PinsQuery);
+            StringAssert.DoesNotContain("placesNear", CiServerMemories.PinsQuery);
+            v = pins["variables"];
             GeoBox box = Geodesy.BoundingBox(37.8047, -122.443, 2000);
             Assert.AreEqual(box.MinLon, v["bbox"][0].AsDouble());
             Assert.AreEqual(box.MinLat, v["bbox"][1].AsDouble());
             Assert.AreEqual(box.MaxLon, v["bbox"][2].AsDouble());
             Assert.AreEqual(box.MaxLat, v["bbox"][3].AsDouble());
             Assert.AreEqual("2025-11-25T00:00:00.000Z", v["startTime"].AsString());
-            Assert.AreEqual(200, v["placeLimit"].AsInt(), "placesNear clamps to 200");
             Assert.AreEqual(1, v["pinLimit"].AsInt());
-            Assert.AreEqual(JsonKind.Null, JsonText.Parse(CiServerMemories.BuildMemoriesRequest(0, 0, 10, null))["variables"]["startTime"].Kind);
+            Assert.IsTrue(v["lat"].IsMissing, "the pins document declares no centre");
+            Assert.AreEqual(JsonKind.Null, JsonText.Parse(CiServerMemories.BuildPinsRequest(0, 0, 10))["variables"]["startTime"].Kind);
+            Assert.AreEqual(CiServerMemories.PinLimit, JsonText.Parse(CiServerMemories.BuildPinsRequest(0, 0, 10))["variables"]["pinLimit"].AsInt());
+        }
+
+        [Test]
+        public void ThePinsSearchAsksForEventsWithALocationInTheBox_NewestFirst()
+        {
+            var start = new DateTime(2025, 11, 25, 0, 0, 0, DateTimeKind.Utc);
+            JsonNode r = JsonText.Parse(CiServerMemories.BuildPinsSearchRequest(37.8047, -122.443, 2000, start, start.AddDays(1), new[] { "photo" }, 500));
+            Assert.AreEqual(CiServerMemories.PinsSearchQuery, r["query"].AsString());
+            StringAssert.Contains("search(input: $input)", CiServerMemories.PinsSearchQuery);
+            StringAssert.Contains("locationCoordinates", CiServerMemories.PinsSearchQuery);
+            JsonNode input = r["variables"]["input"];
+            Assert.AreEqual("event", input["includeTypes"][0].AsString());
+            Assert.AreEqual(1, input["includeTypes"].Count);
+            Assert.IsTrue(input["hasLocation"].AsBool(false), "Memory's history scope takes a search only with hasLocation: true");
+            GeoBox box = Geodesy.BoundingBox(37.8047, -122.443, 2000);
+            Assert.AreEqual(box.MinLon, input["bbox"][0].AsDouble());
+            Assert.AreEqual(box.MaxLat, input["bbox"][3].AsDouble());
+            Assert.AreEqual("2025-11-25T00:00:00.000Z", input["startTime"].AsString());
+            Assert.AreEqual("2025-11-26T00:00:00.000Z", input["endTime"].AsString());
+            Assert.AreEqual("photo", input["eventTypes"][0].AsString());
+            Assert.AreEqual("time", input["sortBy"].AsString());
+            Assert.AreEqual("desc", input["sortOrder"].AsString());
+            Assert.AreEqual(CiServerMemories.PinSearchLimit, input["first"].AsInt(), "a search page holds at most 100");
+
+            JsonNode bare = JsonText.Parse(CiServerMemories.BuildPinsSearchRequest(0, 0, 10))["variables"]["input"];
+            Assert.IsTrue(bare["startTime"].IsMissing && bare["endTime"].IsMissing && bare["eventTypes"].IsMissing,
+                "no time range or kinds: none sent, rather than nulls the input may not take");
+            Assert.IsTrue(bare["shareToken"].IsMissing, "a share token is never sent: the history scope refuses one");
+        }
+
+        [Test]
+        public void APinsSearchAnswerBecomesTheSameMemoriesAsMapPins()
+        {
+            const string answer = @"{""data"":{""search"":{""totalCount"":250,""pageInfo"":{""hasNextPage"":true},""edges"":[
+                {""node"":{""id"":""e/1"",""title"":""Picnic"",""startTime"":""2024-06-03T18:30:00Z"",""endTime"":null,""eventType"":""photo"",
+                    ""locationName"":""Park"",""locationCoordinates"":{""type"":""Point"",""coordinates"":[-122.44,37.80]},""timeSource"":""exif""}},
+                {""node"":{""id"":""e2"",""title"":null,""startTime"":""2025-01-01T00:00:00Z"",""eventType"":""checkin"",""locationName"":""Cafe"",
+                    ""locationCoordinates"":{""type"":""Point"",""coordinates"":[-122.45,37.81]},""timeSource"":""ingest""}},
+                {""node"":{""id"":""e3"",""title"":""Nowhere"",""locationCoordinates"":null}},
+                {""node"":{}}
+            ]}}}";
+            MemoriesResult result = CiServerMemories.ParsePinsSearch(answer, "https://memory.example");
+            Assert.IsTrue(result.Ok, result.Error);
+            Assert.AreEqual(2, result.Places.Count, "only events with a point are pins");
+            Assert.AreEqual(250, result.TotalPins);
+            Assert.IsTrue(result.Truncated, "more pages: say the pins were cut");
+
+            Place picnic = result.Places.Single(p => p.Id == "ciserver_event_e/1");
+            Assert.AreEqual("Picnic", picnic.Name);
+            Assert.AreEqual(37.80, picnic.LatitudeDeg, 1e-9, "GeoJSON is [lon, lat]");
+            Assert.AreEqual(-122.44, picnic.LongitudeDeg, 1e-9);
+            Assert.AreEqual("photo · 3 Jun 2024", picnic.Description);
+            Assert.AreEqual(PlaceSource.Memory, picnic.Source);
+            Assert.AreEqual("https://memory.example/events/e%2F1", picnic.Url);
+
+            Place cafe = result.Places.Single(p => p.Id == "ciserver_event_e2");
+            Assert.AreEqual("Cafe", cafe.Name);
+            Assert.IsTrue(cafe.LowConfidence);
+            Assert.AreEqual("checkin · date unknown", cafe.Description);
+
+            MemoriesResult whole = CiServerMemories.ParsePinsSearch(
+                @"{""data"":{""search"":{""totalCount"":1,""pageInfo"":{""hasNextPage"":false},""edges"":[{""node"":{""id"":""a"",
+                    ""locationCoordinates"":{""type"":""Point"",""coordinates"":[1,2]}}}]}}}");
+            Assert.IsFalse(whole.Truncated);
+            Assert.AreEqual(1, whole.TotalPins);
+
+            MemoriesResult refused = CiServerMemories.ParsePinsSearch(
+                @"{""errors"":[{""message"":""Unauthorized"",""extensions"":{""code"":""UNAUTHENTICATED""}}],""data"":null}");
+            Assert.IsTrue(refused.IsUnauthenticated);
+            Assert.AreEqual(0, refused.Places.Count);
+            Assert.IsFalse(CiServerMemories.ParsePinsSearch("<html>").Ok);
+        }
+
+        [Test]
+        public void EachHalfOfTheMemoriesParsesAlone_AndTheyCombine()
+        {
+            const string placesOnly = @"{""data"":{""places"":[{""distanceMeters"":5,""place"":{""id"":""p"",""name"":""Home"",""latitude"":1,""longitude"":2}}]}}";
+            MemoriesResult places = CiServerMemories.ParseMemories(placesOnly, "https://memory.example");
+            Assert.IsTrue(places.Ok, places.Error);
+            Assert.AreEqual(1, places.Places.Count);
+            Assert.AreEqual(0, places.TotalPins);
+            Assert.IsFalse(places.Truncated);
+
+            const string forbidden = @"{""errors"":[{""message"":""This sign-in can only read history, places and photos, not mapPins."",
+                ""extensions"":{""code"":""FORBIDDEN""}}],""data"":null}";
+            MemoriesResult pins = CiServerMemories.ParseMemories(forbidden, "https://memory.example");
+            Assert.IsTrue(pins.IsForbidden);
+            Assert.IsFalse(pins.IsUnauthenticated);
+
+            MemoriesResult both = MemoriesResult.Combine(places, pins);
+            Assert.AreEqual(1, both.Places.Count, "the places survive the pins' refusal");
+            Assert.IsFalse(both.Ok);
+            StringAssert.Contains("mapPins", both.Error);
+            Assert.AreEqual("FORBIDDEN", both.ErrorCode);
+
+            MemoriesResult fine = MemoriesResult.Combine(places, CiServerMemories.ParseMemories(MemoriesAnswer));
+            Assert.IsTrue(fine.Ok);
+            Assert.AreEqual(1 + 5, fine.Places.Count, "every place of both answers");
+            Assert.AreEqual(412, fine.TotalPins);
+            Assert.IsTrue(fine.Truncated);
+            Assert.AreSame(places, MemoriesResult.Combine(places, null));
+        }
+
+        [Test]
+        public void ARefusedTokenIsSeenInTheBody_NotOnlyInTheStatus()
+        {
+            Assert.IsTrue(CiServerMemories.SaysUnauthenticated(
+                @"{""errors"":[{""message"":""Unauthorized"",""extensions"":{""code"":""UNAUTHENTICATED""}}],""data"":null}"));
+            Assert.IsTrue(CiServerMemories.SaysUnauthenticated(
+                @"{""errors"":[{""message"":""x""},{""message"":""Unauthorized"",""extensions"":{""code"":""UNAUTHENTICATED""}}]}"), "any error");
+            Assert.IsFalse(CiServerMemories.SaysUnauthenticated(
+                @"{""errors"":[{""message"":""no"",""extensions"":{""code"":""FORBIDDEN""}}],""data"":null}"), "outside the scope is not a bad token");
+            Assert.IsFalse(CiServerMemories.SaysUnauthenticated(@"{""data"":{""places"":[]}}"));
+            Assert.IsFalse(CiServerMemories.SaysUnauthenticated(null));
+            Assert.IsFalse(CiServerMemories.SaysUnauthenticated("Unauthorized"));
         }
 
         [Test]
@@ -264,6 +392,8 @@ namespace Companion.Geo.Tests
             Assert.IsNull(CiServerMemories.NormalizeServerUrl("ftp://memory.example"));
             Assert.IsNull(CiServerMemories.NormalizeServerUrl(""));
             Assert.AreEqual("https://m.example/graphql", CiServerMemories.GraphqlUrl("https://m.example/"));
+            Assert.AreEqual("https://m.example/api/graphql", CiServerMemories.GatewayGraphqlUrl("https://m.example/"),
+                "behind Memory's gateway, /graphql is the web app");
             JsonNode login = JsonText.Parse(CiServerMemories.BuildLoginBody("li\"am", "p\\w"));
             Assert.AreEqual("li\"am", login["username"].AsString());
             Assert.AreEqual("p\\w", login["password"].AsString());

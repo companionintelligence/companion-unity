@@ -172,7 +172,7 @@ namespace Companion.Geo.History
             sb.Append("{\"query\":").Append(JsonText.Quote(HereBeforeQuery));
             sb.Append(",\"variables\":{\"input\":{");
             sb.Append("\"includeTypes\":[\"event\"],\"hasLocation\":true");
-            sb.Append(",\"bbox\":").Append(BoxJson(box));
+            sb.Append(",\"bbox\":").Append(CiServerMemories.BoxJson(box));
             sb.Append(",\"sortBy\":\"time\",\"sortOrder\":\"desc\"");
             sb.Append(",\"first\":").Append(ClampPage(first).ToString(CultureInfo.InvariantCulture));
             sb.Append("}");
@@ -197,7 +197,7 @@ namespace Companion.Geo.History
             sb.Append(",\"variables\":{\"input\":{");
             sb.Append("\"query\":").Append(JsonText.Quote(query ?? string.Empty));
             sb.Append(",\"prefix\":true,\"includeTypes\":[\"event\"],\"hasLocation\":true");
-            sb.Append(",\"bbox\":").Append(BoxJson(box));
+            sb.Append(",\"bbox\":").Append(CiServerMemories.BoxJson(box));
             if (startUtc.HasValue) sb.Append(",\"startTime\":").Append(JsonText.Quote(CiServerMemories.IsoUtc(startUtc.Value)));
             if (endUtc.HasValue) sb.Append(",\"endTime\":").Append(JsonText.Quote(CiServerMemories.IsoUtc(endUtc.Value)));
             if (eventTypes != null) sb.Append(",\"eventTypes\":").Append(CiServerMemories.StringList(eventTypes));
@@ -437,10 +437,6 @@ namespace Companion.Geo.History
             CiServerMemories.TryReadErrors(root, out string message, out string code);
             return new MemoryAnswer<T>(value, message, code);
         }
-
-        private static string BoxJson(GeoBox box) =>
-            "[" + JsonText.Number(box.MinLon) + "," + JsonText.Number(box.MinLat) + "," + JsonText.Number(box.MaxLon) + "," +
-            JsonText.Number(box.MaxLat) + "]";
 
         private static int ClampPage(int first) => Math.Max(1, Math.Min(MaxPageSize, first));
 

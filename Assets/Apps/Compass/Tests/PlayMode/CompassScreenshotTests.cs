@@ -47,7 +47,7 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             _settings = new MemorySettingsStore();
             ConfigOverrides.Store = _settings;
             ConfigOverrides.EnvironmentReader = _ => null;
-            CompanionAccount.TransportForTests = new FakeSignInServer();
+            CompassApp.PortalTransportForTests = new FakePortal();
             _server = new FakeMemoryServer();
             GeoWeb.TransportForTests = _server;
             PhotoViewer.OpenUrl = _ => { };
@@ -75,7 +75,7 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             QuestInputDriver.DestroyEventSystems();
             GeoWeb.TransportForTests = null;
             PhotoViewer.OpenUrl = Application.OpenURL;
-            CompanionAccount.TransportForTests = null;
+            CompassApp.PortalTransportForTests = null;
             ConfigOverrides.ResetToDefaults();
             if (_written.Count > 0) Debug.Log("[CompassScreenshots] wrote " + _written.Count + " pictures:\n" + string.Join("\n", _written));
             base.TearDown();

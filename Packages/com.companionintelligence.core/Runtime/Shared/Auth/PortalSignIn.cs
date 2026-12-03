@@ -41,18 +41,19 @@ namespace Companion.Core.Auth
     /// <c>invalid_client</c> when the refresh token was used, ran out or was revoked, or the Memory picked for it is no
     /// longer the person's.</item>
     /// </list>
-    /// <para><b>The tokens</b> are kept per Portal origin and app (client id) in a <see cref="SettingsSignInStore"/>:
-    /// PlayerPrefs on a device, plain text. Each refresh token works once: a renewal keeps the new pair before the new
-    /// access token is handed out, only one renewal runs at a time (callers who need one meanwhile wait for the same
-    /// answer), and a caller who stops waiting does not abort it, since the Portal may already have spent the old refresh
-    /// token. The access token is renewed when it has <see cref="RefreshMarginSeconds"/> left, on this device's wall clock.
+    /// <para><b>The tokens</b> are kept per Portal origin and app (client id) in the store <see cref="SignInStores"/> gives:
+    /// the iOS Keychain on an iPhone, PlayerPrefs (plain text) elsewhere. Each refresh token works once: a renewal keeps the
+    /// new pair before the new access token is handed out, only one renewal runs at a time (callers who need one meanwhile
+    /// wait for the same answer), and a caller who stops waiting does not abort it, since the Portal may already have spent
+    /// the old refresh token. The access token is renewed when it has <see cref="RefreshMarginSeconds"/> left, on this
+    /// device's wall clock.
     /// Its email, name and audience are read from its claims, without checking its signature: Companion Memory checks it.</para>
     /// <para><b>Driving it.</b> The page drives <see cref="SignIn"/> (Begin, NewCode, Cancel, the code and its QR address);
     /// <see cref="Tick"/> runs each frame while a code is shown; <see cref="SignOut"/> drops both tokens. Memory calls use
     /// <see cref="GetAccessTokenAsync"/> and, after a 401, <see cref="RenewAfterUnauthorizedAsync(string, CancellationToken)"/>.
     /// Call everything from the main thread. A reply is handled, and the task given out completes, on the thread that
     /// completes the request: the main thread with UnityHttpTransport, at once for a test's completed task. Nothing moves to
-    /// the thread pool, since the settings store is PlayerPrefs. No token is ever logged or put in a message.</para>
+    /// the thread pool, since the store is PlayerPrefs or the Keychain. No token is ever logged or put in a message.</para>
     /// </summary>
     public sealed class PortalSignIn : IBearerTokenSource
     {
@@ -91,7 +92,8 @@ namespace Companion.Core.Auth
         /// <summary>
         /// A Portal sign-in for <paramref name="clientId"/> (<see cref="DeviceClientIds"/>) on the Portal at
         /// <paramref name="portal"/>, keeping its tokens on <paramref name="settings"/> under the Portal's origin and the
-        /// client id (null: <see cref="ConfigOverrides.Store"/>, PlayerPrefs in the player). An invalid address keeps nothing
+        /// client id (null: on the device's own, as <see cref="SignInStores.For"/> gives it: the Keychain on an iPhone,
+        /// <see cref="ConfigOverrides.Store"/> elsewhere, PlayerPrefs in the player). An invalid address keeps nothing
         /// and reports <see cref="DeviceSignInProblem.NoServer"/>. <paramref name="clockMs"/> is a monotonic clock for the
         /// code's polls (a Stopwatch's by default); <paramref name="unixTimeMs"/> the wall clock in Unix milliseconds for the
         /// tokens' expiry (the system's by default).
@@ -102,7 +104,7 @@ namespace Companion.Core.Auth
             _transport = transport ?? throw new ArgumentNullException(nameof(transport));
             if (string.IsNullOrWhiteSpace(clientId)) throw new ArgumentException("A client id is needed.", nameof(clientId));
             _unixTimeMs = unixTimeMs ?? (() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
-            _store = (ISignInStore)SettingsSignInStore.For(settings, clientId.Trim(), portal) ?? new MemorySignInStore();
+            _store = SignInStores.For(settings, clientId.Trim(), portal) ?? new MemorySignInStore();
             SignIn = new DeviceSignIn(transport, _store, clientId, portal, deviceName, devicePlatform, clockMs, DeviceSignInEndpoints.Portal, _unixTimeMs);
             SignIn.Changed += () => Changed?.Invoke();
             _logPrefix = "[portal sign-in] " + SignIn.ClientId + ": ";

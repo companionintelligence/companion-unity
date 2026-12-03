@@ -9,6 +9,9 @@ Reads what a matrix or gate run left in <out-dir> (only the named stems, such as
   (CompanionGeoLocation) or link CoreLocation, only Compass's Info.plist may carry a location purpose string, and
   Compass's must have all three. Only Scan's may name the capture plug-in (CompanionCapture: a scan's background time,
   camera authorization and thermal state), and Scan's must. Only the avatar's may carry a microphone purpose string.
+  Every product's must name core's Keychain plug-in (CompanionKeychain: where the sign-in tokens are kept on an iPhone),
+  and its UnityFramework/PrivacyInfo.xcprivacy must declare the plug-in's read of NSUserDefaults (UserDefaults, CA92.1),
+  which Unity merges in from the plug-in's own CompanionKeychain.xcprivacy.
 - Android, the permissions in companion-<product>-<device>.build.json (aapt2, written by the builder): only Compass
   asks for location, and Compass asks for fine and coarse location. Only the avatar may ask for RECORD_AUDIO.
 
@@ -24,6 +27,11 @@ import sys
 
 GEO_PLUGIN = "CompanionGeoLocation"
 CAPTURE_PLUGIN = "CompanionCapture"
+KEYCHAIN_PLUGIN = "CompanionKeychain"
+# The required-reason API the Keychain plug-in uses (it lists the sessions an older build left in NSUserDefaults), and the
+# reason it gives: values this app alone reads and writes.
+USER_DEFAULTS = "NSPrivacyAccessedAPICategoryUserDefaults"
+USER_DEFAULTS_REASON = "CA92.1"
 LOCATION_KEYS = ("NSLocationWhenInUseUsageDescription", "NSLocationAlwaysAndWhenInUseUsageDescription",
                  "NSLocationAlwaysUsageDescription", "NSLocationUsageDescription")
 MICROPHONE_KEY = "NSMicrophoneUsageDescription"
@@ -31,6 +39,15 @@ LOCATION_PERMISSIONS = ("android.permission.ACCESS_FINE_LOCATION", "android.perm
                         "android.permission.ACCESS_BACKGROUND_LOCATION")
 COMPASS_PERMISSIONS = ("android.permission.ACCESS_FINE_LOCATION", "android.permission.ACCESS_COARSE_LOCATION")
 RECORD_AUDIO = "android.permission.RECORD_AUDIO"
+
+
+def declared_reasons(manifest, api_type):
+    """The reasons a privacy manifest (its plist, read) gives for one required-reason API type."""
+    reasons = []
+    for entry in (manifest or {}).get("NSPrivacyAccessedAPITypes") or []:
+        if isinstance(entry, dict) and entry.get("NSPrivacyAccessedAPIType") == api_type:
+            reasons += [r for r in entry.get("NSPrivacyAccessedAPITypeReasons") or [] if isinstance(r, str)]
+    return reasons
 
 
 def check_ios(project_dir, product):
@@ -85,6 +102,29 @@ def check_ios(project_dir, product):
             problems.append("Libraries/ holds %s" % ", ".join(os.path.relpath(p, project_dir) for p in capture_files))
     if microphone and product != "avatar":
         problems.append("Info.plist carries %s" % MICROPHONE_KEY)
+    # Every product signs in, and on an iPhone keeps its tokens in the Keychain through core's plug-in.
+    keychain_lines = sum(1 for line in pbxproj.splitlines() if KEYCHAIN_PLUGIN + ".mm" in line)
+    keychain_files = glob.glob(os.path.join(project_dir, "Libraries", "**", KEYCHAIN_PLUGIN + ".mm"), recursive=True)
+    if keychain_lines == 0:
+        problems.append("its project does not name %s.mm" % KEYCHAIN_PLUGIN)
+    if not keychain_files:
+        problems.append("Libraries/ has no %s.mm" % KEYCHAIN_PLUGIN)
+    # The plug-in reads NSUserDefaults from inside UnityFramework, whose own manifest declares only file timestamps: without
+    # the plug-in's reason merged in, App Store Connect refuses the upload (ITMS-91053).
+    manifest_path = os.path.join(project_dir, "UnityFramework", "PrivacyInfo.xcprivacy")
+    user_defaults = []
+    if not os.path.isfile(manifest_path):
+        problems.append("UnityFramework/ has no PrivacyInfo.xcprivacy")
+    else:
+        try:
+            with open(manifest_path, "rb") as f:
+                user_defaults = declared_reasons(plistlib.load(f), USER_DEFAULTS)
+        except Exception as e:  # a manifest Apple could not read either
+            problems.append("UnityFramework/PrivacyInfo.xcprivacy is not a property list (%s)" % e)
+        else:
+            if USER_DEFAULTS_REASON not in user_defaults:
+                problems.append("UnityFramework/PrivacyInfo.xcprivacy does not declare %s with %s (%s.mm reads NSUserDefaults)"
+                                % (USER_DEFAULTS, USER_DEFAULTS_REASON, KEYCHAIN_PLUGIN))
 
     seen = "%s %s, %s %s, CoreLocation %s, location text %s, microphone text %s" % (
         GEO_PLUGIN, "named on %d lines" % geo_lines if geo_lines else "absent",
@@ -92,6 +132,8 @@ def check_ios(project_dir, product):
         "linked" if core_location else "absent",
         ", ".join(location_keys) if location_keys else "none",
         "yes" if microphone else "none")
+    seen += ", %s %s, user defaults %s" % (KEYCHAIN_PLUGIN, "named on %d lines" % keychain_lines if keychain_lines else "absent",
+                                           ", ".join(user_defaults) if user_defaults else "undeclared")
     return problems, seen
 
 

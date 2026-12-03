@@ -456,7 +456,7 @@ namespace Companion.Build
 
             /// <summary>
             /// Records which product-only native plug-ins the iOS build's Xcode project names, and fails the build when it
-            /// names another product's or lacks its own (<see cref="ProductPlugins.CheckXcodeProject"/>).
+            /// names another product's, lacks its own, or lacks one every product carries (<see cref="ProductPlugins.CheckXcodeProject"/>).
             /// </summary>
             public void CheckProductPlugins(string xcodeProjectDir, CompanionProduct buildProduct)
             {

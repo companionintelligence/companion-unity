@@ -127,14 +127,21 @@ kept out of the others' builds:
   background time for uploads, camera authorization and thermal state). `ProductPluginGuard` stops any build when a
   listed plug-in has lost its constraint. Every iOS build checks its Xcode project too: the build fails when it names
   another product's plug-in or lacks its own (`productPlugins` in the build record; `ProductPluginTests`).
+  Core's `Plugins/iOS/CompanionKeychain.mm`, where every app keeps its sign-in tokens on an iPhone, is the other kind
+  (`ProductPlugins.EveryProduct`): it carries no define constraint, the guard stops a build when it has gained one, and
+  an iOS build whose Xcode project lacks it fails. Its privacy manifest, `CompanionKeychain.xcprivacy` (it reads
+  NSUserDefaults: UserDefaults, CA92.1), is listed there too: the guard checks its import settings the same way, and
+  Unity merges it into `UnityFramework/PrivacyInfo.xcprivacy` rather than naming it in the Xcode project.
 - **Purpose strings and permissions.** iOS: the location text is Compass's only and the microphone text the avatar's
   only (`UsageText`). Android: Compass's build hooks add the location permissions, and `ProductPermissionPatcher`
   removes RECORD_AUDIO from Scan and Compass.
 
 `tools/check-isolation.py <out-dir>` reads the artifacts of a run and fails when a product carries another's
-plug-in (the geo plug-in outside Compass, the capture plug-in outside Scan), purpose string or permission, or when
-Compass or Scan lacks its own plug-in (`tools/test_check_isolation.py`). `tools/build-matrix.sh` runs it on the whole
-matrix and `tools/gate.sh` on the gate's build, and both run `tools/test_check_isolation.py`, which needs no build.
+plug-in (the geo plug-in outside Compass, the capture plug-in outside Scan), purpose string or permission, when
+Compass or Scan lacks its own plug-in, when any product lacks the Keychain plug-in, or when an iOS build's
+`UnityFramework/PrivacyInfo.xcprivacy` lacks UserDefaults with CA92.1, the Keychain plug-in's reason
+(`tools/test_check_isolation.py`). `tools/build-matrix.sh` runs it on the whole matrix and `tools/gate.sh` on the
+gate's build, and both run `tools/test_check_isolation.py`, which needs no build.
 
 ## Scenes
 

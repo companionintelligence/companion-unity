@@ -9,11 +9,12 @@ namespace Companion.Core.Auth
 {
     /// <summary>
     /// An app's Companion Account on its identity server: a Scan-server <see cref="DeviceSignIn"/> or renewable CI Portal
-    /// <see cref="PortalSignIn"/> for the app's client id (<see cref="DeviceClientIds"/>), ticked every frame, with the token kept per app and
-    /// server origin in the settings store (PlayerPrefs; <see cref="SettingsSignInStore"/>). It lives on the app's own
-    /// object, so polling goes on while the sign-in page is hidden (a hand panel put away). Core's <c>AccountPage</c> shows it.
+    /// <see cref="PortalSignIn"/> for the app's client id (<see cref="DeviceClientIds"/>), ticked every frame, with the token
+    /// kept per app and server origin where <see cref="SignInStores"/> says (the iOS Keychain on an iPhone, PlayerPrefs
+    /// elsewhere), or on the store <see cref="SetPortalServer"/> is given. It lives on the app's own object, so polling goes
+    /// on while the sign-in page is hidden (a hand panel put away). Core's <c>AccountPage</c> shows it.
     /// <para>Portal sessions renew through OAuth. Scan-server tokens are exposed only to their issuing server through
-    /// <see cref="TokenFor"/>.</para>
+    /// <see cref="TokenFor"/>, never to another service.</para>
     /// </summary>
     [DisallowMultipleComponent]
     public sealed class CompanionAccount : MonoBehaviour
@@ -95,7 +96,8 @@ namespace Companion.Core.Auth
                 SignIn.Cancel();
             }
             Server = server;
-            SignIn = new DeviceSignIn(Transport, SettingsSignInStore.For(null, ClientId, url), ClientId, url, SystemInfo.deviceModel,
+            // On an iPhone this also moves a token an older build kept in PlayerPrefs into the Keychain.
+            SignIn = new DeviceSignIn(Transport, SignInStores.For(null, ClientId, url), ClientId, url, SystemInfo.deviceModel,
                                       SystemInfo.operatingSystem, ClockForTests);
             SignIn.Changed += OnSignInChanged;
             if (validate && SignIn.HasToken) SignIn.ValidateStoredSession();
@@ -178,7 +180,7 @@ namespace Companion.Core.Auth
         {
             if (!server.IsUsable || _portalSignIn != null) return null;
             if (SignIn != null && SignIn.Enabled == false && SettingsSignInStore.OriginOf(SignIn.Server) == SettingsSignInStore.OriginOf(server.Url)) return null;
-            return SettingsSignInStore.TokenFor(null, ClientId, server.Url);
+            return SignInStores.TokenFor(null, ClientId, server.Url);
         }
 
         private static IHttpTransport Transport => TransportForTests ?? (s_transport ?? (s_transport = new UnityHttpTransport()));

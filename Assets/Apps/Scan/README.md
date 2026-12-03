@@ -91,16 +91,18 @@ list to revoke). Settings shows the account's state in a line.
   (`ScanServerTokenTests`, capture package).
 - **Sign-in off** (`{"enabled": false}`): the page says the server needs no sign-in, and requests go without a token,
   as before.
-- **Kept per server:** the token is kept in PlayerPrefs for this app and the server's origin, so it never goes to
-  another server; changing the address in Settings switches to that server's sign-in. At start a kept token is checked
-  with `GET /authenticate/whoami`, and a 401 or 403 drops it.
+- **Kept per server:** the token is kept for this app and the server's origin (in the Keychain on an iPhone, in
+  PlayerPrefs elsewhere; see the core package's README), so it never goes to another server; changing the address in
+  Settings switches to that server's sign-in. At start a kept token is checked with `GET /authenticate/whoami`, and a
+  401 or 403 drops it.
 - **Scans that wait for a sign-in:** the finalize of a scan an earlier run left unfinalized is sent again at each
   launch, and a 401 or 403 uses up none of its tries. A sign-in made here (a code approved) sends it again at once
   (`ScanCapture.RetryPendingNow`), not at the next launch, and with it the keyframes a 401 or 403 left waiting on the
-  device, and the deletes of a withdrawal the server refused for want of a sign-in. A kept token checked at start is no such sign-in, since the
-  launch's retry carried it, and neither is the sign-in a change of server brings (that server's kept token, checked at
-  once): changing the server in Settings retries that server's scans by itself, and a code approved there afterwards
-  sends them again as here (`ScanApp.SignInWatch`; `ScanSignInRetryTests`, and `ScanAccountPageTests` in PlayMode).
+  device, and the deletes of a withdrawal the server refused for want of a sign-in. A kept token checked at start is
+  no such sign-in, since the launch's retry carried it, and neither is the sign-in a change of server brings (that
+  server's kept token, checked at once): changing the server in Settings retries that server's scans by itself, and a
+  code approved there afterwards sends them again as here (`ScanApp.SignInWatch`; `ScanSignInRetryTests`, and
+  `ScanAccountPageTests` in PlayMode).
 
 Compass and Avatar have the same page in their settings, against this Scan server's address, but send the token
 nowhere: their own servers (Companion Memory, the LLM and speech) do not take it.

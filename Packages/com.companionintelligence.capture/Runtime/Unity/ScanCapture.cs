@@ -200,6 +200,11 @@ namespace Companion.Capture
                 if (_arDepth.Active) Debug.Log("[scan] " + _arDepth.Summary);
                 _arDepth.SetActive(false);
             }
+            if (_pose != null && _pose.UnsetPoses > 0)
+            {
+                Debug.Log("[scan] the AR camera had no pose yet in " + _pose.UnsetPoses +
+                          " frames while its session said it was tracking: no keyframe was taken with one");
+            }
             _lastSessionId = _sessionId;
             _lastWasLocal = _local != null;
             Changed?.Invoke();

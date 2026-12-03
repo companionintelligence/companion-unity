@@ -110,6 +110,10 @@ it shows a web one:
   Grounding DINO's `/detect`.
 
 `DetectionPinner` takes the keyframes a `ScanCapture` sends, one detection request at a time and at most one every 2 s.
+On a phone or tablet it looks only at a keyframe whose depth map is at least a quarter measured (`DetectorDepthWait`):
+ARCore's first maps after Start hold none, and on a Galaxy Tab S9 Ultra the first measured one came 2 to 10 s after
+Start. After 15 s without one it takes the keyframe on offer anyway, and where no depth is expected it never waits. The
+scan itself does not wait.
 Each box becomes a ray from the camera's pose through its centre. On a phone or tablet the keyframe carries its own depth
 map (`CapturedFrame.Depth`), and `DepthPlacement` places the box from it first: the 30th percentile of the measured depths in
 the middle of the box (the whole box when the middle has too little), along the ray, as `placement: depth`. Otherwise, or

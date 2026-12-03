@@ -100,6 +100,20 @@ namespace Companion.Capture.Tests
         }
 
         [Test]
+        public void TheMeasuredShare_IsTheShareOfSamplesThatHoldAMeasurement()
+        {
+            var half = new FrameDepth(2, 2, new ushort[] { 0, 1500, 0, 2500 }, FrameDepth.ArCoreSource);
+            Assert.AreEqual(0.5, half.MeasuredShare, 1e-9);
+
+            // ARCore's first map after its depth started, in a scan on 2 Dec: 0 of 14400 samples measured.
+            var empty = new FrameDepth(160, 90, new ushort[160 * 90], FrameDepth.ArCoreSource);
+            Assert.AreEqual(0.0, empty.MeasuredShare);
+
+            var turned = new FrameDepth(3, 2, new ushort[] { 1000, 0, 0, 0, 0, 0 }, FrameDepth.ArCoreSource).Turned(90);
+            Assert.AreEqual(1.0 / 6, turned.MeasuredShare, 1e-9, "turning the map keeps what it measured");
+        }
+
+        [Test]
         public void TheMap_RefusesASizeItsSamplesDoNotFill()
         {
             Assert.Throws<ArgumentException>(() => new FrameDepth(2, 2, new ushort[3], FrameDepth.ArCoreSource));

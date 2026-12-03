@@ -24,7 +24,8 @@ namespace Companion.Perception
     /// Finds things in the keyframes a ScanCapture takes and pins them in the room, and turns the walk into a scan the
     /// Spatial Editor can open. A keyframe goes to the Scan server's vision model (<c>POST /infer</c>, as the web
     /// scanner tags) or to the Grounding DINO service (<c>POST /detect</c>), one at a time and at most one per
-    /// <see cref="minSecondsBetween"/>; each box becomes a ray from the camera through its centre, the SceneProbe finds
+    /// <see cref="minSecondsBetween"/> (on a phone or tablet, one whose depth map is measured: <see cref="DetectorDepthWait"/>);
+    /// each box becomes a ray from the camera through its centre, the SceneProbe finds
     /// where the ray meets the room, and the TrackTable fuses the hits across keyframes. The <see cref="TagBook"/> holds
     /// every object: the tracks with the model's facts, the room's Space Setup volumes with their measured sizes, and
     /// the tags a person places; a person can rename, confirm or delete any of them through its pin, and, with
@@ -105,6 +106,7 @@ namespace Companion.Perception
         private string _finishedSession;
         private bool _inFlight;
         private float _nextAllowed;
+        private readonly DetectorDepthWait _depthWait = new DetectorDepthWait();
         private int _shownVersion = -1;
         private int _captureIndex;
         private ScanCapture.Phase _lastPhase = ScanCapture.Phase.Idle;
@@ -301,6 +303,26 @@ namespace Companion.Perception
             _frames.Add(SceneDocument.Frame(sessionId, index, Iso(DateTimeOffset.FromUnixTimeMilliseconds(frame.CapturedAtMs)),
                                             frame.CameraPose, frame.Pinhole));
             if (!detect || !BackendUsable || _inFlight || Time.realtimeSinceStartup < _nextAllowed) return;
+            // On a phone or tablet the detector looks at a keyframe whose depth map is measured, so its tags are placed from
+            // what the camera saw: ARCore's first maps after Start hold none (DetectorDepthWait). The scan does not wait.
+            double measured = frame.Depth != null ? frame.Depth.MeasuredShare : 0;
+            if (!_depthWait.ShouldLook(Time.realtimeSinceStartup, _capture != null && _capture.KeyframesCarryDepth, measured)) return;
+            if (_depthWait.RanOut)
+            {
+                Debug.Log("[scan] no keyframe had measured depth for " + _depthWait.Waited.ToString("0.0", CultureInfo.InvariantCulture) +
+                          " s, so the detector looks at kf " + index + " without it");
+            }
+            else if (_depthWait.PassedOver > 0)
+            {
+                Debug.Log("[scan] the detector passed over " + _depthWait.PassedOver + " keyframe" + (_depthWait.PassedOver == 1 ? "" : "s") +
+                          " without measured depth and looks at kf " + index + ", " + _depthWait.Waited.ToString("0.0", CultureInfo.InvariantCulture) +
+                          " s on, with " + (measured * 100).ToString("0", CultureInfo.InvariantCulture) + "% of its view measured");
+            }
+            else if (Requests == 0 && _capture != null && _capture.KeyframesCarryDepth)
+            {
+                Debug.Log("[scan] the detector's first look is kf " + index + ", with " +
+                          (measured * 100).ToString("0", CultureInfo.InvariantCulture) + "% of its view measured");
+            }
             _inFlight = true;
             _nextAllowed = Time.realtimeSinceStartup + Mathf.Max(0.2f, minSecondsBetween);
             StartCoroutine(backend == Backend.Infer ? RunInfer(frame, index, sessionId) : RunDetect(frame, index, sessionId));
@@ -780,6 +802,7 @@ namespace Companion.Perception
             _editsBuilt = 0;
             _localCopy = new string[0];
             _captureIndex = 0;
+            _depthWait.Reset();
             Requests = 0;
             Boxes = 0;
             Placed = 0;

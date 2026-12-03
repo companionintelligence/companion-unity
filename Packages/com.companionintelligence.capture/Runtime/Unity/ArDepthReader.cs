@@ -16,6 +16,9 @@ namespace Companion.Capture
     ///   image's is not used: a map that does not cover the picture's view would place tags from the wrong place.
     /// - A device without depth, ARCore not yet having an image, or a read that fails gives no depth: the keyframe goes
     ///   without it and its tags are placed from the planes, as before. Why says which, and the log says it once in a while.
+    /// - ARCore's first depth maps after its depth starts hold no measurements, and on a Galaxy Tab S9 Ultra the first
+    ///   measured one came 2 to 10 s after Start. The detector waits for a keyframe whose map is measured (DepthExpected;
+    ///   DetectorDepthWait, in the perception package); the scan itself does not wait.
     public sealed class ArDepthReader : IDisposable
     {
         /// How far apart in time the depth image and the camera image may be, seconds. Each is the newest ARCore has;
@@ -66,6 +69,18 @@ namespace Companion.Capture
 
         /// Whether the reader is running (a scan is recording).
         public bool Active => _active;
+
+        /// Whether keyframes should carry depth: the reader runs, and AR Foundation does not say the device has no depth
+        /// image (Unsupported, once it knows). A scan's first keyframes still go without while ARCore's depth starts.
+        public bool DepthExpected
+        {
+            get
+            {
+                if (!_active || _manager == null) return false;
+                XROcclusionSubsystemDescriptor descriptor = _manager.descriptor;
+                return descriptor != null && descriptor.environmentDepthImageSupported != Supported.Unsupported;
+            }
+        }
 
         /// The keyframes asked for a depth map, and those that got one, since the scan started.
         public int KeyframesAsked => _asked;

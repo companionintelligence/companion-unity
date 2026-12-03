@@ -135,11 +135,20 @@ the URP asset for the build only): before this the URP mobile asset's 0.8 and no
    are placed by ray and fused into tracks, with the model's facts (name, colours, materials, size, mass).
    A track whose hit falls inside a Space Setup volume of its kind is adopted onto it: one table is one object.
 4. Select a pin to rename it (the editor's quick list, or the keyboard), confirm it (later detections keep that label)
-   or delete it (twice). "Add tag" places a tag where a controller or hand ray meets the room. A scan's own tags
-   (the vision model's and hand-placed ones) are added and changed only while it records: Stop uploads them and the
-   next Start drops them, so outside a recording the panel shows them but does not change them, and says why. Space
-   Setup objects stay from scan to scan and can be changed at any time; a change made while no scan records goes into
-   the next scan.
+   or delete it (twice). On a phone or tablet, hold a pin for a second, then drag it, to move its object: the pin
+   follows the finger over the room's surfaces and drops where the finger lifts, and a tap still opens the tag. A moved
+   tag keeps its place when the vision model sees the object again (its box goes with it), and the move is logged in
+   the extras' `edits` with both places. Tags move only while the scan records, as they are added (after Stop the depth
+   is off); Space Setup objects do not move. "Add tag" places a tag where a controller or hand ray meets the room. A scan's own tags
+   (the vision model's and hand-placed ones) are added only while it records. They can be changed while it records
+   and after Stop, until the next Start or a withdrawal: a change after Stop reaches the server by sending the scan
+   again, when the person taps Done on the tag (or confirms or deletes it). The scan is built anew from the tag book,
+   uploaded as a new copy, the session is finalized naming it, and only then is the earlier copy deleted, so the server
+   holds one (a copy that cannot be deleted is kept in mind, and a withdrawal deletes it too). If the scan cannot be
+   sent, the change stays on the tablet and the panel says so; the next Done tries again. While a scan is being sent
+   again a new one waits. Outside those times (a withdrawn scan, one kept only on the device, or while the scan is being
+   saved) the panel shows the tags but does not change them, and says why. Space Setup objects stay from scan to scan
+   and can be changed at any time; a change made while no scan can take it goes into the next scan.
 5. Stop waits for the vision model's reply still in flight (at most its 75 s timeout), then builds the scan's GLB and
    sidecar in the web exporter's shape (detections with facts, `scene-planes`, `scene-meshes`, the camera path),
    uploads them with `POST /upload-scan`, then finalizes the session naming that GLB. A copy stays on the headset. The

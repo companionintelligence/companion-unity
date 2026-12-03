@@ -43,6 +43,12 @@ namespace Companion.Capture
         /// Which camera took it: "left" or "right" on a Quest; null elsewhere.
         public string Camera { get; set; }
 
+        /// The depth map of the moment this was taken, on a phone or tablet whose profile reads one
+        /// (CaptureProfile.ArDepthImage); upright, so it lies over the JPEG. Null where there is none: a device without
+        /// depth, or a keyframe taken before ARCore had a depth image. Kept on the device, to place what the detector
+        /// finds in this picture.
+        public FrameDepth Depth { get; set; }
+
         /// The pinhole to cast detection rays with: the frame's own, or one assumed from its field of view.
         public PinholeIntrinsics RayPinhole()
         {

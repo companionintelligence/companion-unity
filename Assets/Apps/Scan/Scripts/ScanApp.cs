@@ -125,10 +125,12 @@ namespace Companion.Apps.Scan
             }
         }
 
-        // The rule for a person's tags (TagBook.Recording): the scan's own tags are uploaded at Stop and dropped at the next
-        // Start, so they are added and changed only while it records; Space Setup objects stay from scan to scan.
-        private const string TagRule = "Tags are added and changed while a scan records; Space Setup objects at any time.";
-        private const string NotRecording = "not changed: a scan's tags are fixed at Stop, which uploads them. Start a scan to tag again.";
+        // The rule for a person's tags (TagBook.Recording and TagBook.Resavable): the scan's own tags are uploaded at Stop and
+        // dropped at the next Start. They are added while it records, and changed while it records and after Stop, when the
+        // changed scan is sent again (ScanCapture.ResaveScan); Space Setup objects stay from scan to scan.
+        private const string TagRule = "Tags are added while a scan records, and changed until the next scan starts; Space Setup objects at any time.";
+        private const string NotRecording = "not changed: this scan's tags are fixed (it was withdrawn, or is kept only on this device). Start a scan to tag again.";
+        private const string NotChangedSaving = "not changed: the scan is being saved. Try again when it has finished.";
 
         /// The panel's pages. Status is the phone's: the full status rows, opened from the dock's chip. Account is core's
         /// sign-in page (AccountPage), opened from Settings or when the Scan server asks for a sign-in.
@@ -179,6 +181,8 @@ namespace Companion.Apps.Scan
         private Mode _mode = Mode.Main;
         private string _tagKey;
         private bool _confirmDelete;
+        /// Tag changes were made while the scan was being sent again: they follow it (SendTagChanges).
+        private bool _resendAfterSave;
         private string _notice = "";
         private TouchScreenKeyboard _keyboard;
         private Action<string> _keyboardDone;
@@ -268,6 +272,11 @@ namespace Companion.Apps.Scan
             _pinner.detect = _profile.UploadsKeyframes || _capture.placeholderFrames;
             _pinner.ReportedPermissions = _profile.Permissions.Concat(_profile.ScenePermissions).ToArray();
             _pinner.PinSelected += OnPinSelected;
+            // On a phone or tablet (and with the Editor's mouse) a pin held for a second follows the finger. A headset's
+            // rays select pins only.
+            _pinner.holdToMove = _rig.LeftRay == null && _rig.RightRay == null;
+            _pinner.MoveStarted += OnPinMoveStarted;
+            _pinner.MoveEnded += OnPinMoveEnded;
             _pinner.Changed += RefreshSoon;
 
             BuildPanel();
@@ -490,12 +499,13 @@ namespace Companion.Apps.Scan
 
         private void AddTagPage(UiTheme theme)
         {
-            Add(Mode.Tag, "Done", "Done", UiIcon.Back, ButtonTone.Normal, theme, 0, 0, 4, () => Show(Mode.Main));
+            Add(Mode.Tag, "Done", "Done", UiIcon.Back, ButtonTone.Normal, theme, 0, 0, 4, OnTagDone);
             Add(Mode.Tag, "Keyboard", "Type", UiIcon.Keyboard, ButtonTone.Normal, theme, 0, 1, 4, OnTagKeyboard);
             Add(Mode.Tag, "Confirm", "Confirm", UiIcon.Confirm, ButtonTone.Normal, theme, 0, 2, 4, () =>
             {
                 _notice = _pinner.Confirm(_tagKey) ? "confirmed: later detections keep this label" : NotChanged(_tagKey);
                 Show(Mode.Main);
+                SendTagChanges();
             });
             _deleteTag = Add(Mode.Tag, "Delete", "Delete", UiIcon.Delete, ButtonTone.Caution, theme, 0, 3, 4, OnDeleteTag);
             IReadOnlyList<string> quick = SceneLabels.QuickLabels;
@@ -765,17 +775,58 @@ namespace Companion.Apps.Scan
             else _panel.PlaceInFront();
         }
 
+        /// A pin was held for a second: it follows the finger until the finger lifts (DetectionPinner, PinDrag).
+        private void OnPinMoveStarted(string key)
+        {
+            string label = _pinner.Book.TryGet(key, out TaggedObject item) ? item.Label : "the tag";
+            if (_rig.Sounds != null) _rig.Sounds.Play(UiSound.Click);
+            _notice = "moving " + label + ": drag it onto its object, then lift your finger";
+            Refresh();
+        }
+
+        private void OnPinMoveEnded(string key, DetectionPinner.PinMove outcome)
+        {
+            string label = _pinner.Book.TryGet(key, out TaggedObject item) ? item.Label : "the tag";
+            switch (outcome)
+            {
+                case DetectionPinner.PinMove.Moved:
+                    _notice = "moved " + label + (item != null && item.Origin == ObjectOrigin.Vision ? ": it stays there when the vision model sees it again" : "");
+                    break;
+                case DetectionPinner.PinMove.NoSurface:
+                    _notice = "not moved: no surface under your finger within " + SceneProbe.MaxDistance + " m";
+                    break;
+                case DetectionPinner.PinMove.Unmoved:
+                    _notice = "not moved: " + label + " stays where it was";
+                    break;
+                case DetectionPinner.PinMove.NotRecording:
+                    _notice = "tags move while a scan records: start a scan, then hold a tag for a second and drag it";
+                    break;
+                case DetectionPinner.PinMove.Measured:
+                    _notice = "Space Setup objects stay where the headset measured them";
+                    break;
+            }
+            Refresh();
+        }
+
         private bool Recording => Phase == ScanCapture.Phase.Recording;
 
-        /// Why a change to a tag was not made: most often the scan stopped (the keyboard was open, or the app paused).
+        /// Why a change to a tag was not made: the scan is being saved, or its tags are fixed (withdrawn, or kept only on
+        /// the device), or the keyboard was open while one of those happened.
         private string NotChanged(string key)
         {
-            return _pinner.Book.TryGet(key, out TaggedObject item) && !_pinner.Book.CanEdit(item) ? NotRecording : "the tag could not be changed";
+            if (!_pinner.Book.TryGet(key, out TaggedObject item) || _pinner.Book.CanEdit(item)) return "the tag could not be changed";
+            return Phase == ScanCapture.Phase.Finalizing ? NotChangedSaving : NotRecording;
+        }
+
+        /// What follows "renamed to ...": after Stop, the change reaches the scan on the server when the person is done.
+        private string SendHint()
+        {
+            return !Recording && _pinner.Book.Resavable ? "; tap Done to send it to the scan" : "";
         }
 
         private void OnQuickLabel(string label)
         {
-            _notice = _pinner.Rename(_tagKey, label) ? "renamed to " + label : NotChanged(_tagKey);
+            _notice = _pinner.Rename(_tagKey, label) ? "renamed to " + label + SendHint() : NotChanged(_tagKey);
             Refresh();
         }
 
@@ -784,9 +835,37 @@ namespace Companion.Apps.Scan
             string current = _pinner.Book.TryGet(_tagKey, out TaggedObject item) ? item.Label : "";
             OpenKeyboard(current, TouchScreenKeyboardType.Default, "A name for this object", text =>
             {
-                _notice = _pinner.Rename(_tagKey, text) ? "renamed to " + text.Trim() : NotChanged(_tagKey);
+                _notice = _pinner.Rename(_tagKey, text) ? "renamed to " + text.Trim() + SendHint() : NotChanged(_tagKey);
                 Refresh();
             });
+        }
+
+        private void OnTagDone()
+        {
+            Show(Mode.Main);
+            SendTagChanges();
+        }
+
+        /// A tag changed after Stop is in the tablet's tag book and not yet in the uploaded scan: send the scan again, once
+        /// the person is done with the tag (its page closes), so a run of changes is one upload. One already going finishes
+        /// first, and the changes made meanwhile follow it.
+        private void SendTagChanges()
+        {
+            if (Recording || !_pinner.HasUnsavedEdits) return;
+            if (_capture.IsResaving)
+            {
+                _resendAfterSave = true;
+                _notice = "your changes will be sent when the scan has finished saving";
+                return;
+            }
+            if (_capture.CanResave)
+            {
+                _notice = "";
+                _capture.ResaveScan();
+                return;
+            }
+            _notice = "your changes are kept on this device, but the scan cannot be sent now: " +
+                      (Phase == ScanCapture.Phase.Idle ? _health.Describe() : "it is being saved");
         }
 
         private void OnDeleteTag()
@@ -798,9 +877,18 @@ namespace Companion.Apps.Scan
                 return;
             }
             string label = _pinner.Book.TryGet(_tagKey, out TaggedObject item) ? item.Label : "the object";
-            if (_pinner.Delete(_tagKey)) _notice = "deleted " + label + (Recording ? ": it stays out of this scan" : ": it stays out of your next scans");
-            else _notice = NotChanged(_tagKey);
+            if (_pinner.Delete(_tagKey))
+            {
+                _notice = "deleted " + label + (Recording ? ": it stays out of this scan"
+                                                 : _pinner.Book.Resavable ? ": it is taken out of the scan"
+                                                 : ": it stays out of your next scans");
+            }
+            else
+            {
+                _notice = NotChanged(_tagKey);
+            }
             Show(Mode.Main);
+            SendTagChanges();
         }
 
         private void OnAddTag()
@@ -1039,6 +1127,12 @@ namespace Companion.Apps.Scan
         {
             if (_panel == null || _capture == null || FrozenForTests) return;
             _nextRefresh = Time.unscaledTime + 0.5f;
+            if (_resendAfterSave && !_capture.IsResaving)
+            {
+                // The changes made while the scan was being sent again follow it.
+                _resendAfterSave = false;
+                SendTagChanges();
+            }
             Observe();
             switch (_mode)
             {
@@ -1133,8 +1227,10 @@ namespace Companion.Apps.Scan
             // Start and Stop share one place: Stop while recording; otherwise Start, which says what is going on.
             _start.gameObject.SetActive(!recording);
             _stop.gameObject.SetActive(recording);
-            _start.interactable = phase == ScanCapture.Phase.Idle;
-            SetLabel(_start, StartLabel(phase));
+            // Changes sent to the scan after Stop finish first: a new scan starts when they have.
+            bool resaving = _capture.IsResaving && phase == ScanCapture.Phase.Idle;
+            _start.interactable = phase == ScanCapture.Phase.Idle && !resaving;
+            SetLabel(_start, resaving ? "Saving…" : StartLabel(phase));
             _stop.interactable = recording;
             _withdraw.interactable = _capture.CanWithdraw;
             _detect.gameObject.SetActive(!posesOnly);
@@ -1220,7 +1316,8 @@ namespace Companion.Apps.Scan
                     _status.SetBadge("WITHDRAWING", StatusTone.Busy);
                     return;
             }
-            if (posesOnly) _status.SetBadge("READY", StatusTone.Idle);
+            if (_capture.IsResaving) _status.SetBadge("SAVING", StatusTone.Busy);
+            else if (posesOnly) _status.SetBadge("READY", StatusTone.Idle);
             else if (_health.Current == ScanServerHealth.State.Unreachable || _health.Current == ScanServerHealth.State.Refused ||
                      _health.Current == ScanServerHealth.State.NotConfigured) _status.SetBadge("OFFLINE", StatusTone.Bad);
             else if (_capture.LastFinalizeFailed) _status.SetBadge("NOT FINALIZED", StatusTone.Bad);
@@ -1490,7 +1587,10 @@ namespace Companion.Apps.Scan
             var sb = new StringBuilder();
             _panel.Title.text = item.Label;
             _panel.SetTitleIcon(UiIcons.ForLabel(item.Label));
-            sb.AppendLine(Origin(item) + (item.ReviewedByUser ? "; checked by you" : ""));
+            // A move marks the object as a person's (the export's reviewedByUser), but says nothing about its label.
+            bool movedByYou = item.Moved && item.Origin != ObjectOrigin.User;
+            bool checkedByYou = item.LabelSource == LabelSource.User || item.Facts.AnyFromUser || (item.Reviewed && !movedByYou);
+            sb.AppendLine(Origin(item) + (movedByYou ? "; moved by you" : "") + (checkedByYou ? "; checked by you" : ""));
             if (!string.IsNullOrEmpty(item.AiLabel) && item.AiLabel != item.Label) sb.AppendLine("The vision model said: " + item.AiLabel);
             string facts = FactsText.Summary(item.Facts.Facts);
             if (facts.Length > 0) sb.AppendLine(facts);
@@ -1498,12 +1598,20 @@ namespace Companion.Apps.Scan
             if (!string.IsNullOrEmpty(item.Description)) sb.AppendLine(item.Description);
             if (!editable)
             {
-                sb.AppendLine("A scan's tags are fixed at Stop, which uploads them: start a scan to tag again.");
+                sb.AppendLine(Phase == ScanCapture.Phase.Finalizing
+                    ? "The scan is being saved: you can change its tags when it has finished."
+                    : "This scan's tags are fixed (it was withdrawn, or is kept only on this device): start a scan to tag again.");
             }
             else
             {
-                if (!Recording) sb.AppendLine("A Space Setup object: a change now goes into your next scan.");
+                if (!Recording)
+                {
+                    sb.AppendLine(_pinner.Book.Resavable
+                        ? "This scan has stopped: a change you make is sent to the scan when you tap Done."
+                        : "A Space Setup object: a change now goes into your next scan.");
+                }
                 sb.AppendLine("Choose a label below, type one, confirm it, or delete the object.");
+                if (_pinner.holdToMove && _pinner.Book.CanMove(item)) sb.AppendLine("To move it: tap Done, then hold the tag for a second and drag it.");
             }
             if (!string.IsNullOrEmpty(_notice)) sb.AppendLine(_notice);
             _panel.Body.text = sb.ToString();

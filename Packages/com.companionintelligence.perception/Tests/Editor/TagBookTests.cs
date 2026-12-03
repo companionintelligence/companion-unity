@@ -310,6 +310,131 @@ namespace Companion.Perception.Tests
         }
 
         [Test]
+        public void AfterStop_TheScansTagsCanBeChanged_WhileTheScanCanBeSentAgain()
+        {
+            var book = new TagBook();
+            book.ObserveTrack(1, "wall", 0.6, Vec3.Zero, null, Sighting(0.6));
+            Assert.IsNotNull(book.AddUser("u1", "plant", Vec3.Zero, null, 0, At));
+            book.TryGet("track-1", out TaggedObject wall);
+            book.TryGet("user-u1", out TaggedObject plant);
+
+            book.Recording = false; // Stop
+            Assert.IsFalse(book.CanEdit(wall), "a change now would never reach the server");
+            book.Resavable = true; // the scan was uploaded and can be sent again with changes
+            Assert.IsTrue(book.CanEdit(wall));
+            Assert.IsTrue(book.CanEdit(plant));
+            Assert.IsTrue(book.Rename("track-1", "monitor stand", At), "the type of a tag can be changed after Stop");
+            Assert.AreEqual("monitor stand", wall.Label);
+            Assert.AreEqual("wall", wall.AiLabel, "the model's word is kept beside the person's");
+            Assert.IsTrue(book.Confirm("user-u1", At));
+            Assert.IsTrue(book.Delete("user-u1", At));
+            Assert.IsTrue(plant.Deleted);
+            Assert.AreEqual(4, book.Edits.Count, "the tag placed while recording and each change after Stop are logged, to go into the scan's edits");
+            Assert.AreEqual(new[] { "add", "relabel", "confirm", "delete" }, book.Edits.Select(e => e.Action).ToArray());
+            Assert.IsNull(book.AddUser("u2", "lamp", Vec3.Zero, null, 0, At), "a new tag still needs a recording scan: it is placed with the camera");
+
+            book.Resavable = false; // the next Start, or a withdrawal
+            Assert.IsFalse(book.CanEdit(wall));
+            Assert.IsFalse(book.Rename("track-1", "desk", At));
+            Assert.AreEqual("monitor stand", wall.Label);
+        }
+
+        [Test]
+        public void AMovedTag_StaysWhereThePersonPutIt_WhenTheModelSeesItAgain()
+        {
+            var book = new TagBook();
+            VisionSighting first = Sighting(0.6);
+            first.EstimatedBox = new OrientedBox(new Vec3(1, 0.4, 2), Quat.Identity, new Vec3(0.4, 0.8, 0.4));
+            TaggedObject chair = book.ObserveTrack(1, "chair", 0.6, new Vec3(1, 0, 2), new Vec3(0, 1, 0), first);
+
+            Assert.IsTrue(book.CanMove(chair));
+            Assert.IsTrue(book.Move("track-1", new Vec3(2, 0, 3), new Vec3(0, 1, 0), At));
+            Assert.AreEqual(new Vec3(2, 0, 3), chair.Position);
+            Assert.AreEqual(new Vec3(2, 0.4, 3), chair.Box.Value.Center, "its box goes with it");
+            Assert.AreEqual("manual", chair.Placement, "a person placed it");
+            Assert.IsTrue(chair.Moved);
+            Assert.IsTrue(chair.ReviewedByUser);
+            Assert.AreEqual(LabelSource.Vision, chair.LabelSource, "moving says nothing about the label");
+            Assert.AreEqual("chair", chair.Label);
+
+            // The model sees it again, a little to the side, more surely and with a bigger box.
+            VisionSighting later = Sighting(0.9, new ObjectFacts { Colors = new[] { "red" } });
+            later.EstimatedBox = new OrientedBox(new Vec3(1.1, 0.5, 2), Quat.Identity, new Vec3(0.5, 0.9, 0.5));
+            TaggedObject again = book.ObserveTrack(1, "chair", 0.9, new Vec3(1.1, 0, 2), new Vec3(0, 1, 0), later);
+            Assert.AreSame(chair, again, "the same object: the track takes the sighting, so no second chair appears");
+            Assert.AreEqual(1, book.Listed().Count());
+            Assert.AreEqual(new Vec3(2, 0, 3), chair.Position, "a later sighting does not move it back");
+            Assert.AreEqual("manual", chair.Placement);
+            Assert.AreEqual(new Vec3(0.5, 0.9, 0.5), chair.Box.Value.Size, "the better box is taken");
+            Assert.AreEqual(2.0, chair.Box.Value.Center.X, 1e-12, "at the person's place");
+            Assert.AreEqual(3.0, chair.Box.Value.Center.Z, 1e-12);
+            CollectionAssert.AreEqual(new[] { "red" }, chair.Facts.Facts.Colors, "and the model's words still come");
+
+            TagEdit move = book.Edits.Single();
+            Assert.AreEqual("move", move.Action);
+            Assert.AreEqual("track-1", move.ObjectKey);
+            Assert.AreEqual(new Vec3(1, 0, 2), move.From, "where the model had put it");
+            Assert.AreEqual(new Vec3(2, 0, 3), move.To);
+            Assert.AreEqual("chair", move.Before);
+            Assert.AreEqual("chair", move.After);
+        }
+
+        [Test]
+        public void OnlyTheScansOwnTagsMove_AndOnlyWhileItRecords()
+        {
+            var book = new TagBook();
+            book.SetVolume("v1", "table", "TABLE", Table, 0);
+            book.ObserveTrack(1, "lamp", 0.6, Vec3.Zero, null, Sighting(0.6));
+            Assert.IsNotNull(book.AddUser("u1", "plant", new Vec3(0.5, 0, 1), null, 0, At));
+            book.TryGet("volume-v1", out TaggedObject table);
+            book.TryGet("user-u1", out TaggedObject plant);
+
+            Assert.IsFalse(book.CanMove(table));
+            Assert.IsFalse(book.Move("volume-v1", new Vec3(5, 0, 5), null, At), "Space Setup measured the table: it stays");
+            Assert.AreEqual(Table.Center, table.Position);
+            Assert.IsTrue(book.Move("user-u1", new Vec3(1, 0, 1), new Vec3(0, 0, -1), At), "a person's own tag moves");
+            Assert.AreEqual(new Vec3(1, 0, 1), plant.Position);
+            Assert.AreEqual(new Vec3(0, 0, -1), plant.Normal, "onto a wall, say");
+            Assert.IsFalse(book.Move("track-1", new Vec3(double.NaN, 0, 0), null, At), "only to a real place");
+            Assert.IsTrue(book.Delete("track-1", At));
+            Assert.IsFalse(book.Move("track-1", new Vec3(1, 0, 1), null, At), "a deleted object is gone");
+            Assert.IsFalse(book.Move("track-9", Vec3.Zero, null, At), "and an unknown one");
+            Assert.IsFalse(book.Move(null, Vec3.Zero, null, At));
+
+            book.Recording = false; // Stop
+            book.Resavable = true;  // the scan was uploaded: its tags can still be renamed, and the scan sent again
+            Assert.IsTrue(book.CanEdit(plant));
+            Assert.IsFalse(book.CanMove(plant), "but a tag is moved with the camera, as one is added: only while the scan records");
+            Assert.IsFalse(book.Move("user-u1", new Vec3(2, 0, 2), null, At));
+            Assert.AreEqual(new Vec3(1, 0, 1), plant.Position);
+            CollectionAssert.AreEqual(new[] { "add", "move", "delete" }, book.Edits.Select(e => e.Action));
+        }
+
+        [Test]
+        public void AMovedTrack_IsNotAdoptedOntoAVolume()
+        {
+            var book = new TagBook();
+            book.SetVolume("v1", "table", "TABLE", Table, 0);
+            book.ObserveTrack(5, "desk", 0.8, new Vec3(1.1, 0.8, 2.1), null, Sighting(0.8));
+            Assert.IsTrue(book.Move("track-5", new Vec3(3, 0.8, 2.1), null, At));
+            Assert.IsFalse(book.Adopt(5, "v1"), "the person put it elsewhere: it stays an object of its own");
+            Assert.AreEqual(2, book.Listed().Count());
+        }
+
+        [Test]
+        public void ANewSession_DropsTheMovedTags_WithTheirMoves()
+        {
+            var book = new TagBook();
+            book.ObserveTrack(1, "lamp", 0.6, Vec3.Zero, null, Sighting(0.6));
+            Assert.IsTrue(book.Move("track-1", new Vec3(1, 0, 1), null, At));
+            book.ClearSession();
+            Assert.IsEmpty(book.Edits);
+            TaggedObject again = book.ObserveTrack(1, "lamp", 0.6, new Vec3(0.2, 0, 0), null, Sighting(0.6));
+            Assert.IsFalse(again.Moved, "a track of the new session starts fresh");
+            Assert.AreEqual(new Vec3(0.2, 0, 0), again.Position);
+        }
+
+        [Test]
         public void TheSummaryLine_HasTheLabelAndTheFacts()
         {
             var book = new TagBook();

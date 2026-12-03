@@ -51,6 +51,10 @@ namespace Companion.Capture
         /// The headset's environment depth, read once per keyframe while a scan records (profile.EnvironmentDepth); null
         /// where there is none.
         private EnvironmentDepthCapture _depth;
+        /// A phone's or tablet's environment depth, read once per keyframe while a scan records
+        /// (profile.ArDepthImage) and kept on the device, to place what the detector finds in that picture; null where
+        /// there is none.
+        private ArDepthReader _arDepth;
         private DevicePose _pose;
         private KeyframeGate _gate;
         private LocalSessionRecorder _local;
@@ -62,6 +66,10 @@ namespace Companion.Capture
         private bool _setupInFlight;
         private bool _captureInFlight;
         private bool _uploadInFlight;
+        /// True while a changed scan is being sent again (ResaveScan).
+        private bool _resaving;
+        /// Earlier copies of the last scan that a resave could not delete on the server: a withdrawal deletes them too.
+        private readonly List<string> _olderGlbs = new List<string>();
         private int _pendingEpoch;
         private PoseF _pendingHead;
         private string _pendingTracking;
@@ -96,6 +104,25 @@ namespace Companion.Capture
         public ScanServerClient Client => _client;
         public PoseSource RecordedPoseSource => _pose != null ? _pose.PoseSource : PoseSource.Head;
         public bool CanWithdraw => _phase == Phase.Opening || _phase == Phase.Recording || _phase == Phase.Finalizing || _lastSessionId != null;
+
+        /// True from Stop until the next Start or a withdrawal, once the last scan is finished on a server: it can be sent
+        /// again with changes (ResaveScan). It does not say the server answers now (CanResave does).
+        public bool HasScanToResave =>
+            _phase == Phase.Idle && !_setupInFlight && !string.IsNullOrEmpty(_lastSessionId) && !_lastWasLocal && Finisher != null &&
+            (_sessionClient ?? _client) != null;
+
+        /// True while a changed scan is being sent again.
+        public bool IsResaving => _resaving;
+
+        /// Whether ResaveScan would start now: a scan to send, nothing else uploading, and a server that can be reached.
+        public bool CanResave
+        {
+            get
+            {
+                ScanServerClient client = _sessionClient ?? _client;
+                return HasScanToResave && !_resaving && !_uploadInFlight && client != null && client.IsUsable;
+            }
+        }
         /// The scan GLB the last session uploaded, until consent is withdrawn.
         public string LastGlbFilename => _lastGlbFilename;
         /// True when the last scan's finalize did not reach the server: its keyframes (and model) are there, but the
@@ -127,6 +154,10 @@ namespace Companion.Capture
             _depth = profile.EnvironmentDepth && cameraTransform != null
                 ? EnvironmentDepthCapture.Create(cameraTransform.GetComponent<Camera>())
                 : null;
+            _arDepth?.Dispose();
+            _arDepth = profile.ArDepthImage && cameraTransform != null
+                ? ArDepthReader.Create(cameraTransform.GetComponent<Camera>())
+                : null;
             SetStatus(profile.Summary);
         }
 
@@ -144,9 +175,10 @@ namespace Companion.Capture
         public void StartScan()
         {
             if (_profile == null || _phase != Phase.Idle || _setupInFlight) return;
-            if (_uploadInFlight)
+            if (_uploadInFlight || _resaving)
             {
-                SetStatus("the last upload is still finishing; try again in a moment");
+                SetStatus(_resaving ? "your changes are still being sent to the scan; try again in a moment"
+                                    : "the last upload is still finishing; try again in a moment");
                 return;
             }
             _phase = Phase.Preparing;
@@ -163,6 +195,11 @@ namespace Companion.Capture
             _phase = Phase.Finalizing;
             _gate.End();
             _depth?.SetActive(false);
+            if (_arDepth != null)
+            {
+                if (_arDepth.Active) Debug.Log("[scan] " + _arDepth.Summary);
+                _arDepth.SetActive(false);
+            }
             _lastSessionId = _sessionId;
             _lastWasLocal = _local != null;
             Changed?.Invoke();
@@ -178,12 +215,16 @@ namespace Companion.Capture
             string target = _sessionId ?? _lastSessionId;
             bool local = (_local != null && _sessionId != null) || _lastWasLocal;
             string glb = _lastGlbFilename;
+            string[] older = _olderGlbs.ToArray();
+            _olderGlbs.Clear();
+            _resaving = false;
             // The session's own server, not the one the settings name now: the server may have changed since Stop.
             ScanServerClient client = _sessionClient ?? _client;
             _sessionId = null;
             _lastSessionId = target;
             _gate?.End();
             _depth?.SetActive(false);
+            _arDepth?.SetActive(false);
             client?.CancelUploads();
             ReleaseFrames();
             _phase = Phase.Withdrawing;
@@ -192,7 +233,7 @@ namespace Companion.Capture
                 ? "consent withdrawn: nothing had been sent"
                 : local ? "withdrawing consent: deleting the recording on the device…"
                 : "withdrawing consent: deleting this scan's frames and model on the server…");
-            StartCoroutine(Delete(_run, target, local, glb, client));
+            StartCoroutine(Delete(_run, target, local, glb, client, older));
         }
 
         private IEnumerator Open(int run)
@@ -322,6 +363,7 @@ namespace Companion.Capture
             _originChanged = false;
             _gate.Begin();
             _depth?.SetActive(client != null);
+            _arDepth?.SetActive(client != null);
             _phase = Phase.Recording;
         }
 
@@ -339,7 +381,10 @@ namespace Companion.Capture
             switch (kind)
             {
                 case FrameSourceKind.ArCpuImage:
-                    _frames = new ArCpuImageFrameSource(_cameraManager, _profile.Pose == PoseSourceKind.ArCamera, jpegQuality, maxLongEdgePx);
+                    _frames = new ArCpuImageFrameSource(_cameraManager, _profile.Pose == PoseSourceKind.ArCamera, jpegQuality, maxLongEdgePx)
+                    {
+                        Depth = _arDepth,
+                    };
                     if (_profile.UsesLensPose)
                     {
                         Camera2Facts left = Camera2Facts.QuestLeftPassthrough(Camera2Facts.ReadAll());
@@ -612,18 +657,100 @@ namespace Companion.Capture
             SetStatus(result.Ok ? sent : "finalize failed: " + result.Describe() + (string.IsNullOrEmpty(finish.Status) ? "" : "; " + finish.Status));
         }
 
-        /// Deletes the scan a finisher uploaded after consent was withdrawn.
-        private IEnumerator DeleteLateScan(ScanServerClient client, string glbFilename)
+        /// Sends the last scan again with the changes made since Stop (TagBook.Resavable): the Finisher builds and uploads
+        /// it anew, the session is finalized naming the new copy, and only then is the earlier copy deleted. So the server
+        /// holds one copy, and a step that fails leaves the scan as it was. An earlier copy that cannot be deleted is
+        /// remembered, and a withdrawal deletes it too.
+        public void ResaveScan()
+        {
+            if (!CanResave) return;
+            _resaving = true;
+            SetStatus("sending your changes: building the scan again");
+            StartCoroutine(Resave(_run, _lastSessionId, _sessionClient ?? _client));
+        }
+
+        private IEnumerator Resave(int run, string sessionId, ScanServerClient client)
+        {
+            string previous = _lastGlbFilename;
+            var finish = new ScanFinish();
+            bool finished = false;
+            IEnumerator work = null;
+            try
+            {
+                work = Finisher.Finish(sessionId, client, f =>
+                {
+                    finish = f;
+                    finished = true;
+                });
+            }
+            catch (Exception e)
+            {
+                Debug.LogException(e);
+            }
+            if (work != null) yield return work;
+            bool hasNew = finished && !string.IsNullOrEmpty(finish.GlbFilename);
+            if (run != _run)
+            {
+                // Withdrawn meanwhile: the withdrawal could not name a copy that landed after it.
+                _resaving = false;
+                if (hasNew) yield return DeleteLateScan(client, finish.GlbFilename);
+                yield break;
+            }
+            if (!hasNew)
+            {
+                _resaving = false;
+                SetStatus("your changes are kept on this device, but the scan was not sent again" +
+                          (string.IsNullOrEmpty(finish.Status) ? "" : ": " + finish.Status));
+                yield break;
+            }
+
+            ApiResult result = default;
+            yield return client.FinalizeSession(sessionId, ScanServer.FinalizeJson(finish.GlbFilename, finish.DetectionCount, finish.PoseCount),
+                                                r => result = r);
+            if (run != _run)
+            {
+                _resaving = false;
+                yield return DeleteLateScan(client, finish.GlbFilename);
+                yield break;
+            }
+            if (!result.Ok)
+            {
+                // The new copy names no session yet, so it goes, and the earlier copy stays as it was.
+                yield return DeleteLateScan(client, finish.GlbFilename, "a changed copy the session could not name");
+                _resaving = false;
+                SetStatus("your changes are kept on this device, but the session could not be updated: " + result.Describe());
+                yield break;
+            }
+
+            _lastGlbFilename = finish.GlbFilename;
+            LastFinalizeFailed = false;
+            string status = "your changes are saved in the scan";
+            if (!string.IsNullOrEmpty(previous) && previous != finish.GlbFilename)
+            {
+                // Listed before it is deleted, so a withdrawal that comes meanwhile deletes it too.
+                _olderGlbs.Add(previous);
+                ApiResult removed = default;
+                yield return client.DeleteScan(previous, r => removed = r);
+                if (removed.Ok || removed.Status == 404) _olderGlbs.Remove(previous);
+                else status += "; the earlier copy is still on the server (" + removed.Describe() + ")";
+            }
+            _resaving = false;
+            if (run == _run) SetStatus(status);
+        }
+
+        /// Deletes a scan a finisher uploaded that nothing names: after consent was withdrawn, or a copy whose session
+        /// could not be finalized.
+        private IEnumerator DeleteLateScan(ScanServerClient client, string glbFilename, string uploadedAs = "consent was withdrawn")
         {
             ApiResult result = default;
             yield return client.DeleteScan(glbFilename, r => result = r);
-            if (result.Ok || result.Status == 404) Debug.Log("[scan] the scan uploaded as consent was withdrawn is deleted on the server");
-            else SetStatus("the scan uploaded as consent was withdrawn was not deleted: " + result.Describe());
+            if (result.Ok || result.Status == 404) Debug.Log("[scan] the scan uploaded as " + uploadedAs + " is deleted on the server");
+            else SetStatus("the scan uploaded as " + uploadedAs + " was not deleted: " + result.Describe());
         }
 
         /// Deletes the withdrawn session's frames, and the scan it uploaded, on <paramref name="client"/>: the server the
         /// session ran on.
-        private IEnumerator Delete(int run, string sessionId, bool local, string glbFilename, ScanServerClient client)
+        private IEnumerator Delete(int run, string sessionId, bool local, string glbFilename, ScanServerClient client, string[] older)
         {
             if (!string.IsNullOrEmpty(sessionId))
             {
@@ -651,6 +778,17 @@ namespace Companion.Capture
                     {
                         yield return client.DeleteScan(glbFilename, r => scan = r);
                         scanGone = scan.Ok || scan.Status == 404;
+                    }
+                    // Earlier copies a resave could not delete.
+                    foreach (string copy in older)
+                    {
+                        ApiResult gone = default;
+                        yield return client.DeleteScan(copy, r => gone = r);
+                        if (!(gone.Ok || gone.Status == 404))
+                        {
+                            scanGone = false;
+                            scan = gone;
+                        }
                     }
                     ApiResult result = default;
                     yield return client.DeleteSession(sessionId, r => result = r);
@@ -709,12 +847,15 @@ namespace Companion.Capture
             ReleaseFrames();
             _local?.Dispose();
             _depth?.SetActive(false);
+            _arDepth?.SetActive(false);
         }
 
         private void OnDestroy()
         {
             _depth?.Dispose();
             _depth = null;
+            _arDepth?.Dispose();
+            _arDepth = null;
             foreach (XRInputSubsystem input in _inputs)
             {
                 if (input != null) input.trackingOriginUpdated -= OnTrackingOriginUpdated;

@@ -59,23 +59,34 @@ namespace Companion.Capture
         /// SCENE_UNDERSTANDING_FINE covers. Android XR's occlusion frame has the same parts as Meta's: a depth texture
         /// array, each view's pose and field of view, and the near and far planes. This is not yet checked on an Aura.
         public bool EnvironmentDepth { get; private set; }
-        /// True where each keyframe also takes AR Foundation's environment depth image (ARCore's, on a phone or tablet)
-        /// and keeps it on the device: what the detector finds in that picture is placed from it (FrameDepth), at what
-        /// the camera saw, and not where a ray meets a plane behind or under it. A device that gives no depth keeps
-        /// placing as before. Android only for now: ARKit has depth on LiDAR devices, not checked here.
+        /// True where each keyframe also takes AR Foundation's environment depth image (ARCore's on an Android phone or
+        /// tablet, ARKit's scene depth on an iPhone or iPad with LiDAR) and keeps it with the picture: what the detector
+        /// finds in that picture is placed from it (FrameDepth), at what the camera saw, and not where a ray meets a plane
+        /// behind or under it. A device that gives no depth keeps placing as before. On iOS only where the runtime says it
+        /// has scene depth (DeviceSensing): an iPhone without LiDAR reads none.
         public bool ArDepthImage { get; private set; }
-        /// True where the Scan app records the room mesh: it adds AR Foundation's mesh manager, and the scan's GLB carries
-        /// the mesh. Quest 3 only, where the mesh is Space Setup's (USE_SCENE covers it). A LiDAR iPhone's ARKit mesh is
-        /// not read. On each device that sends frames, the Scan app's consent words name the room mesh exactly where this
-        /// is set (ScanConsentTests).
+        /// True where that depth image also goes to the Scan server with its keyframe, as the keyframe's depth map (the
+        /// PNG and `depth` record Quest 3 and the Aura send): an iPhone or iPad with LiDAR, whose scene depth ARKit
+        /// registers to the camera image, so its view is the keyframe camera's. ARCore's stays on the phone.
+        public bool SendsArDepth { get; private set; }
+        /// What measured the AR depth image, as its records name it (FrameDepth.ArCoreSource, FrameDepth.ArKitSource).
+        public string ArDepthSource { get; private set; } = FrameDepth.ArCoreSource;
+        /// True where the Scan app records the room mesh: it adds AR Foundation's mesh manager, and the scan's GLB and
+        /// sidecar carry the mesh. On Quest 3 the mesh is Space Setup's (USE_SCENE covers it), and the Scan app adds it
+        /// with Space Setup's volumes. On an iPhone or iPad with LiDAR it is ARKit's scene reconstruction, where the
+        /// runtime says it meshes (DeviceSensing.Meshing); an iPhone without LiDAR records none. On each device that sends
+        /// frames, the Scan app's consent words name the room mesh exactly where this is set (ScanConsentTests).
         public bool RoomMesh { get; private set; }
-        /// True where DeviceStatus reads the thermal state (Android's PowerManager): the Android devices.
-        /// ScanCapture.Configure sets DeviceStatus.ReadsThermalState from it. The reading goes with each keyframe and into
-        /// the scan's device details; the PICO 4 Pro sends no frames, so its reading stays in the extras.json kept on the
-        /// headset. An iPhone's thermal state is not read. On each device that sends frames, the Scan app's consent words
-        /// name the temperature exactly where this is set (ScanConsentTests); a device that sends none is told that nothing
-        /// is sent.
+        /// True where DeviceStatus reads the thermal state: the Android devices (Android's PowerManager) and the iPhone
+        /// (iOS's thermal state through the capture package's plug-in, put on Android's scale). ScanCapture.Configure sets
+        /// DeviceStatus.ReadsThermalState from it, so the iPhone's read is gated as Android's is. The reading goes with
+        /// each keyframe and into the scan's device details; the PICO 4 Pro sends no frames, so its reading stays in the
+        /// extras.json kept on the headset. On each device that sends frames, the Scan app's consent words name the
+        /// temperature exactly where this is set (ScanConsentTests); a device that sends none is told that nothing is sent.
         public bool ThermalState { get; private set; }
+        /// What the AR runtime said the device measures, where the profile depends on it (an iPhone's); DeviceSensing.None
+        /// elsewhere.
+        public DeviceSensing Sensing { get; private set; }
         /// The permission without which the camera gives no frames (null where none is asked for): a scan that would send
         /// frames does not start when it is refused. A phone with the camera refused recorded a scan that sent nothing,
         /// under "walk slowly, look around" (phone emulator, 2026-12-01).
@@ -121,8 +132,17 @@ namespace Companion.Capture
         /// Android XR's hand joints (XR Hands). The hand interaction profile's aim and pinch need no permission.
         public const string AndroidXrHandTracking = "android.permission.HAND_TRACKING";
 
-        /// The profile for a Companion Core device id; the Editor's (placeholder frames) for an unknown id.
+        /// The profile for a Companion Core device id; the Editor's (placeholder frames) for an unknown id. Nothing besides
+        /// the camera is taken to be measured (DeviceSensing.None): an iPhone's profile is one without LiDAR.
         public static CaptureProfile ForDeviceId(string deviceId)
+        {
+            return ForDeviceId(deviceId, DeviceSensing.None);
+        }
+
+        /// The profile for a Companion Core device id on a device whose AR runtime measures <paramref name="sensing"/>
+        /// (ArSensing.Read when the app starts). Only an iPhone's profile depends on it: with LiDAR, its keyframes carry
+        /// ARKit's scene depth and the scan records ARKit's room mesh.
+        public static CaptureProfile ForDeviceId(string deviceId, DeviceSensing sensing)
         {
             switch ((deviceId ?? "").Trim().ToLowerInvariant())
             {
@@ -168,11 +188,21 @@ namespace Companion.Capture
                         ThermalState = true,
                     };
                 case "ios":
+                    // With LiDAR, ARKit's scene depth comes with each camera frame and its scene reconstruction meshes the
+                    // room. Without it the scan is the camera's only, as before.
                     return new CaptureProfile("ios", FrameSourceKind.ArCpuImage, PoseSourceKind.ArCamera, false,
                         PoseSource.Camera, IntrinsicsSource.Runtime, new[] { IosCamera }, true,
-                        "iPhone: ARKit's CPU image and camera pose through AR Foundation")
+                        "iPhone: ARKit's CPU image and camera pose through AR Foundation" +
+                        (sensing.SceneDepth ? ", LiDAR's scene depth with each keyframe" : "") +
+                        (sensing.Meshing ? ", ARKit's room mesh" : ""))
                     {
                         CameraPermission = IosCamera,
+                        ArDepthImage = sensing.SceneDepth,
+                        SendsArDepth = sensing.SceneDepth,
+                        ArDepthSource = FrameDepth.ArKitSource,
+                        RoomMesh = sensing.Meshing,
+                        ThermalState = true,
+                        Sensing = sensing,
                     };
                 case "macos":
                     return new CaptureProfile("macos", FrameSourceKind.None, PoseSourceKind.None, false,

@@ -59,8 +59,8 @@ namespace Companion.Build
         {
             // Compass's location and heading sources on iOS; Companion.Geo.Unity's IosSources calls it.
             new ProductPlugin("Packages/com.companionintelligence.geo/Plugins/iOS/CompanionGeoLocation.mm", CompanionProduct.Compass, BuildTarget.iOS),
-            // Scan's background time for a scan's requests and its camera authorization on iOS; BackgroundTask and
-            // RuntimePermissions (Companion.Capture.Runtime) call it.
+            // Scan's background time for a scan's requests, its camera authorization and the thermal state on iOS;
+            // BackgroundTask, RuntimePermissions and DeviceStatus (Companion.Capture.Runtime) call it.
             new ProductPlugin("Packages/com.companionintelligence.capture/Plugins/iOS/CompanionCapture.mm", CompanionProduct.Scan, BuildTarget.iOS),
         };
 

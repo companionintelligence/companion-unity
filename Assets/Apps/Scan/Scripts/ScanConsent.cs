@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using Companion.Capture;
 using Companion.Core.Settings;
 
 namespace Companion.Apps.Scan
@@ -11,18 +12,21 @@ namespace Companion.Apps.Scan
     /// of the words, and the server it named. A yes for one server is not a yes for another, and a yes to older words is
     /// not a yes to these.
     ///
-    /// Each device has its own words (<see cref="For"/>), and they say only what a scan does there: the frames and the
-    /// depth its capture profile sends (CaptureProfile), the room's layout the app records (Space Setup and its room mesh
-    /// on Quest, the flat surfaces the AR runtime finds elsewhere), and the device details DeviceStatus reads. On /detect
-    /// they also say that the photos go to the detection service. ScanConsentTests hold each device's words to the
-    /// profile's UploadsKeyframes, Pose, ScenePermissions, RoomMesh, EnvironmentDepth and ThermalState.
+    /// Each device has its own words (<see cref="For(CaptureProfile, bool, bool)"/>), and they say only what a scan does
+    /// there: the frames and the depth its capture profile sends (CaptureProfile), the room's layout the app records
+    /// (Space Setup and its room mesh on Quest, ARKit's room mesh on an iPhone with LiDAR, the flat surfaces the AR runtime
+    /// finds elsewhere), and the device details DeviceStatus reads. On /detect they also say that the photos go to the
+    /// detection service. ScanConsentTests hold each device's words to the profile's UploadsKeyframes, Pose,
+    /// ScenePermissions, RoomMesh, EnvironmentDepth, SendsArDepth and ThermalState.
     public static class ScanConsent
     {
         /// The version of the words below. Bump it when they change, so everyone is asked again. Version 2 added the
         /// room's layout (Space Setup and the room mesh), the device details that go with a scan, and depth. Version 3
         /// gives each device its own words: version 2 asked every device about the headset, Space Setup and its depth
         /// sensing, and said no depth images were sent, though the Quest 3 and the Aura send one with each keyframe.
-        public const int CopyVersion = 3;
+        /// Version 4 tells an iPhone what it sends now: its temperature with every keyframe, and on one with LiDAR the
+        /// depth images and the room mesh.
+        public const int CopyVersion = 4;
 
         public const string Allow = "Allow";
         public const string Decline = "Not now";
@@ -74,14 +78,22 @@ namespace Companion.Apps.Scan
             NoDepth,
             DetailsWithTemperature);
 
-        /// An iPhone: ARKit's image and camera pose, and its planes. No depth goes with a keyframe, no room mesh is recorded
-        /// (its profile has no RoomMesh, so the app adds no mesh manager and a LiDAR iPhone's mesh stays unread), and no
-        /// temperature goes with the device details (no ThermalState, so DeviceStatus reads none). Sending any of them
-        /// changes these words, so it needs a new CopyVersion.
-        private static readonly Words IPhone = Sends("where the phone was",
-            "The room's layout is the flat surfaces the phone finds: floor, walls and tables.",
-            NoDepth,
-            "Device details go with each scan: the model, software versions and battery. Nothing names you.");
+        private const string PhoneSurfaces = "The room's layout is the flat surfaces the phone finds: floor, walls and tables.";
+        private const string PhoneSurfacesAndMesh =
+            "The room's layout is the flat surfaces the phone finds (floor, walls and tables) and the room mesh its LiDAR scanner builds.";
+        private const string LidarDepth = "Depth images from the phone's LiDAR scanner go with the photos.";
+
+        /// An iPhone without LiDAR: ARKit's image and camera pose, and its planes. No depth goes with a keyframe and no room
+        /// mesh is recorded (its profile has no RoomMesh, so the app adds no mesh manager). Its temperature goes with the
+        /// device details: its profile has ThermalState, so DeviceStatus reads iOS's thermal state.
+        private static readonly Words IPhone = Sends("where the phone was", PhoneSurfaces, NoDepth, DetailsWithTemperature);
+
+        /// An iPhone or iPad, as its profile has it: with LiDAR, ARKit's scene depth with each keyframe
+        /// (CaptureProfile.SendsArDepth) and ARKit's room mesh in the scan (CaptureProfile.RoomMesh), each said only when
+        /// it is sent; without either, the words above.
+        private static Words IPhoneWith(bool depth, bool mesh) =>
+            !depth && !mesh ? IPhone
+            : Sends("where the phone was", mesh ? PhoneSurfacesAndMesh : PhoneSurfaces, depth ? LidarDepth : NoDepth, DetailsWithTemperature);
 
         /// Any other device that sends frames (the Editor's generated ones): all that a device may send, so none is told
         /// less than it sends.
@@ -96,25 +108,31 @@ namespace Companion.Apps.Scan
 
         private const string Key = "Companion.Scan.Consent";
 
-        /// The words for the device a scan runs on, by its Companion Core id (CaptureProfile.DeviceId: quest3, aura,
-        /// android, ios, ...). Without <paramref name="sendsFrames"/> (a device that gives no camera frames) a scan sends
-        /// nothing, and the words say so. With <paramref name="detect"/> (Tagging is /detect) the photos also go to the
-        /// detection service, and the words say that in place of "It all goes only to your Scan server"; the rest is as
-        /// on /infer.
-        public static Words For(string deviceId, bool sendsFrames, bool detect = false)
+        /// The words for the device a scan runs on, as its capture profile (null: the Editor's) says what the scan sends:
+        /// on an iPhone or iPad with LiDAR, its depth images and room mesh too. Without <paramref name="sendsFrames"/> (a
+        /// device that gives no camera frames) a scan sends nothing, and the words say so. With <paramref name="detect"/>
+        /// (Tagging is /detect) the photos also go to the detection service, and the words say that in place of "It all
+        /// goes only to your Scan server"; the rest is as on /infer.
+        public static Words For(CaptureProfile profile, bool sendsFrames, bool detect = false)
         {
             if (!sendsFrames) return PosesOnly;
             Words words;
-            switch ((deviceId ?? "").Trim().ToLowerInvariant())
+            switch (profile != null ? profile.DeviceId : "editor")
             {
                 case "quest3": words = Quest3; break;
                 case "aura": words = Aura; break;
                 case "android": words = AndroidPhone; break;
-                case "ios": words = IPhone; break;
+                case "ios": words = IPhoneWith(profile.SendsArDepth, profile.RoomMesh); break;
                 default: words = AnyDevice; break;
             }
             return detect ? new Words(words.Title, words.Line, words.Details.Select(d => d == OnlyToYourServer ? AlsoToDetection : d).ToArray()) : words;
         }
+
+        /// The words for the device a scan runs on, by its Companion Core id (CaptureProfile.DeviceId: quest3, aura,
+        /// android, ios, ...), as its profile is where the AR runtime measures nothing besides the camera (an iPhone
+        /// without LiDAR): For(CaptureProfile.ForDeviceId(deviceId), ...).
+        public static Words For(string deviceId, bool sendsFrames, bool detect = false) =>
+            For(CaptureProfile.ForDeviceId(deviceId), sendsFrames, detect);
 
         /// The version a scan's extras record with the yes (DetectionPinner.SetConsent; consent.notice_version, a string in
         /// scan-extras.v2.schema.json): CopyVersion, followed by "+detect" for a scan on /detect, whose words name the

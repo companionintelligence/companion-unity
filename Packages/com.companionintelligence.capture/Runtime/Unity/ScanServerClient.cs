@@ -58,6 +58,10 @@ namespace Companion.Capture
         private UnityWebRequest _inflight;
         /// The scan upload in flight (UploadScan), apart from the keyframes': CancelUploads lets it finish once its body is out.
         private UnityWebRequest _scanUpload;
+        /// Every keyframe upload and sign-in check on its way (each names itself in _inflight as it is sent: Send lists
+        /// it), so CancelUploads aborts each. Two keyframes can overlap on one client, one kept on the device and the
+        /// scan's next, say, and _inflight names only the last of them. The scan upload is not listed: it is _scanUpload.
+        private readonly List<UnityWebRequestAsyncOperation> _uploads = new List<UnityWebRequestAsyncOperation>();
         private int _cancelGeneration;
         private int _requestsInFlight;
 
@@ -87,6 +91,10 @@ namespace Companion.Capture
         /// Requests this client has sent that have not ended yet (answered, failed or aborted), on any route and whichever
         /// code sent them. ScanCapture asks iOS for background time when the app leaves while its clients have any.
         public int RequestsInFlight => _requestsInFlight;
+
+        /// A number that changes with the token the requests carry (a sign-in, a sign-out, another account), without
+        /// keeping the token: ScanCapture holds the keyframes a sign-in refused until it changes.
+        internal int TokenStamp => (_bearerToken() ?? "").GetHashCode();
 
         /// POST /sessions with an empty JSON body, as the web client sends it. Calls back with the new session id.
         public IEnumerator CreateSession(Action<ApiResult, string> done)
@@ -404,14 +412,18 @@ namespace Companion.Capture
             }
         }
 
-        /// Stops any upload from retrying, and aborts the keyframe upload in flight, or the sign-in check an upload has out.
-        /// Used when consent is withdrawn. The scan upload in flight is aborted only while its body is still being sent:
+        /// Stops any upload from retrying, and aborts every keyframe upload in flight, and any sign-in check an upload has
+        /// out. Used when consent is withdrawn. The scan upload in flight is aborted only while its body is still being sent:
         /// once the last byte is out, the server may store the scan under a name only its reply carries, so the reply is let
         /// come (ScanUploadLanding), and the withdrawal deletes the scan by that name (review 2026-12-02, C-01).
         public void CancelUploads()
         {
             _cancelGeneration++;
-            if (_inflight != null) _inflight.Abort();
+            // Each upload still on its way, not only the last one sent: one that has ended may be disposed already.
+            foreach (UnityWebRequestAsyncOperation upload in _uploads.ToArray())
+            {
+                if (!upload.isDone) upload.webRequest.Abort();
+            }
             if (_scanUpload != null && !BodySent(_scanUpload)) _scanUpload.Abort();
         }
 
@@ -504,12 +516,19 @@ namespace Companion.Capture
         }
 
         /// Sends <paramref name="request"/>, counted in RequestsInFlight until it ends. The count follows the request's own
-        /// completion, so a request whose coroutine was stopped still leaves it when it ends.
+        /// completion, so a request whose coroutine was stopped still leaves it when it ends. An upload (the request
+        /// _inflight names as it is sent) is listed in _uploads until it ends, the same way.
         private UnityWebRequestAsyncOperation Send(UnityWebRequest request)
         {
             UnityWebRequestAsyncOperation sending = request.SendWebRequest();
             _requestsInFlight++;
-            sending.completed += _ => _requestsInFlight--;
+            bool upload = request == _inflight;
+            if (upload) _uploads.Add(sending);
+            sending.completed += _ =>
+            {
+                _requestsInFlight--;
+                if (upload) _uploads.Remove(sending);
+            };
             return sending;
         }
 

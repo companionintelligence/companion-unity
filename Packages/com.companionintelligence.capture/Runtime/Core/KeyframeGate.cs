@@ -48,8 +48,12 @@ namespace Companion.Capture
         public int NextIndex { get; private set; }
         /// The tracking stretch the poses are in.
         public int Epoch => _epochs.Current;
+        /// Keyframes the server took, those sent again after waiting on the device included.
         public int Sent { get; private set; }
+        /// Keyframes that are not on the server: those waiting on the device to be sent again (Waiting), and those lost.
         public int Failed { get; private set; }
+        /// Of Failed, the keyframes kept on the device to be sent again (ScanCapture's KeyframeQueue).
+        public int Waiting { get; private set; }
         /// Frames the gate let through that the source could not deliver.
         public int Unavailable { get; private set; }
         public bool IsRecording => _recording;
@@ -61,6 +65,7 @@ namespace Companion.Capture
             NextIndex = 0;
             Sent = 0;
             Failed = 0;
+            Waiting = 0;
             Unavailable = 0;
             _pausedUntil = float.NegativeInfinity;
             _schedule.Reset();
@@ -129,7 +134,39 @@ namespace Companion.Capture
         /// A keyframe failed after its retries: capture pauses, as the web client goes offline for a while.
         public void UploadFailed(float now)
         {
+            UploadFailed(now, false);
+        }
+
+        /// A keyframe failed after its retries, and <paramref name="kept"/> says whether it waits on the device to be sent
+        /// again. Capture pauses either way.
+        public void UploadFailed(float now, bool kept)
+        {
             Failed++;
+            if (kept) Waiting++;
+            _pausedUntil = now + _failurePause;
+        }
+
+        /// A keyframe that waited on the device reached the server.
+        public void WaitingSent()
+        {
+            if (Waiting > 0)
+            {
+                Waiting--;
+                Failed--;
+            }
+            Sent++;
+        }
+
+        /// A keyframe that waited on the device will not be sent (the server refused it, or its files are gone): it stays
+        /// failed.
+        public void WaitingLost()
+        {
+            if (Waiting > 0) Waiting--;
+        }
+
+        /// Sending a keyframe that waited on the device failed again: capture pauses, as after a failed upload.
+        public void WaitingFailed(float now)
+        {
             _pausedUntil = now + _failurePause;
         }
     }

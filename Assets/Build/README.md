@@ -124,7 +124,7 @@ kept out of the others' builds:
   native plug-in whose define constraints the build's defines don't meet, and the builder passes the product define
   through `extraScriptingDefines`, so nothing is toggled for a build. Today those are the geo package's
   `Plugins/iOS/CompanionGeoLocation.mm` (Compass) and the capture package's `Plugins/iOS/CompanionCapture.mm` (Scan:
-  background time for a scan's uploads, and the camera's authorization). `ProductPluginGuard` stops any build when a
+  background time for uploads, camera authorization and thermal state). `ProductPluginGuard` stops any build when a
   listed plug-in has lost its constraint. Every iOS build checks its Xcode project too: the build fails when it names
   another product's plug-in or lacks its own (`productPlugins` in the build record; `ProductPluginTests`).
 - **Purpose strings and permissions.** iOS: the location text is Compass's only and the microphone text the avatar's

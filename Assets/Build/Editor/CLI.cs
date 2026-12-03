@@ -651,14 +651,23 @@ namespace Companion.Build
                     yield return "Display: the build asks for the additive blend mode (see-through); without it the Aura opens the app as VR, with dimmed lenses.";
                     break;
                 case XrRoute.ARCore:
-                case XrRoute.ARKit:
                     yield return "Camera permission prompt comes from AR Foundation; no in-app explanation screen.";
                     if (profile.Product == CompanionProduct.Scan)
                     {
                         yield return "Scan: Android's back button does not close an open page.";
-                        yield return profile.Route == XrRoute.ARCore
-                            ? "Scan: keyframes carry no depth; ARCore's depth image is read on the device only, to place tags."
-                            : "Scan: keyframes carry no depth and the GLB no room mesh; LiDAR depth and ARMeshManager are not read (review 2026-12-02, U-14).";
+                        yield return "Scan: keyframes carry no depth; ARCore's depth image is read on the device only, to place tags.";
+                    }
+                    break;
+                case XrRoute.ARKit:
+                    yield return "Camera permission prompt comes from AR Foundation; no in-app explanation screen.";
+                    if (profile.Product == CompanionProduct.Scan)
+                    {
+                        yield return "Scan: only an iPhone or iPad with LiDAR sends depth and a room mesh (ARKit's scene depth with each keyframe, its " +
+                                     "scene reconstruction while a scan records), decided when the app starts from what ARKit says it supports; " +
+                                     "the depth map is 4:3, so it goes only with a 4:3 camera image (with a 16:9 camera format every keyframe " +
+                                     "goes without it, and its depthMissing says why); not yet checked on a device.";
+                        yield return "Scan: an iPhone's thermal state goes with each keyframe on Android's scale (fair as light, serious as severe), " +
+                                     "with no thermal headroom: iOS gives none.";
                     }
                     break;
                 case XrRoute.None:

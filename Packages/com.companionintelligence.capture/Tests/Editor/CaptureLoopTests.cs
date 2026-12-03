@@ -74,6 +74,67 @@ namespace Companion.Capture.Tests
             Assert.AreEqual(GateDecision.Capture, gate.Check(11f, false, true, At(5f, 0, 0)), "and resumes when the pause is over");
         }
 
+        // A keyframe whose upload failed is kept on the device and sent again (review 2026-12-02, U-12): it counts as
+        // failed while it waits, and as sent once the server has it.
+
+        [Test]
+        public void AKeyframeKeptOnTheDevice_Waits_AndCountsAsSentOnceTheServerHasIt()
+        {
+            KeyframeGate gate = Recording();
+            gate.Check(0f, false, true, Still());
+            gate.TakeIndex();
+            gate.UploadFailed(1f, true);
+            gate.UploadFailed(1f, false);
+            Assert.AreEqual(2, gate.Failed);
+            Assert.AreEqual(1, gate.Waiting, "only the kept one waits");
+            Assert.AreEqual(GateDecision.Paused, gate.Check(5f, false, true, At(5f, 0, 0)), "a kept keyframe pauses capture too");
+
+            gate.WaitingSent();
+            Assert.AreEqual(0, gate.Waiting);
+            Assert.AreEqual(1, gate.Failed, "the one dropped is still lost");
+            Assert.AreEqual(1, gate.Sent);
+        }
+
+        [Test]
+        public void AKeyframeThatWaitedAndIsRefused_StaysFailed()
+        {
+            KeyframeGate gate = Recording();
+            gate.UploadFailed(0f, true);
+            gate.WaitingLost();
+            Assert.AreEqual(0, gate.Waiting);
+            Assert.AreEqual(1, gate.Failed);
+            Assert.AreEqual(0, gate.Sent);
+            gate.WaitingLost();
+            Assert.AreEqual(0, gate.Waiting, "never below none");
+        }
+
+        [Test]
+        public void AKeyframeFromAnEarlierRun_SentNow_CountsOnlyAsSent()
+        {
+            // The app was relaunched: what waited was counted by the run before.
+            KeyframeGate gate = Recording();
+            gate.WaitingSent();
+            Assert.AreEqual(1, gate.Sent);
+            Assert.AreEqual(0, gate.Failed);
+            Assert.AreEqual(0, gate.Waiting);
+        }
+
+        [Test]
+        public void SendingAKeptKeyframeFailingAgain_PausesCapture_AndChangesNoCount()
+        {
+            KeyframeGate gate = Recording();
+            gate.Check(0f, false, true, Still());
+            gate.TakeIndex();
+            gate.UploadFailed(0f, true);
+            Assert.AreEqual(GateDecision.Capture, gate.Check(10f, false, true, At(5f, 0, 0)));
+            gate.TakeIndex();
+            gate.WaitingFailed(10.5f);
+            Assert.AreEqual(GateDecision.Paused, gate.Check(20.4f, false, true, At(10f, 0, 0)));
+            Assert.AreEqual(GateDecision.Capture, gate.Check(20.5f, false, true, At(10f, 0, 0)));
+            Assert.AreEqual(1, gate.Failed);
+            Assert.AreEqual(1, gate.Waiting);
+        }
+
         [Test]
         public void TheServersLimit_StopsCapture()
         {
@@ -137,7 +198,7 @@ namespace Companion.Capture.Tests
             gate.UploadSucceeded();
             gate.Check(0.5f, false, false, Still());
             gate.Check(0.6f, false, true, Still());
-            gate.UploadFailed(0.6f);
+            gate.UploadFailed(0.6f, true);
             gate.End();
             Assert.AreEqual(GateDecision.NotRecording, gate.Check(1f, false, true, Still()));
 
@@ -146,6 +207,7 @@ namespace Companion.Capture.Tests
             Assert.AreEqual(0, gate.Epoch);
             Assert.AreEqual(0, gate.Sent);
             Assert.AreEqual(0, gate.Failed);
+            Assert.AreEqual(0, gate.Waiting);
             Assert.AreEqual(GateDecision.Capture, gate.Check(1.1f, false, true, Still()), "no pause carried over");
         }
 

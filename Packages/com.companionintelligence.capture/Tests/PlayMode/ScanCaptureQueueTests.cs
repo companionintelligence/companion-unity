@@ -1,0 +1,824 @@
+// Keyframes kept on the device while the Scan server cannot be reached (KeyframeQueue), in the Editor against
+// MockScanServer. A keyframe whose upload failed was dropped after its third try (review of the iOS clients, 2026-12-02,
+// U-12). Now it waits on the device and goes up when the server answers again: between later keyframes, before the
+// finalize, when the app is back, or at the next launch. The scan is finalized only once the server holds them all, as
+// the server counts its keyframes then. MockScanServer.Offline stands in for the network going: each request ends with
+// no answer. Each test has a queue folder of its own.
+
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using Companion.Core.Settings;
+using NUnit.Framework;
+using UnityEngine;
+using UnityEngine.TestTools;
+
+namespace Companion.Capture.Tests.PlayMode
+{
+    public class ScanCaptureQueueTests
+    {
+        private MockScanServer _server;
+        /// Other servers a test sets up (another server in Settings), disposed with the first.
+        private readonly List<MockScanServer> _others = new List<MockScanServer>();
+        private Transform _camera;
+        private ScanCapture _capture;
+        private string _folder;
+        private string _folderBefore;
+        private readonly List<GameObject> _roots = new List<GameObject>();
+
+        [SetUp]
+        public void SetUp()
+        {
+            // The sessions not yet finalized are kept in the settings store: memory here, never the Editor's PlayerPrefs.
+            ConfigOverrides.Store = new MemorySettingsStore();
+            _folderBefore = ScanCapture.QueueFolderForTests;
+            _folder = Path.Combine(Path.GetTempPath(), "companion-capture-queue-" + Guid.NewGuid().ToString("N"), KeyframeQueue.FolderName);
+            ScanCapture.QueueFolderForTests = _folder;
+            // A failed keyframe pauses capture for a moment only, so the walk goes on within the test's time.
+            ScanCapture.FailurePauseSecondsForTests = 0.3f;
+            ScanCapture.SleepTimeoutForTests = _ => { };
+            _server = new MockScanServer(canGoOffline: true);
+            _camera = new GameObject("Test camera").transform;
+            _capture = NewCapture(ClientFor(_server));
+        }
+
+        [TearDown]
+        public void TearDown()
+        {
+            // At once, so no coroutine of theirs writes to the settings store or the folder after they are gone.
+            foreach (GameObject root in _roots)
+            {
+                if (root != null) UnityEngine.Object.DestroyImmediate(root);
+            }
+            _roots.Clear();
+            UnityEngine.Object.Destroy(_camera.gameObject);
+            _server.Dispose();
+            foreach (MockScanServer other in _others) other.Dispose();
+            _others.Clear();
+            ScanCapture.SleepTimeoutForTests = null;
+            ScanCapture.FailurePauseSecondsForTests = null;
+            ScanCapture.WaitingRetrySecondsForTests = null;
+            ScanCapture.QueueFolderForTests = _folderBefore;
+            // An iPhone's profile reads the thermal state: the next test starts from none.
+            DeviceStatus.ReadsThermalState = false;
+#if UNITY_EDITOR
+            DeviceStatus.ThermalStateForTests = -1;
+            DeviceStatus.RefreshNowForTests();
+#endif
+            BackgroundTask.End();
+            ConfigOverrides.ResetToDefaults();
+            string device = Path.GetDirectoryName(_folder);
+            if (Directory.Exists(device)) Directory.Delete(device, true);
+        }
+
+        /// A capture as the app sets one up when it starts: Configure sends what an earlier run left. The Editor's profile,
+        /// unless <paramref name="profile"/> is given.
+        private ScanCapture NewCapture(ScanServerClient client, CaptureProfile profile = null)
+        {
+            var root = new GameObject("Scan queue test");
+            _roots.Add(root);
+            var capture = root.AddComponent<ScanCapture>();
+            capture.placeholderFrames = true;
+            capture.minIntervalSeconds = 0.1f;
+            capture.minMoveMetres = 0.05f;
+            capture.Configure(profile ?? CaptureProfile.ForDeviceId("editor"), client, _camera, null);
+            return capture;
+        }
+
+        /// A client of `server` that sends no token, or the one `token` gives at each request, as the Scan app's reads the
+        /// Companion Account's.
+        private static ScanServerClient ClientFor(MockScanServer server, Func<string> token = null)
+        {
+            ServiceEndpoints endpoints = ServiceEndpoints.CreateEmpty();
+            endpoints.SetAssetValue(CompanionService.ScanServer, server.BaseUrl);
+            endpoints.devCleartextHosts.Add("127.0.0.1");
+            return new ScanServerClient(endpoints.Resolve(CompanionService.ScanServer), token ?? (() => ""));
+        }
+
+        private static IEnumerator Until(Func<bool> condition, float seconds, string what)
+        {
+            float deadline = Time.realtimeSinceStartup + seconds;
+            while (!condition())
+            {
+                if (Time.realtimeSinceStartup > deadline) Assert.Fail("timed out waiting for " + what);
+                yield return null;
+            }
+        }
+
+        /// Moves the camera 10 cm along +Z (Unity) every frame until `condition` holds.
+        private IEnumerator WalkUntil(Func<bool> condition, float seconds, string what)
+        {
+            float deadline = Time.realtimeSinceStartup + seconds;
+            while (!condition())
+            {
+                if (Time.realtimeSinceStartup > deadline) Assert.Fail("timed out waiting for " + what + "; status: " + _capture.Status);
+                _camera.position += new Vector3(0f, 0f, 0.1f);
+                yield return null;
+            }
+        }
+
+        /// Opens a session and walks until the server holds a keyframe of it.
+        private IEnumerator Recording()
+        {
+            _capture.StartScan();
+            yield return Until(() => _capture.CurrentPhase == ScanCapture.Phase.Recording, 10f, "the session to open");
+            yield return WalkUntil(() => _server.Keyframes.Length >= 1, 20f, "a keyframe");
+        }
+
+        /// The network goes, and the walk goes on until the capture keeps `count` keyframes on the device. Each failed
+        /// keyframe takes its three tries first (UploadPolicy).
+        private IEnumerator LoseTheServer(int count)
+        {
+            _server.Offline = true;
+            yield return WalkUntil(() => _capture.Gate.Waiting >= count, 40f, count + " keyframes kept on the device");
+        }
+
+        /// Stops the walk while the server is out of reach: the capture is idle again with the scan not finalized.
+        private IEnumerator StopOffline()
+        {
+            _capture.StopScan();
+            yield return Until(() => _capture.CurrentPhase == ScanCapture.Phase.Idle, 40f, "the stop to leave the scan for later");
+        }
+
+        /// The indices of the keyframes the server holds for `session`, each once, in order.
+        private int[] Held(string session)
+        {
+            return _server.Keyframes.Where(k => k.SessionId == session).Select(k => Index(k.Meta)).Distinct().OrderBy(i => i).ToArray();
+        }
+
+        private static int Index(string meta)
+        {
+            Assert.IsTrue(JsonText.TryParse(meta, out object parsed, out string error), error);
+            return (int)(double)((Dictionary<string, object>)parsed)["index"];
+        }
+
+        /// The server takes the next keyframe kept on the device that the capture sends again, and holds the one after it:
+        /// a try that is landing them, with one on its way.
+        private void HoldAfterTheNextKeptKeyframe()
+        {
+            bool armed = true;
+            _capture.KeptKeyframeLandedForTests += () =>
+            {
+                if (!armed) return;
+                armed = false;
+                _server.HoldKeyframes = true;
+            };
+        }
+
+        /// One try of the keyframes kept on the device beginning or ending (ScanCapture.RetryForTests): its server, and
+        /// when, by the player's clock.
+        private sealed class Try
+        {
+            public string Server;
+            public bool Started;
+            public double At;
+        }
+
+        /// Records every try of the keyframes kept on the device that `capture` begins or ends from now on.
+        private static List<Try> RecordTries(ScanCapture capture)
+        {
+            var tries = new List<Try>();
+            capture.RetryForTests += (server, started) =>
+                tries.Add(new Try { Server = server, Started = started, At = Time.realtimeSinceStartupAsDouble });
+            return tries;
+        }
+
+        /// Whether a try on `server` has begun and not ended.
+        private static bool Trying(List<Try> tries, string server)
+        {
+            for (int i = tries.Count - 1; i >= 0; i--)
+            {
+                if (tries[i].Server == server) return tries[i].Started;
+            }
+            return false;
+        }
+
+        /// Makes no model and uploads nothing: a scan that can be sent again with changes once it is finalized.
+        private sealed class NoModelFinisher : IScanFinisher
+        {
+            public IEnumerator Finish(string sessionId, ScanServerClient client, Action<ScanFinish> done)
+            {
+                done(new ScanFinish());
+                yield break;
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator AKeyframeThatFails_IsKeptOnTheDevice_AndGoesUpWhenTheServerAnswersAgain()
+        {
+            yield return Recording();
+            string session = _capture.SessionId;
+            string server = _capture.Client.Address;
+
+            yield return LoseTheServer(2);
+            Assert.AreEqual(ScanCapture.Phase.Recording, _capture.CurrentPhase, "the walk goes on");
+            StringAssert.Contains("kept on this device, to send again", _capture.Status);
+            int waiting = _capture.Gate.Waiting;
+            Assert.AreEqual(waiting, _capture.QueueForTests.Count(server, session));
+            Assert.AreEqual(waiting, _capture.WaitingKeyframes);
+            Assert.AreEqual(waiting, ScanCapture.Pending.Find(session).QueuedFrames, "the record says what waits, should the app be cut off now");
+
+            // The server answers again. Standing still, no keyframe is due, so those kept go up in the upload's slot.
+            _server.Offline = false;
+            yield return Until(() => _capture.Gate.Waiting == 0 && !_capture.KeyframeInFlightForTests, 30f, "the kept keyframes to go up");
+            int taken = _capture.Gate.NextIndex;
+            CollectionAssert.AreEqual(Enumerable.Range(0, taken).ToArray(), Held(session), "every keyframe taken is on the server");
+            Assert.AreEqual(0, _capture.Gate.Failed, "none is lost");
+            Assert.AreEqual(taken, _capture.Gate.Sent);
+            Assert.AreEqual(0, _capture.WaitingKeyframes);
+            Assert.AreEqual(0, ScanCapture.Pending.Find(session).QueuedFrames);
+            Assert.IsFalse(Directory.Exists(_folder) && Directory.GetDirectories(_folder).Length > 0, "nothing is left on the device");
+
+            _capture.StopScan();
+            yield return Until(() => _capture.CurrentPhase == ScanCapture.Phase.Idle, 20f, "the session to finalize");
+            CollectionAssert.AreEqual(new[] { session }, _server.Finalized);
+            StringAssert.StartsWith("finalized: session " + session + ", " + taken + " keyframes sent", _capture.Status);
+            Assert.IsFalse(_capture.LastFinalizeFailed);
+            Assert.IsNull(ScanCapture.Pending.Find(session));
+        }
+
+        [UnityTest]
+        public IEnumerator AScanStoppedWithTheServerOutOfReach_IsFinalizedAtTheNextLaunch_AfterItsKeyframes()
+        {
+            yield return Recording();
+            string session = _capture.SessionId;
+            string server = _capture.Client.Address;
+            yield return LoseTheServer(1);
+            yield return StopOffline();
+
+            StringAssert.StartsWith("not finalized yet: ", _capture.Status,
+                                    "no finalize is sent: the server would count fewer keyframes than the scan took");
+            StringAssert.Contains("on this device for the server", _capture.Status);
+            Assert.IsTrue(_capture.LastFinalizeFailed);
+            int waiting = _capture.QueueForTests.Count(server, session);
+            Assert.Greater(waiting, 0);
+            PendingFinalize pending = ScanCapture.Pending.Find(session);
+            Assert.AreEqual(PendingStage.Finalizing, pending.Stage);
+            Assert.AreEqual(waiting, pending.QueuedFrames, "the record says frames are still queued");
+            int taken = _capture.Gate.NextIndex;
+
+            // iOS ends the app in the background. At the next launch the server answers.
+            UnityEngine.Object.DestroyImmediate(_capture.gameObject);
+            yield return null;
+            _server.Offline = false;
+            ScanCapture next = NewCapture(ClientFor(_server));
+            yield return Until(() => ScanCapture.Pending.All().Count == 0 && next.Status.Contains("finalized now"), 30f, "the finalize at the next launch");
+            CollectionAssert.AreEqual(new[] { session }, _server.Finalized);
+            CollectionAssert.AreEqual(Enumerable.Range(0, taken).ToArray(), Held(session), "every keyframe taken is on the server");
+            string[] calls = _server.Authorizations.Select(a => a.Key).ToArray();
+            Assert.Greater(Array.LastIndexOf(calls, "POST /sessions/" + session + "/finalize"),
+                           Array.LastIndexOf(calls, "POST /sessions/" + session + "/keyframes"), "the keyframes went up before the finalize");
+            Assert.AreEqual(0, next.WaitingKeyframes);
+            Assert.AreEqual(0, next.QueueForTests.Count());
+            StringAssert.Contains("finalized now: session " + session, next.Status);
+        }
+
+        [UnityTest]
+        public IEnumerator KeyframesWaitingOnTheDevice_StayThroughAPause_AndGoUpWhenTheAppIsBack()
+        {
+            _capture.Finisher = new NoModelFinisher();
+            yield return Recording();
+            string session = _capture.SessionId;
+            yield return LoseTheServer(1);
+            yield return StopOffline();
+            int waiting = _capture.WaitingKeyframes;
+            Assert.Greater(waiting, 0);
+            Assert.IsFalse(_capture.CanResave, "not sent again with changes before it is finalized");
+            int taken = _capture.Gate.NextIndex;
+
+            // The app goes to the background, and the network comes back meanwhile. A phone runs nothing while away.
+            _capture.PauseForTests(true);
+            _server.Offline = false;
+            yield return new WaitForSecondsRealtime(0.5f);
+            Assert.IsEmpty(_server.Finalized, "nothing is sent while the app is away");
+            Assert.AreEqual(waiting, _capture.WaitingKeyframes, "and nothing that waits is lost");
+
+            _capture.PauseForTests(false);
+            yield return Until(() => !_capture.LastFinalizeFailed, 30f, "the finalize once the app is back");
+            CollectionAssert.AreEqual(new[] { session }, _server.Finalized);
+            CollectionAssert.AreEqual(Enumerable.Range(0, taken).ToArray(), Held(session), "every keyframe taken is on the server");
+            Assert.AreEqual(0, _capture.WaitingKeyframes);
+            Assert.AreEqual(0, _capture.Gate.Waiting);
+            Assert.AreEqual(0, _capture.Gate.Failed, "the keyframes that waited count as sent");
+            Assert.AreEqual(taken, _capture.Gate.Sent);
+            StringAssert.Contains("the last of them after waiting on this device", _capture.Status);
+            Assert.IsNull(ScanCapture.Pending.Find(session), "nothing is left for the next launch");
+            Assert.IsTrue(_capture.CanResave, "finalized, the scan can be sent again with changes");
+        }
+
+        [UnityTest]
+        public IEnumerator AWithdrawal_DeletesTheKeyframesWaitingOnTheDevice()
+        {
+            yield return Recording();
+            string session = _capture.SessionId;
+            yield return LoseTheServer(1);
+            int held = _server.Keyframes.Count(k => k.SessionId == session);
+
+            _server.Offline = false; // so the withdrawal reaches the server
+            _capture.WithdrawConsent();
+            Assert.AreEqual(0, _capture.QueueForTests.Count(), "nothing of the withdrawn scan stays on the device");
+            Assert.AreEqual(0, _capture.WaitingKeyframes);
+            Assert.AreEqual(0, _capture.Gate.Waiting);
+            Assert.IsNull(ScanCapture.Pending.Find(session));
+            Assert.IsFalse(Directory.Exists(_folder) && Directory.GetDirectories(_folder).Length > 0, "its folder is gone");
+
+            yield return Until(() => _capture.CurrentPhase == ScanCapture.Phase.Idle, 20f, "the withdrawal");
+            CollectionAssert.AreEqual(new[] { session }, _server.Deleted);
+            yield return new WaitForSecondsRealtime(0.5f);
+            Assert.AreEqual(held, _server.Keyframes.Count(k => k.SessionId == session), "none of its keyframes is sent after it");
+            Assert.IsEmpty(_server.Finalized);
+        }
+
+        [UnityTest]
+        public IEnumerator KeyframesOfAWithdrawnScan_AreNeverSent_WhateverACutOffLeft()
+        {
+            // A withdrawal deletes the scan's keyframes kept on the device once its delete is kept (WithdrawConsent). A run
+            // cut off before they were gone left them, with or without the record of the scan's finalize. The next launch
+            // sends none of them, nor the finalize: they are deleted, and the withdrawal's delete is asked for again.
+            string withRecord = null;
+            string withoutRecord = null;
+            yield return ClientFor(_server).CreateSession((r, id) => withRecord = id);
+            yield return ClientFor(_server).CreateSession((r, id) => withoutRecord = id);
+            Assert.IsNotNull(withRecord);
+            Assert.IsNotNull(withoutRecord);
+            string server = ClientFor(_server).Address;
+
+            // What the run that was cut off left.
+            UnityEngine.Object.DestroyImmediate(_capture.gameObject);
+            var left = new KeyframeQueue(_folder);
+            foreach (string session in new[] { withRecord, withoutRecord })
+            {
+                for (int index = 0; index < 2; index++)
+                {
+                    Assert.IsTrue(left.TryAdd(server, session, index, new byte[] { 0xFF, 0xD8, 0xFF, 0xD9 }, "{\"index\":" + index + "}", null,
+                                              out string problem), problem);
+                }
+                ScanCapture.Withdrawals.Put(new PendingDelete
+                {
+                    Kind = WithdrawnKind.Session, Name = session, Server = server, SessionId = session, SavedAtUtc = DateTime.UtcNow,
+                });
+            }
+            ScanCapture.Pending.Put(new PendingFinalize
+            {
+                SessionId = withRecord, Server = server, Stage = PendingStage.Finalizing, SavedAtUtc = DateTime.UtcNow, QueuedFrames = 2,
+            });
+
+            ScanCapture next = NewCapture(ClientFor(_server));
+            yield return Until(() => ScanCapture.Withdrawals.All().Count == 0, 10f, "the withdrawals' deletes");
+            yield return new WaitForSecondsRealtime(0.5f);
+            CollectionAssert.AreEquivalent(new[] { withRecord, withoutRecord }, _server.Deleted);
+            foreach (string session in new[] { withRecord, withoutRecord })
+            {
+                Assert.IsFalse(_server.Authorizations.Any(a => a.Key == "POST /sessions/" + session + "/keyframes"),
+                               "no keyframe of " + session + " was sent");
+                Assert.IsFalse(_server.Authorizations.Any(a => a.Key == "POST /sessions/" + session + "/finalize"), "nor its finalize");
+            }
+            Assert.AreEqual(0, next.QueueForTests.Count(), "nothing of them is left on the device");
+            Assert.AreEqual(0, next.WaitingKeyframes);
+            Assert.IsNull(ScanCapture.Pending.Find(withRecord), "the finalize's record is dropped");
+        }
+
+        [UnityTest]
+        public IEnumerator AKeyframeTheServerRefuses_IsNotKept()
+        {
+            yield return Recording();
+            string session = _capture.SessionId;
+
+            // The session is deleted on the server (from the web app, say): its keyframes are answered 404.
+            ApiResult deleted = default;
+            yield return ClientFor(_server).DeleteSession(session, r => deleted = r);
+            Assert.IsTrue(deleted.Ok, deleted.Describe());
+            yield return WalkUntil(() => _capture.Gate.Failed >= 1, 20f, "a keyframe the server refuses");
+            Assert.AreEqual(0, _capture.Gate.Waiting);
+            Assert.AreEqual(0, _capture.QueueForTests.Count(), "a refusal would only be repeated");
+            StringAssert.Contains("the server refused it, so it is not sent again", _capture.Status);
+
+            _capture.StopScan();
+            yield return Until(() => _capture.CurrentPhase == ScanCapture.Phase.Idle, 20f, "the stop");
+            Assert.AreEqual(0, _capture.WaitingKeyframes);
+        }
+
+        [UnityTest]
+        public IEnumerator StoppedAsTheServerAnswersAgain_TheKeptKeyframesGoUpBeforeTheFinalize()
+        {
+            // Stop with keyframes still kept on the device and the server reachable again: they go up first and the
+            // finalize after them, so the server counts them all, and nothing is left on the device.
+            yield return Recording();
+            string session = _capture.SessionId;
+            yield return LoseTheServer(1);
+            _server.Offline = false;
+            Assert.Greater(_capture.Gate.Waiting, 0, "kept on the device as Stop is pressed");
+            _capture.StopScan();
+            yield return Until(() => _capture.CurrentPhase == ScanCapture.Phase.Idle, 30f, "the stop");
+
+            int taken = _capture.Gate.NextIndex;
+            CollectionAssert.AreEqual(new[] { session }, _server.Finalized);
+            CollectionAssert.AreEqual(Enumerable.Range(0, taken).ToArray(), Held(session), "every keyframe taken is on the server");
+            string[] calls = _server.Authorizations.Select(a => a.Key).ToArray();
+            Assert.Greater(Array.IndexOf(calls, "POST /sessions/" + session + "/finalize"),
+                           Array.LastIndexOf(calls, "POST /sessions/" + session + "/keyframes"), "the kept keyframes went up before the finalize");
+            Assert.AreEqual(0, _capture.QueueForTests.Count(), "nothing is left on the device");
+            Assert.AreEqual(0, _capture.WaitingKeyframes);
+            Assert.IsFalse(_capture.LastFinalizeFailed);
+            Assert.IsNull(ScanCapture.Pending.Find(session));
+            StringAssert.StartsWith("finalized: session " + session + ", " + taken + " keyframes sent", _capture.Status);
+        }
+
+        [UnityTest]
+        public IEnumerator AKeyframeHeldPastTheDrain_IsKept_SentAgain_AndThenTheScanIsFinalized()
+        {
+            // Stop gives the keyframe on its way UploadPolicy.DrainSeconds. One whose answer has not come by then is cut off
+            // and kept on the device, and goes up again before the finalize, so the server counts it.
+            yield return Recording();
+            string session = _capture.SessionId;
+            string server = _capture.Client.Address;
+            _server.HoldKeyframes = true;
+            yield return WalkUntil(() => _server.HeldKeyframes == 1, 20f, "a keyframe whose answer does not come");
+            int held = _capture.Gate.NextIndex - 1;
+            _capture.StopScan();
+
+            yield return Until(() => _capture.QueueForTests.Count(server, session) == 1, UploadPolicy.DrainSeconds + 10f,
+                               "the keyframe cut off as the drain ran out, kept on the device");
+            Assert.AreEqual(held, _capture.QueueForTests.Keyframes(server, session)[0].Index);
+            Assert.AreEqual(ScanCapture.Phase.Finalizing, _capture.CurrentPhase, "its second try waits behind the one the server holds");
+            Assert.IsEmpty(_server.Finalized, "not finalized without it");
+
+            _server.HoldKeyframes = false;
+            yield return Until(() => _capture.CurrentPhase == ScanCapture.Phase.Idle, 30f, "the finalize");
+            CollectionAssert.AreEqual(new[] { session }, _server.Finalized);
+            CollectionAssert.AreEqual(Enumerable.Range(0, held + 1).ToArray(), Held(session), "the server has every keyframe, the one cut off too");
+            string[] calls = _server.Authorizations.Select(a => a.Key).ToArray();
+            Assert.Greater(Array.IndexOf(calls, "POST /sessions/" + session + "/finalize"),
+                           Array.LastIndexOf(calls, "POST /sessions/" + session + "/keyframes"), "sent again before the finalize");
+            Assert.AreEqual(0, _capture.QueueForTests.Count(), "nothing is left on the device");
+            Assert.IsFalse(_capture.LastFinalizeFailed);
+            Assert.IsNull(ScanCapture.Pending.Find(session));
+        }
+
+        [UnityTest]
+        public IEnumerator KeyframesRefusedForWantOfASignIn_AskForItOnce_AndGoUpOnceSignedIn()
+        {
+            // Kept for the sign-in a server asks for (401), the keyframes were tried again every WaitingRetrySeconds while
+            // the capture was idle, and each 401 opened the app's sign-in page again (review of 2026-12-02). Now the tries
+            // wait until the token changes.
+            ScanCapture.WaitingRetrySecondsForTests = 0.2f;
+            string token = "a-session-token";
+            _server.RequiredToken = token;
+            int prompts = 0;
+            ScanServerClient client = ClientFor(_server, () => token);
+            client.Unauthorized += _ => prompts++;
+            Assert.IsTrue(_capture.SetClient(client));
+            yield return Recording();
+            string session = _capture.SessionId;
+
+            // The server no longer takes that token (its sign-ins were reset): the keyframes are kept, and the walk goes on.
+            _server.RequiredToken = "the-next-session-token";
+            yield return WalkUntil(() => _capture.Gate.Waiting >= 1, 20f, "a keyframe kept for want of a sign-in");
+            _capture.StopScan();
+            yield return Until(() => _capture.CurrentPhase == ScanCapture.Phase.Idle, 20f, "the stop");
+            StringAssert.StartsWith("not finalized yet: ", _capture.Status);
+            StringAssert.Contains("once the server takes your sign-in", _capture.Status);
+            int waiting = _capture.WaitingKeyframes;
+            Assert.Greater(waiting, 0);
+            Assert.Greater(prompts, 0, "the refusal asked for the sign-in");
+
+            // Ten idle tries' time with the same token: nothing is sent, so the sign-in page is not opened again.
+            int promptsAtStop = prompts;
+            int requestsAtStop = _server.Authorizations.Length;
+            yield return new WaitForSecondsRealtime(2f);
+            Assert.AreEqual(promptsAtStop, prompts, "the sign-in is not asked for again while nothing has changed");
+            Assert.AreEqual(requestsAtStop, _server.Authorizations.Length, "no keyframe is tried with the token refused");
+            Assert.AreEqual(waiting, _capture.WaitingKeyframes, "none is lost");
+
+            // A sign-in: the next try sends them with the new token, then finalizes the scan.
+            token = "the-next-session-token";
+            yield return Until(() => !_capture.LastFinalizeFailed, 20f, "the finalize once signed in");
+            int taken = _capture.Gate.NextIndex;
+            CollectionAssert.AreEqual(new[] { session }, _server.Finalized);
+            CollectionAssert.AreEqual(Enumerable.Range(0, taken).ToArray(), Held(session), "every keyframe taken is on the server");
+            Assert.AreEqual(0, _capture.WaitingKeyframes);
+            Assert.AreEqual(promptsAtStop, prompts, "nothing more was refused");
+            Assert.IsNull(ScanCapture.Pending.Find(session));
+        }
+
+        [UnityTest]
+        public IEnumerator ASignIn_SendsTheKeyframesKeptForIt_AndAsksAgainForTheDeletesThatWaitedForIt()
+        {
+            // The Scan app calls RetryPendingNow once the person signs in. It sent only the finalizes earlier runs left:
+            // keyframes kept for want of a sign-in waited for the next idle try, up to WaitingRetrySeconds later, and a
+            // withdrawal's deletes refused for one waited for the next launch. Both go at once now, with the new token.
+            string token = "a-session-token";
+            _server.RequiredToken = token;
+            int prompts = 0;
+            ScanServerClient client = ClientFor(_server, () => token);
+            client.Unauthorized += _ => prompts++;
+            Assert.IsTrue(_capture.SetClient(client));
+            // An earlier scan on this server, whose withdrawal's delete an earlier run left unconfirmed.
+            string withdrawn = null;
+            yield return client.CreateSession((r, id) => withdrawn = id);
+            Assert.IsNotNull(withdrawn);
+            yield return Recording();
+            string session = _capture.SessionId;
+
+            // The server no longer takes that token: the keyframes are kept for a sign-in, and the scan waits for them.
+            _server.RequiredToken = "the-next-session-token";
+            yield return WalkUntil(() => _capture.Gate.Waiting >= 1, 20f, "a keyframe kept for want of a sign-in");
+            _capture.StopScan();
+            yield return Until(() => _capture.CurrentPhase == ScanCapture.Phase.Idle, 20f, "the stop");
+            StringAssert.Contains("once the server takes your sign-in", _capture.Status);
+            Assert.Greater(_capture.WaitingKeyframes, 0);
+
+            // Pointed at the server again, the capture asks for the earlier scan's delete: refused for want of a sign-in.
+            ScanCapture.Withdrawals.Put(new PendingDelete
+            {
+                Kind = WithdrawnKind.Session, Name = withdrawn, Server = client.Address, SessionId = withdrawn, SavedAtUtc = DateTime.UtcNow,
+            });
+            Assert.IsTrue(_capture.SetClient(client));
+            yield return Until(() => PendingWithdrawalStore.WaitsForSignIn(ScanCapture.Withdrawals.All().FirstOrDefault()), 10f,
+                               "the delete refused for want of a sign-in");
+
+            // With the same token nothing more is asked: each refusal could open the sign-in page again.
+            int requests = _server.Authorizations.Length;
+            yield return new WaitForSecondsRealtime(1f);
+            Assert.AreEqual(requests, _server.Authorizations.Length, "nothing is sent with the token refused");
+            Assert.IsEmpty(_server.Deleted);
+
+            // The person signs in. The idle tries are WaitingRetrySeconds apart: all goes long before the next.
+            token = "the-next-session-token";
+            int promptsAtSignIn = prompts;
+            _capture.RetryPendingNow();
+            yield return Until(() => !_capture.LastFinalizeFailed && ScanCapture.Withdrawals.All().Count == 0, 10f,
+                               "the kept keyframes, the finalize and the delete, once signed in");
+            int taken = _capture.Gate.NextIndex;
+            CollectionAssert.AreEqual(new[] { session }, _server.Finalized);
+            CollectionAssert.AreEqual(Enumerable.Range(0, taken).ToArray(), Held(session), "every keyframe taken is on the server");
+            CollectionAssert.AreEqual(new[] { withdrawn }, _server.Deleted, "the delete that waited for the sign-in is confirmed");
+            Assert.AreEqual(0, _capture.WaitingKeyframes);
+            Assert.IsNull(ScanCapture.Pending.Find(session));
+            Assert.AreEqual(promptsAtSignIn, prompts, "nothing more was refused");
+        }
+
+        [UnityTest]
+        public IEnumerator StartWhileAStoppedScansKeyframesLand_Waits_AndThatScanIsFinalizedFirst()
+        {
+            // Start while a stopped scan's kept keyframes went up began a new scan over them: its uploads overlapped theirs
+            // on one client, and the stopped scan, its keyframes all gone, was left unfinalized until the next launch
+            // (review of 2026-12-02). While they land on the server, Start now waits until they have gone and the scan is
+            // finalized, and says how many are left.
+            yield return Recording();
+            string session = _capture.SessionId;
+            string server = _capture.Client.Address;
+            yield return LoseTheServer(2);
+            yield return StopOffline();
+            int sessions = _server.Sessions.Length;
+
+            // The network is back and so is the app: the kept keyframes go up. The server takes the first, and holds the
+            // next.
+            HoldAfterTheNextKeptKeyframe();
+            _server.Offline = false;
+            _capture.PauseForTests(true);
+            _capture.PauseForTests(false);
+            yield return Until(() => _server.HeldKeyframes >= 1, 10f, "a kept keyframe landed, and the next on its way");
+            int left = _capture.QueueForTests.Count(server, session);
+            Assert.Greater(left, 0);
+            _capture.StartScan();
+            Assert.AreEqual(ScanCapture.Phase.Idle, _capture.CurrentPhase, "no new scan while they land");
+            StringAssert.Contains("an earlier scan is still being sent to the server (" + left + (left == 1 ? " keyframe" : " keyframes") +
+                                  " to go)", _capture.Status);
+
+            _server.HoldKeyframes = false;
+            yield return Until(() => !_capture.LastFinalizeFailed, 20f, "the stopped scan's finalize");
+            CollectionAssert.AreEqual(new[] { session }, _server.Finalized);
+            Assert.AreEqual(0, _capture.WaitingKeyframes);
+            Assert.IsNull(ScanCapture.Pending.Find(session));
+            Assert.AreEqual(sessions, _server.Sessions.Length, "no session was opened meanwhile");
+
+            _capture.StartScan();
+            yield return Until(() => _capture.CurrentPhase == ScanCapture.Phase.Recording, 10f, "the next scan, once that one has gone");
+        }
+
+        [UnityTest]
+        public IEnumerator AnEarlierScansKeyframesLanding_HoldBackResaveAndStart()
+        {
+            // Sending a scan again with changes (ResaveScan) could start while an earlier scan's kept keyframes went up on
+            // the same client (review of 2026-12-02). It waits for them now, and so does Start while they land.
+            _capture.Finisher = new NoModelFinisher();
+            yield return Recording();
+            string earlier = _capture.SessionId;
+            yield return LoseTheServer(2);
+            yield return StopOffline();
+
+            // A second scan once the server answers, finalized at its Stop. The first one's keyframes still wait on the
+            // device: an idle capture tries them a while later.
+            _server.Offline = false;
+            _capture.StartScan();
+            yield return Until(() => _capture.CurrentPhase == ScanCapture.Phase.Recording, 10f, "the second session to open");
+            string later = _capture.SessionId;
+            yield return WalkUntil(() => _server.Keyframes.Any(k => k.SessionId == later), 20f, "a keyframe of the second scan");
+            _capture.StopScan();
+            yield return Until(() => _capture.CurrentPhase == ScanCapture.Phase.Idle, 20f, "the second scan's finalize");
+            CollectionAssert.AreEqual(new[] { later }, _server.Finalized);
+            Assert.IsTrue(_capture.CanResave, "the second scan can be sent again with changes");
+            Assert.Greater(_capture.WaitingKeyframes, 0, "the first one's still wait");
+
+            // The app comes back: the first scan's keyframes go up. The server takes one of them, and holds the next.
+            HoldAfterTheNextKeptKeyframe();
+            _capture.PauseForTests(true);
+            _capture.PauseForTests(false);
+            yield return Until(() => _server.HeldKeyframes >= 1, 10f, "the first scan's keyframes landing, one on its way");
+            Assert.IsFalse(_capture.CanResave, "no resave while they go up");
+            _capture.StartScan();
+            Assert.AreEqual(ScanCapture.Phase.Idle, _capture.CurrentPhase, "nor a new scan while they land");
+            StringAssert.Contains("an earlier scan is still being sent to the server", _capture.Status);
+
+            _server.HoldKeyframes = false;
+            yield return Until(() => _server.Finalized.Contains(earlier) && _capture.CanResave, 20f, "the first scan's finalize");
+            Assert.AreEqual(0, _capture.WaitingKeyframes);
+        }
+
+        [UnityTest]
+        public IEnumerator IdleTries_BeginAnIntervalAfterTheLastEnded_AndStartGoesToAnotherServer_WhileTheFirstIsDown()
+        {
+            // A try against a server that does not answer (about a minute: three attempts of 20 s) outlasted the interval
+            // between idle tries, which was timed from the try's start, so the next began at once; and Start, refused while
+            // a try ran, was refused almost all the time, even once another server was set (review of 2026-12-02). The next
+            // try now begins an interval after the last ended, and Start stops a try that lands nothing.
+            const float interval = 0.2f;
+            ScanCapture.WaitingRetrySecondsForTests = interval;
+            List<Try> tries = RecordTries(_capture);
+            yield return Recording();
+            string session = _capture.SessionId;
+            string first = _capture.Client.Address;
+            yield return LoseTheServer(1);
+            yield return StopOffline();
+            int kept = _capture.QueueForTests.Count(first, session);
+            Assert.Greater(kept, 0);
+
+            // The server answers again but holds the kept keyframe: the try goes on past the interval.
+            _server.HoldKeyframes = true;
+            _server.Offline = false;
+            yield return Until(() => _server.HeldKeyframes >= 1, 15f, "a kept keyframe held at the server");
+            int held = tries.Count;
+            Assert.IsTrue(tries[held - 1].Started && tries[held - 1].Server == first, "the held keyframe's try is under way");
+            yield return new WaitForSecondsRealtime(3 * interval);
+            Assert.AreEqual(held, tries.Count, "no other try begins while it runs");
+
+            // The server goes: the held keyframe gets no answer, nor do its next attempts, and the try ends.
+            _server.Offline = true;
+            yield return Until(() => tries.Count >= held + 2, 20f, "the held try to end, and the next to begin");
+            Try ended = tries[held], next = tries[held + 1];
+            Assert.IsFalse(ended.Started, "the held try ended");
+            Assert.IsTrue(next.Started, "then the next began");
+            Assert.GreaterOrEqual(next.At - ended.At, interval - 0.01, "an interval after the last try ended, not at once");
+            Assert.AreEqual(kept, _capture.QueueForTests.Count(first, session), "the kept keyframe still waits");
+
+            // Another server in Settings, with the first still down: Start opens a session there while a try on the first
+            // is under way.
+            var second = new MockScanServer();
+            _others.Add(second);
+            Assert.IsTrue(_capture.SetClient(ClientFor(second)), "the server can change while the capture is idle");
+            yield return Until(() => Trying(tries, first), 10f, "a try on the first server under way");
+            _capture.StartScan();
+            Assert.AreNotEqual(ScanCapture.Phase.Idle, _capture.CurrentPhase, "Start does not wait for a try on another server");
+            StringAssert.DoesNotContain("an earlier scan is still being sent", _capture.Status);
+            yield return Until(() => _capture.CurrentPhase == ScanCapture.Phase.Recording, 10f, "a session on the second server");
+            CollectionAssert.AreEqual(new[] { _capture.SessionId }, second.Sessions);
+            yield return Until(() => !Trying(tries, first), 10f, "the try on the first server to stop");
+            Assert.AreEqual(kept, _capture.QueueForTests.Count(first, session), "the first server's scan still waits on the device");
+            Assert.IsNotNull(ScanCapture.Pending.Find(session), "and to be finalized there");
+            Assert.IsEmpty(_server.Finalized);
+        }
+
+        [UnityTest]
+        public IEnumerator StartWhileAKeptKeyframeGetsNoAnswer_StopsTheTry_AndBothScansAreFinalized()
+        {
+            // A try whose keyframe gets no answer lands nothing, so Start stops it rather than wait out its attempts. The
+            // keyframe cut off stays kept, and goes up once the new scan has ended, before the earlier scan's finalize.
+            ScanCapture.WaitingRetrySecondsForTests = 0.2f;
+            yield return Recording();
+            string earlier = _capture.SessionId;
+            string server = _capture.Client.Address;
+            yield return LoseTheServer(1);
+            yield return StopOffline();
+            int taken = _capture.Gate.NextIndex;
+            int kept = _capture.QueueForTests.Count(server, earlier);
+
+            // The server answers again, but the kept keyframe's answer does not come.
+            _server.HoldKeyframes = true;
+            _server.Offline = false;
+            yield return Until(() => _server.HeldKeyframes >= 1, 15f, "a kept keyframe whose answer does not come");
+            _capture.StartScan();
+            Assert.AreNotEqual(ScanCapture.Phase.Idle, _capture.CurrentPhase, "Start does not wait for a try that lands nothing");
+            StringAssert.DoesNotContain("an earlier scan is still being sent", _capture.Status);
+
+            // The server lets the held keyframe go: it answers one request at a time, so the new session waited for it.
+            _server.HoldKeyframes = false;
+            yield return Until(() => _capture.CurrentPhase == ScanCapture.Phase.Recording, 10f, "the new scan");
+            string later = _capture.SessionId;
+            Assert.AreEqual(kept, _capture.QueueForTests.Count(server, earlier), "the keyframe cut off is still kept");
+            yield return WalkUntil(() => _server.Keyframes.Any(k => k.SessionId == later), 20f, "a keyframe of the new scan");
+            _capture.StopScan();
+            // Its record goes once the finalize's answer is back, after the server has it.
+            yield return Until(() => ScanCapture.Pending.Find(earlier) == null, 30f, "the earlier scan's finalize, after the new one's");
+            CollectionAssert.AreEqual(new[] { later, earlier }, _server.Finalized);
+            CollectionAssert.AreEqual(Enumerable.Range(0, taken).ToArray(), Held(earlier), "every keyframe of the earlier scan is on the server");
+            string[] calls = _server.Authorizations.Select(a => a.Key).ToArray();
+            int lastKept = Array.LastIndexOf(calls, "POST /sessions/" + earlier + "/keyframes");
+            Assert.Greater(lastKept, Array.IndexOf(calls, "POST /sessions/" + later + "/finalize"), "sent again once the new scan ended");
+            Assert.Greater(Array.IndexOf(calls, "POST /sessions/" + earlier + "/finalize"), lastKept, "and before its scan's finalize");
+            Assert.AreEqual(0, _capture.WaitingKeyframes);
+        }
+
+        [UnityTest]
+        public IEnumerator StartAsAStoppedScansLastKeptKeyframeLands_StillFinalizesThatScan()
+        {
+            // Start stops a try's uploads, not a finalize that is due. Pressed as the last kept keyframe lands, before the
+            // finalize goes, the new scan starts and the stopped scan is finalized all the same, not at the next launch.
+            yield return Recording();
+            string earlier = _capture.SessionId;
+            string server = _capture.Client.Address;
+            yield return LoseTheServer(1);
+            yield return StopOffline();
+            bool pressed = false;
+            ScanCapture.Phase phaseAtStart = ScanCapture.Phase.Idle;
+            _capture.KeptKeyframeLandedForTests += () =>
+            {
+                if (pressed || _capture.QueueForTests.Count(server, earlier) > 0) return;
+                pressed = true;
+                _capture.StartScan();
+                phaseAtStart = _capture.CurrentPhase;
+            };
+
+            _server.Offline = false;
+            _capture.PauseForTests(true);
+            _capture.PauseForTests(false);
+            yield return Until(() => pressed, 15f, "the last kept keyframe to land");
+            Assert.AreNotEqual(ScanCapture.Phase.Idle, phaseAtStart, "nothing was left to land, so Start did not wait");
+            // Nothing is left for the next launch: the record goes once the finalize's answer is back.
+            yield return Until(() => _capture.CurrentPhase == ScanCapture.Phase.Recording && ScanCapture.Pending.Find(earlier) == null, 20f,
+                               "the new scan, and the stopped scan's finalize");
+            CollectionAssert.AreEqual(new[] { earlier }, _server.Finalized);
+            string[] calls = _server.Authorizations.Select(a => a.Key).ToArray();
+            Assert.Greater(Array.IndexOf(calls, "POST /sessions/" + earlier + "/finalize"),
+                           Array.LastIndexOf(calls, "POST /sessions/" + earlier + "/keyframes"), "after its keyframes");
+            Assert.AreEqual(0, _capture.QueueForTests.Count(server, earlier));
+        }
+
+        [UnityTest]
+        public IEnumerator CancelUploads_AbortsEveryUploadOnItsWay_NotOnlyTheLastOneSent()
+        {
+            // The client kept only the last upload it sent, so a cancel (a withdrawal, Stop's drain running out) missed
+            // another still on its way on the same client (review of 2026-12-02). The server holds the first here, and the
+            // second waits behind it.
+            ScanServerClient client = ClientFor(_server);
+            string session = null;
+            yield return client.CreateSession((r, id) => session = id);
+            Assert.IsNotNull(session);
+            _server.HoldKeyframes = true;
+            var ended = new List<ApiResult>();
+            byte[] jpeg = { 0xFF, 0xD8, 0xFF, 0xD9 };
+            _capture.StartCoroutine(client.UploadKeyframe(session, 0, jpeg, "{\"index\":0}", ended.Add));
+            yield return Until(() => _server.HeldKeyframes == 1, 10f, "the first upload at the server");
+            _capture.StartCoroutine(client.UploadKeyframe(session, 1, jpeg, "{\"index\":1}", ended.Add));
+            yield return Until(() => client.RequestsInFlight == 2, 5f, "both uploads on their way");
+
+            client.CancelUploads();
+            yield return Until(() => ended.Count == 2, 5f, "both uploads to end, while the server still holds the first");
+            Assert.IsTrue(ended.All(r => !r.Ok && r.Status == 0), string.Join("; ", ended.Select(r => r.Describe())));
+            yield return Until(() => client.RequestsInFlight == 0, 5f, "nothing left in flight");
+            Assert.IsEmpty(_server.Keyframes, "neither landed");
+        }
+
+#if UNITY_EDITOR
+        [UnityTest]
+        public IEnumerator TheIPhonesThermalState_GoesWithEachKeyframe_OnAndroidsScale()
+        {
+            // The Editor's stand-in for the iOS plug-in, at "serious". A device reads its own, where its profile says it
+            // reads one (CaptureProfile.ThermalState): the Android devices and the iPhone, not the Editor.
+            DeviceStatus.ThermalStateForTests = 2;
+            DeviceStatus.RefreshNowForTests();
+            Assert.IsNull(DeviceStatus.ThermalStatus, "the Editor's profile reads none");
+
+            // An iPhone's capture. Its AR camera gives the Editor no tracked pose to take frames at, so the frame reaches
+            // the capture as its frame source hands one over.
+            UnityEngine.Object.DestroyImmediate(_capture.gameObject);
+            _capture = NewCapture(ClientFor(_server), CaptureProfile.ForDeviceId("ios"));
+            _capture.StartScan();
+            yield return Until(() => _capture.CurrentPhase == ScanCapture.Phase.Recording, 10f, "the session to open");
+            var picture = new PinholeIntrinsics(500, 500, 320, 240, 640, 480);
+            _capture.FrameForTests(new CapturedFrame(new byte[] { 0xFF, 0xD8, 0xFF, 0xD9 },
+                                                     FrameIntrinsics.FromPinhole(picture, 640, 480, IntrinsicsSource.Runtime), picture,
+                                                     new PoseF(0.2f, 1.4f, -0.5f, 0f, 0f, 0f, 1f), PoseSource.Camera, 1000.0, 1764324000000L));
+            yield return Until(() => _server.Keyframes.Length >= 1, 10f, "the keyframe at the server");
+            Assert.IsTrue(JsonText.TryParse(_server.Keyframes[0].Meta, out object parsed, out string error), error);
+            var meta = (Dictionary<string, object>)parsed;
+            Assert.IsTrue(meta.ContainsKey("thermal"), "the keyframe says how hot the device is");
+            var thermal = (Dictionary<string, object>)meta["thermal"];
+            Assert.AreEqual(3.0, thermal["status"], "serious is severe on Android's scale");
+            Assert.IsFalse(thermal.ContainsKey("headroom"), "iOS gives no headroom");
+        }
+#endif
+    }
+}

@@ -7,8 +7,8 @@ Reads what a matrix or gate run left in <out-dir> (only the named stems, such as
 
 - iOS, the Xcode project Unity wrote (companion-<product>-ios/): only Compass's may name the geo plug-in
   (CompanionGeoLocation) or link CoreLocation, only Compass's Info.plist may carry a location purpose string, and
-  Compass's must have all three. Only Scan's may name the capture plug-in (CompanionCapture: a scan's background time
-  and camera authorization), and Scan's must. Only the avatar's may carry a microphone purpose string.
+  Compass's must have all three. Only Scan's may name the capture plug-in (CompanionCapture: a scan's background time,
+  camera authorization and thermal state), and Scan's must. Only the avatar's may carry a microphone purpose string.
 - Android, the permissions in companion-<product>-<device>.build.json (aapt2, written by the builder): only Compass
   asks for location, and Compass asks for fine and coarse location. Only the avatar may ask for RECORD_AUDIO.
 

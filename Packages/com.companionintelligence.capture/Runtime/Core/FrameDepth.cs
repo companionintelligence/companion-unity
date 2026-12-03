@@ -10,20 +10,31 @@ namespace Companion.Capture
         Float32Metres,
     }
 
-    /// The depth map a phone's or tablet's keyframe carries: ARCore's environment depth image of the moment the picture
-    /// was taken, turned upright with the picture, row 0 at the top. Millimetres along the camera's forward axis; 0 where
-    /// nothing was measured (nearer than MinMillimetres, farther than the sensor sees, or a hole).
+    /// The depth map a phone's or tablet's keyframe carries: the environment depth image of the moment the picture was
+    /// taken (ARCore's, or ARKit's scene depth on an iPhone or iPad with LiDAR), turned upright with the picture, row 0 at
+    /// the top. Millimetres along the camera's forward axis; 0 where nothing was measured (nearer than MinMillimetres,
+    /// farther than the sensor sees, or a hole).
     ///
-    /// It stays on the device. The detector's boxes come back about 18 seconds after the picture, when the person has
-    /// moved on and ARCore holds only the depth of the present, so each picture keeps its own map and a box found in it
-    /// is placed from that (DepthPlacement), at what the camera saw, not where a ray meets a plane behind or under it.
+    /// It is kept with the picture. The detector's boxes come back about 18 seconds after the picture, when the person
+    /// has moved on and the runtime holds only the depth of the present, so each picture keeps its own map and a box found
+    /// in it is placed from that (DepthPlacement), at what the camera saw, not where a ray meets a plane behind or under
+    /// it. ARCore's stays on the phone. ARKit's also goes up with its keyframe as the keyframe's depth map
+    /// (CaptureProfile.SendsArDepth, RegisteredRecord).
     ///
-    /// The map covers the picture's whole field of view at a much lower resolution (ARCore's is about 160 x 90), so a
-    /// point at fractions (u, v) of the picture is at the same fractions of the map.
+    /// The map covers the picture's whole field of view at a much lower resolution (ARCore's is about 160 x 90, ARKit's
+    /// 256 x 192), so a point at fractions (u, v) of the picture is at the same fractions of the map.
     public sealed class FrameDepth
     {
-        /// What measured it, as a name for the log and the notes.
+        /// What measured it on an Android phone or tablet, as a name for the log and the notes.
         public const string ArCoreSource = "arcore-environment-depth";
+
+        /// What measured it on an iPhone or iPad: ARKit's scene depth, from the LiDAR scanner. The `depth` record's source.
+        public const string ArKitSource = "arkit-scene-depth";
+
+        /// How far apart in time a depth map and the picture it goes up with may be, seconds. ARKit's scene depth comes
+        /// with the camera image in one frame, under one timestamp. A map from another frame was measured at another pose
+        /// than the keyframe's, which its record would claim.
+        public const double SameFrameSeconds = 0.002;
 
         /// Nearer than this is no data (DepthMath.MinReliableMetres, in millimetres).
         public const int MinMillimetres = 200;
@@ -90,6 +101,51 @@ namespace Companion.Capture
             if (((rotationDegrees % 360) + 360) % 360 == 0) return this;
             ushort[] turned = FrameOrientation.Upright(_millimetres, Width, Height, rotationDegrees, false, out int width, out int height);
             return new FrameDepth(width, height, turned, Source, ImageTimestamp);
+        }
+
+        /// The map as a keyframe upload's `depth` file: a 16-bit greyscale PNG of the millimetres, row 0 at the top (Png16).
+        public byte[] ToPng()
+        {
+            return Png16.Encode(Width, Height, _millimetres);
+        }
+
+        /// The `depth` record of this map going up with its keyframe, for a map registered to the picture (ARKit's scene
+        /// depth: the camera's own view, at the moment of the picture). Its view is the keyframe camera's: the keyframe's
+        /// camera pose <paramref name="cameraPose"/> (the server's convention, as the keyframe record has it), and the
+        /// picture's pinhole <paramref name="picture"/> scaled to the map. Null, with <paramref name="why"/>, when it cannot
+        /// go: no pinhole for the picture, a map of another shape or from another frame than the picture's
+        /// (<paramref name="pictureTimestamp"/>, seconds on the runtime's clock), or a map that measured nothing.
+        public KeyframeDepthRecord RegisteredRecord(PoseF cameraPose, PinholeIntrinsics? picture, double? pictureTimestamp, out string why)
+        {
+            why = null;
+            if (!picture.HasValue || !picture.Value.IsValid)
+            {
+                why = "the picture has no intrinsics for its depth map";
+                return null;
+            }
+            if (!SameView(Width, Height, picture.Value.Width, picture.Value.Height))
+            {
+                why = "the depth map (" + Width + "x" + Height + ") is not the picture's shape (" + picture.Value.Width + "x" + picture.Value.Height + ")";
+                return null;
+            }
+            if (ImageTimestamp.HasValue && pictureTimestamp.HasValue && Math.Abs(ImageTimestamp.Value - pictureTimestamp.Value) > SameFrameSeconds)
+            {
+                why = "the depth map is from another frame than the picture (" +
+                      (ImageTimestamp.Value - pictureTimestamp.Value).ToString("0.000", System.Globalization.CultureInfo.InvariantCulture) + " s apart)";
+                return null;
+            }
+            if (ValidCount == 0)
+            {
+                why = "the depth map measured nothing";
+                return null;
+            }
+            return new KeyframeDepthRecord
+            {
+                Intrinsics = picture.Value.ScaledTo(Width, Height),
+                Pose = cameraPose,
+                Source = string.IsNullOrEmpty(Source) ? ArKitSource : Source,
+                TimestampNs = ImageTimestamp.HasValue && ImageTimestamp.Value >= 0 ? (long)Math.Round(ImageTimestamp.Value * 1e9) : (long?)null,
+            };
         }
 
         /// Whether a depth image of this size can lie over a camera image of that size: the same shape, within

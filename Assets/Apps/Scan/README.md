@@ -6,10 +6,10 @@ its addresses and its UI. The capture and the detection are in `com.companionint
 
 | Path | What |
 | --- | --- |
-| `Scripts/ScanApp.cs` | The app: reads the build's server address, asks for the room's scene permission, then adds the scene managers to the rig (planes and raycasts; on Quest also Space Setup's bounding boxes and room mesh), the capture (`ScanCapture`), tagging and pins (`DetectionPinner`), the scene recorder, the Companion Account (core's `CompanionAccount`, whose token goes with each Scan-server request), and a panel (Start scan or Stop scan, Add tag, Detect, Space Setup, Settings, Withdraw), every button with an icon: above a hand on headsets, in front on the desktop, and docked to the screen on phones and tablets (`ScanPhoneDock`: Start or Stop, Add tag, Detect and Settings in a bar along the lower edge, the scan's state in a chip at the top that opens the Status page, the other pages full screen while open; Withdraw is on Settings, and there is no Space Setup) |
+| `Scripts/ScanApp.cs` | The app: reads the build's server address, asks for the room's scene permission, then adds the scene managers to the rig (planes and raycasts; on Quest also Space Setup's bounding boxes and room mesh; on an iPhone or iPad with LiDAR, ARKit's room mesh, built only while a scan records), the capture (`ScanCapture`), tagging and pins (`DetectionPinner`), the scene recorder, the Companion Account (core's `CompanionAccount`, whose token goes with each Scan-server request), and a panel (Start scan or Stop scan, Add tag, Detect, Space Setup, Settings, Withdraw), every button with an icon: above a hand on headsets, in front on the desktop, and docked to the screen on phones and tablets (`ScanPhoneDock`: Start or Stop, Add tag, Detect and Settings in a bar along the lower edge, the scan's state in a chip at the top that opens the Status page, the other pages full screen while open; Withdraw is on Settings, and there is no Space Setup) |
 | `Scripts/ScanStatusView.cs` | The panel's main page: a state badge (READY, CONNECTING, REC 01:23, SAVING, SAVED, NOT FINALIZED, OFFLINE) and a row for the server, keyframes, tagging, the room and the scan's upload, each with its icon in the colour of its state |
 | `Scripts/ScanFeedback.cs` | The scan's cues (`ScanCues`: started, stopped, keyframe sent or failed, objects found, uploaded, finalize failed, server lost or back) as sounds and controller pulses |
-| `Scripts/ScanConsent.cs` | The yes to sending camera frames and the room's layout, asked before the first scan and kept per server as the web client keeps it (`src/capture/keyframe-consent.ts`). Version 3 of the words is each device's own: a phone is asked about where the phone was, the flat surfaces it finds, no depth images and its device details (an iPhone's without temperature); a Quest 3 about Space Setup, its room mesh and the depth images that go with each keyframe; an Aura about the flat surfaces it finds and its depth images. `Tests/Editor/ScanConsentTests.cs` holds each device's words to the `CaptureProfile` flags the capture, the app and `DeviceStatus` act on (`UploadsKeyframes`, `Pose`, `ScenePermissions`, `RoomMesh`, `EnvironmentDepth`, `ThermalState`). On `/detect` the words also say that photos go to the detection service. A yes to an older version is asked again |
+| `Scripts/ScanConsent.cs` | The yes to sending camera frames and the room's layout, asked before the first scan and kept per server as the web client keeps it (`src/capture/keyframe-consent.ts`). Version 4 of the words is each device's own: a phone is asked about where the phone was, the flat surfaces it finds, no depth images and its device details (battery and temperature); an iPhone or iPad with LiDAR also about the depth images that go with its photos and the room mesh its LiDAR scanner builds, decided from what ARKit says it measures (`ArSensing`); a Quest 3 about Space Setup, its room mesh and the depth images that go with each keyframe; an Aura about the flat surfaces it finds and its depth images. `Tests/Editor/ScanConsentTests.cs` holds each device's words to the `CaptureProfile` flags the capture, the app and `DeviceStatus` act on (`UploadsKeyframes`, `Pose`, `ScenePermissions`, `RoomMesh`, `EnvironmentDepth`, `SendsArDepth`, `ThermalState`). On `/detect` the words also say that photos go to the detection service, and a scan's extras record the version as `4+detect`. A yes to an older version is asked again (version 3 did not name an iPhone's temperature) |
 | `Scripts/SessionViewer.cs` | The macOS build: the Scan server's sessions and four keyframes of the selected one |
 | `Editor/ScanSceneBuilder.cs` | Writes `Scenes/Scan.unity`, `Settings/ScanEndpoints.asset` and `build-scenes.txt` (menu Companion > Scan, or `-executeMethod Companion.Apps.Scan.Editor.ScanSceneBuilder.Build`) |
 | `build-scenes.txt` | The scenes `Companion.Build.CLI` builds for `-product scan` |
@@ -96,7 +96,8 @@ list to revoke). Settings shows the account's state in a line.
   with `GET /authenticate/whoami`, and a 401 or 403 drops it.
 - **Scans that wait for a sign-in:** the finalize of a scan an earlier run left unfinalized is sent again at each
   launch, and a 401 or 403 uses up none of its tries. A sign-in made here (a code approved) sends it again at once
-  (`ScanCapture.RetryPendingNow`), not at the next launch. A kept token checked at start is no such sign-in, since the
+  (`ScanCapture.RetryPendingNow`), not at the next launch, and with it the keyframes a 401 or 403 left waiting on the
+  device, and the deletes of a withdrawal the server refused for want of a sign-in. A kept token checked at start is no such sign-in, since the
   launch's retry carried it, and neither is the sign-in a change of server brings (that server's kept token, checked at
   once): changing the server in Settings retries that server's scans by itself, and a code approved there afterwards
   sends them again as here (`ScanApp.SignInWatch`; `ScanSignInRetryTests`, and `ScanAccountPageTests` in PlayMode).
@@ -169,11 +170,13 @@ tag, the ones used on that kind of object first.
 
 The main page shows the scan's state at a glance: the badge, then the server (`GET /health` every 10 s while idle, 30 s
 while recording, and at once after the address changes; while recording the keyframe uploads speak for the
-connection), keyframes sent and failed, tagging (asking the vision model, objects found, the last reply), the room
-(planes, volumes, meshes) and the scan's upload (building the glTF, uploading, uploaded as which file, or why not).
-On a phone or tablet a scan starts with a step: the dock's chip asks the person to move the device slowly from side to
-side until ARCore has measured depth (`DepthStartStep`, in the capture package), then an arpeggio and a pulse say it has,
-and the vision model's first look waits for a picture with depth.
+connection), keyframes sent, waiting on the device for the server, and failed, tagging (asking the vision model,
+objects found, the last reply), the room (planes, volumes, meshes) and the scan's upload (building the glTF, uploading,
+uploaded as which file, or why not).
+On a phone or tablet whose keyframes carry depth (ARCore's, or ARKit's on an iPhone or iPad with LiDAR) a scan starts
+with a step: the dock's chip asks the person to move the device slowly from side to side until the AR runtime has
+measured depth (`DepthStartStep`, in the capture package), then an arpeggio and a pulse say it has, and the vision
+model's first look waits for a picture with depth.
 The scan's main events sound and vibrate: a rising chime and a pulse in both hands at start, a soft tick and a faint
 pulse per keyframe that lands, a bell when tagging finds new objects, a falling chime at stop, an arpeggio when depth
 is measured at the start and when the model is uploaded, and a low double tone with two firm pulses for a failure (a
@@ -188,7 +191,7 @@ the URP asset for the build only): before this the URP mobile asset's 0.8 and no
    managers, so Meta's providers start with the permission (they check it once). Space Setup's planes, volumes and
    room mesh arrive; each volume (a table, a couch) is listed at once as an object with its measured size. Refused,
    the room stays empty; allowed later in the headset's settings, the managers restart when the app comes back.
-2. Start scan asks for consent (version 3), then for the headset camera; the camera manager is restarted after a new
+2. Start scan asks for consent (version 4), then for the headset camera; the camera manager is restarted after a new
    grant, so frames arrive on the first run.
 3. Keyframes go up as before, each with its camera, image and frame timestamps, head pose, lens, tracking state,
    battery and heat. A keyframe goes to `/infer` when none is in flight and 2 s have passed since the last; its objects
@@ -228,8 +231,11 @@ the URP asset for the build only): before this the URP mobile asset's 0.8 and no
 | PICO 4 Pro | nothing: no camera frames | `poses.jsonl`, `session.json`, `extras.json` (planes, when a plane subsystem runs) | no |
 | XREAL Aura | keyframes: camera 0's image through WebCamTexture with the head pose and intrinsics, the battery and temperature, and Android XR's depth image when the runtime gives one (not yet checked on an Aura); the scan's GLB and sidecar, `aura-scan-<time>.glb` (objects with facts, the planes Android XR finds, the camera path) | `extras.json` (frames, objects, planes, consent, edits), a copy of the GLB and sidecar | yes |
 | Android phone or tablet | keyframes: ARCore's image with the camera pose and intrinsics, and the battery and temperature (no depth: ARCore's depth image only places tags on the device, and is not saved or sent); the scan's GLB and sidecar, `android-scan-<time>.glb` (objects with facts, ARCore's planes, the camera path) | `extras.json` (frames, objects, planes, consent, edits), a copy of the GLB and sidecar | yes |
-| iPhone | keyframes: ARKit's image with the camera pose and intrinsics, and the battery (no depth, no room mesh, no temperature); the scan's GLB and sidecar, `ios-scan-<time>.glb` (objects with facts, ARKit's planes, the camera path) | `extras.json` (frames, objects, planes, consent, edits), a copy of the GLB and sidecar | yes |
+| iPhone | keyframes: ARKit's image with the camera pose and intrinsics, the battery and the temperature (iOS's thermal state); with LiDAR, ARKit's scene depth with each keyframe; the scan's GLB and sidecar, `ios-scan-<time>.glb` (objects with facts, ARKit's planes, the camera path, and with LiDAR ARKit's room mesh) | `extras.json` (frames, objects, planes, consent, edits), a copy of the GLB and sidecar | yes |
 | macOS | nothing: the session viewer | nothing | no |
+
+On every device that sends keyframes, one whose upload failed waits in the app's persistent data folder, under
+`scan-queue/`, until the server takes it; the scan is finalized once the server has them all.
 
 The files on a device are under the app's persistent data folder, `scan-sessions/<session id>/`. On Android:
 `adb pull /sdcard/Android/data/com.companionintelligence.scan.unity/files/scan-sessions/`. On an iPhone the folder is in

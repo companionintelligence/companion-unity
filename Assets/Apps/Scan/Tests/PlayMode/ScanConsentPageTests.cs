@@ -2,20 +2,23 @@ using System.Collections;
 using Companion.Core.Devices;
 using Companion.Core.Settings;
 using Companion.Core.UI;
+using Companion.Core.XR;
 using Companion.Perception;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.TestTools;
+using UnityEngine.XR.ARFoundation;
 
 namespace Companion.Apps.Scan.Tests.PlayMode
 {
     /// <summary>
     /// The consent page Start scan opens, in the scan app's own scene, in each device's own words. Until version 3 an iPhone
     /// was asked about "the headset", Space Setup and the headset's depth sensing, and a Quest 3 was told its depth images
-    /// were not sent (review of the iOS clients, 2026-12-02). No scan starts: without a yes to these words Start only opens
-    /// the page, and nothing presses Allow, so nothing is sent. Like the other scene tests it runs on the input test
-    /// fixture's own devices.
+    /// were not sent (review of the iOS clients, 2026-12-02). Version 4 tells an iPhone of its temperature, and one with
+    /// LiDAR of its depth images and room mesh. On /detect the words name the detection service too. No scan starts: without a yes to these words Start only opens the page,
+    /// and nothing presses Allow, so nothing is sent. Like the other scene tests it runs on the input test fixture's own
+    /// devices. The room mesh's manager is there with LiDAR only, and on an iPhone it meshes only while a scan records.
     /// </summary>
     public class ScanConsentPageTests : InputTestFixture
     {
@@ -24,11 +27,12 @@ namespace Companion.Apps.Scan.Tests.PlayMode
         public override void TearDown()
         {
             ScanTestScene.Unload();
+            ScanApp.LidarForTests = null;
             base.TearDown();
         }
 
         [UnityTest]
-        public IEnumerator OnAnIPhone_AYesToVersion2_IsAskedAgain_AboutThePhone()
+        public IEnumerator OnAnIPhone_AYesToVersion3_IsAskedAgain_AboutThePhone()
         {
             yield return ScanTestScene.Load(CompanionDevice.IPhone, ScanTestScene.TestServer);
             yield return ScanTestScene.WaitForButton("Start");
@@ -36,29 +40,82 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             Assert.IsNotNull(app.Dock, "an iPhone docks the panel to its screen");
             // The address as typed is the one the app keeps the yes for (the page's "Server:" line below shows it).
             string server = ScanTestScene.TestServer;
-            // A yes to version 2's words for this very server, as an iPhone that ran the build of 2026-12-02 keeps it.
-            ScanTestScene.Settings.SetString(Key, "granted|2026-12-02T18:00:00.0000000Z|2|" + server);
+            // A yes to version 3's words for this very server, as an iPhone that was told it sends no temperature keeps it.
+            ScanTestScene.Settings.SetString(Key, "granted|2026-12-02T18:00:00.0000000Z|3|" + server);
 
-            LogAssert.Expect(LogType.Log, "[scan] asking for consent: version 3 of the words, for ios");
+            LogAssert.Expect(LogType.Log, "[scan] asking for consent: version 4 of the words, for ios");
             ScanTestScene.FindButton("Start").onClick.Invoke();
             yield return null;
 
-            Assert.AreEqual("Consent", app.Page, "a yes to version 2's words is asked again");
+            Assert.AreEqual("Consent", app.Page, "a yes to version 3's words is asked again");
             Assert.IsTrue(app.Panel.CardVisible, "the page fills the screen while it is open");
             Assert.AreEqual("Send camera frames and the room?", app.Panel.Title.text);
             string body = app.Panel.Body.text;
             StringAssert.Contains("where the phone was", body);
             StringAssert.Contains("The room's layout is the flat surfaces the phone finds: floor, walls and tables.", body);
             StringAssert.Contains("No depth images are sent.", body);
-            StringAssert.Contains("the model, software versions and battery", body);
+            StringAssert.Contains("the model, software versions, battery and temperature", body, "an iPhone sends its thermal state now");
             StringAssert.Contains("Server: " + server, body);
-            foreach (string headsetWord in new[] { "headset", "Space Setup", "room mesh", "temperature" })
+            // The Editor's AR runtime measures nothing besides the camera: an iPhone without LiDAR.
+            foreach (string notSent in new[] { "headset", "Space Setup", "room mesh", "LiDAR" })
             {
-                StringAssert.DoesNotContain(headsetWord, body, "an iPhone's words");
+                StringAssert.DoesNotContain(notSent, body, "an iPhone's words");
             }
             Assert.IsNotNull(ScanTestScene.FindButton("Allow"));
             Assert.IsNotNull(ScanTestScene.FindButton("Decline"));
             StringAssert.StartsWith("granted|", ScanTestScene.Settings.GetString(Key), "opening the page answers nothing");
+            Assert.IsNull(CompanionRig.Instance.GetComponentInChildren<ARMeshManager>(true), "no room mesh without LiDAR");
+        }
+
+        [UnityTest]
+        public IEnumerator OnAnIPhoneWithLidar_TheWordsSayItsDepthImagesAndRoomMeshGo()
+        {
+            // As the AR runtime of an iPhone with LiDAR says (ArSensing): scene depth and meshing.
+            ScanApp.LidarForTests = true;
+            yield return ScanTestScene.Load(CompanionDevice.IPhone, ScanTestScene.TestServer);
+            yield return ScanTestScene.WaitForButton("Start");
+            ScanApp app = ScanTestScene.App();
+
+            LogAssert.Expect(LogType.Log, "[scan] asking for consent: version 4 of the words, for ios");
+            ScanTestScene.FindButton("Start").onClick.Invoke();
+            yield return null;
+
+            Assert.AreEqual("Consent", app.Page, "no yes yet");
+            string body = app.Panel.Body.text;
+            StringAssert.Contains("where the phone was", body);
+            StringAssert.Contains("the flat surfaces the phone finds (floor, walls and tables) and the room mesh its LiDAR scanner builds", body);
+            StringAssert.Contains("Depth images from the phone's LiDAR scanner go with the photos.", body);
+            StringAssert.Contains("battery and temperature", body);
+            StringAssert.DoesNotContain("No depth images are sent.", body);
+            StringAssert.DoesNotContain("headset", body);
+            ARMeshManager meshes = CompanionRig.Instance.GetComponentInChildren<ARMeshManager>(true);
+            Assert.IsNotNull(meshes, "the room mesh the words name has its manager");
+            Assert.IsFalse(meshes.enabled, "and it meshes nothing until a scan records");
+        }
+
+        [UnityTest]
+        public IEnumerator OnAnIPhoneWithLidar_TheRoomMeshIsBuiltOnlyWhileAScanRecords()
+        {
+            // ARKit's scene reconstruction ran from launch to quit (review of the iOS clients, 2026-12-02): CPU, memory and
+            // heat for a mesh only a scan uses. The Editor has no meshing subsystem, so its manager turns itself off again
+            // at once: the log says what the app asked of it.
+            ScanApp.LidarForTests = true;
+            yield return ScanTestScene.Load(CompanionDevice.IPhone, ScanTestScene.TestServer);
+            yield return ScanTestScene.WaitForButton("Start");
+            ScanApp app = ScanTestScene.App();
+            ARMeshManager meshes = CompanionRig.Instance.GetComponentInChildren<ARMeshManager>(true);
+            Assert.IsNotNull(meshes);
+            Assert.IsFalse(meshes.enabled, "nothing is meshed before a scan records");
+
+            // The panel as a scan records, without starting one: nothing is sent.
+            LogAssert.Expect(LogType.Log, "[scan] building the room mesh: a scan records");
+            app.SetPhaseForTests("Recording");
+            yield return null;
+
+            LogAssert.Expect(LogType.Log, "[scan] no longer building the room mesh: the scan stopped");
+            app.SetPhaseForTests(null);
+            yield return null;
+            Assert.IsFalse(meshes.enabled, "nothing is meshed once it stops");
         }
 
         [UnityTest]
@@ -68,7 +125,7 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             yield return ScanTestScene.WaitForButton("Start");
             ScanApp app = ScanTestScene.App();
 
-            LogAssert.Expect(LogType.Log, "[scan] asking for consent: version 3 of the words, for quest3");
+            LogAssert.Expect(LogType.Log, "[scan] asking for consent: version 4 of the words, for quest3");
             ScanTestScene.FindButton("Start").onClick.Invoke();
             yield return null;
 
@@ -95,7 +152,7 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             yield return ScanTestScene.WaitForButton("Start");
             ScanApp app = ScanTestScene.App();
             // A yes to these words for this server, as a scan on /infer keeps it.
-            string kept = "granted|2026-12-02T18:00:00.0000000Z|3|" + ScanTestScene.TestServer;
+            string kept = "granted|2026-12-02T18:00:00.0000000Z|" + ScanConsent.CopyVersion + "|" + ScanTestScene.TestServer;
             ScanTestScene.Settings.SetString(Key, kept);
 
             ScanTestScene.FindButton("Settings").onClick.Invoke();
@@ -103,7 +160,7 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             ScanTestScene.FindButton("Back").onClick.Invoke();
             yield return null;
 
-            LogAssert.Expect(LogType.Log, "[scan] asking for consent: version 3+detect of the words, for quest3");
+            LogAssert.Expect(LogType.Log, "[scan] asking for consent: version 4+detect of the words, for quest3");
             ScanTestScene.FindButton("Start").onClick.Invoke();
             yield return null;
 

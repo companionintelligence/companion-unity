@@ -253,18 +253,30 @@ namespace Companion.Capture.Tests
         [TestCase("pico4pro", false, true)]
         [TestCase("aura", false, true)]
         [TestCase("android", false, true)]
-        [TestCase("ios", false, false)]
+        [TestCase("ios", false, true)]
         [TestCase("macos", false, false)]
         [TestCase("editor", false, false)]
-        public void TheRoomMesh_IsRecordedOnQuest3_AndTheThermalState_ReadOnAndroid(string device, bool roomMesh, bool thermalState)
+        public void TheRoomMesh_IsRecordedOnQuest3_AndTheThermalState_ReadOnAndroidAndTheIPhone(string device, bool roomMesh, bool thermalState)
         {
             // The Scan app adds the mesh manager, and DeviceStatus reads the thermal state, only where these are set. On
             // each device that sends frames, the app's consent words name the room mesh and the temperature exactly
             // there (ScanConsentTests); the PICO 4 Pro sends none, and its words say that nothing is sent. Setting either
-            // for the iPhone changes its words, so it needs a new CopyVersion (review of #44, 2026-12-02).
+            // for the iPhone changed its words, so it took a new CopyVersion (review of #44, 2026-12-02; CopyVersion 4).
             CaptureProfile profile = CaptureProfile.ForDeviceId(device);
             Assert.AreEqual(roomMesh, profile.RoomMesh, "room mesh");
             Assert.AreEqual(thermalState, profile.ThermalState, "thermal state");
+        }
+
+        [TestCase(true, true)]
+        [TestCase(true, false)]
+        [TestCase(false, true)]
+        public void ALidarIPhone_RecordsTheRoomMeshWhereItMeshes_AndReadsItsThermalState(bool sceneDepth, bool meshing)
+        {
+            // ARKit's scene reconstruction where the runtime says the device meshes (DeviceSensing); the thermal state
+            // whatever it measures.
+            CaptureProfile profile = CaptureProfile.ForDeviceId("ios", new DeviceSensing(sceneDepth, meshing));
+            Assert.AreEqual(meshing, profile.RoomMesh, "room mesh");
+            Assert.IsTrue(profile.ThermalState, "thermal state");
         }
 
         [Test]

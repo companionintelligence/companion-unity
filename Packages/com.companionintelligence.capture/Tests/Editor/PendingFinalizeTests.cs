@@ -238,5 +238,45 @@ namespace Companion.Capture.Tests
             _text = "[{\"sessionId\":\"sess-1\",\"server\":\"https://a/\"}]";
             Assert.AreEqual(1, _store.Prune(T0).Count);
         }
+
+        // Keyframes still waiting on the device (KeyframeQueue) are part of a pending scan: its finalize waits for them
+        // (review 2026-12-02, U-12).
+
+        [Test]
+        public void TheKeyframesStillWaiting_RoundTripThroughTheText_AndNoneIsLeftOut()
+        {
+            PendingFinalize scan = Scan("sess-1", PendingStage.Finalizing);
+            scan.QueuedFrames = 12;
+            string json = PendingFinalizeStore.ToJson(new[] { scan });
+            StringAssert.Contains("\"queued\":12", json);
+            Assert.AreEqual(12, PendingFinalizeStore.Parse(json)[0].QueuedFrames);
+
+            string none = PendingFinalizeStore.ToJson(new[] { Scan("sess-2") });
+            StringAssert.DoesNotContain("queued", none, "a record from before the queue reads the same");
+            Assert.AreEqual(0, PendingFinalizeStore.Parse(none)[0].QueuedFrames);
+            Assert.AreEqual(0, PendingFinalizeStore.Parse("[{\"sessionId\":\"s\",\"server\":\"https://a/\",\"queued\":-4}]")[0].QueuedFrames);
+        }
+
+        [Test]
+        public void SetQueued_CountsTheWaitingKeyframes_AndKeepsTheSessionFromAgeingOut()
+        {
+            _store.Put(Scan("sess-1", PendingStage.Finalizing, T0.AddDays(-(PendingFinalizeStore.MaxAgeDays - 1))));
+            DateTime later = T0.AddDays(2);
+            Assert.IsTrue(_store.SetQueued("sess-1", Server, 5, later));
+            PendingFinalize scan = _store.Find("sess-1");
+            Assert.AreEqual(5, scan.QueuedFrames);
+            Assert.AreEqual(later, scan.SavedAtUtc, "keyframes going up count as the session's own work");
+            Assert.IsEmpty(_store.Prune(later), "so it is not given up while they go");
+
+            int writes = _writes;
+            Assert.IsTrue(_store.SetQueued("sess-1", Server, 5, later.AddHours(1)));
+            Assert.AreEqual(writes, _writes, "the same count writes nothing");
+            Assert.IsTrue(_store.SetQueued("sess-1", Server, -3, later));
+            Assert.AreEqual(0, _store.Find("sess-1").QueuedFrames);
+
+            Assert.IsFalse(_store.SetQueued("sess-9", Server, 2, later), "not pending");
+            Assert.IsFalse(_store.SetQueued("sess-1", "https://other.example.org/", 2, later), "another server's session");
+            Assert.AreEqual(0, _store.Find("sess-1").QueuedFrames);
+        }
     }
 }

@@ -12,7 +12,7 @@ Camera frames with poses on each device, keyframe selection, and Scan server ses
 | `Tests/Editor` | `Companion.Capture.Tests` (EditMode, NUnit) | The tests of `Runtime/Core` |
 | `Tests~/DotNet` | (not imported by Unity) | Runs `Tests/Editor` with `dotnet`, outside Unity |
 | `Tests/Fixtures~/scan-contract` | (not imported by Unity) | Companion-Scan's contract fixtures: the calls a phone makes for one scan, as data both sides test against |
-| `Plugins/iOS` | (native: Scan's iOS builds only, `COMPANION_PRODUCT_SCAN`) | `CompanionCapture.mm`: the UIKit background task `BackgroundTask` holds for a scan's requests, and the camera's authorization from AVFoundation, which `RuntimePermissions` reads and asks for |
+| `Plugins/iOS` | (native: Scan's iOS builds only, `COMPANION_PRODUCT_SCAN`) | `CompanionCapture.mm`: the UIKit background task `BackgroundTask` holds for a scan's requests, the camera's authorization from AVFoundation, which `RuntimePermissions` reads and asks for, and the thermal state `DeviceStatus` reads (`NSProcessInfo.thermalState`) |
 
 ## Where the code comes from
 
@@ -58,6 +58,18 @@ Camera frames with poses on each device, keyframe selection, and Scan server ses
   present, so the picture keeps its own, and the perception package's `DepthPlacement` places each box from it. A
   depth image of another shape than the camera image, or more than 0.25 s from it, is not used; a keyframe without
   depth is placed from the planes as before.
+- **An iPhone or iPad with LiDAR sends its depth map.** Where ARKit says it has scene depth (`ArSensing` reads AR
+  Foundation's `XROcclusionSubsystemDescriptor` when the app starts; `DeviceSensing`), the iOS profile reads ARKit's
+  scene depth the same way (`ArDepthImage`), and each keyframe also sends it (`SendsArDepth`): the same 16-bit PNG and
+  `meta.depth` record a Quest 3 sends, with `source` `arkit-scene-depth`. ARKit registers scene depth to the camera
+  image, so the record's view is the keyframe camera's own: its pose, and the picture's pinhole scaled to the map
+  (`FrameDepth.RegisteredRecord`). A map of another shape or from another frame, or one that measured nothing, does not
+  go, and `depthMissing` says why. Where ARKit also meshes the room (`XRSessionSubsystem` configuration descriptors with
+  `Feature.Meshing`), the profile asks for its room mesh (`RoomMesh`), which the Scan app builds with an
+  `ARMeshManager` only while a scan records: scene reconstruction costs the phone CPU, memory and heat. An iPhone
+  without LiDAR scans as before. Tests: `FrameDepthTests`, `ScanCaptureArDepthTests` (what a keyframe sends with its
+  map, without one, and with one from another frame), and the Scan app's `ScanConsentPageTests` (the mesh's manager, and
+  when it runs).
 - **Epochs also move on a tracking jump** (0.30 m or 25° between samples less than 100 ms apart), the Quest app's rule,
   not only after a loss, and they start at 0 in each session.
 - **No address handling here.** Addresses come from Companion Core's `ServiceEndpoints`, whose cleartext policy keeps a
@@ -73,7 +85,7 @@ Camera frames with poses on each device, keyframe selection, and Scan server ses
 | `pico4pro` | none: PICO gives a consumer app no camera frames (Camera Pack is for its enterprise headsets) | OpenXR head pose | none | none | no: poses and scene data stay on the headset |
 | `aura` | `WebCamTexture` on camera 0 (Unity's Android XR camera subsystem has no image capture) | OpenXR head pose; the HAL reports no lens pose | Camera2 focal-length estimate | environment depth through "Android XR: Occlusion" (not checked on a device) | yes |
 | `android` | ARCore CPU image | the AR camera's pose | ARCore's | ARCore's depth image of each keyframe, kept on the device to place its tags (`ArDepthImage`); not uploaded | yes |
-| `ios` | ARKit CPU image | the AR camera's pose | ARKit's | none | yes |
+| `ios` | ARKit CPU image | the AR camera's pose | ARKit's | with LiDAR, ARKit's scene depth of each keyframe, uploaded as its depth map (`SendsArDepth`), and ARKit's room mesh (`RoomMesh`); none without | yes |
 | `macos` | none: the viewer | none | none | none | no |
 
 Two more flags say what a scan records. `RoomMesh` is set on `quest3` only: the Scan app adds AR Foundation's mesh
@@ -94,20 +106,27 @@ a device that sends none is told that nothing is sent.
   by the camera's parent, as the camera's own pose is. A device without depth, a frame not yet received or a readback
   that fails sends the keyframe without it.
 
-- **`ArDepthReader`** is the phone's counterpart (`CaptureProfile.ArDepthImage`). It runs an `AROcclusionManager` on the rig
-  camera only while a scan records, with occlusion off so nothing is drawn behind the depth, and `ArCpuImageFrameSource`
-  asks it for the newest depth image as it takes each camera image. It checks the shape and the time against the camera
-  image, copies the plane out (`FrameDepth.ReadPlane`) and turns it with the picture. The log says why a keyframe went
-  without depth, and at Stop how many carried one. ARCore's first maps after Start hold no measurements (on a Galaxy Tab
-  S9 Ultra the first measured one came 2 to 10 s after Start), so the detector waits for a keyframe whose map is measured
-  (`DepthExpected`, `ScanCapture.KeyframesCarryDepth`, and `DetectorDepthWait` in the perception package). The scan itself
-  does not wait.
+- **`ArDepthReader`** is the phone's counterpart (`CaptureProfile.ArDepthImage`): ARCore's depth on Android, ARKit's scene
+  depth on an iPhone or iPad with LiDAR (`CaptureProfile.ArDepthSource` names which). It runs an `AROcclusionManager` on
+  the rig camera only while a scan records, with occlusion off so nothing is drawn behind the depth, and
+  `ArCpuImageFrameSource` asks it for the newest depth image as it takes each camera image. It checks the shape and the
+  time against the camera image, copies the plane out (`FrameDepth.ReadPlane`) and turns it with the picture. The log
+  says why a keyframe went without depth, and at Stop how many carried one. ARCore's first maps after Start hold no
+  measurements (on a Galaxy Tab S9 Ultra the first measured one came 2 to 10 s after Start), so the detector waits for
+  a keyframe whose map is measured (`DepthExpected`, `ScanCapture.KeyframesCarryDepth`, and `DetectorDepthWait` in the
+  perception package). The scan itself does not wait.
 - **The step at the start of a phone's scan** (`DepthStartStep`, `ScanCapture.DepthStep`). ARCore works depth out from
-  the camera's motion, so a device held still gets none. While a scan's keyframes should carry depth, `ScanCapture` asks
-  the person to move the device slowly from side to side, and reads how much of the newest map is measured
-  (`ArDepthReader.MeasuredShareNow`) every 0.2 s until it is a quarter (`FrameDepth.ReadyShare`, the share a box's
-  placement needs): then the status says depth is measured, and the log how long it took. After 15 s without it the
-  status says depth is slow here, and the step still watches. Nothing is held back meanwhile: keyframes go up as before.
+  the camera's motion, so a device held still gets none; an iPhone's or iPad's LiDAR scanner measures it, so there the
+  step should end soon after Start (not yet checked on a device). While a scan's keyframes should carry depth,
+  `ScanCapture` asks the person to move the device slowly from side to side, and reads how much of the newest map is
+  measured (`ArDepthReader.MeasuredShareNow`) every 0.2 s until it is a quarter (`FrameDepth.ReadyShare`, the share a
+  box's placement needs): then the status says depth is measured, and the log how long it took. After 15 s without it
+  the status says depth is slow here, and the step still watches. Nothing is held back meanwhile: keyframes go up as
+  before.
+
+- **`ArSensing`** reads, once when the app starts, what the AR runtime measures besides the camera (`DeviceSensing`): on
+  iOS, scene depth from the occlusion subsystem's descriptor and meshing from the session's configuration descriptors.
+  Elsewhere it answers nothing, and the profiles are as before.
 
 - **`ScanCapture.ResaveScan`** sends a stopped scan again with the changes made to its tags since Stop
   (`HasScanToResave`, `CanResave`, `IsResaving`). The `Finisher` builds and uploads the scan anew, the session is
@@ -118,12 +137,13 @@ a device that sends none is told that nothing is sent.
 
 - **`ScanCapture`** runs one scan: Start (after the app's consent step) opens a Scan server session, each frame asks
   `KeyframeGate` whether to take a keyframe, the frame source encodes it off the main thread, and `ScanServerClient`
-  uploads it (one in flight, the web client's retries and its 10 s pause after a failure). An upload that gets no answer
-  twice (`UploadPolicy.NoResponsesBeforeSignInCheck`) asks `/authenticate/status`, then `/authenticate/whoami`: with
-  sign-in on, the server refuses before it reads the body and cuts a large one off, so a 401 or 403 there ends the
-  upload and the app asks for a sign-in. Every attempt of a scan upload carries the same `Idempotency-Key`
-  (`ScanServer.UploadKey`: the session id and the GLB's SHA-256), so a retry whose first reply was lost gets that reply
-  and is not stored twice (`ScanServerTokenTests`, `ScanContractTests`). Stop lets its `Finisher`
+  uploads it (one in flight, the web client's retries and its 10 s pause after a failure; a keyframe that still fails
+  is kept on the device, below). An upload that gets no answer twice (`UploadPolicy.NoResponsesBeforeSignInCheck`) asks
+  `/authenticate/status`, then `/authenticate/whoami`: with sign-in on, the server refuses before it reads the body and
+  cuts a large one off, so a 401 or 403 there ends the upload and the app asks for a sign-in. Every attempt of a scan
+  upload carries the same `Idempotency-Key` (`ScanServer.UploadKey`: the session id and the GLB's SHA-256), so a retry
+  whose first reply was lost gets that reply and is not stored twice (`ScanServerTokenTests`, `ScanContractTests`).
+  Stop lets its `Finisher`
   (`IScanFinisher`, the perception package's `DetectionPinner`) build and upload the scan's GLB and sidecar
   (`POST /upload-scan`), then finalizes the session with `{glbFilename, detectionCount, poseCount}`; Withdraw cancels the
   keyframe upload in flight and deletes the uploaded scan (`DELETE /scans/:filename`) and the session's frames with
@@ -145,8 +165,45 @@ a device that sends none is told that nothing is sent.
   - Each keyframe record carries its own facts beside the session's (`KeyframeContext`): `camera`, `imageTimestamp`
     (`XRCpuImage.timestamp`), `frameTimestampNs` (the latest `frameReceived`), `headPose` (before the lens offset),
     `lens` (Camera2's lens pose and calibration, Meta's vendor keys), `trackingState`, `battery` and `thermal`
-    (`DeviceStatus`: SystemInfo, and Android's PowerManager over JNI where the profile's `ThermalState` is set, read
-    at most every 10 s). The server keeps them in `keyframes.jsonl` as sent.
+    (`DeviceStatus`: SystemInfo, and the thermal state where the profile's `ThermalState` is set, on the Android
+    devices and the iPhone, read at most every 10 s). On Android it is PowerManager's, over JNI. The server keeps them
+    in `keyframes.jsonl` as sent. An iPhone's `thermal.status` is iOS's thermal state (`NSProcessInfo.thermalState`,
+    through `Plugins/iOS/CompanionCapture.mm`) on Android's scale (`ThermalScale`: nominal is none, fair light, serious
+    severe, critical critical), so the server reads both alike; iOS gives no headroom. Tests: `ThermalScaleTests`,
+    `ContractTests.TheRoomMesh_IsRecordedOnQuest3_AndTheThermalState_ReadOnAndroidAndTheIPhone`, and
+    `ScanCaptureQueueTests.TheIPhonesThermalState_GoesWithEachKeyframe_OnAndroidsScale` through the Editor's stand-in
+    for the plug-in.
+  - A keyframe whose upload failed after its tries is kept on the device (`KeyframeQueue`), as it was to go up: its
+    JPEG, its meta and its depth map, in a folder per session under `Application.persistentDataPath/scan-queue`, which
+    iOS leaves out of iCloud and computer backups (`Device.SetNoBackupFlag`). The meta is kept as written, so a kept
+    keyframe goes up with the same record (`intrinsics.source`, `perFrame`, `depth`) as it would have the first time
+    (`ScanCaptureArDepthTests.AKeptKeyframe_GoesUpAsItWasToGo_WithItsIntrinsicsAndDepth`). It waits for an answer that
+    may change: no answer, a 5xx, 408 or 429, or a sign-in (401, 403). A keyframe the server refuses (404, 413) is not
+    kept. The queue holds at most 300 keyframes or 128 MB across scans; past that a failed keyframe is lost, as before.
+    Kept keyframes go up oldest first: between later keyframes, in the upload's slot; at Stop, before the scan's model;
+    while the capture is idle, 30 s after the last try ended (a server that does not answer holds each keyframe of a
+    try for about a minute), and at once when the app is back; and at the next launch (`Configure`). Kept for a sign-in
+    (401, 403), they are not tried again on that server while the capture is idle until the token changes or the app is
+    back, as each refusal opens the app's sign-in page; a sign-in made in the app sends them at once
+    (`RetryPendingNow`: the last scan's first, which is then finalized, then earlier scans'). While an earlier scan's
+    kept keyframes go up, a resave waits, and so does Start while they land on the server it would use (one within
+    `UploadPolicy.DrainSeconds`): it says how many are left ("an earlier scan is still being sent to the server (N
+    keyframes to go)"), and the stopped scan is finalized once they are all there. A try that lands none, or that
+    sends to another server, does not hold Start back: Start stops it, and what it has not sent waits on the device
+    for an idle try after the new scan; a scan whose keyframes are all on the server is finalized even so. Two scans'
+    uploads never overlap on one client: a cancel (a withdrawal, Stop's drain running out, Start stopping a try)
+    aborts every upload on its way. A session is finalized only once its keyframes are all on the server, which
+    counts them then: until that, Stop leaves it pending (`LastFinalizeFailed`, "not finalized yet: N keyframes wait
+    on this device"), and its pending record says how many wait (`queued`, which also keeps the record from ageing out
+    while they go). A withdrawal deletes the session's kept keyframes, and none of them is sent after it: one a
+    cut-off left beside a kept withdrawal is deleted, not sent (`SendQueued`, `RetryPending`). Giving a record up
+    deletes its keyframes too, and so does a scan nothing waits to finalize any more. The gate counts a kept keyframe
+    as failed (`KeyframeGate.Waiting`) until it is sent. Tests: `KeyframeQueueTests`, `PendingFinalizeTests`,
+    `KeyframeGateTests`, and `ScanCaptureQueueTests` against `MockScanServer.Offline` (no answer at all),
+    `HoldKeyframes` (an answer that has not come back) and `RequiredToken` (a sign-in), and a second `MockScanServer`
+    for a change of server; among them `AWithdrawal_DeletesTheKeyframesWaitingOnTheDevice`,
+    `KeyframesOfAWithdrawnScan_AreNeverSent_WhateverACutOffLeft` and
+    `ASignIn_SendsTheKeyframesKeptForIt_AndAsksAgainForTheDeletesThatWaitedForIt`.
   - Leaving the app (Control Center, a notification, a call, the screen locking, the Home gesture; on Android the
     permission dialog too) pauses the walk: no keyframe is taken while the app is away (`PausePolicy`). Back within
     `pauseGraceSeconds`, the same session goes on; away longer, the walk ends as Stop ends it, with the frames it sent.
@@ -194,7 +251,9 @@ a device that sends none is told that nothing is sent.
     again until the answer is 404. No answer, 408, 409 (a server from before 2026-12-02 refused while a job ran), 429
     and a 5xx are asked again too: after 0.5 s, the wait doubling up to a minute, while the app runs, and at the next
     launch (`Configure`, or `SetClient` for a delete on another server). A delete waiting for a sign-in (401, 403) is
-    asked only then, as each 401 may open the sign-in page; any other 4xx is not asked again, and the status says so.
+    asked only then, and once the person signs in (`RetryPendingNow`, which also ends the wait of a loop asking that
+    server's other deletes), as each 401 may open the sign-in page; any other 4xx is not asked again, and the status
+    says so.
     None is given up for its age or its number of asks; past 64 kept, the oldest is dropped and the log says so. A
     finalize left for a withdrawn session is never sent. Until its server confirms, `WithdrawalStatus` (on the Scan
     app's Settings) says what waits and why, and no status says the scan is deleted. Tests: `PendingWithdrawalTests`,
@@ -202,10 +261,12 @@ a device that sends none is told that nothing is sent.
     `AWithdrawalRefusedWhileAJobRuns_IsAskedAgainUntilItGoesThrough`,
     `AWithdrawalAsTheScansReplyComes_DeletesTheScanTheServerStored`,
     `AWithdrawalWhileOffline_GoesThrough_WhenTheServerAnswersAgain`, `AWithdrawalWhileOffline_IsSentAtTheNextLaunch`,
-    `AWithdrawalWhoseScansReplyIsLost_DeletesTheScanWithTheSession`, `ADeleteOnAnotherServer_WaitsForThatServer` and
-    `AFinalizeLeftBesideAWithdrawal_IsNeverSent` (`MockScanServer` answers 202 while `HoldJobs` is set, 409 after
-    `RefuseNextDeletes`, and nothing while `Offline`; it holds a stored scan's reply while `HoldUploadReplies` is set,
-    and with `?withScans=1` a session's delete takes the scans whose sidecar names the session).
+    `AWithdrawalWhoseScansReplyIsLost_DeletesTheScanWithTheSession`, `ADeleteOnAnotherServer_WaitsForThatServer`,
+    `AFinalizeLeftBesideAWithdrawal_IsNeverSent`, and in `ScanCaptureQueueTests`
+    `ASignIn_SendsTheKeyframesKeptForIt_AndAsksAgainForTheDeletesThatWaitedForIt` (`MockScanServer` answers 202 while
+    `HoldJobs` is set, 409 after `RefuseNextDeletes`, 401 to a token other than `RequiredToken`, and nothing while
+    `Offline`; it holds a stored scan's reply while `HoldUploadReplies` is set, and with `?withScans=1` a session's
+    delete takes the scans whose sidecar names the session).
   - On an iPhone, Start asks AVFoundation for the camera (`CaptureProfile.IosCamera`, through
     `Plugins/iOS/CompanionCapture.mm`) before a session opens: a refused camera opens none, and the status says how to
     allow it. Unity's `Application.HasUserAuthorization` is not used: it answers for the camera only in a player that
@@ -328,6 +389,22 @@ None of this has run on a device. Each check answers what the code cannot.
     as much of the room above and below as the camera view does. On an ARCore phone, `[scan] camera configuration ...
     asked for` names one of at least 1280 px, 4:3 where there is one, before the first keyframe. Fine detail (a
     bookshelf, a tiled floor) shows no jagged edges or moiré.
+23. **iPhone, network lost.** Turn on Airplane mode for 30 s during a scan: the status says keyframes are kept on this
+    device, and the walk goes on. Turn it off: they go up, and `keyframes.jsonl` has every index once. Stop with
+    Airplane mode on: "not finalized yet"; turn it off and come back to the app: the scan is finalized. Swipe the app
+    away instead: the next launch sends them, then finalizes. Stop with the Mac asleep (no answer at all), then point
+    Settings at another server and press Start: a session opens there at once, and the kept keyframes wait for the
+    first server. With sign-in on, end the phone's sign-in on the server during a scan (restart it with another
+    `SESSION_SECRET`): the keyframes are kept, the sign-in page opens once, and Stop says "once the server takes your
+    sign-in"; sign in again in the app: they go up at once and the scan is finalized, without waiting 30 s.
+24. **iPhone, heat.** `keyframes.jsonl` lines carry `thermal.status` (0 on a cool phone) and no `headroom`; on a phone
+    warm enough for iOS's "serious" state the status is 3.
+25. **iPhone or iPad with LiDAR.** The log says `[scan] the AR runtime measures: scene depth and room mesh`; each
+    keyframe goes with a `depth` PNG (256 x 192, turned with the picture) whose `meta.depth.source` is
+    `arkit-scene-depth`, and the scan's sidecar carries the room mesh, built only while the scan records (`[scan]
+    building the room mesh: a scan records`, then `no longer building` at Stop). The map is 4:3, so it goes only with
+    a 4:3 camera image: with a 16:9 ARKit camera format every keyframe goes without it, and its `depthMissing` says the
+    map is not the picture's shape. An iPhone without LiDAR says `camera only` and sends neither.
 
 ## Running the tests
 
@@ -341,8 +418,8 @@ Packages/com.companionintelligence.capture/Tests~/DotNet/run.sh [filter]
 `TestRunner.cs` there is a small NUnit runner that uses the NUnit the Editor ships, so both runs use the same framework.
 
 `Tests/PlayMode` (`Companion.Capture.Tests.PlayMode`) runs in the Editor against `MockScanServer`, a Scan server on a
-loopback port: `ScanCaptureFlowTests` and `ScanCaptureLifecycleTests` run `ScanCapture`, and `ScanServerTokenTests`
-sends `ScanServerClient`'s requests itself. The Scan
+loopback port: `ScanCaptureFlowTests`, `ScanCaptureLifecycleTests`, `ScanCaptureQueueTests` and
+`ScanCaptureArDepthTests` run `ScanCapture`, and `ScanServerTokenTests` sends `ScanServerClient`'s requests itself. The Scan
 app's `Tests/PlayMode` (`Companion.Apps.Scan.Tests.PlayMode`) loads the app's scene as each device and goes through its
 pages, among them the consent page (`ScanConsentPageTests`, which also checks that the longer `/detect` page fits the
 Quest 3 hand panel) and the Companion Account page (`ScanAccountPageTests`). `tools/gate.sh` runs EditMode tests only,

@@ -201,20 +201,27 @@ namespace Companion.Build.Tests
             Assert.IsTrue(phone.Any(g => g.Contains("back button")), string.Join("\n", phone));
         }
 
-        // The iPhone shares the phones' list, but ARCore's depth is not its gap: an iPhone record gave the ARCore reason for
-        // its missing depth (review of #44, 2026-12-02).
+        // The iPhone has its own list. ARCore's depth is not its gap: an iPhone record gave the ARCore reason for its missing
+        // depth (review of #44, 2026-12-02). An iPhone with LiDAR sends depth and a room mesh, and every iPhone its thermal
+        // state, so the list says that, not that they are not read.
         [Test]
-        public void KnownGaps_OfAnIphoneScanBuild_GiveARKitsDepthAndMeshGap()
+        public void KnownGaps_OfAnIPhoneScanBuild_SayDepthAndTheRoomMeshNeedLidar()
         {
             var iphone = KnownGaps.For(BuildMatrix.Create(CompanionProduct.Scan, CompanionDevice.IPhone, XrRoute.KhronosOpenXR, development: true),
                                        true, new[] { "Assets/Apps/Scan/Scenes/Scan.unity" }).ToArray();
-            Assert.IsTrue(iphone.Any(g => g.Contains("keyframes carry no depth and the GLB no room mesh; LiDAR depth and ARMeshManager are not read")),
-                          string.Join("\n", iphone));
-            Assert.IsFalse(iphone.Any(g => g.Contains("ARCore")), string.Join("\n", iphone));
+            string all = string.Join("\n", iphone);
+            Assert.IsTrue(iphone.Any(g => g.Contains("LiDAR") && g.Contains("scene depth") && g.Contains("not yet checked on a device")), all);
+            Assert.IsTrue(iphone.Any(g => g.Contains("LiDAR") && g.Contains("4:3 camera image") && g.Contains("depthMissing")),
+                          "ARKit's depth map goes only with a 4:3 picture:\n" + all);
+            Assert.IsTrue(iphone.Any(g => g.Contains("thermal state") && g.Contains("no thermal headroom")), all);
+            Assert.IsFalse(iphone.Any(g => g.Contains("no depth on phones")), "an iPhone with LiDAR sends depth:\n" + all);
+            Assert.IsFalse(iphone.Any(g => g.Contains("are not read")), "a LiDAR iPhone's depth and mesh are read:\n" + all);
+            Assert.IsFalse(iphone.Any(g => g.Contains("ARCore")), "ARCore's depth is not an iPhone's gap:\n" + all);
+            Assert.IsFalse(iphone.Any(g => g.Contains("back button")), "Android's back button is not an iPhone's gap:\n" + all);
         }
 
         // Version 3 of the consent gives a phone its own words (Scan's ScanConsentTests), so a phone build's record no longer
-        // lists the consent's headset wording as a gap; the iPhone shares the phones' list.
+        // lists the consent's headset wording as a gap; the iPhone has its own list.
         [TestCase(CompanionDevice.AndroidPhone)]
         [TestCase(CompanionDevice.IPhone)]
         public void KnownGaps_OfAPhoneScanBuild_NoLongerListTheConsentWording(CompanionDevice device)

@@ -1,8 +1,8 @@
 // The Scan server's session routes on a loopback port, for PlayMode tests of ScanCapture: POST /sessions,
-// POST /sessions/:id/keyframes (multipart image and meta), POST /sessions/:id/finalize and DELETE /sessions/:id (with
-// ?withScans=1, the scans whose sidecar names the session too), and the scan's POST /upload-scan and DELETE /scans/:name,
-// with the replies Companion-Scan's server/main.ts gives, and GET /authenticate/status and /authenticate/whoami. It
-// records what it receives; nothing leaves this Mac.
+// POST /sessions/:id/keyframes (multipart image and meta, and depth when there is one), POST /sessions/:id/finalize and
+// DELETE /sessions/:id (with ?withScans=1, the scans whose sidecar names the session too), and the scan's POST
+// /upload-scan and DELETE /scans/:name, with the replies Companion-Scan's server/main.ts gives, and GET
+// /authenticate/status and /authenticate/whoami. It records what it receives; nothing leaves this Mac.
 
 using System;
 using System.Collections.Generic;
@@ -23,6 +23,8 @@ namespace Companion.Capture.Tests.PlayMode
             public int ImageBytes;
             public string ImageName;
             public string ImageType;
+            /// The depth map's PNG (the `depth` part), when one went with the keyframe.
+            public byte[] DepthBytes;
         }
 
         internal sealed class Upload
@@ -74,6 +76,7 @@ namespace Companion.Capture.Tests.PlayMode
         private bool _holdSignInChecks;
         private int _heldSignInChecks;
         private volatile bool _running = true;
+        private static int s_sessionCount;
 
         /// A server that can go offline or drop a request (<paramref name="canGoOffline"/>: see Offline, Refusal.Dropped and
         /// DropNextUploads) is reached through a relay on a port of its own, which passes each connection on to the listener
@@ -478,7 +481,9 @@ namespace Companion.Capture.Tests.PlayMode
                 string id;
                 lock (_lock)
                 {
-                    id = "sess-test-" + (_sessions.Count + 1);
+                    // Numbered across the test run, not per server: a keyframe a test leaves on the device can never
+                    // pass for one of a later test's sessions, whatever port that server gets.
+                    id = "sess-test-" + Interlocked.Increment(ref s_sessionCount);
                     _sessions.Add(id);
                 }
                 Reply(context, 201, "{\"sessionId\":\"" + id + "\",\"startedAt\":\"2026-11-25T00:00:00.000Z\",\"keyframeCount\":0}");
@@ -592,6 +597,7 @@ namespace Companion.Capture.Tests.PlayMode
                 }
                 if (!known)
                 {
+                    ReadAll(request.InputStream); // a keyframe's upload whole, so the client sees the 404 and not a reset
                     Reply(context, 404, "{\"error\":\"Session not found\"}");
                     return;
                 }
@@ -622,7 +628,15 @@ namespace Companion.Capture.Tests.PlayMode
                     }
                     lock (_lock)
                     {
-                        _keyframes.Add(new Keyframe { SessionId = id, Meta = metaText, ImageBytes = image.Data.Length, ImageName = image.FileName, ImageType = image.ContentType });
+                        _keyframes.Add(new Keyframe
+                        {
+                            SessionId = id,
+                            Meta = metaText,
+                            ImageBytes = image.Data.Length,
+                            ImageName = image.FileName,
+                            ImageType = image.ContentType,
+                            DepthBytes = form.TryGetValue("depth", out Part depth) ? depth.Data : null,
+                        });
                     }
                     Reply(context, 200, "{\"ok\":true,\"index\":" + index + "}");
                     return;

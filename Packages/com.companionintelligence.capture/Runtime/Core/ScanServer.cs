@@ -11,7 +11,7 @@ namespace Companion.Capture
     /// | Call | Body | Reply |
     /// |---|---|---|
     /// | `POST /sessions` | none | `201` with the session record, whose `sessionId` the client keeps |
-    /// | `POST /sessions/:id/keyframes` | multipart `image` (JPEG file) and `meta` (JSON text), and on a Quest the `depth` file (16-bit PNG) that `meta.depth` describes | `{ ok, index }`, plus `depth` or `depthDropped` |
+    /// | `POST /sessions/:id/keyframes` | multipart `image` (JPEG file) and `meta` (JSON text), and from a Quest 3, an Aura or an iPhone with LiDAR the `depth` file (16-bit PNG) that `meta.depth` describes | `{ ok, index }`, plus `depth` or `depthDropped` |
     /// | `POST /sessions/:id/finalize` | JSON `{}` | the session record, with `finalizedAt` and `keyframeCount` |
     /// | `DELETE /sessions/:id`, `?withScans=1` for a withdrawal | none | removes that session's frames, and with `withScans` every scan made from it; `202` while a job still uses them, `404` once gone |
     /// | `GET /sessions` | none | every session record (the macOS viewer's list) |

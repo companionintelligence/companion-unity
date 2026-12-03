@@ -12,6 +12,10 @@
 // scripts use WebCamTexture (UNITY_USES_WEBCAM in Classes/Preprocessor.h), which today only Core's PhoneTrackingFallback
 // brings into the iOS players: without it, Unity would answer "refused" at every Start.
 //
+// Heat. DeviceStatus reads the thermal state iOS reports (NSProcessInfo.thermalState) and puts it on the scale Android's
+// PowerManager uses (ThermalScale.FromIos), so a keyframe's `thermal.status` means the same on both. iOS gives no
+// headroom figure, so an iPhone's keyframes carry none.
+//
 // UIKit and AVFoundation (FrameworkDependencies in the .meta). Unity compiles this file into Scan's iOS builds only (its
 // define constraint). The functions C# calls run on the main thread, which is Unity's player thread on iOS, and iOS calls
 // the background task's expiration handler there too. The camera-access completion runs on an arbitrary queue and only
@@ -67,6 +71,18 @@ void CompanionCapture_RequestCameraAccess(void) {
     [AVCaptureDevice requestAccessForMediaType:AVMediaTypeVideo completionHandler:^(BOOL granted) {
         NSLog(@"[CompanionCapture] camera %@", granted ? @"allowed" : @"refused");
     }];
+}
+
+// The device's thermal state: 0 nominal, 1 fair, 2 serious, 3 critical (NSProcessInfoThermalState). Reading it is cheap,
+// and DeviceStatus reads it at most every ten seconds.
+int CompanionCapture_ThermalState(void) {
+    switch ([[NSProcessInfo processInfo] thermalState]) {
+        case NSProcessInfoThermalStateNominal: return 0;
+        case NSProcessInfoThermalStateFair: return 1;
+        case NSProcessInfoThermalStateSerious: return 2;
+        case NSProcessInfoThermalStateCritical: return 3;
+        default: return -1;
+    }
 }
 
 }

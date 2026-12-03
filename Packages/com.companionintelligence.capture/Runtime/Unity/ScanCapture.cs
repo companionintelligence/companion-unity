@@ -18,6 +18,10 @@ namespace Companion.Capture
     /// Leaving the app pauses the walk, and a long absence ends it (PausePolicy); a session this run could not finalize
     /// is finalized at the next launch (PendingFinalizeStore). Each delete a withdrawal sends is kept until the server
     /// confirms it, and asked again meanwhile, in this run and after a restart (PendingWithdrawalStore).
+    /// A keyframe whose upload fails is kept on the device (KeyframeQueue) and sent again: between later keyframes, before
+    /// the finalize, and at a later launch. A session is finalized only once its keyframes are all on the server, as the
+    /// server counts them then. A withdrawal deletes the withdrawn scan's keyframes kept on the device, and none of them is
+    /// sent after it.
     ///
     /// The session logic is the Aura scaffold's AuraScanController, with the per-frame rules in KeyframeGate and the UI
     /// left to the app (it calls StartScan, StopScan and WithdrawConsent, and reads Phase, Status and the gate's counts).
@@ -61,8 +65,8 @@ namespace Companion.Capture
         /// where there is none.
         private EnvironmentDepthCapture _depth;
         /// A phone's or tablet's environment depth, read once per keyframe while a scan records
-        /// (profile.ArDepthImage) and kept on the device, to place what the detector finds in that picture; null where
-        /// there is none.
+        /// (profile.ArDepthImage) and kept with the picture, to place what the detector finds in it; null where there is
+        /// none. An iPhone's goes up with its keyframe too (profile.SendsArDepth).
         private ArDepthReader _arDepth;
         /// The step at the start of a scan that asks for movement until depth is measured; it looks at the newest map
         /// five times a second.
@@ -100,14 +104,39 @@ namespace Companion.Capture
         /// The session that was recording when the app left, if one was: only that walk can end for the time away.
         private string _sessionAtPause;
         private bool _keepingAwake;
-        /// True while sessions an earlier run left unfinalized are being finalized (RetryPendingFinalizes).
+        /// True while sessions an earlier run left unfinalized are being finalized (RetryPendingFinalizes), and the client
+        /// that finalizes them.
         private bool _retrying;
+        private ScanServerClient _retryingOn;
         /// A retry was asked for while one ran (another server, or a sign-in): it runs once more when that one ends.
         private bool _retryAgain;
 
         /// The servers a loop asks again for the deletes withdrawals left unconfirmed there (ConfirmWithdrawals), each with
         /// the client it asks through.
         private readonly Dictionary<string, ScanServerClient> _confirming = new Dictionary<string, ScanServerClient>();
+        /// The servers whose loop asks again, at once, for the deletes that wait for a sign-in too: the person signed in
+        /// while it ran (RetryPendingNow).
+        private readonly HashSet<string> _signedInOn = new HashSet<string>();
+        /// Keyframes whose upload failed, kept on the device until the server takes them; made when first needed.
+        private KeyframeQueue _queue;
+        /// The keyframes waiting on the device across scans, as last counted (WaitingKeyframes).
+        private int _waitingOnDevice;
+        /// True while the last scan's waiting keyframes are being sent after Stop, and the scan then finalized.
+        private bool _sendingWaiting;
+        /// When an idle capture next tries the keyframes waiting on the device, on the active clock (ActiveNow).
+        private double _nextWaitingTry;
+        /// The server the try in progress last landed a keyframe kept on the device on, the scan it was of, and when
+        /// (ActiveNow); null when none has landed since the try began, or one failed since. Start waits for a try only while
+        /// it lands them (KeyframesLandingOn).
+        private string _landedOn;
+        private string _landedSession;
+        private double _landedAt;
+        /// The server that last refused a keyframe for want of a sign-in (401, 403), and the token it carried
+        /// (ScanServerClient.TokenStamp): the idle tries there wait until the token or the server changes, a keyframe lands
+        /// there, or the app is back in the foreground. Each 401 opens the app's sign-in page (ScanServerClient.Unauthorized),
+        /// and a try every WaitingRetrySeconds opened it again each time. Null: none refused.
+        private string _refusedBy;
+        private int _refusedStamp;
 
         /// Called with each keyframe as it is taken, before it is uploaded: the frame, its index, and the session id.
         public event Action<CapturedFrame, int, string> KeyframeCaptured;
@@ -158,7 +187,11 @@ namespace Companion.Capture
             get
             {
                 ScanServerClient client = _sessionClient ?? _client;
-                return HasScanToResave && !_resaving && !_uploadInFlight && client != null && client.IsUsable;
+                // Not while the scan's keyframes wait on the device: the session is finalized once they are sent, and
+                // a resave's finalize before that would leave the server counting fewer. Nor while an earlier scan's
+                // go up (RetryPendingFinalizes): one upload at a time on a server.
+                return HasScanToResave && !_resaving && !_uploadInFlight && !_sendingWaiting && !_retrying &&
+                       (_gate == null || _gate.Waiting == 0) && client != null && client.IsUsable;
             }
         }
         /// The scan GLB the last session uploaded, until consent is withdrawn.
@@ -178,6 +211,19 @@ namespace Companion.Capture
         /// True while the capture keeps the screen on: from Start until it is idle again, except while the app is away.
         public bool KeepsScreenAwake => _keepingAwake;
 
+        /// Keyframes kept on this device because their upload failed, across scans: they go up when the server answers
+        /// again. A scan with keyframes waiting is finalized once they are on the server.
+        public int WaitingKeyframes => _waitingOnDevice;
+
+        /// Seconds from the end of one try to the start of the next, while the capture is idle, to send the keyframes
+        /// waiting on the device. The app coming back to the foreground tries at once.
+        public const float WaitingRetrySeconds = 30f;
+
+        /// Tests only: the seconds between two idle tries, in place of WaitingRetrySeconds.
+        internal static float? WaitingRetrySecondsForTests;
+
+        private static float RetryInterval => WaitingRetrySecondsForTests ?? WaitingRetrySeconds;
+
         /// Sets what the capture runs on. Call before StartScan; the app calls it once it has built the rig.
         public void Configure(CaptureProfile profile, ScanServerClient client, Transform cameraTransform, ARCameraManager cameraManager)
         {
@@ -195,15 +241,17 @@ namespace Companion.Capture
             };
             // The keyframes' and the device details' temperature, only where the profile says the device reads it.
             DeviceStatus.ReadsThermalState = profile.ThermalState;
-            _gate = new KeyframeGate(new KeyframeSchedule(minIntervalSeconds, float.PositiveInfinity, minMoveMetres, minTurnDegrees));
+            _gate = new KeyframeGate(new KeyframeSchedule(minIntervalSeconds, float.PositiveInfinity, minMoveMetres, minTurnDegrees),
+                                     ScanServer.MaxKeyframesPerSession, FailurePauseSecondsForTests ?? UploadPolicy.FailurePauseSeconds);
             _depth?.Dispose();
             _depth = profile.EnvironmentDepth && cameraTransform != null
                 ? EnvironmentDepthCapture.Create(cameraTransform.GetComponent<Camera>())
                 : null;
             _arDepth?.Dispose();
             _arDepth = profile.ArDepthImage && cameraTransform != null
-                ? ArDepthReader.Create(cameraTransform.GetComponent<Camera>())
+                ? ArDepthReader.Create(cameraTransform.GetComponent<Camera>(), profile.ArDepthSource)
                 : null;
+            _waitingOnDevice = Queue.Count();
             SetStatus(profile.Summary);
             RetryPendingFinalizes();
             ConfirmWithdrawals(_client);
@@ -231,6 +279,22 @@ namespace Companion.Capture
                 SetStatus(_resaving ? "your changes are still being sent to the scan; try again in a moment"
                                     : "the last upload is still finishing; try again in a moment");
                 return;
+            }
+            if (_sendingWaiting || _retrying)
+            {
+                // Keyframes kept on the device are going up (TryWaitingWhileIdle, RetryPendingFinalizes). While they land
+                // on the server this scan would use, Start waits for them: the two scans' uploads would share it, and the
+                // earlier scan is finalized once they are on it. A try that lands none (a server that does not answer
+                // holds each keyframe for about a minute) or that sends to another server does not hold Start back: it is
+                // stopped, and what it has not sent waits on the device for a later try.
+                int left = KeyframesLandingOn(_client);
+                if (left > 0)
+                {
+                    SetStatus("an earlier scan is still being sent to the server (" + left + (left == 1 ? " keyframe" : " keyframes") +
+                              " to go); start once it is there");
+                    return;
+                }
+                StopTries();
             }
             _phase = Phase.Preparing;
             _setupInFlight = true;
@@ -269,7 +333,8 @@ namespace Companion.Capture
         /// only the reply carries, and the scan is deleted by that name once it comes back. The session's delete takes the
         /// scans made from the session too, and waits for such an upload to end, so a scan whose reply never came goes as
         /// well (review 2026-12-02, C-01). Each delete is kept until the server confirms it (Withdrawals), and asked again
-        /// until then, also after a restart.
+        /// until then, also after a restart. The scan's keyframes kept on the device (KeyframeQueue) are deleted at once,
+        /// and none of them is sent after it.
         public void WithdrawConsent()
         {
             if (_phase == Phase.Idle && _lastSessionId == null) return;
@@ -294,16 +359,25 @@ namespace Companion.Capture
             client?.CancelUploads();
             ReleaseFrames();
             _phase = Phase.Withdrawing;
-            // A withdrawn session is not finalized, now or at a later launch.
-            if (!string.IsNullOrEmpty(target)) Pending.Remove(target);
             // Kept before anything is sent: a delete the network, a timeout, a job still running on the scan or the system
             // ending the app cuts off is asked again (review 2026-12-02, C-01). The uploaded scan goes first, as deleting it
-            // also takes the sessions only it names.
+            // also takes the sessions only it names. Kept before the rest below too: whatever of the scan a cut-off leaves
+            // on the device, a kept withdrawal says it is never finalized nor sent (RetryPending, SendQueued).
             if (!local && !string.IsNullOrEmpty(target) && client != null && client.IsUsable)
             {
                 if (!string.IsNullOrEmpty(glb)) KeepDelete(client, WithdrawnKind.Scan, glb, target);
                 foreach (string copy in older) KeepDelete(client, WithdrawnKind.Scan, copy, target);
                 KeepDelete(client, WithdrawnKind.Session, target, target);
+            }
+            // A withdrawn session is not finalized, now or at a later launch, and its keyframes kept on the device are
+            // never sent: they are deleted now.
+            if (!string.IsNullOrEmpty(target)) Pending.Remove(target);
+            if (!string.IsNullOrEmpty(target) && !local && client != null)
+            {
+                int kept = Queue.RemoveSession(client.Address, target);
+                if (kept > 0) Debug.Log("[scan] the " + kept + " keyframes of the withdrawn scan kept on this device are deleted");
+                while (_gate != null && _gate.Waiting > 0) _gate.WaitingLost();
+                _waitingOnDevice = Queue.Count();
             }
             // Said at once, so the press is answered before the delete is; Delete says how it went.
             SetStatus(string.IsNullOrEmpty(target)
@@ -562,6 +636,7 @@ namespace Companion.Capture
             _frames?.Pump();
             WatchTrackingOrigin();
             KeepScreenAwake(_phase != Phase.Idle && !_pause.IsAway);
+            if (_phase == Phase.Idle) TryWaitingWhileIdle();
             if (_phase != Phase.Recording || _gate == null || _pose == null) return;
             if (_pause.IsAway) return; // no keyframes until the app is back
             float now = Time.realtimeSinceStartup;
@@ -590,7 +665,12 @@ namespace Companion.Capture
                 StopScan();
                 return;
             }
-            if (decision != GateDecision.Capture) return;
+            if (decision != GateDecision.Capture)
+            {
+                // Between keyframes, one kept on the device goes up in the upload's slot.
+                if ((decision == GateDecision.NotDue || decision == GateDecision.NoPose) && _gate.Waiting > 0 && _local == null) SendOneWaiting();
+                return;
+            }
 
             if (_local != null)
             {
@@ -645,9 +725,10 @@ namespace Companion.Capture
             {
                 context.DepthMissing = _depth == null ? "no depth reader: " + EnvironmentDepthCapture.WhyNotCreated : _depth.WhyNoFrame;
             }
+            byte[] arDepthPng = !withDepth && _profile.SendsArDepth ? ArDepthUpload(frame, ref context) : null;
             StartCoroutine(withDepth
                 ? UploadWithDepth(sessionId, index, frame, epoch, context)
-                : Upload(sessionId, index, frame.Jpeg, Meta(index, frame, epoch, context)));
+                : Upload(sessionId, index, frame.Jpeg, Meta(index, frame, epoch, context), arDepthPng));
             KeyframeCaptured?.Invoke(frame, index, sessionId);
         }
 
@@ -677,6 +758,40 @@ namespace Companion.Capture
             yield return Upload(sessionId, index, frame.Jpeg, Meta(index, frame, epoch, context), context.Depth != null ? png : null);
         }
 
+        /// The depth map an iPhone or iPad with LiDAR sends with its keyframe (CaptureProfile.SendsArDepth): ARKit's scene
+        /// depth of the picture's own frame. ARKit registers it to the camera image, so its view is the keyframe camera's
+        /// (FrameDepth.RegisteredRecord), and it goes up as the PNG and `depth` record the Quest 3 and the Aura send. The
+        /// map stays with the picture for placing tags either way. Null, with the record's depthMissing saying why, when
+        /// the keyframe goes without one.
+        private byte[] ArDepthUpload(CapturedFrame frame, ref KeyframeContext context)
+        {
+            if (frame.Depth == null)
+            {
+                context.DepthMissing = _arDepth == null ? "no depth reader: " + ArDepthReader.WhyNotCreated
+                                     : _arDepth.Why ?? "no scene depth for this picture";
+                return null;
+            }
+            KeyframeDepthRecord record = frame.Depth.RegisteredRecord(PoseConvention.ToRightHanded(frame.CameraPose), frame.Pinhole,
+                                                                      frame.ImageTimestamp, out string why);
+            if (record == null)
+            {
+                context.DepthMissing = why;
+                return null;
+            }
+            byte[] png;
+            try
+            {
+                png = frame.Depth.ToPng();
+            }
+            catch (Exception e)
+            {
+                context.DepthMissing = "the depth map could not be encoded: " + e.Message;
+                return null;
+            }
+            context.Depth = record;
+            return png;
+        }
+
         /// The keyframe's own facts beside the session's: which camera, its timestamps, the head pose before the lens
         /// offset, the lens, tracking, and the battery and heat.
         private KeyframeContext FrameContext(CapturedFrame frame)
@@ -693,21 +808,383 @@ namespace Companion.Capture
 
         private IEnumerator Upload(string sessionId, int index, byte[] jpeg, string meta, byte[] depthPng = null)
         {
+            int run = _run;
+            ScanServerClient client = _sessionClient ?? _client;
             ApiResult result = default;
-            yield return _client.UploadKeyframe(sessionId, index, jpeg, meta, r => result = r, depthPng);
+            int stamp = client.TokenStamp;
+            yield return client.UploadKeyframe(sessionId, index, jpeg, meta, r => result = r, depthPng);
             _uploadInFlight = false;
-            if (sessionId != _sessionId) yield break; // stopped or withdrawn while this was in flight
+            NoteSignIn(client, stamp, result);
+            // Withdrawn while this was in flight: nothing of it is kept. (Stop keeps the session until this has ended.)
+            if (run != _run || sessionId != _sessionId) yield break;
 
             if (result.Ok)
             {
                 _gate.UploadSucceeded();
                 Changed?.Invoke();
+                yield break;
             }
-            else
+            // Kept on the device when the server may take it later: it goes up between later keyframes, or before the
+            // finalize. In the same step as the slot is freed, so whoever sees the slot free sees it kept.
+            bool kept = Keep(client, sessionId, index, jpeg, meta, depthPng, result.Status, out string why);
+            _gate.UploadFailed(Time.realtimeSinceStartup, kept);
+            SetStatus("keyframe " + index + ": " + result.Describe() + (kept ? "; kept on this device, to send again" : "; " + why) +
+                      (_phase == Phase.Recording ? "; capture pauses " + UploadPolicy.FailurePauseSeconds + " s" : ""));
+        }
+
+        /// Keeps a keyframe whose upload failed on the device, as it was to go up, when the server may take it later
+        /// (KeyframeQueue.Keeps). False, with <paramref name="why"/>, when it is dropped: the server refused it, or the
+        /// device keeps as many as it may (KeyframeQueue.MaxFrames, MaxBytes).
+        private bool Keep(ScanServerClient client, string sessionId, int index, byte[] jpeg, string meta, byte[] depthPng, long status, out string why)
+        {
+            why = null;
+            if (!KeyframeQueue.Keeps(status))
             {
-                _gate.UploadFailed(Time.realtimeSinceStartup);
-                SetStatus("keyframe " + index + ": " + result.Describe() + "; capture pauses " + UploadPolicy.FailurePauseSeconds + " s");
+                why = "the server refused it, so it is not sent again";
+                return false;
             }
+            if (!Queue.TryAdd(client.Address, sessionId, index, jpeg, meta, depthPng, out string problem))
+            {
+                why = "lost: " + problem;
+                Debug.LogWarning("[scan] keyframe " + index + " is " + why);
+                return false;
+            }
+            NoteWaiting(client, sessionId);
+            return true;
+        }
+
+        /// What sending one keyframe kept on the device came to.
+        private enum WaitingOutcome
+        {
+            /// The server has it now.
+            Sent,
+            /// It will never go: the server refused it, or its files could not be read. It is no longer kept.
+            Lost,
+            /// It failed again, and waits on.
+            Failed,
+        }
+
+        /// Sends the oldest of this scan's keyframes kept on the device, in the upload's slot, while no keyframe is due.
+        private void SendOneWaiting()
+        {
+            ScanServerClient client = _sessionClient;
+            if (client == null) return;
+            List<QueuedKeyframe> waiting = Queue.Keyframes(client.Address, _sessionId);
+            if (waiting.Count == 0)
+            {
+                // Their files are gone: they stay failed.
+                while (_gate.Waiting > 0) _gate.WaitingLost();
+                _waitingOnDevice = Queue.Count();
+                return;
+            }
+            _uploadInFlight = true;
+            StartCoroutine(SendWaitingKeyframe(_run, _sessionId, client, waiting[0]));
+        }
+
+        private IEnumerator SendWaitingKeyframe(int run, string sessionId, ScanServerClient client, QueuedKeyframe keyframe)
+        {
+            WaitingOutcome outcome = WaitingOutcome.Failed;
+            ApiResult result = default;
+            yield return SendQueued(client, keyframe, (o, r) =>
+            {
+                outcome = o;
+                result = r;
+            });
+            _uploadInFlight = false;
+            NoteWaiting(client, sessionId);
+            if (run != _run || sessionId != _sessionId) yield break; // withdrawn meanwhile
+            switch (outcome)
+            {
+                case WaitingOutcome.Sent:
+                    _gate.WaitingSent();
+                    Changed?.Invoke();
+                    break;
+                case WaitingOutcome.Lost:
+                    _gate.WaitingLost();
+                    SetStatus("keyframe " + keyframe.Index + ", kept on this device, will not be sent: " + result.Describe());
+                    break;
+                default:
+                    _gate.WaitingFailed(Time.realtimeSinceStartup);
+                    SetStatus("keyframe " + keyframe.Index + ", kept on this device: " + result.Describe() + "; capture pauses " +
+                              UploadPolicy.FailurePauseSeconds + " s");
+                    break;
+            }
+        }
+
+        /// Sends one keyframe kept on the device as it would have gone up, and forgets it once the server has it, or when
+        /// it can never go (refused, its files unreadable, or its scan withdrawn: Withdrawals). A failure the queue keeps
+        /// for (KeyframeQueue.Keeps) leaves it waiting. Nothing is written to the queue, so a keyframe of a withdrawn scan
+        /// is not kept again.
+        private IEnumerator SendQueued(ScanServerClient client, QueuedKeyframe keyframe, Action<WaitingOutcome, ApiResult> done)
+        {
+            if (Withdrawals.HasSession(keyframe.SessionId, client.Address))
+            {
+                // Its scan was withdrawn: never sent, whatever is left of it on the device.
+                Queue.Remove(keyframe);
+                done(WaitingOutcome.Lost, ApiResult.Refused("its scan was withdrawn"));
+                yield break;
+            }
+            if (!Queue.TryRead(keyframe, out byte[] jpeg, out string meta, out byte[] depthPng, out string why))
+            {
+                Queue.Remove(keyframe);
+                Debug.LogWarning("[scan] keyframe " + keyframe.Index + " of session " + keyframe.SessionId + " is lost: " + why);
+                done(WaitingOutcome.Lost, ApiResult.Refused(why));
+                yield break;
+            }
+            ApiResult result = default;
+            int stamp = client.TokenStamp;
+            yield return client.UploadKeyframe(keyframe.SessionId, keyframe.Index, jpeg, meta, r => result = r, depthPng);
+            NoteSignIn(client, stamp, result);
+            if (result.Ok || !KeyframeQueue.Keeps(result.Status))
+            {
+                Queue.Remove(keyframe);
+                if (!result.Ok)
+                {
+                    Debug.LogWarning("[scan] keyframe " + keyframe.Index + " of session " + keyframe.SessionId + " was refused (" +
+                                     result.Describe() + "), so it is no longer kept");
+                }
+                done(result.Ok ? WaitingOutcome.Sent : WaitingOutcome.Lost, result);
+                yield break;
+            }
+            done(WaitingOutcome.Failed, result);
+        }
+
+        /// Sends <paramref name="sessionId"/>'s keyframes kept on the device, oldest first, until they are all on the server
+        /// or one fails again, then calls back with how many still wait and the last failure. Each that lands leaves the
+        /// queue at once, so a run cut off meanwhile loses none. It stops when the run changes (a withdrawal, a new scan):
+        /// what is left waits. With <paramref name="counted"/>, the session is the gate's, and its counts follow while the
+        /// gate is still the scan's (IsLastScan), the keyframe on its way when the run changed included.
+        private IEnumerator SendWaiting(int run, ScanServerClient client, string sessionId, bool counted, Action<int, ApiResult> done)
+        {
+            ApiResult last = new ApiResult { Ok = true };
+            foreach (QueuedKeyframe keyframe in Queue.Keyframes(client.Address, sessionId))
+            {
+                if (run != _run) break;
+                WaitingOutcome outcome = WaitingOutcome.Failed;
+                ApiResult result = default;
+                yield return SendQueued(client, keyframe, (o, r) =>
+                {
+                    outcome = o;
+                    result = r;
+                });
+                if (outcome == WaitingOutcome.Sent)
+                {
+                    _landedOn = client.Address;
+                    _landedSession = sessionId;
+                    _landedAt = ActiveNow;
+                }
+                else if (outcome == WaitingOutcome.Failed && _landedOn == client.Address)
+                {
+                    _landedOn = null;
+                }
+                if (counted && IsLastScan(sessionId) && outcome == WaitingOutcome.Sent) _gate.WaitingSent();
+                if (counted && IsLastScan(sessionId) && outcome == WaitingOutcome.Lost) _gate.WaitingLost();
+                if (outcome == WaitingOutcome.Sent) KeptKeyframeLandedForTests?.Invoke();
+                if (run != _run) break;
+                if (outcome == WaitingOutcome.Failed)
+                {
+                    last = result;
+                    break;
+                }
+            }
+            NoteWaiting(client, sessionId);
+            done(Queue.Count(client.Address, sessionId), last);
+        }
+
+        /// Counts the keyframes waiting on the device again, and notes the session's own count in its pending record.
+        private void NoteWaiting(ScanServerClient client, string sessionId)
+        {
+            if (client != null && !string.IsNullOrEmpty(sessionId))
+            {
+                Pending.SetQueued(sessionId, client.Address, Queue.Count(client.Address, sessionId), DateTime.UtcNow);
+            }
+            _waitingOnDevice = Queue.Count();
+        }
+
+        /// The status of a stopped scan whose keyframes wait on the device.
+        private static string WaitingLine(int waiting, ApiResult last)
+        {
+            return "not finalized yet: " + waiting + (waiting == 1 ? " keyframe waits" : " keyframes wait") + " on this device for the server (" +
+                   last.Describe() + "); they go up, and the scan is finalized, " +
+                   (RefusesSignIn(last.Status) ? "once the server takes your sign-in" : "when the server answers again");
+        }
+
+        /// A server's answer for want of a sign-in: none (401), or one it does not take (403).
+        private static bool RefusesSignIn(long status) => status == 401 || status == 403;
+
+        /// Notes what an upload to <paramref name="client"/>'s server came to, sent with the token <paramref name="stamp"/>:
+        /// a refusal for want of a sign-in holds the idle tries there (AwaitsSignIn), and an upload that lands lets them go.
+        private void NoteSignIn(ScanServerClient client, int stamp, ApiResult result)
+        {
+            if (RefusesSignIn(result.Status))
+            {
+                _refusedBy = client.Address;
+                _refusedStamp = stamp;
+            }
+            else if (result.Ok && _refusedBy == client.Address)
+            {
+                _refusedBy = null;
+            }
+        }
+
+        /// Whether <paramref name="client"/>'s server refused a keyframe for want of a sign-in, and the token it would send
+        /// now is the one refused: another try would be refused too.
+        private bool AwaitsSignIn(ScanServerClient client) =>
+            _refusedBy != null && client != null && client.Address == _refusedBy && client.TokenStamp == _refusedStamp;
+
+        /// While the capture is idle, the keyframes waiting on the device are tried again now and then
+        /// (WaitingRetrySeconds after the last try ended), and at once when the app is back: the last scan's, which is
+        /// then finalized, or else an earlier scan's on this server (RetryPendingFinalizes). Not on a server that refused
+        /// them for want of a sign-in, until the token changes (AwaitsSignIn).
+        private void TryWaitingWhileIdle()
+        {
+            if (_waitingOnDevice == 0 || _pause.IsAway || ActiveNow < _nextWaitingTry) return;
+            if (_sendingWaiting || _retrying || _resaving || _setupInFlight || _uploadInFlight) return;
+            _nextWaitingTry = ActiveNow + RetryInterval;
+            if (SendLastScansWaiting()) return;
+            if (!AwaitsSignIn(_client)) RetryPendingFinalizes(true);
+        }
+
+        /// Starts sending the last scan's keyframes kept on the device, and then its finalize (FinishWaiting), when it has
+        /// some, the capture is idle with nothing else going up, and its server has not refused them for want of a sign-in
+        /// with the token it would send now (AwaitsSignIn). False when it does not start.
+        private bool SendLastScansWaiting()
+        {
+            if (_phase != Phase.Idle || !isActiveAndEnabled || _pause.IsAway) return false;
+            if (_sendingWaiting || _retrying || _resaving || _setupInFlight || _uploadInFlight) return false;
+            ScanServerClient client = _sessionClient;
+            if (_gate == null || _gate.Waiting == 0 || string.IsNullOrEmpty(_lastSessionId) || _lastWasLocal || client == null ||
+                !client.IsUsable || AwaitsSignIn(client))
+            {
+                return false;
+            }
+            _sendingWaiting = true;
+            StartCoroutine(FinishWaiting(_run, _lastSessionId, client));
+            return true;
+        }
+
+        /// A try of the keyframes kept on the device begins on <paramref name="client"/>'s server: none has landed yet.
+        private void TryStarted(ScanServerClient client)
+        {
+            _landedOn = null;
+            RetryForTests?.Invoke(client.Address, true);
+        }
+
+        /// A try of the keyframes kept on the device has ended. The next idle try comes RetryInterval after this end,
+        /// however long the try took: a server that does not answer holds each keyframe for about a minute (three
+        /// attempts of UploadPolicy.UploadTimeoutSeconds), longer than the interval, and tries timed from their start
+        /// would follow one another at once.
+        private void TryEnded(ScanServerClient client)
+        {
+            _nextWaitingTry = Math.Max(_nextWaitingTry, ActiveNow + RetryInterval);
+            RetryForTests?.Invoke(client.Address, false);
+        }
+
+        /// How many keyframes kept on the device the try in progress has still to send of the scan it is landing on
+        /// <paramref name="client"/>'s server: one landed within UploadPolicy.DrainSeconds (the time Stop gives the last
+        /// upload) and none failed since. 0 when no try is getting them through to that server.
+        private int KeyframesLandingOn(ScanServerClient client)
+        {
+            if (client == null || _landedOn == null || _landedOn != client.Address || ActiveNow - _landedAt >= UploadPolicy.DrainSeconds) return 0;
+            return Queue.Count(client.Address, _landedSession);
+        }
+
+        /// Stops the tries of the keyframes kept on the device for a new scan (StartScan): the upload on its way is cut off
+        /// and stays kept, and the run that StartScan changes next stops the rest (SendWaiting). They wait on the device for
+        /// a later try. A finalize whose keyframes are all on the server still goes (FinishWaiting, RetryPending).
+        private void StopTries()
+        {
+            if (_sendingWaiting) _sessionClient?.CancelUploads();
+            if (_retrying) _retryingOn?.CancelUploads();
+            _landedOn = null;
+            int kept = Queue.Count();
+            if (kept > 0) Debug.Log("[scan] a new scan starts, so the " + kept + " keyframes kept on this device wait for a later try");
+        }
+
+        /// Whether <paramref name="sessionId"/> is still the scan the gate counts and LastFinalizeFailed describes: no scan
+        /// has begun recording since it stopped (a Start may be opening one), and it is not being withdrawn.
+        private bool IsLastScan(string sessionId) =>
+            _sessionId == null && sessionId != null && _lastSessionId == sessionId && _phase != Phase.Withdrawing;
+
+        /// Sends the last scan's keyframes kept on the device, then finalizes it as Stop would have, from its pending record
+        /// (which names its model when one was uploaded). A new scan started meanwhile stops the keyframes (StopTries), and
+        /// those left wait for a later try; once they are all on the server, the finalize goes even so, as RetryPending's
+        /// does, so the scan is not left for the next launch.
+        private IEnumerator FinishWaiting(int run, string sessionId, ScanServerClient client)
+        {
+            TryStarted(client);
+            int left = 0;
+            ApiResult last = default;
+            yield return SendWaiting(run, client, sessionId, true, (l, r) =>
+            {
+                left = l;
+                last = r;
+            });
+            if (IsLastScan(sessionId))
+            {
+                while (_gate.Waiting > left) _gate.WaitingLost(); // their files went
+            }
+            // Gone when the scan was withdrawn meanwhile, or finalized from elsewhere.
+            PendingFinalize pending = Pending.All().Find(p => p.SessionId == sessionId && p.Server == client.Address);
+            if (left > 0 || pending == null)
+            {
+                _sendingWaiting = false;
+                TryEnded(client);
+                if (left > 0 && run == _run) SetStatus(WaitingLine(left, last));
+                RetryIfAsked();
+                yield break;
+            }
+
+            ApiResult result = default;
+            yield return client.FinalizeSession(sessionId, pending.FinalizeJson, r => result = r);
+            _sendingWaiting = false;
+            TryEnded(client);
+            RetryIfAsked();
+            bool tryAgain = Settle(sessionId, result, out _);
+            if (IsLastScan(sessionId)) LastFinalizeFailed = !result.Ok;
+            string again = tryAgain ? "; the app tries again when it next starts" : "";
+            if (run != _run)
+            {
+                // A new scan has started (or the scan is being withdrawn): its status line is not this one's.
+                Debug.Log("[scan] session " + sessionId + (result.Ok ? " is finalized, its keyframes kept on this device all on the server"
+                                                                     : " is not finalized: " + result.Describe() + again));
+                yield break;
+            }
+            SetStatus(result.Ok
+                ? "finalized: session " + sessionId + ", " + _gate.Sent + " keyframes sent, the last of them after waiting on this device"
+                : "finalize failed: " + result.Describe() + again);
+        }
+
+        /// Tests only: the queue's folder, in place of the one in the app's data folder. Set before the capture is
+        /// configured.
+        internal static string QueueFolderForTests;
+
+        /// Tests only: the pause after a failed keyframe, in place of UploadPolicy.FailurePauseSeconds. Set before the
+        /// capture is configured.
+        internal static float? FailurePauseSecondsForTests;
+
+        /// Tests only: the keyframes kept on the device.
+        internal KeyframeQueue QueueForTests => Queue;
+
+        /// Tests only: called with the server's address as a try of the keyframes kept on the device begins (true) and as
+        /// it ends (false): the last scan's (FinishWaiting) or earlier scans' (RetryPending).
+        internal event Action<string, bool> RetryForTests;
+
+        /// Tests only: called as a keyframe kept on the device lands while they are sent again (SendWaiting: at Stop, in a
+        /// try), before the next is sent.
+        internal event Action KeptKeyframeLandedForTests;
+
+        /// Keyframes whose upload failed, in the app's data folder (KeyframeQueue.FolderName).
+        private KeyframeQueue Queue => _queue ?? (_queue = new KeyframeQueue(
+            QueueFolderForTests ?? Path.Combine(Application.persistentDataPath, KeyframeQueue.FolderName), folderMade: ExcludeFromBackup));
+
+        /// The queue's folder stays out of the device's backups (iCloud, a computer's): it holds camera frames on their way
+        /// to the person's own server, which a backup would copy elsewhere. Set on the folder, it covers what is in it.
+        private static void ExcludeFromBackup(string folder)
+        {
+#if UNITY_IOS && !UNITY_EDITOR
+            UnityEngine.iOS.Device.SetNoBackupFlag(folder);
+#endif
         }
 
         private IEnumerator Finalize(int run, string sessionId)
@@ -732,9 +1209,31 @@ namespace Companion.Capture
 
             // The server this session lives on, whatever the settings point at by the time the finisher is done.
             ScanServerClient client = _sessionClient ?? _client;
-            if (_uploadInFlight) client.CancelUploads();
+            if (_uploadInFlight)
+            {
+                // The keyframe still on its way is cut off. It is kept on the device (Upload), and goes up below with any
+                // others before the finalize.
+                client.CancelUploads();
+                while (_uploadInFlight && run == _run) yield return null;
+                if (run != _run) yield break;
+            }
             _sessionId = null;
             ReleaseFrames();
+
+            // The keyframes kept on the device go up first, oldest first: the server counts the keyframes it holds when
+            // the session is finalized.
+            int waiting = 0;
+            ApiResult waitingResult = default;
+            if (client != null && client.IsUsable && Queue.Count(client.Address, sessionId) > 0)
+            {
+                SetStatus("sending the keyframes kept on this device (" + Queue.Count(client.Address, sessionId) + ")");
+                yield return SendWaiting(run, client, sessionId, true, (left, last) =>
+                {
+                    waiting = left;
+                    waitingResult = last;
+                });
+                if (run != _run) yield break;
+            }
 
             var finish = new ScanFinish();
             if (Finisher != null && client != null && client.IsUsable)
@@ -774,6 +1273,19 @@ namespace Companion.Capture
                 }
                 if (!finished) finish = new ScanFinish { Status = "the scan's model was not uploaded" };
                 _lastGlbFilename = finish.GlbFilename;
+            }
+
+            if (waiting > 0)
+            {
+                // Not finalized yet: the server would count the keyframes it holds without these. The record keeps the
+                // finalize, naming the model, and says how many keyframes wait; once they are on the server it is sent
+                // (TryWaitingWhileIdle while the app runs, RetryPendingFinalizes at a later launch).
+                Remember(sessionId, client, PendingStage.Finalizing, finish);
+                _phase = Phase.Idle;
+                LastFinalizeFailed = true;
+                _nextWaitingTry = ActiveNow + RetryInterval;
+                SetStatus(WaitingLine(waiting, waitingResult) + (string.IsNullOrEmpty(finish.Status) ? "" : "; " + finish.Status));
+                yield break;
             }
 
             // Cut off from here on, the next launch sends this finalize again; one that lands forgets it (the client does).
@@ -1033,14 +1545,21 @@ namespace Companion.Capture
 
         /// Asks <paramref name="client"/>'s server again, with a growing wait (PendingWithdrawalStore.RetrySeconds), for the
         /// deletes withdrawals left unconfirmed there, until it has confirmed them all: 202 until the jobs using the scan
-        /// have ended, then 404. Configure and SetClient ask at once (a launch, a server set in Settings); a withdrawal that
-        /// has just asked starts it with the wait. A delete that waits for a sign-in is asked only at once: asked again and
-        /// again, its 401 could open the sign-in page every minute, over a scan. One loop runs per server.
-        private void ConfirmWithdrawals(ScanServerClient client, bool askedJustNow = false)
+        /// have ended, then 404. Configure and SetClient ask at once (a launch, a server set in Settings), and so does a
+        /// sign-in (<paramref name="signedIn"/>, RetryPendingNow); a withdrawal that has just asked starts it with the
+        /// wait. A delete that waits for a sign-in is asked only at once, or once the person signs in: asked again and
+        /// again, its 401 could open the sign-in page every minute, over a scan. One loop runs per server: a sign-in while
+        /// it runs ends its wait, and its next round asks for those too.
+        private void ConfirmWithdrawals(ScanServerClient client, bool askedJustNow = false, bool signedIn = false)
         {
             if (client == null || !client.IsUsable || !isActiveAndEnabled) return;
             string server = client.Address;
-            if (_confirming.ContainsKey(server) || Withdrawals.On(server).Count == 0) return;
+            if (Withdrawals.On(server).Count == 0) return;
+            if (_confirming.ContainsKey(server))
+            {
+                if (signedIn) _signedInOn.Add(server);
+                return;
+            }
             _confirming[server] = client;
             StartCoroutine(Confirm(client, server, askedJustNow));
         }
@@ -1052,18 +1571,20 @@ namespace Companion.Capture
             {
                 if (round > 0)
                 {
-                    if (Due(server, round).Count == 0) break;
-                    yield return new WaitForSecondsRealtime(PendingWithdrawalStore.RetrySeconds(round - 1));
+                    if (Due(server, round, _signedInOn.Contains(server)).Count == 0) break;
+                    double until = Time.realtimeSinceStartupAsDouble + PendingWithdrawalStore.RetrySeconds(round - 1);
+                    while (Time.realtimeSinceStartupAsDouble < until && !_signedInOn.Contains(server)) yield return null;
                 }
-                List<PendingDelete> due = Due(server, round);
+                List<PendingDelete> due = Due(server, round, _signedInOn.Remove(server));
                 if (due.Count == 0) break;
                 yield return SendDeletes(client, due, confirmed);
             }
             _confirming.Remove(server);
+            _signedInOn.Remove(server);
             if (Withdrawals.On(server).Count > 0)
             {
-                Debug.Log("[scan] a withdrawal's deletes on " + server + " wait for a sign-in: the app asks again when it next starts, " +
-                          "or when it is pointed at that server again");
+                Debug.Log("[scan] a withdrawal's deletes on " + server + " wait for a sign-in: the app asks again when the person " +
+                          "signs in, when it next starts, or when it is pointed at that server again");
             }
             else if (confirmed.Confirmed > 0 && confirmed.Refused.Count == 0)
             {
@@ -1074,12 +1595,12 @@ namespace Companion.Capture
             Changed?.Invoke();
         }
 
-        /// The deletes on <paramref name="server"/> to ask for in round <paramref name="round"/>: every one in the first, then
-        /// those that do not wait for a sign-in.
-        private static List<PendingDelete> Due(string server, int round)
+        /// The deletes on <paramref name="server"/> to ask for in round <paramref name="round"/>: every one in the first, and
+        /// in a round after a sign-in (<paramref name="signedIn"/>), else those that do not wait for a sign-in.
+        private static List<PendingDelete> Due(string server, int round, bool signedIn)
         {
             List<PendingDelete> due = Withdrawals.On(server);
-            if (round > 0) due.RemoveAll(PendingWithdrawalStore.WaitsForSignIn);
+            if (round > 0 && !signedIn) due.RemoveAll(PendingWithdrawalStore.WaitsForSignIn);
             return due;
         }
 
@@ -1130,6 +1651,11 @@ namespace Companion.Capture
             if (!_pause.IsAway) return; // Unity's call as the component starts
             double away = _pause.Return(DateTime.UtcNow, Time.realtimeSinceStartupAsDouble);
             BackgroundTask.End();
+            // Back from the system's settings, perhaps with the network on again: keyframes waiting on the device are
+            // tried at once. On a server that refused them for want of a sign-in they are tried once more, so its sign-in
+            // page opens at most once each time the app is back.
+            _nextWaitingTry = 0;
+            _refusedBy = null;
             // Only the walk that was recording when the app left ends for the time away. One that began meanwhile, where the
             // player loop runs while paused (the Editor), lost none.
             if (_phase != Phase.Recording || _sessionId != _sessionAtPause) return;
@@ -1151,11 +1677,15 @@ namespace Companion.Capture
         /// Tests only: a frame is being taken or a keyframe uploaded.
         internal bool KeyframeInFlightForTests => _captureInFlight || _uploadInFlight;
 
+        /// Tests only: <paramref name="frame"/> reaches the capture as a frame source hands one over, for the scan recording
+        /// now. A phone's AR camera gives the Editor no frames, nor a tracked pose to take them at.
+        internal void FrameForTests(CapturedFrame frame) => OnFrame(_sessionId, frame, null);
+
         /// True while a request is on its way to the server: a session opening, a keyframe, the scan's model, a finalize
         /// or a delete, and any other request the capture's clients have sent, whichever code sent it (they count them).
         private bool RequestInFlight =>
             _phase == Phase.Opening || _phase == Phase.Finalizing || _phase == Phase.Withdrawing || _uploadInFlight || _retrying ||
-            Sending(_client) || Sending(_sessionClient) || ConfirmingNow;
+            _sendingWaiting || Sending(_client) || Sending(_sessionClient) || ConfirmingNow;
 
         private static bool Sending(ScanServerClient client) => client != null && client.RequestsInFlight > 0;
 
@@ -1222,8 +1752,9 @@ namespace Companion.Capture
             });
 
         /// Keeps what is left to do for <paramref name="sessionId"/> on <paramref name="client"/>'s server, so a later
-        /// launch finalizes it if this run cannot (suspended, ended by the system, offline).
-        private static void Remember(string sessionId, ScanServerClient client, PendingStage stage, ScanFinish finish)
+        /// launch finalizes it if this run cannot (suspended, ended by the system, offline), with how many of its
+        /// keyframes wait on the device.
+        private void Remember(string sessionId, ScanServerClient client, PendingStage stage, ScanFinish finish)
         {
             if (string.IsNullOrEmpty(sessionId) || client == null || !client.IsUsable) return;
             Pending.Put(new PendingFinalize
@@ -1235,6 +1766,7 @@ namespace Companion.Capture
                 DetectionCount = finish.DetectionCount,
                 PoseCount = finish.PoseCount,
                 SavedAtUtc = DateTime.UtcNow,
+                QueuedFrames = Queue.Count(client.Address, sessionId),
             });
         }
 
@@ -1246,44 +1778,113 @@ namespace Companion.Capture
             return Pending.Settle(sessionId, verdict);
         }
 
-        /// Finalizes now what earlier runs left waiting on the server the capture points at, as at a launch: the Scan app
-        /// calls it when the person has signed in, since a finalize refused for a sign-in (401, 403) waits without using up
-        /// a try. This run's own scans are left to Stop, as at every retry.
-        public void RetryPendingNow() => RetryPendingFinalizes();
+        /// Sends now what waits for a sign-in on the server the capture points at, as at a launch: the Scan app calls it
+        /// when the person has signed in. A finalize refused for a sign-in (401, 403) waits without using up a try, the
+        /// keyframes a server refused for one wait on the device without being tried (AwaitsSignIn), and a withdrawal's
+        /// deletes refused for one are not asked again (PendingWithdrawalStore.WaitsForSignIn). The last scan's keyframes go
+        /// up first, and it is finalized (FinishWaiting); then the scans earlier runs left (RetryPendingFinalizes), their
+        /// keyframes first; and the deletes are asked for again (ConfirmWithdrawals). This run's own scans are otherwise
+        /// left to Stop, as at every retry.
+        public void RetryPendingNow()
+        {
+            ConfirmWithdrawals(_client, signedIn: true);
+            // The idle tries of the keyframes kept on the device wait no longer.
+            _nextWaitingTry = 0;
+            if (_sendingWaiting || SendLastScansWaiting()) _retryAgain = true; // the earlier scans once the last one's are up
+            else RetryPendingFinalizes();
+        }
 
         /// Finalizes, on the server the capture points at now, the sessions an earlier run left unfinalized: it was
-        /// suspended or ended before its finalize landed. Configure (each launch), SetClient (another server) and
-        /// RetryPendingNow (a sign-in) start it; a session on another server waits until the capture points there. Asked
-        /// while a retry runs, it runs once more when that one ends, so a token or server that came meanwhile is used.
-        private void RetryPendingFinalizes()
+        /// suspended or ended before its finalize landed, or its keyframes still waited on the device. Their keyframes go
+        /// up first. Configure (each launch), SetClient (another server) and RetryPendingNow (a sign-in) start it; a session
+        /// on another server waits until the capture points there. Asked while a retry runs, it runs once more when that
+        /// one ends, so a token or server that came meanwhile is used. With <paramref name="onlyWaiting"/> (an idle capture
+        /// trying the keyframes on the device again), only the sessions with keyframes waiting are tried, so the others'
+        /// finalizes are sent no more often than before.
+        private void RetryPendingFinalizes(bool onlyWaiting = false)
         {
             if (_retrying)
             {
-                _retryAgain = true;
+                // An idle try adds nothing to the retry under way, which sends the keyframes that wait too.
+                if (!onlyWaiting) _retryAgain = true;
                 return;
             }
-            if (_client == null || !_client.IsUsable || !isActiveAndEnabled || Pending.All().Count == 0) return;
+            if (_client == null || !_client.IsUsable || !isActiveAndEnabled) return;
+            if (Pending.All().Count == 0 && _waitingOnDevice == 0) return;
             _retrying = true;
-            StartCoroutine(RetryPending(_client));
+            _retryingOn = _client;
+            StartCoroutine(RetryPending(_client, onlyWaiting));
         }
 
-        private IEnumerator RetryPending(ScanServerClient client)
+        /// A new scan (StartScan) stops the keyframes' uploads (StopTries): those left wait for a later idle try. The
+        /// finalizes go on, each one short request, so a session whose keyframes are all on the server is finalized now.
+        private IEnumerator RetryPending(ScanServerClient client, bool onlyWaiting)
         {
+            TryStarted(client);
+            int run = _run;
+            // A withdrawn session is never finalized, whatever record was left of it: the record goes here, and the
+            // keyframes it kept on this device with the others nothing waits to finalize, below.
+            foreach (PendingFinalize scan in Pending.All())
+            {
+                if (Withdrawals.HasSession(scan.SessionId, scan.Server)) Pending.Remove(scan.SessionId, scan.Server);
+            }
             foreach (PendingFinalize dropped in Pending.Prune(DateTime.UtcNow))
             {
+                int deleted = Queue.RemoveSession(dropped.Server, dropped.SessionId);
                 Debug.LogWarning("[scan] gave up finalizing session " + dropped.SessionId + " on " + dropped.Server + ": " +
                                  (dropped.Attempts >= PendingFinalizeStore.MaxAttempts
                                      ? "the server failed " + dropped.Attempts + " tries"
-                                     : "it waited " + PendingFinalizeStore.MaxAgeDays + " days for that server to take it"));
+                                     : "it waited " + PendingFinalizeStore.MaxAgeDays + " days for that server to take it") +
+                                 (deleted > 0 ? "; the " + deleted + " keyframes it kept on this device are deleted" : ""));
             }
+            // The keyframes of a scan on this server that nothing waits to finalize any more (withdrawn, finalized from
+            // elsewhere, or dropped from the record) can never count: they are deleted.
+            List<PendingFinalize> pending = Pending.All();
+            int orphaned = Queue.RemoveSessionsExcept((server, id) =>
+                server != client.Address || id == _sessionId || id == _lastSessionId || pending.Exists(p => p.SessionId == id && p.Server == server));
+            if (orphaned > 0) Debug.Log("[scan] deleted " + orphaned + " keyframes kept on this device for scans nothing waits to finalize");
+            _waitingOnDevice = Queue.Count();
+
             foreach (PendingFinalize scan in Pending.All())
             {
-                // This run's own sessions are finalized by Stop.
+                // The server refused a keyframe for want of a sign-in, with the token it would get now: the others would be
+                // refused too, and each refusal opens the app's sign-in page again. They wait for a sign-in.
+                if (AwaitsSignIn(client)) break;
+                // This run's own sessions are finalized by Stop, and its last one's waiting keyframes sent while it is idle.
                 if (scan.Server != client.Address || scan.SessionId == _sessionId || scan.SessionId == _lastSessionId) continue;
-                // A withdrawn session is never finalized, whatever record was left of it; one finalized or withdrawn since the
-                // list was read is not sent either.
-                if (Withdrawals.HasSession(scan.SessionId, scan.Server)) Pending.Remove(scan.SessionId, scan.Server);
+                // A withdrawn session is never finalized, whatever record was left of it, nor its keyframes kept on the
+                // device sent; one finalized or withdrawn since the list was read is not sent either.
+                if (Withdrawals.HasSession(scan.SessionId, scan.Server))
+                {
+                    Pending.Remove(scan.SessionId, scan.Server);
+                    Queue.RemoveSession(scan.Server, scan.SessionId);
+                    _waitingOnDevice = Queue.Count();
+                }
                 if (Pending.Find(scan.SessionId) == null) continue;
+                int waiting = Queue.Count(scan.Server, scan.SessionId);
+                if (onlyWaiting && waiting == 0) continue;
+                if (waiting > 0)
+                {
+                    // Only while the capture is idle: a scan that is opening or recording sends its own keyframes then (a
+                    // retry that follows a change of server can begin while one does). These wait for an idle try.
+                    if (_phase != Phase.Idle) continue;
+                    // Its keyframes kept on the device go up first: the server counts the keyframes it holds when it finalizes.
+                    int left = 0;
+                    ApiResult last = default;
+                    yield return SendWaiting(run, client, scan.SessionId, false, (l, r) =>
+                    {
+                        left = l;
+                        last = r;
+                    });
+                    if (left > 0)
+                    {
+                        ReportRetry("a scan from last time (session " + scan.SessionId + ") is not finalized yet: " + left +
+                                    (left == 1 ? " keyframe waits" : " keyframes wait") + " on this device for the server (" +
+                                    (run != _run ? "left for later" : last.Describe()) + ")");
+                        continue;
+                    }
+                    if (Pending.Find(scan.SessionId) == null) continue; // forgotten meanwhile
+                }
                 ApiResult result = default;
                 yield return client.FinalizeSession(scan.SessionId, scan.FinalizeJson, r => result = r);
                 if (result.Ok)
@@ -1306,10 +1907,20 @@ namespace Companion.Capture
                 }
             }
             _retrying = false;
+            _retryingOn = null;
+            // Keyframes that still wait are tried again a while from now, not at once.
+            TryEnded(client);
             // Asked for meanwhile: another server (SetClient), or a sign-in whose token the requests above did not carry.
-            bool again = _retryAgain;
+            RetryIfAsked();
+        }
+
+        /// Runs the retry asked for while a try of the keyframes kept on the device ran (RetryPendingNow while the last
+        /// scan's went up, SetClient or a sign-in while a retry ran), once it has ended.
+        private void RetryIfAsked()
+        {
+            if (!_retryAgain || _retrying) return;
             _retryAgain = false;
-            if (again) RetryPendingFinalizes();
+            RetryPendingFinalizes();
         }
 
         /// What a retry at launch did: on the status line while the capture is idle, else in the log only. A failed finalize
@@ -1326,11 +1937,15 @@ namespace Companion.Capture
             BackgroundTask.End();
             _retrying = false;
             _retryAgain = false;
+            _retryingOn = null;
+            _sendingWaiting = false;
+            _landedOn = null;
             ReleaseFrames();
             _local?.Dispose();
             _depth?.SetActive(false);
             _arDepth?.SetActive(false);
             _confirming.Clear();
+            _signedInOn.Clear();
         }
 
         private void OnDestroy()

@@ -131,5 +131,138 @@ namespace Companion.Capture.Tests
                 Assert.IsFalse(CaptureProfile.ForDeviceId(id).ArDepthImage, id);
             }
         }
+
+        // An iPhone or iPad with LiDAR: ARKit's scene depth goes up with each keyframe, as the depth map Quest 3 and the
+        // Aura send, and the scan records ARKit's room mesh (review of the iOS clients, 2026-12-02, U-14).
+
+        private static FrameDepth Map(int width, int height, ushort value, double? timestamp = null)
+        {
+            var samples = new ushort[width * height];
+            for (int i = 0; i < samples.Length; i++) samples[i] = i % 7 == 0 ? (ushort)0 : value;
+            return new FrameDepth(width, height, samples, FrameDepth.ArKitSource, timestamp);
+        }
+
+        [Test]
+        public void AnIPhonesDepthMap_GoesUpInThePicturesView_ScaledToTheMap()
+        {
+            FrameDepth depth = Map(256, 192, 1800, 12.5);
+            var picture = new PinholeIntrinsics(1500, 1490, 950, 730, 1920, 1440);
+            var pose = new PoseF(1, 2, 3, 0, 0, 0, 1);
+            KeyframeDepthRecord record = depth.RegisteredRecord(pose, picture, 12.5004, out string why);
+            Assert.IsNotNull(record, why);
+            Assert.AreEqual(256, record.Intrinsics.Width);
+            Assert.AreEqual(192, record.Intrinsics.Height);
+            Assert.AreEqual(200, record.Intrinsics.Fx, 1e-9);
+            Assert.AreEqual(1490 * 192.0 / 1440, record.Intrinsics.Fy, 1e-9);
+            Assert.AreEqual(950 * 256.0 / 1920, record.Intrinsics.Cx, 1e-9);
+            Assert.AreEqual(730 * 192.0 / 1440, record.Intrinsics.Cy, 1e-9);
+            Assert.AreEqual(1f, record.Pose.X, "the keyframe camera's own pose: ARKit registers the map to the picture");
+            Assert.AreEqual(2f, record.Pose.Y);
+            Assert.AreEqual(3f, record.Pose.Z);
+            Assert.AreEqual(1f, record.Pose.Qw);
+            Assert.AreEqual("arkit-scene-depth", record.Source);
+            Assert.AreEqual(12_500_000_000L, record.TimestampNs);
+            Assert.IsNull(record.NearM);
+            Assert.IsNull(record.FarM);
+        }
+
+        [Test]
+        public void AnUprightPicturesMap_IsTurnedWithIt_AndStaysInItsView()
+        {
+            // A phone held upright: the picture and its map are both turned a quarter clockwise before they go up.
+            var picture = new PinholeIntrinsics(1500, 1500, 950, 730, 1920, 1440);
+            KeyframeDepthRecord record = Map(256, 192, 1800).Turned(90).RegisteredRecord(PoseF.Identity, picture.Rotated(90), null, out string why);
+            Assert.IsNotNull(record, why);
+            Assert.AreEqual(192, record.Intrinsics.Width);
+            Assert.AreEqual(256, record.Intrinsics.Height);
+            Assert.AreEqual((1440 - 730) * 192.0 / 1440, record.Intrinsics.Cx, 1e-9);
+            Assert.AreEqual(950 * 256.0 / 1920, record.Intrinsics.Cy, 1e-9);
+            Assert.IsNull(record.TimestampNs, "no timestamp, none claimed");
+        }
+
+        [Test]
+        public void ADepthMapThatCannotSayWhereItLooked_DoesNotGoUp()
+        {
+            var picture = new PinholeIntrinsics(1500, 1500, 960, 720, 1920, 1440);
+            Assert.IsNull(Map(256, 192, 1800).RegisteredRecord(PoseF.Identity, null, null, out string why));
+            StringAssert.Contains("no intrinsics", why);
+            Assert.IsNull(Map(256, 192, 1800).RegisteredRecord(PoseF.Identity, new PinholeIntrinsics(0, 0, 960, 720, 1920, 1440), null, out why));
+            StringAssert.Contains("no intrinsics", why);
+
+            Assert.IsNull(Map(256, 192, 1800).RegisteredRecord(PoseF.Identity, new PinholeIntrinsics(1500, 1500, 960, 540, 1920, 1080), null, out why));
+            StringAssert.Contains("not the picture's shape", why);
+
+            Assert.IsNull(Map(256, 192, 1800, 12.5).RegisteredRecord(PoseF.Identity, picture, 12.533, out why), "the frame after");
+            StringAssert.Contains("another frame", why);
+
+            Assert.IsNull(Map(256, 192, 0).RegisteredRecord(PoseF.Identity, picture, null, out why));
+            StringAssert.Contains("measured nothing", why);
+        }
+
+        [Test]
+        public void TheDepthFile_IsTheMapAsA16BitGreyscalePng()
+        {
+            FrameDepth depth = Map(4, 3, 2345);
+            var samples = new ushort[12];
+            for (int y = 0; y < 3; y++)
+            {
+                for (int x = 0; x < 4; x++) samples[y * 4 + x] = depth.At(x, y);
+            }
+            CollectionAssert.AreEqual(Png16.Encode(4, 3, samples), depth.ToPng());
+        }
+
+        [Test]
+        public void AnIPhoneWithLidar_SendsItsSceneDepth_AndRecordsTheRoomMesh()
+        {
+            CaptureProfile lidar = CaptureProfile.ForDeviceId("ios", new DeviceSensing(true, true));
+            Assert.IsTrue(lidar.ArDepthImage);
+            Assert.IsTrue(lidar.SendsArDepth);
+            Assert.AreEqual(FrameDepth.ArKitSource, lidar.ArDepthSource);
+            Assert.IsTrue(lidar.RoomMesh);
+            Assert.IsTrue(lidar.Sensing.SceneDepth && lidar.Sensing.Meshing);
+            Assert.IsFalse(lidar.EnvironmentDepth, "the headsets' own depth path is another");
+            StringAssert.Contains("LiDAR", lidar.Summary);
+
+            CaptureProfile depthOnly = CaptureProfile.ForDeviceId("ios", new DeviceSensing(true, false));
+            Assert.IsTrue(depthOnly.SendsArDepth);
+            Assert.IsFalse(depthOnly.RoomMesh);
+            CaptureProfile meshOnly = CaptureProfile.ForDeviceId("ios", new DeviceSensing(false, true));
+            Assert.IsFalse(meshOnly.ArDepthImage);
+            Assert.IsFalse(meshOnly.SendsArDepth);
+            Assert.IsTrue(meshOnly.RoomMesh);
+        }
+
+        [Test]
+        public void AnIPhoneWithoutLidar_ScansAsBefore()
+        {
+            foreach (CaptureProfile phone in new[] { CaptureProfile.ForDeviceId("ios"), CaptureProfile.ForDeviceId("ios", DeviceSensing.None) })
+            {
+                Assert.IsFalse(phone.ArDepthImage);
+                Assert.IsFalse(phone.SendsArDepth);
+                Assert.IsFalse(phone.RoomMesh);
+                Assert.IsTrue(phone.ThermalState, "its thermal state is read all the same");
+                Assert.AreEqual("iPhone: ARKit's CPU image and camera pose through AR Foundation", phone.Summary);
+            }
+            Assert.AreEqual("camera only", DeviceSensing.None.ToString());
+        }
+
+        [Test]
+        public void WhatTheRuntimeSays_ChangesOnlyAnIPhonesProfile()
+        {
+            var everything = new DeviceSensing(true, true);
+            foreach (string id in new[] { "android", "quest3", "aura", "pico4pro", "macos", "editor" })
+            {
+                CaptureProfile plain = CaptureProfile.ForDeviceId(id);
+                CaptureProfile told = CaptureProfile.ForDeviceId(id, everything);
+                Assert.AreEqual(plain.ArDepthImage, told.ArDepthImage, id);
+                Assert.AreEqual(plain.EnvironmentDepth, told.EnvironmentDepth, id);
+                Assert.AreEqual(plain.Summary, told.Summary, id);
+                Assert.IsFalse(told.SendsArDepth, id);
+                Assert.AreEqual(plain.RoomMesh, told.RoomMesh, id + ": Quest 3's is Space Setup's, whatever the runtime says");
+                Assert.AreEqual(plain.ThermalState, told.ThermalState, id);
+                Assert.IsFalse(told.Sensing.SceneDepth || told.Sensing.Meshing, id);
+            }
+            Assert.AreEqual(FrameDepth.ArCoreSource, CaptureProfile.ForDeviceId("android").ArDepthSource, "ARCore's stays on the phone");
+        }
     }
 }

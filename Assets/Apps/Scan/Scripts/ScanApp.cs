@@ -77,6 +77,10 @@ namespace Companion.Apps.Scan
         /// Tests only: no /health requests from a test run.
         internal static bool HealthChecksOffForTests;
 
+        /// Tests only: the device has a LiDAR scanner (true: scene depth and meshing) or none (false), in place of what the
+        /// AR runtime says (ArSensing). Null: the runtime is asked. Read when the app starts.
+        internal static bool? LidarForTests;
+
         /// The button grid (canvas units): a button's height, the tag page's quick-label height, the gap between buttons
         /// across and up, the label size, the icon size and the corner radius.
         internal readonly struct Layout
@@ -157,6 +161,10 @@ namespace Companion.Apps.Scan
         private ARRaycastManager _raycasts;
         private ARBoundingBoxManager _boxes;
         private ARMeshManager _meshes;
+        /// True where the room mesh is built only while a scan records (an iPhone or iPad with LiDAR), and whether it is
+        /// being built now (RoomMeshFollowsTheScan).
+        private bool _meshWhileRecording;
+        private bool _meshing;
         private WorldPanel _panel;
         private HandPanelAnchor _anchor;
         private ScanPhoneDock _dock;
@@ -270,7 +278,10 @@ namespace Companion.Apps.Scan
             _account.ServerHint = "Set it in Settings with Type address.";
             _account.SetServer(_endpoints.Resolve(CompanionService.ScanServer));
 
-            _profile = CaptureProfile.ForDeviceId(_traits.Id);
+            // What the device measures besides the camera decides an iPhone's profile: with LiDAR, its keyframes carry
+            // ARKit's scene depth and the scan records its room mesh.
+            DeviceSensing sensing = LidarForTests.HasValue ? new DeviceSensing(LidarForTests.Value, LidarForTests.Value) : ArSensing.Read();
+            _profile = CaptureProfile.ForDeviceId(_traits.Id, sensing);
             Debug.Log("[scan] " + BuildIdentity.Describe() + "; " + _profile.Summary);
             if (_traits.Device == CompanionDevice.MacOS)
             {
@@ -349,9 +360,9 @@ namespace Companion.Apps.Scan
         }
 
         /// Adds the scene managers to the XR Origin: planes and raycasts everywhere there is AR, on Quest Space Setup's
-        /// bounding boxes, and the room mesh where the capture profile records one (CaptureProfile.RoomMesh: Quest 3 only,
-        /// the one device whose consent words name it). Then the recorder listens to them and the pinner casts its rays
-        /// through them.
+        /// bounding boxes, and the room mesh exactly where the capture profile records one, the devices whose consent words
+        /// name it (CaptureProfile.RoomMesh): Quest 3's from Space Setup, and an iPhone's or iPad's with LiDAR, built only
+        /// while a scan records. Then the recorder listens to them and the pinner casts its rays through them.
         private void StartSceneManagers()
         {
             Transform originTransform = _rig.Origin != null ? _rig.Origin.transform : _rig.transform;
@@ -371,8 +382,18 @@ namespace Companion.Apps.Scan
                     _boxes = origin.GetComponent<ARBoundingBoxManager>();
                     if (_boxes == null) _boxes = origin.AddComponent<ARBoundingBoxManager>();
                 }
-                if (_profile.RoomMesh)
+                if (_profile.RoomMesh && _profile.Sensing.Meshing)
                 {
+                    // An iPhone or iPad with LiDAR: ARKit's scene reconstruction meshes the room while a scan records
+                    // (RoomMeshFollowsTheScan), and the scan's sidecar carries the mesh as its room mesh, as the Quest 3's.
+                    _meshes = origin.GetComponentInChildren<ARMeshManager>(true);
+                    if (_meshes == null) _meshes = AddMeshManager(origin, showRoomMesh, false);
+                    else _meshes.enabled = false;
+                    _meshWhileRecording = true;
+                }
+                else if (_profile.RoomMesh)
+                {
+                    // Quest 3: Space Setup's room mesh, there from the start.
                     _meshes = origin.GetComponentInChildren<ARMeshManager>(true);
                     if (_meshes == null) _meshes = AddMeshManager(origin, showRoomMesh);
                 }
@@ -1303,6 +1324,7 @@ namespace Companion.Apps.Scan
         {
             UpdateKeyboard();
             if (_mode == Mode.Placing) UpdatePlacing();
+            RoomMeshFollowsTheScan();
             float now = Time.unscaledTime;
             if (_status != null && StatusRowsShown && _panel.ContentVisible) _status.Animate(now);
             if (_dock != null) _dock.Tick(now);
@@ -1584,31 +1606,43 @@ namespace Companion.Apps.Scan
             unavailableSinceLastFrame > 0 && secondsSinceLastFrame >= CameraSilentSeconds;
 
         /// The frames row while a scan records: the counts, then what the person can do, or that the camera gives nothing.
-        internal static string RecordingFramesLine(int sent, int failed, bool noCameraFrames)
+        internal static string RecordingFramesLine(int sent, int failed, bool noCameraFrames) => RecordingFramesLine(sent, failed, 0, noCameraFrames);
+
+        /// The frames row while a scan records, with the keyframes waiting on the device to be sent again
+        /// (KeyframeGate.Waiting, counted in its Failed).
+        internal static string RecordingFramesLine(int sent, int failed, int waiting, bool noCameraFrames)
         {
-            string counts = sent + " sent" + (failed > 0 ? " · " + failed + " failed" : "");
+            string counts = FramesCounts(sent, failed, waiting);
             if (noCameraFrames) return counts + " · no camera frames";
             return counts + (sent == 0 && failed == 0 ? " · walk slowly, look around" : "");
+        }
+
+        /// The keyframe counts: those the server has, those waiting on the device to be sent again, and those lost.
+        internal static string FramesCounts(int sent, int failed, int waiting)
+        {
+            int lost = Math.Max(0, failed - waiting);
+            return sent + " sent" + (waiting > 0 ? " · " + waiting + " waiting" : "") + (lost > 0 ? " · " + lost + " failed" : "");
         }
 
         private void RefreshFramesRow(bool posesOnly, ScanCapture.Phase phase)
         {
             KeyframeGate gate = _capture.Gate;
             int sent = gate != null ? gate.Sent : 0, failed = gate != null ? gate.Failed : 0, poses = gate != null ? gate.NextIndex : 0;
+            int waiting = gate != null ? gate.Waiting : 0;
             if (posesOnly)
             {
                 _status.SetRow(ScanStatusView.Frames, poses + " poses" + (phase == ScanCapture.Phase.Recording ? " recorded" : ""),
                                phase == ScanCapture.Phase.Recording ? StatusTone.Live : StatusTone.Idle);
                 return;
             }
-            string counts = sent + " sent" + (failed > 0 ? " · " + failed + " failed" : "");
+            string counts = FramesCounts(sent, failed, waiting);
             switch (phase)
             {
                 case ScanCapture.Phase.Recording:
                     bool failing = _lastUploadFailed > _lastUploadOk;
                     bool noFrames = _capture.Frames == null ||
                                     CameraGivesNoFrames(gate != null ? gate.Unavailable - _unavailableAtFrame : 0, Time.unscaledTime - _lastFrameAt);
-                    _status.SetRow(ScanStatusView.Frames, RecordingFramesLine(sent, failed, noFrames),
+                    _status.SetRow(ScanStatusView.Frames, RecordingFramesLine(sent, failed, waiting, noFrames),
                                    failing || noFrames ? StatusTone.Bad : sent > 0 ? StatusTone.Live : StatusTone.Busy);
                     break;
                 case ScanCapture.Phase.Finalizing:
@@ -1759,7 +1793,7 @@ namespace Companion.Apps.Scan
         {
             bool posesOnly = _profile != null && !_profile.UploadsKeyframes && !_capture.placeholderFrames;
             bool detect = OnDetect;
-            ScanConsent.Words words = ScanConsent.For(_profile != null ? _profile.DeviceId : null, !posesOnly, detect);
+            ScanConsent.Words words = ScanConsent.For(_profile, !posesOnly, detect);
             var sb = new StringBuilder();
             _panel.Title.text = words.Title;
             sb.AppendLine(words.Line);
@@ -1876,8 +1910,9 @@ namespace Companion.Apps.Scan
         }
 
         /// The room mesh's manager, a child of the XR Origin as AR Foundation requires, built inactive so it starts
-        /// configured. Its prefab has a collider (rays meet the room mesh) and, where wanted, a faint surface.
-        private static ARMeshManager AddMeshManager(GameObject origin, bool visible)
+        /// configured. Its prefab has a collider (rays meet the room mesh) and, where wanted, a faint surface. With
+        /// <paramref name="running"/> false it starts disabled: nothing is meshed until it is enabled.
+        private static ARMeshManager AddMeshManager(GameObject origin, bool visible, bool running = true)
         {
             var go = new GameObject("Room Mesh");
             go.SetActive(false);
@@ -1887,8 +1922,23 @@ namespace Companion.Apps.Scan
             var manager = go.AddComponent<ARMeshManager>();
             manager.normals = false;
             manager.meshPrefab = MeshPrefab(visible);
+            manager.enabled = running;
             go.SetActive(true);
             return manager;
+        }
+
+        /// An iPhone's or iPad's room mesh is built only while a scan records: ARKit's scene reconstruction, and the meshes
+        /// it hands over with their colliders, cost the phone CPU, memory and heat, and the scan uses only what it records.
+        /// The meshes built stay when it stops, for the scan's model and the tags placed on them. A Quest 3's mesh is
+        /// Space Setup's, read once, and its manager runs all the time.
+        private void RoomMeshFollowsTheScan()
+        {
+            if (!_meshWhileRecording || _meshes == null || _capture == null) return;
+            bool recording = Phase == ScanCapture.Phase.Recording;
+            if (recording == _meshing) return;
+            _meshing = recording;
+            _meshes.enabled = recording;
+            Debug.Log(recording ? "[scan] building the room mesh: a scan records" : "[scan] no longer building the room mesh: the scan stopped");
         }
 
         private static MeshFilter MeshPrefab(bool visible)

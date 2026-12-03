@@ -35,7 +35,8 @@ beta-glass's Scan server, and the detection service runs without a token. A Comp
 `shell=quest` route) is not wired in.
 
 **A test build's server.** `Companion.Build.CLI.Build ... -scanServerUrl https://<host>:<port>` (or the builder's
-environment variable `COMPANION_BUILD_SCAN_SERVER_URL`) writes the address into the APK's streaming assets as
+environment variable `COMPANION_BUILD_SCAN_SERVER_URL`) writes the address into the player's streaming assets (the
+APK's, the iOS Xcode project's or the macOS app's) as
 `companion-build.json`; the app reads it at start and uses it in place of the committed asset's value. The order is
 PlayerPrefs (what a person types in Settings), then the environment, then the build's address, then the asset. No
 committed file changes, a release build still refuses plain http, and the build record names only the scheme and port.

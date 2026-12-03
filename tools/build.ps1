@@ -23,7 +23,7 @@ param(
   [Parameter(Mandatory = $true)][ValidateSet('quest3', 'pico4pro', 'aura', 'android', 'ios', 'macos')][string]$Device,
   [Parameter(Mandatory = $true)][string]$Out,
   [switch]$Development,
-  # The Scan server this build should use (written into the APK's streaming assets; see Assets/Build/README.md).
+  # The Scan server this build should use (written into the player's streaming assets; see Assets/Build/README.md).
   [string]$ScanServerUrl = '',
   [string]$Label = 'companion-build'
 )

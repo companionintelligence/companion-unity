@@ -4,6 +4,7 @@ using System.Linq;
 using Companion.Core.Devices;
 using NUnit.Framework;
 using UnityEditor;
+using UnityEditor.Build.Reporting;
 
 namespace Companion.Build.Tests
 {
@@ -169,58 +170,384 @@ namespace Companion.Build.Tests
 
     public class BuildOverridesTests
     {
-        [Test]
-        public void TheWriter_PutsAFileTheAppCanRead_IntoTheGradleAssets()
+        static readonly Dictionary<string, string> Given = new Dictionary<string, string> { ["ScanServer"] = "https://scan.example.test:5173" };
+
+        [TestCase(BuildTarget.Android, "src/main/assets")]
+        [TestCase(BuildTarget.iOS, "Data/Raw")]
+        [TestCase(BuildTarget.StandaloneOSX, "Contents/Resources/Data/StreamingAssets")]
+        public void TheFile_GoesWhereEachTargetsPlayerReadsItsStreamingAssets(BuildTarget target, string folder)
         {
-            var folder = Path.Combine(Path.GetTempPath(), "companion-assets-" + System.Guid.NewGuid().ToString("N"));
+            // Android: in the Gradle project's unityLibrary module, which the APK carries as assets/. iOS: in the Xcode
+            // project, whose Data folder Xcode copies into the app (streamingAssetsPath is <app>/Data/Raw). macOS: in the app.
+            Assert.AreEqual(folder.Replace('/', Path.DirectorySeparatorChar), BuildOverridesWriter.StreamingAssetsFolder(target));
+        }
+
+        [Test]
+        public void OtherTargets_GetNoFile()
+        {
+            Assert.IsNull(BuildOverridesWriter.StreamingAssetsFolder(BuildTarget.StandaloneWindows64));
+            Assert.IsNull(BuildOverridesWriter.StreamingAssetsFolder(BuildTarget.WebGL));
+        }
+
+        [Test]
+        public void TheWriter_PutsAFileTheAppCanRead_AndABuildWithoutAddressesTakesItOut()
+        {
+            var folder = TempPath("companion-assets-");
             try
             {
-                string file = BuildOverridesWriter.Write(folder, new Dictionary<string, string> { ["ScanServer"] = "https://scan.example.test:5173" });
-                Assert.AreEqual(Companion.Core.Settings.BuildOverrides.FileName, Path.GetFileName(file));
+                Assert.IsTrue(BuildOverridesWriter.Apply(folder, Given));
+                string file = Path.Combine(folder, Companion.Core.Settings.BuildOverrides.FileName);
                 Assert.IsTrue(Companion.Core.Settings.BuildOverrides.TryParse(File.ReadAllText(file), out var addresses, out var error), error);
                 Assert.AreEqual("https://scan.example.test:5173", addresses["ScanServer"]);
 
                 // Unity keeps the Gradle project: the next build without addresses must not ship this one's.
-                Assert.IsTrue(BuildOverridesWriter.RemoveStale(folder));
+                Assert.IsTrue(BuildOverridesWriter.Apply(folder, new Dictionary<string, string>()));
                 Assert.IsFalse(File.Exists(file));
-                Assert.IsFalse(BuildOverridesWriter.RemoveStale(folder), "nothing left to remove");
+                Assert.IsFalse(BuildOverridesWriter.Apply(folder, null), "nothing left to remove");
             }
             finally
             {
-                if (Directory.Exists(folder)) Directory.Delete(folder, true);
+                Delete(folder);
             }
         }
 
-        [TestCase(true, true, "Succeeded")]
-        [TestCase(true, false, "Failed")]
-        [TestCase(false, false, "Succeeded")]
-        [TestCase(false, true, "Failed")]
-        public void TheRecord_FailsAnApkWhoseAddressesAreNotTheOnesItWasGiven(bool given, bool inApk, string result)
+        [Test]
+        public void AnIosBuild_PutsTheFileIntoTheXcodeProject_AndItsRecordSaysSo()
         {
-            var path = Path.Combine(Path.GetTempPath(), "companion-apk-" + System.Guid.NewGuid().ToString("N") + ".apk");
+            var xcode = TempPath("companion-scan-ios-");
             try
             {
-                using (var stream = File.Create(path))
-                using (var zip = new System.IO.Compression.ZipArchive(stream, System.IO.Compression.ZipArchiveMode.Create))
-                {
-                    zip.CreateEntry("classes.dex");
-                    if (inApk) zip.CreateEntry("assets/" + Companion.Core.Settings.BuildOverrides.FileName);
-                }
-                var record = new CLI.BuildRecord(BuildMatrix.Create(CompanionProduct.Scan, CompanionDevice.Quest3, XrRoute.KhronosOpenXR), false)
-                {
-                    result = "Succeeded",
-                };
-                record.CheckOverrides(path, given);
-                Assert.AreEqual(inApk, record.overridesInApk);
-                // Given addresses but none in the APK: the build would fall back to the committed server. None given but
-                // some in the APK: an earlier build's file would decide where frames go.
+                Directory.CreateDirectory(Path.Combine(xcode, "Data"));
+                Assert.IsTrue(BuildOverridesWriter.WriteIntoPlayer(BuildTarget.iOS, xcode, Given));
+                // The file's place and form are those of the one the iPhone app read on 2026-12-02, put into the Xcode
+                // project by hand.
+                string file = Path.Combine(xcode, "Data", "Raw", Companion.Core.Settings.BuildOverrides.FileName);
+                Assert.AreEqual("{\"version\":\"1\",\"ScanServer\":\"https://scan.example.test:5173\"}", File.ReadAllText(file));
+
+                var record = Record(BuildTarget.iOS);
+                record.CheckOverrides(BuildTarget.iOS, xcode, Given);
+                Assert.IsTrue(record.overridesInPackage);
+                Assert.AreEqual("Succeeded", record.result);
+                CollectionAssert.IsEmpty(record.errors);
+            }
+            finally
+            {
+                Delete(xcode);
+            }
+        }
+
+        [Test]
+        public void AMacBuild_PutsTheFileIntoTheApp_AndSaysWhetherTheAppChanged()
+        {
+            var app = TempPath("companion-scan-macos-") + ".app";
+            var untouched = TempPath("companion-scan-macos-") + ".app";
+            try
+            {
+                Directory.CreateDirectory(Path.Combine(app, "Contents", "Resources", "Data"));
+                Assert.IsTrue(BuildOverridesWriter.WriteIntoPlayer(BuildTarget.StandaloneOSX, app, Given));
+                Assert.IsTrue(File.Exists(Path.Combine(app, "Contents", "Resources", "Data", "StreamingAssets",
+                                                       Companion.Core.Settings.BuildOverrides.FileName)));
+
+                // A build given no addresses leaves its app as Unity wrote it.
+                Directory.CreateDirectory(Path.Combine(untouched, "Contents", "Resources", "Data"));
+                Assert.IsFalse(BuildOverridesWriter.WriteIntoPlayer(BuildTarget.StandaloneOSX, untouched, null));
+            }
+            finally
+            {
+                Delete(app);
+                Delete(untouched);
+            }
+        }
+
+        [Test]
+        public void ThePostBuildStep_LeavesAndroidToTheGradleHook_AndNeedsAPlayerToWriteInto()
+        {
+            var folder = TempPath("companion-output-");
+            try
+            {
+                Directory.CreateDirectory(folder);
+                // An APK is one file; its addresses went into the Gradle project before Gradle packed it.
+                Assert.IsFalse(BuildOverridesWriter.WriteIntoPlayer(BuildTarget.Android, folder, Given));
+                CollectionAssert.IsEmpty(Directory.GetFileSystemEntries(folder));
+                // No Xcode project: nothing is written, and the record fails a build that left nothing.
+                string missing = Path.Combine(folder, "companion-scan-ios");
+                Assert.IsFalse(BuildOverridesWriter.WriteIntoPlayer(BuildTarget.iOS, missing, Given));
+                Assert.IsFalse(Directory.Exists(missing));
+            }
+            finally
+            {
+                Delete(folder);
+            }
+        }
+
+        [Test]
+        public void ThePostBuildStep_SignsAgainOnlyAMacAppItChanged()
+        {
+            var output = TempPath("companion-output-");
+            var signed = new List<string>();
+            try
+            {
+                // Unity signed the app before the post-build step, so a file going in breaks the seal: signed again, once.
+                string app = Path.Combine(output, "given.app");
+                Directory.CreateDirectory(Path.Combine(app, "Contents", "Resources", "Data"));
+                Assert.IsTrue(BuildOverridesWriter.AfterPlayerBuild(BuildTarget.StandaloneOSX, app, Given, signed.Add));
+                CollectionAssert.AreEqual(new[] { app }, signed);
+
+                // Taking out an earlier build's file breaks the seal too.
+                string stale = Path.Combine(output, "stale.app");
+                BuildOverridesWriter.Write(Path.Combine(stale, "Contents", "Resources", "Data", "StreamingAssets"), Given);
+                signed.Clear();
+                Assert.IsTrue(BuildOverridesWriter.AfterPlayerBuild(BuildTarget.StandaloneOSX, stale, null, signed.Add));
+                CollectionAssert.AreEqual(new[] { stale }, signed);
+
+                // An app the step left alone keeps Unity's signature.
+                string untouched = Path.Combine(output, "untouched.app");
+                Directory.CreateDirectory(Path.Combine(untouched, "Contents", "Resources", "Data"));
+                signed.Clear();
+                Assert.IsFalse(BuildOverridesWriter.AfterPlayerBuild(BuildTarget.StandaloneOSX, untouched, null, signed.Add));
+
+                // Xcode signs the app it builds from the Xcode project; the APK's file went in before Gradle packed it.
+                string xcode = Path.Combine(output, "companion-scan-ios");
+                Directory.CreateDirectory(Path.Combine(xcode, "Data"));
+                Assert.IsTrue(BuildOverridesWriter.AfterPlayerBuild(BuildTarget.iOS, xcode, Given, signed.Add));
+                Assert.IsFalse(BuildOverridesWriter.AfterPlayerBuild(BuildTarget.Android, output, Given, signed.Add));
+                CollectionAssert.IsEmpty(signed);
+            }
+            finally
+            {
+                Delete(output);
+            }
+        }
+
+        [Test]
+        public void AnAppThatCannotBeSignedAgain_FailsTheBuild()
+        {
+            // Unity only logs an exception from a post-build callback and reports the build as succeeded, so the step's
+            // problem has to reach the record: a downloaded copy of the app would open as damaged.
+            string app = Package(BuildTarget.StandaloneOSX, Given);
+            BuildContext.PostBuildProblems.Clear();
+            try
+            {
+                var signed = new List<string>();
+                BuildOverridesWriter.SignAgain(app, signed.Add);
+                CollectionAssert.AreEqual(new[] { app }, signed);
+                CollectionAssert.IsEmpty(BuildContext.PostBuildProblems, "signed again");
+
+                UnityEngine.TestTools.LogAssert.Expect(UnityEngine.LogType.Error, new System.Text.RegularExpressions.Regex("Could not sign .* again"));
+                BuildOverridesWriter.SignAgain(app, _ => throw new System.InvalidOperationException("the signer failed"));
+                var record = Record(BuildTarget.StandaloneOSX);
+                record.CheckPackage(Profile(BuildTarget.StandaloneOSX), BuildResult.Succeeded, app, Given, BuildContext.PostBuildProblems);
+                Assert.IsTrue(record.overridesInPackage, "the file went in before the signing");
+                Assert.AreEqual("Failed", record.result);
+                StringAssert.Contains("the signer failed", record.errors.Single());
+
+                // The build report may already carry the line the step logged: the record lists the problem once.
+                var reported = Record(BuildTarget.StandaloneOSX);
+                reported.errors = new[] { "[Companion.Build] " + BuildContext.PostBuildProblems.Single() };
+                reported.CheckPackage(Profile(BuildTarget.StandaloneOSX), BuildResult.Succeeded, app, Given, BuildContext.PostBuildProblems);
+                Assert.AreEqual("Failed", reported.result);
+                Assert.AreEqual(1, reported.errors.Length);
+
+                var signedRecord = Record(BuildTarget.StandaloneOSX);
+                signedRecord.CheckPackage(Profile(BuildTarget.StandaloneOSX), BuildResult.Succeeded, app, Given, new string[0]);
+                Assert.AreEqual("Succeeded", signedRecord.result);
+            }
+            finally
+            {
+                BuildContext.PostBuildProblems.Clear();
+                Delete(app);
+            }
+        }
+
+        [TestCase(BuildTarget.iOS)]
+        [TestCase(BuildTarget.StandaloneOSX)]
+        public void AFailedBuild_IsNotCheckedForAddresses(BuildTarget target)
+        {
+            // A failed build can leave a partial Xcode project or app. Unity ran no post-build step for it, so the file is
+            // not there, and saying so would point away from the build's own errors.
+            string partial = Package(target, null);
+            try
+            {
+                var record = Record(target);
+                record.result = "Failed";
+                record.errors = new[] { "The player build failed." };
+                record.CheckPackage(Profile(target), BuildResult.Failed, partial, Given, new string[0]);
+                CollectionAssert.AreEqual(new[] { "The player build failed." }, record.errors);
+                Assert.IsFalse(record.overridesInPackage);
+            }
+            finally
+            {
+                Delete(partial);
+            }
+        }
+
+        [Test]
+        public void AnAndroidBuild_IsCheckedOnlyAsAnApk()
+        {
+            // With Export Project ticked in the editor's build settings, which the builder does not set, an Android build is
+            // a Gradle project folder. Reading that as an APK threw; it is left unchecked, as the builder always did.
+            string apk = Package(BuildTarget.Android, Given);
+            string exported = TempPath("companion-scan-quest3-");
+            Directory.CreateDirectory(exported);
+            try
+            {
+                var record = Record(BuildTarget.Android);
+                record.CheckPackage(Profile(BuildTarget.Android), BuildResult.Succeeded, apk, Given, new string[0]);
+                Assert.IsTrue(record.overridesInPackage);
+                Assert.AreEqual("Succeeded", record.result);
+
+                var project = Record(BuildTarget.Android);
+                Assert.DoesNotThrow(() => project.CheckPackage(Profile(BuildTarget.Android), BuildResult.Succeeded, exported, Given, new string[0]));
+                Assert.IsFalse(project.overridesInPackage);
+                Assert.AreEqual("Succeeded", project.result);
+            }
+            finally
+            {
+                Delete(apk);
+                Delete(exported);
+            }
+        }
+
+        [Test]
+        public void AFailedAddressCheck_StillRecordsTheXcodeProjectsPlugins()
+        {
+            // The plug-in check runs only while nothing has failed the build, so it comes before the address check.
+            var compass = Profile(BuildTarget.iOS, CompanionProduct.Compass);
+            string xcode = Package(BuildTarget.iOS, null);
+            try
+            {
+                string pbxproj = Path.Combine(xcode, "Unity-iPhone.xcodeproj", "project.pbxproj");
+                Directory.CreateDirectory(Path.GetDirectoryName(pbxproj));
+                File.WriteAllText(pbxproj, "90E7A0BE0F8000EC471D5D5D /* CompanionGeoLocation.mm in Sources */");
+                var record = Record(compass);
+                record.CheckPackage(compass, BuildResult.Succeeded, xcode, Given, new string[0]);
+                CollectionAssert.AreEqual(new[] { "CompanionGeoLocation.mm" }, record.productPlugins);
+                Assert.AreEqual("Failed", record.result);
+                StringAssert.Contains("has no", record.errors.Single());
+            }
+            finally
+            {
+                Delete(xcode);
+            }
+        }
+
+        [TestCase(BuildTarget.Android, true, true, "Succeeded")]
+        [TestCase(BuildTarget.Android, true, false, "Failed")]
+        [TestCase(BuildTarget.Android, false, false, "Succeeded")]
+        [TestCase(BuildTarget.Android, false, true, "Failed")]
+        [TestCase(BuildTarget.iOS, true, true, "Succeeded")]
+        [TestCase(BuildTarget.iOS, true, false, "Failed")]
+        [TestCase(BuildTarget.iOS, false, false, "Succeeded")]
+        [TestCase(BuildTarget.iOS, false, true, "Failed")]
+        [TestCase(BuildTarget.StandaloneOSX, true, true, "Succeeded")]
+        [TestCase(BuildTarget.StandaloneOSX, true, false, "Failed")]
+        [TestCase(BuildTarget.StandaloneOSX, false, false, "Succeeded")]
+        [TestCase(BuildTarget.StandaloneOSX, false, true, "Failed")]
+        public void TheRecord_FailsAPackageWhoseAddressesAreNotTheOnesItWasGiven(BuildTarget target, bool given, bool inPackage, string result)
+        {
+            string artifact = Package(target, inPackage ? Given : null);
+            try
+            {
+                var record = Record(target);
+                record.CheckOverrides(target, artifact, given ? Given : new Dictionary<string, string>());
+                Assert.AreEqual(inPackage, record.overridesInPackage);
+                // Given addresses but none in the package: the build would fall back to the committed server, as iPhone
+                // builds did until 2026-12-02. None given but some in the package: an earlier build's file would decide where
+                // frames go.
                 Assert.AreEqual(result, record.result);
                 Assert.AreEqual(result == "Failed" ? 1 : 0, record.errors.Length);
             }
             finally
             {
-                if (File.Exists(path)) File.Delete(path);
+                Delete(artifact);
             }
+        }
+
+        [TestCase(BuildTarget.Android)]
+        [TestCase(BuildTarget.iOS)]
+        [TestCase(BuildTarget.StandaloneOSX)]
+        public void TheRecord_FailsAPackageThatHoldsOtherAddresses(BuildTarget target)
+        {
+            // An earlier build's file, or one a step did not replace, would send frames to that build's server.
+            string artifact = Package(target, new Dictionary<string, string> { ["ScanServer"] = "https://earlier.example.test:5173" });
+            try
+            {
+                var record = Record(target);
+                record.CheckOverrides(target, artifact, Given);
+                Assert.IsTrue(record.overridesInPackage);
+                Assert.AreEqual("Failed", record.result);
+                StringAssert.Contains("other addresses", record.errors.Single());
+            }
+            finally
+            {
+                Delete(artifact);
+            }
+        }
+
+        [Test]
+        public void ATargetTheBuilderWritesNoFileFor_FailsOnlyWhenGivenAddresses()
+        {
+            var record = Record(BuildTarget.StandaloneOSX);
+            record.CheckOverrides(BuildTarget.StandaloneWindows64, Path.GetTempPath(), new Dictionary<string, string>());
+            Assert.AreEqual("Succeeded", record.result);
+
+            record.CheckOverrides(BuildTarget.StandaloneWindows64, Path.GetTempPath(), Given);
+            Assert.IsFalse(record.overridesInPackage);
+            Assert.AreEqual("Failed", record.result);
+            StringAssert.Contains("writes none", record.errors.Single());
+        }
+
+        static BuildProfile Profile(BuildTarget target, CompanionProduct product = CompanionProduct.Scan)
+        {
+            var device = target == BuildTarget.iOS ? CompanionDevice.IPhone
+                : target == BuildTarget.StandaloneOSX ? CompanionDevice.MacOS
+                : CompanionDevice.Quest3;
+            return BuildMatrix.Create(product, device, XrRoute.KhronosOpenXR);
+        }
+
+        static CLI.BuildRecord Record(BuildTarget target) => Record(Profile(target));
+
+        static CLI.BuildRecord Record(BuildProfile profile) => new CLI.BuildRecord(profile, false) { result = "Succeeded" };
+
+        /// <summary>
+        /// A stand-in for what a build leaves at its artifact path, holding the file with <paramref name="addresses"/> (no
+        /// file for null): an APK (a zip), an Xcode project or a macOS app. The places are spelled out here rather than
+        /// taken from <see cref="BuildOverridesWriter.StreamingAssetsFolder"/>, so the check is held to where each player reads.
+        /// </summary>
+        static string Package(BuildTarget target, Dictionary<string, string> addresses)
+        {
+            string name = Companion.Core.Settings.BuildOverrides.FileName;
+            string text = addresses == null ? null : Companion.Core.Settings.BuildOverrides.ToJson(addresses);
+            if (target == BuildTarget.Android)
+            {
+                string apk = TempPath("companion-apk-") + ".apk";
+                using (var stream = File.Create(apk))
+                using (var zip = new System.IO.Compression.ZipArchive(stream, System.IO.Compression.ZipArchiveMode.Create))
+                {
+                    zip.CreateEntry("classes.dex");
+                    if (text != null)
+                    {
+                        using (var writer = new StreamWriter(zip.CreateEntry("assets/" + name).Open()))
+                            writer.Write(text);
+                    }
+                }
+                return apk;
+            }
+            string root = TempPath(target == BuildTarget.iOS ? "companion-scan-ios-" : "companion-scan-macos-");
+            string folder = target == BuildTarget.iOS
+                ? Path.Combine(root, "Data", "Raw")
+                : Path.Combine(root, "Contents", "Resources", "Data", "StreamingAssets");
+            Directory.CreateDirectory(folder);
+            if (text != null) File.WriteAllText(Path.Combine(folder, name), text);
+            return root;
+        }
+
+        static string TempPath(string prefix) => Path.Combine(Path.GetTempPath(), prefix + System.Guid.NewGuid().ToString("N"));
+
+        static void Delete(string path)
+        {
+            if (File.Exists(path)) File.Delete(path);
+            else if (Directory.Exists(path)) Directory.Delete(path, true);
         }
 
         [Test]

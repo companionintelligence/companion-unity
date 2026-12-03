@@ -116,7 +116,7 @@ namespace Companion.Apps.Scan.Tests.PlayMode
                                                 "Consent/Allow", "Consent/Decline", "Settings/Back", "Settings/EditServer", "Settings/ResetServer",
                                                 "Settings/Backend", "Settings/EditDetection", "Settings/ClearDetection",
                                                 "Tag/Done", "Tag/Confirm", "Tag/Delete", "Tag/Row type", "Tag/Row name",
-                                                "TagType/Back", "TagType/Other", "TagType/Label chair", "TagField/StepUp", "TagField/Done",
+                                                "TagType/Back", "TagType/Other", "TagType/Group Furniture", "TagField/StepUp", "TagField/Done",
                                                 "TagAdd/OwnField", "TagNewType/Type float", "Placing/Cancel" }, pressed);
         }
 

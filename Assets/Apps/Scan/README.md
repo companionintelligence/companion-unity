@@ -128,7 +128,8 @@ panel, with a way back in the bottom-left corner:
 | Settings | Back, Type address, Use build's; Tagging: /infer or /detect (on /detect with Detection address and Clear beside it); Companion Account |
 | Companion Account | Cancel (Back when nothing is under way), New code, Sign out |
 | Tag (the tag's sheet) | Done, Confirm, Delete; above them a row per field: Type, Name, Colour, Size, Memory's other fields and the person's own once they have a value, and + Add field (More fields when they need another page) |
-| Tag: type | Back, ‹, ›, Other; the types as chips with their icons: the vision model's nouns first, then the vocabulary's |
+| Tag: type (all the groups) | Back, Other; the groups (Architecture, Furniture, Decor, Devices, Appliances, Stuff), above them the tag's own type and the vision model's, to keep with one tap. The type row opens the tag's own group (next row) instead, and its Back comes here; a type in no group opens here |
+| Tag: a type's group | Back (to the groups), (‹, ›,) Other; the group's types as chips with their icons (`TagGroups.Choices`), the tag's type lit and on the page shown, four across, or three where four would break one of the group's words in two (on a phone held upright, "nightstand" would be); a type of two words may take two lines |
 | Tag: a field | Back, Clear (Remove for an own field), Type, Done; above them the field's editor (see below) |
 | Tag: add a field | Back, (‹, ›,) Own field; the person's own fields this device remembers, then Memory's not yet set |
 | Tag: a new field | Back; Text, Number, Whole number, Date, Yes / no |
@@ -140,7 +141,10 @@ Start and Allow are filled in the accent colour, Stop in red; Withdraw and Delet
 up to the room: on a phone it is a sheet along the screen's lower edge, only as high as the page needs (at most 500 dp),
 so the object stays in view above it.
 Each row is the field's name on the left and its value on the right, the whole row one target. The type is the tag's
-label (what it is: chips, or Other, which makes it "other" and offers the keyboard to name it); the name is Memory's
+label (what it is: one of a group's types, or Other, which makes it "other" and offers the keyboard to name it). Its
+group is not a field: it follows from the type (the vocabulary's `GroupOf`: a chair is Furniture, whether the vision
+model or a person said chair), is never kept on the tag or sent with the scan, and is only where the type page finds a
+type, so the page opens on the group of the tag's type with that type lit. The name is Memory's
 `name` fact, a field of its own, and titles the sheet once given. A value the vision model gave says "· AI" beside its
 name, a measurement's "· measured", until a person sets it. Editors avoid the keyboard: − and + in two steps for numbers
 in their unit (kg, L, cm; money in its currency), day, month and year steps with Yesterday and Today for dates, chips for

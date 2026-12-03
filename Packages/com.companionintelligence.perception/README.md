@@ -165,6 +165,14 @@ labels round-trip, including `INVISIBLE_WALL_FACE` and `GLOBAL_MESH`, which no d
 table is one list of rows in `Runtime/Core/Vocabulary/DefaultTags.cs`, documented there; add a synonym to a row or add a
 row, and the table tests check the result. `new TagVocabulary(rows)` builds one of your own.
 
+Each row is in a group, where a person finds its type: `TagGroup` is Architecture, Furniture, Decor, Devices, Appliances,
+Stuff or Other, and `GroupOf(raw)` gives the group of any text (Other for words the table does not know). A synonym can
+be in another group than its tag (`TagEntry.With`): a bookcase is furniture and a shelf part of the room, but detectors
+use either word for one thing, so both stay `shelf` to the tracker. `TagGroups.Choices(group)` lists the types the
+scan app's type page offers in each group, in order; each is a phrase of its group, and every tag a person can choose is
+offered in one (the tests check both). A group is only for finding a type: it follows from the tag, so no object, track
+or export holds one, and the scan app's type page opens on the group of the tag it shows.
+
 ## Track table
 
 `TrackTable.Update(timestamp, detections)` takes the detections of one capture, each already carrying a world

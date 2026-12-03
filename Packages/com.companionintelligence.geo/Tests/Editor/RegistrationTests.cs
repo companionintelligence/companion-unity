@@ -137,6 +137,53 @@ namespace Companion.Geo.Tests
         }
 
         [Test]
+        public void WithCompassAfterAimTheAimStillDominatesAStreamOfCompassReadings()
+        {
+            // Ten readings a second share their bias, so the filter's own sigma says nothing about the compass against an
+            // aim: it shrinks as if they were independent.
+            var w = new World { YawDeg = 50, TrackingOriginEnu = Vec3d.Zero };
+            var r = new TrackingRegistration(new RegistrationSettings { CompassAfterAim = true });
+            r.AddFix(Fix(w, new Vec3d(0, 1.5, 0), 0, 5));
+            for (int i = 0; i < 100; i++) r.AddCompassYaw(40, 10, i * 0.1);
+            r.SetAim(50, 1.5, 10);
+            RegistrationEstimate e = r.Solve(10);
+            Assert.AreEqual(YawSource.Combined, e.YawSource);
+            Assert.Less(Angles.Between(e.YawDeg, 50), 0.5);
+        }
+
+        [Test]
+        public void ARoughAimDoesNotSilenceTheCompass()
+        {
+            // "I face north" is good to about 20 degrees: on a headset it is the only north there is, but beside a
+            // compass it must not replace it.
+            var w = new World { YawDeg = 10, TrackingOriginEnu = Vec3d.Zero };
+            var r = new TrackingRegistration();
+            r.AddFix(Fix(w, new Vec3d(0, 1.5, 0), 0, 5));
+            for (int i = 0; i < 20; i++) r.AddCompassYaw(10, 6, i);
+            r.SetAim(0, 20, 20);
+            RegistrationEstimate e = r.Solve(21);
+            Assert.AreEqual(YawSource.Combined, e.YawSource);
+            Assert.Less(Angles.Between(e.YawDeg, 10), 1.5, "the compass outweighs a rough aim");
+        }
+
+        [Test]
+        public void AnAimGivesWayToTheCompassOnceDriftHasMadeItWorseThanAReading()
+        {
+            var w = new World { YawDeg = 50, TrackingOriginEnu = Vec3d.Zero };
+            var r = new TrackingRegistration(new RegistrationSettings { AimDriftDeg2PerS = 1 });
+            r.AddFix(Fix(w, new Vec3d(0, 1.5, 0), 0, 5));
+            for (int i = 0; i < 20; i++) r.AddCompassYaw(10, 6, i);
+            r.SetAim(50, 1.5, 20);
+            Assert.AreEqual(YawSource.Aim, r.Solve(21).YawSource, "a fresh aim is better than a compass reading");
+            // 2.25 + 40 deg^2 of drift is worse than one 6-degree reading (36 deg^2): the compass has a say again.
+            r.AddCompassYaw(10, 6, 60);
+            RegistrationEstimate e = r.Solve(60);
+            Assert.AreEqual(YawSource.Combined, e.YawSource);
+            Assert.Greater(Angles.Between(e.YawDeg, 50), 5);
+            Assert.Greater(Angles.Between(e.YawDeg, 10), 5);
+        }
+
+        [Test]
         public void AnAimDriftsSlowly()
         {
             var w = new World { YawDeg = 0, TrackingOriginEnu = Vec3d.Zero };
@@ -350,6 +397,22 @@ namespace Companion.Geo.Tests
             Assert.Less(Angles.Between(f.YawDeg, 180), 0.01);
             Assert.IsFalse(f.Update(double.NaN, 5, 1));
             Assert.IsFalse(f.Update(0, 0, 1));
+        }
+
+        [Test]
+        public void TheYawFilterKeepsTheSigmaOfItsLastReading()
+        {
+            var f = new YawFilter();
+            Assert.AreEqual(double.PositiveInfinity, f.LastMeasurementSigmaDeg);
+            for (int i = 0; i < 50; i++) f.Update(10, 8, i * 0.1);
+            Assert.Less(f.SigmaDeg, 2, "many readings shrink the filter's sigma");
+            Assert.AreEqual(8, f.LastMeasurementSigmaDeg, 1e-12, "but not a reading's");
+            Assert.IsTrue(f.Update(11, 4, 5));
+            Assert.AreEqual(4, f.LastMeasurementSigmaDeg, 1e-12);
+            Assert.IsFalse(f.Update(170, 4, 5.1));
+            Assert.AreEqual(4, f.LastMeasurementSigmaDeg, 1e-12, "a refused reading changes nothing");
+            f.Reset();
+            Assert.AreEqual(double.PositiveInfinity, f.LastMeasurementSigmaDeg);
         }
     }
 }

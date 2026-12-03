@@ -28,7 +28,9 @@ translation. North comes from up to three sources, weighed by their information:
 
 - a compass: the magnetometer's field in the device's axes, turned into the tracking frame by the camera's rotation
   and corrected by the WMM2025 declination, through a gated filter that refuses disturbances;
-- an aim: the user centres the sun or a place in the view and confirms. That is the only north a headset has;
+- an aim: the user centres the sun or a place in the view and confirms. That is the only north a headset has. On a
+  phone, an aim wins over the compass while it is better than a compass reading; a rough one ("I face north") or one
+  the tracking frame's drift has worn down sits beside the compass instead;
 - the walked track: positions over time against the tracking frame's own path, a weighted 2D Procrustes fit that
   takes over as the user walks.
 

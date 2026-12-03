@@ -411,6 +411,7 @@ namespace Companion.Capture.Tests.PlayMode
         }
 
         [UnityTest]
+        [Category("iPhone")]
         public IEnumerator ARefusedCameraOnAnIphone_OpensNoSession_AndSaysWhy()
         {
             // The iPhone's camera is asked for before the session opens, as Unity's user authorization (review 2026-12-02,

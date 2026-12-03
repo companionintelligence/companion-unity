@@ -5,6 +5,7 @@ using Companion.Perception.Scene;
 using UnityEngine;
 using UnityEngine.XR.ARFoundation;
 using UnityEngine.XR.ARSubsystems;
+using UnityEngine.XR.Management;
 
 namespace Companion.Perception
 {
@@ -14,6 +15,8 @@ namespace Companion.Perception
     /// (<see cref="ARMeshManager"/>), as Companion-Scan's ScenePlane, SceneVolume and SceneMesh records
     /// (<see cref="SceneGraph"/>). On Quest all three come from Space Setup, need USE_SCENE, and arrive once the managers
     /// run; a plane another plane subsumed is dropped. Volumes are announced, so the tag book can list each one as an object.
+    /// The records name the runtime that reported them (<see cref="SceneGraph.Source"/>): ARKit's on an iPhone, ARCore's on
+    /// an Android phone, Meta's on a Quest, from the XR loader that runs.
     /// </summary>
     public sealed class SceneGraphRecorder : MonoBehaviour
     {
@@ -52,6 +55,8 @@ namespace Companion.Perception
         public void Attach(ARPlaneManager planes, ARBoundingBoxManager boxes, ARMeshManager meshes)
         {
             Detach();
+            string source = SceneGraph.SourceForLoader(ActiveLoaderType());
+            if (source != null) Graph.Source = source;
             _planes = planes;
             _boxes = boxes;
             _meshes = meshes;
@@ -71,6 +76,21 @@ namespace Companion.Perception
                 foreach (MeshFilter mesh in _meshes.meshes) SetMesh(mesh);
             }
             Changed?.Invoke();
+        }
+
+        /// <summary>The type of the XR loader XR Management started, or null when none runs.</summary>
+        private static string ActiveLoaderType()
+        {
+            try
+            {
+                XRManagerSettings manager = XRGeneralSettings.Instance != null ? XRGeneralSettings.Instance.Manager : null;
+                XRLoader loader = manager != null ? manager.activeLoader : null;
+                return loader != null ? loader.GetType().FullName : null;
+            }
+            catch (Exception)
+            {
+                return null;
+            }
         }
 
         private void Detach()

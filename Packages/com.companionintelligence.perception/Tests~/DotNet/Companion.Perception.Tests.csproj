@@ -9,6 +9,8 @@
   <ItemGroup>
     <Compile Include="../../Tests/Editor/**/*.cs" />
     <Compile Include="../../../com.companionintelligence.capture/Tests~/DotNet/TestRunner.cs" Link="TestRunner.cs" />
+    <!-- The Scan contract's reader (the capture tests' ScanContract), which the Unity assembly references. -->
+    <Compile Include="../../../com.companionintelligence.capture/Tests/Editor/ScanContract.cs" Link="ScanContract.cs" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="Core/Companion.Perception.csproj" />

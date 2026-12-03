@@ -147,6 +147,22 @@ namespace Companion.Capture.Tests
         }
 
         [Test]
+        public void TheRuntimesPinhole_IsMarkedPerFrame_AndNoOtherIs()
+        {
+            var context = new KeyframeContext { WriteIntrinsicsSource = true };
+            var pinhole = new PinholeIntrinsics(1280.5, 1280.5, 480.25, 640.125, 960, 1280);
+            var runtime = Obj(Parse(KeyframeRecord.ToJson(1, 2, 3, 0, Pose, FrameIntrinsics.FromPinhole(pinhole, 1440, 1920, IntrinsicsSource.Runtime), context)), "intrinsics");
+            Assert.AreEqual(true, runtime["perFrame"], "ARKit and ARCore give each frame its own pinhole");
+
+            var estimate = Obj(Parse(KeyframeRecord.ToJson(1, 2, 3, 0, Pose, FrameIntrinsics.FromPinhole(pinhole, 1440, 1920, IntrinsicsSource.FocalLengthEstimate), context)), "intrinsics");
+            Assert.IsFalse(estimate.ContainsKey("perFrame"), "an estimate is the lens's, not the frame's");
+            var fov = Obj(Parse(KeyframeRecord.ToJson(1, 2, 3, 0, Pose, FrameIntrinsics.FromFieldOfView(60f, 1280, 720, 1920, 1080), context)), "intrinsics");
+            Assert.IsFalse(fov.ContainsKey("perFrame"), "no pinhole, nothing to mark");
+            var webShape = Obj(Parse(KeyframeRecord.ToJson(1, 2, 3, 0, Pose, FrameIntrinsics.FromPinhole(pinhole, 1440, 1920, IntrinsicsSource.Runtime))), "intrinsics");
+            Assert.IsFalse(webShape.ContainsKey("perFrame"), "the web client's shape stays as it was");
+        }
+
+        [Test]
         public void AStrangeDeviceName_IsEscaped()
         {
             var root = Parse(KeyframeRecord.ToJson(1, 2, 3, 0, Pose, Intrinsics, new KeyframeContext { Device = "a \"quoted\"\\\n name" }));

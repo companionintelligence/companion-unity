@@ -39,6 +39,12 @@ namespace Companion.Build
         /// <summary>The same, from the builder's environment, for a wrapper script that passes no extra argument.</summary>
         public const string ScanServerUrlVariable = "COMPANION_BUILD_SCAN_SERVER_URL";
 
+        /// <summary>
+        /// An iPhone build's number, <c>-buildNumber 412</c>: it stands for <see cref="IosProject.BuildNumberVariable"/> in
+        /// this run, for a builder that passes arguments only (the CI workflow passes its commit count so).
+        /// </summary>
+        public const string BuildNumberArgument = "-buildNumber";
+
         /// <summary>Entry point for <c>-executeMethod Companion.Build.CLI.Build</c>.</summary>
         public static void Build() => Exit(Run(Environment.GetCommandLineArgs()));
 
@@ -132,6 +138,9 @@ namespace Companion.Build
             var record = new BuildRecord(profile, development);
             record.overrides = overrides.Select(p => p.Key + ": " + Companion.Core.Settings.BuildOverrides.DescribeWithoutHost(p.Value)).ToArray();
             var snapshot = SettingsSnapshot.Take();
+            // -buildNumber, and PlayerConfigurator for the avatar's own build step, set the iOS build number's variable for
+            // this run: put back afterwards.
+            var buildNumberBefore = new VariableSnapshot(IosProject.BuildNumberVariable);
             var clock = Stopwatch.StartNew();
             try
             {
@@ -139,6 +148,9 @@ namespace Companion.Build
                 BuildContext.Development = development;
                 BuildContext.Overrides = overrides;
                 BuildContext.PostBuildProblems.Clear();
+                string preflight = IosProject.PreflightProblem(profile.Target, IosProject.ArkitStepsCompiled);
+                if (preflight != null) throw new InvalidOperationException(preflight);
+                ApplyBuildNumberArgument(args, Environment.SetEnvironmentVariable);
                 PlayerConfigurator.Apply(profile, development);
                 record.xrSetup = XrConfigurator.Apply(profile);
                 record.render = RenderConfigurator.Apply(profile);
@@ -178,6 +190,8 @@ namespace Companion.Build
                     record.CheckManifest(ApkContents.Manifest(location), ManifestExpectations.For(profile));
                 }
                 record.CheckPackage(profile, report.summary.result, location, overrides, BuildContext.PostBuildProblems);
+                if (profile.Target == BuildTarget.iOS && report.summary.result == BuildResult.Succeeded && Directory.Exists(location))
+                    record.CheckIosProject(profile, location);
             }
             catch (Exception e)
             {
@@ -191,6 +205,7 @@ namespace Companion.Build
                 BuildContext.Development = false;
                 BuildContext.Overrides = new Dictionary<string, string>();
                 BuildContext.PostBuildProblems.Clear();
+                buildNumberBefore.Restore();
                 try { snapshot.Restore(); }
                 catch (Exception e) { Debug.LogWarning("[Companion.Build] Restoring the settings failed: " + e.Message); }
                 VendorPackages.RestoreIfChanged();
@@ -249,6 +264,16 @@ namespace Companion.Build
             }
             overrides["ScanServer"] = url;
             return true;
+        }
+
+        /// <summary>
+        /// Gives <see cref="IosProject.BuildNumberVariable"/> the value of <see cref="BuildNumberArgument"/> through
+        /// <paramref name="setVariable"/> when the run has one; PlayerConfigurator checks it as it checks the variable.
+        /// </summary>
+        internal static void ApplyBuildNumberArgument(string[] args, Action<string, string> setVariable)
+        {
+            string number = Value(args ?? new string[0], BuildNumberArgument);
+            if (!string.IsNullOrWhiteSpace(number)) setVariable(IosProject.BuildNumberVariable, number.Trim());
         }
 
         static string Value(string[] args, string name)
@@ -321,10 +346,15 @@ namespace Companion.Build
             /// <summary>Android builds: the manifest's SDK levels (0 when unknown) and features (aapt2 dump badging).</summary>
             public int minSdk;
             public int targetSdk;
+            /// <summary>Android: the manifest's required features. iOS: Info.plist's UIRequiredDeviceCapabilities.</summary>
             public string[] requiredFeatures = new string[0];
             public string[] optionalFeatures = new string[0];
             /// <summary>Android builds: what the manifest misses of the profile's <see cref="ManifestExpectations"/>.</summary>
             public string[] manifestProblems = new string[0];
+            /// <summary>iOS builds: Info.plist's version and build number, and the oldest iOS a target of the Xcode project builds for.</summary>
+            public string version;
+            public string buildNumber;
+            public string minimumOs;
             public string finishedUtc;
 
             public BuildRecord(BuildProfile profile, bool isDevelopment)
@@ -456,7 +486,7 @@ namespace Companion.Build
 
             /// <summary>
             /// Records which product-only native plug-ins the iOS build's Xcode project names, and fails the build when it
-            /// names another product's or lacks its own (<see cref="ProductPlugins.CheckXcodeProject"/>).
+            /// names another product's, lacks its own, or lacks one every product carries (<see cref="ProductPlugins.CheckXcodeProject"/>).
             /// </summary>
             public void CheckProductPlugins(string xcodeProjectDir, CompanionProduct buildProduct)
             {
@@ -473,6 +503,37 @@ namespace Companion.Build
                 if (problems.Count == 0) return;
                 result = "Failed";
                 errors = errors.Concat(problems).ToArray();
+            }
+
+            /// <summary>
+            /// Records an iPhone build's version, build number, oldest iOS and required device capabilities, and fails the
+            /// build for each problem <see cref="IosProject.Check"/> finds in its Xcode project: Info.plist as the ARKit
+            /// package left it, project.pbxproj as <see cref="IosProjectPatcher"/> did.
+            /// </summary>
+            public void CheckIosProject(BuildProfile profile, string xcodeProjectDir)
+            {
+                string plist = Path.Combine(xcodeProjectDir, "Info.plist");
+                string pbxproj = Path.Combine(xcodeProjectDir, "Unity-iPhone.xcodeproj", "project.pbxproj");
+                if (!File.Exists(plist) || !File.Exists(pbxproj))
+                {
+                    Fail("No Info.plist or Unity-iPhone.xcodeproj/project.pbxproj in " + xcodeProjectDir + " to check.");
+                    return;
+                }
+                IosProject.Contents project;
+                try
+                {
+                    project = IosProject.Read(File.ReadAllText(plist), File.ReadAllText(pbxproj));
+                }
+                catch (Exception e)
+                {
+                    Fail("Could not read " + plist + ": " + FirstLine(e.Message));
+                    return;
+                }
+                version = project.Version;
+                buildNumber = project.BuildNumber;
+                minimumOs = project.LowestDeploymentTarget;
+                requiredFeatures = project.RequiredCapabilities;
+                foreach (string problem in IosProject.Check(project, profile.Product, development)) Fail(problem);
             }
 
             public void Read(BuildReport report, string location)
@@ -651,14 +712,23 @@ namespace Companion.Build
                     yield return "Display: the build asks for the additive blend mode (see-through); without it the Aura opens the app as VR, with dimmed lenses.";
                     break;
                 case XrRoute.ARCore:
-                case XrRoute.ARKit:
                     yield return "Camera permission prompt comes from AR Foundation; no in-app explanation screen.";
                     if (profile.Product == CompanionProduct.Scan)
                     {
                         yield return "Scan: Android's back button does not close an open page.";
-                        yield return profile.Route == XrRoute.ARCore
-                            ? "Scan: keyframes carry no depth; ARCore's depth image is read on the device only, to place tags."
-                            : "Scan: keyframes carry no depth and the GLB no room mesh; LiDAR depth and ARMeshManager are not read (review 2026-12-02, U-14).";
+                        yield return "Scan: keyframes carry no depth; ARCore's depth image is read on the device only, to place tags.";
+                    }
+                    break;
+                case XrRoute.ARKit:
+                    yield return "Camera permission prompt comes from AR Foundation; no in-app explanation screen.";
+                    if (profile.Product == CompanionProduct.Scan)
+                    {
+                        yield return "Scan: only an iPhone or iPad with LiDAR sends depth and a room mesh (ARKit's scene depth with each keyframe, its " +
+                                     "scene reconstruction while a scan records), decided when the app starts from what ARKit says it supports; " +
+                                     "the depth map is 4:3, so it goes only with a 4:3 camera image (with a 16:9 camera format every keyframe " +
+                                     "goes without it, and its depthMissing says why); not yet checked on a device.";
+                        yield return "Scan: an iPhone's thermal state goes with each keyframe on Android's scale (fair as light, serious as severe), " +
+                                     "with no thermal headroom: iOS gives none.";
                     }
                     break;
                 case XrRoute.None:

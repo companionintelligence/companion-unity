@@ -70,7 +70,7 @@ namespace Companion.Capture
                 Problem = result.Describe();
                 return;
             }
-            if (!JsonText.TryGetString(result.Body, "status", out string status) || status != "ok")
+            if (!ScanServer.TryParseHealth(result.Body, out string model, out string engine))
             {
                 Current = State.Refused;
                 Problem = "the reply is not the Scan server's health";
@@ -78,8 +78,8 @@ namespace Companion.Capture
             }
             Current = State.Reachable;
             Problem = "";
-            Model = JsonText.TryGetString(result.Body, "model", out string model) ? model : "";
-            Engine = JsonText.TryGetString(result.Body, "engineLoadState", out string engine) ? engine : "";
+            Model = model;
+            Engine = engine;
         }
 
         /// One line for the panel: "connected, 85 ms · qwen3-vl:4b ready" or why not.

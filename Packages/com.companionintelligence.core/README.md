@@ -7,11 +7,12 @@ Account's sign-in with a code and a world-space UI kit. Owned by the core sessio
 
 | Assembly | Folder | What it holds |
 | --- | --- | --- |
-| `Companion.Core.Shared` | `Runtime/Shared/` | Engine-free (`noEngineReferences`), so a plain .NET harness can compile it: `ConfigOverrides`, `ISettingsStore`, `MemorySettingsStore`, `CompanionSetting`; `EndpointUrl`, `EndpointCheck`, `CleartextPolicy`; the HTTP seam `IHttpTransport`, `HttpCall`, `HttpReply`; `Pkce`, `SignInReturn`, `ShellSignIn`; the sign-in with a code, `DeviceSignIn`, `DeviceSignInEndpoints` and `SettingsSignInStore`; the CI Portal sign-in for Companion Memory, `PortalSignIn` and `IBearerTokenSource`; the QR encoder `QrCode`; `DeviceCatalog`. |
-| `Companion.Core` | `Runtime/` | The engine side: `PlayerPrefsSettingsStore`, `ServiceEndpoints`, `HttpsRequests`, `UnityHttpTransport`, `BuildIdentity`, `CompanionAccount` (an app's Companion Account on Scan or CI Portal), and `CoreRuntime`, which at start makes PlayerPrefs the settings store and `Debug.isDebugBuild` the development flag. |
+| `Companion.Core.Shared` | `Runtime/Shared/` | Engine-free (`noEngineReferences`), so a plain .NET harness can compile it: `ConfigOverrides`, `ISettingsStore`, `MemorySettingsStore`, `CompanionSetting`; `EndpointUrl`, `EndpointCheck`, `CleartextPolicy`; the HTTP seam `IHttpTransport`, `HttpCall`, `HttpReply`; `Pkce`, `SignInReturn`, `ShellSignIn`; the sign-in with a code, `DeviceSignIn`, `DeviceSignInEndpoints` and `SettingsSignInStore`; the CI Portal sign-in for Companion Memory, `PortalSignIn` and `IBearerTokenSource`; where the tokens are kept, `SignInStores`, `KeychainSignInStore` and the `IKeychain` seam (`IosKeychain`, `MemoryKeychain`, `CachedKeychain`); the QR encoder `QrCode`; `DeviceCatalog`. |
+| `Companion.Core` | `Runtime/` | The engine side: `PlayerPrefsSettingsStore`, `ServiceEndpoints`, `HttpsRequests`, `UnityHttpTransport`, `BuildIdentity`, `CompanionAccount` (an app's Companion Account on Scan or CI Portal), and `CoreRuntime`, which at start makes PlayerPrefs the settings store and `Debug.isDebugBuild` the development flag, and in an iPhone player sets the iOS Keychain as where sign-in sessions are kept. |
 | `Companion.Core.UI` | `Runtime/UI/` | World-space uGUI: `WorldUi`, `WorldPanel` (with `PanelStyle.Wide` and `.Handheld`), `UiTheme`, `UiSounds`; the sign-in page `AccountPage` and `QrTexture`. |
 | `Companion.Core.XR` | `Runtime/XR/` | `CompanionRig`, `RigInput`, `HandDeviceSelector`, `HandPanelAnchor`, `RigHaptics`, `UiFeedback`, `XrInputDiagnostics`, `PhoneTrackingFallback`, `DesktopLook`, `XrRuntimeInfo`, `ProductInfoPanel`. |
 | `Companion.Core.XrOperator` | `Runtime/XrOperator/` | Quest development builds only (compiles when the Meta XR Core SDK is installed): Meta XR Operator's Unity scene tools plus `Companion_InputState`, `Companion_Buttons` and `Companion_Panel`, for agents and `tools/quest/quest-ui-test.ps1`. |
+| (native: every product's iOS builds, no define constraint) | `Plugins/iOS/` | `CompanionKeychain.mm`: the Keychain items `IosKeychain` reads, writes and deletes, where an iPhone keeps the sign-in tokens; links Security. `CompanionKeychain.xcprivacy`: its privacy manifest (it reads NSUserDefaults, reason CA92.1), which Unity merges into `UnityFramework/PrivacyInfo.xcprivacy`. |
 | `Companion.Core.Tests.Editor` | `Tests/Editor/` | EditMode tests. |
 | `Companion.Core.Tests.PlayMode` | `Tests/PlayMode/` | PlayMode tests that press world-panel buttons through the Quest rig with the OpenXR devices a Quest 3 build gets (`QuestInputDriver`). |
 
@@ -126,8 +127,9 @@ needed yet; Manrope (the CI canon) is a follow-up.
 
 `ShellSignIn` is the client half of the sign-in Companion-Scan's Quest app uses: PKCE (S256), the system browser,
 a one-time code handed back through the app's URL scheme, and an exchange for a bearer token. It is client code with
-tests only: the server must know each Unity app's shell value and return scheme, the deep-link wiring is not done,
-and `PlayerPrefs` is not a secure token store.
+tests only: the server must know each Unity app's shell value and return scheme, and the deep-link wiring is not done.
+A store from `SignInStores` would keep its token as the other sign-ins' are (see "Where the sign-in tokens are kept"),
+and its pending verifier, good for 10 minutes, in PlayerPrefs.
 
 ## Sign in with a code (Companion Account)
 
@@ -155,7 +157,7 @@ routes and renewable token contract are documented in the CI Portal section belo
 - **`SettingsSignInStore`** is an `ISignInStore` per app and server origin (scheme, host and port), on the settings
   store: PlayerPrefs on a device, under `Companion.Account.<client id>.<escaped origin>.Session` (the token, email and
   name). A token is only read back for the origin that issued it. PlayerPrefs is plain text in the app's private
-  storage, as for the Portal sign-in; the Android Keystore and the iOS Keychain are a follow-up.
+  storage, so an iPhone keeps the session in the Keychain instead (see "Where the sign-in tokens are kept").
 - **`CompanionAccount`** (engine) is one app's account: it sits on the app's own object and ticks polling while a hand panel
   is put away. Scan-server accounts validate a kept token with whoami and expose `TokenFor(server)` only to that server.
   Portal accounts use `PortalSignIn`, refresh an expiring access token in the background and expose the device-grant state
@@ -207,8 +209,8 @@ it yet (Compass's `MemoryConnection` taking an `IBearerTokenSource` is the next 
   code means a wrong address, not "no sign-in needed"), no whoami, and asks for the scope. A token reply's
   `refresh_token`, `expires_in` (kept as a time on the wall clock, `ShellSession.expiresAtUnixMs`) and `scope` are kept
   when it has them; the email and name come from the JWT's claims when the reply has neither field.
-- **`PortalSignIn`** wraps a `DeviceSignIn` set up for the Portal (`SignIn`, for the page; `Tick` each frame) with a
-  `SettingsSignInStore` per Portal origin and client id, under the same keys as above. The session JSON gains
+- **`PortalSignIn`** wraps a `DeviceSignIn` set up for the Portal (`SignIn`, for the page; `Tick` each frame) with the
+  store `SignInStores` gives per Portal origin and client id, under the same keys as above. The session JSON gains
   `refresh_token`, `expires_at_ms` and `scope`, written only when present, so sessions kept before load as they were.
   - `GetAccessTokenAsync` hands out the access token, renewing it first when it has 60 s or less left.
   - `RenewAfterUnauthorizedAsync(refusedToken)` renews once after a Memory 401; true means retry once with the new token.
@@ -223,12 +225,82 @@ it yet (Compass's `MemoryConnection` taking an `IBearerTokenSource` is the next 
 - **`IBearerTokenSource`** is what a Memory client needs: `GetAccessTokenAsync` and
   `RenewAfterUnauthorizedAsync(refusedToken)`. Call both from the main thread.
 - The client ids are the same three (`companion-unity-compass`, `companion-unity-scan`, `companion-unity-avatar`). The
-  tokens are in PlayerPrefs, plain text, as the Scan server's are; the Android Keystore and the iOS Keychain are a
-  follow-up.
+  tokens are kept as the Scan server's are: in the Keychain on an iPhone, in PlayerPrefs elsewhere.
 
 **Tests.** `PortalSignInTests` (against `Tests/PlayMode/FakePortal.cs`, which issues JWTs with the Portal's claims and
 spends each refresh token once) and `SignInTokensTests` (the profiles, the kept session, token replies and JWTs, the
 form body) in EditMode.
+
+## Where the sign-in tokens are kept
+
+Each sign-in gets its store from `SignInStores.For`, one per app (client id) and server origin: `CompanionAccount`
+(Scan's account page; Avatar's, a CI Portal account) and `PortalSignIn` (Compass's Memory, and Avatar's account) both
+do. A store given to them is kept to: Avatar gives its Portal sign-in one in memory, so that session lasts the run and
+is kept nowhere.
+
+| Where | The session: bearer token, a Portal sign-in's refresh token, email, name | The rest: a browser sign-in's pending PKCE verifier, the return codes seen |
+| --- | --- | --- |
+| iPhone player | the iOS Keychain (`KeychainSignInStore` over `IosKeychain`) | PlayerPrefs |
+| Android (Quest, Pico, Aura, phones), macOS, the Editor, tests | PlayerPrefs (`SettingsSignInStore`) | PlayerPrefs |
+
+- **Why.** PlayerPrefs is NSUserDefaults on iOS: a plain-text plist in the app's Library, which device and iCloud
+  backups carry to other phones (review 2026-12-02, U-05).
+- **The Keychain item.** One generic-password item per app and server origin: `kSecAttrService` is the app's bundle id
+  (`Application.identifier`, such as `com.companionintelligence.scan.unity`), `kSecAttrAccount` the PlayerPrefs key the
+  session had (`Companion.Account.<client id>.<escaped origin>.Session`), and the data the same JSON. It is
+  `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`: readable from the first unlock after the phone starts, so a scan's
+  requests in background time still find their token, and never synchronized to iCloud Keychain or restored to another
+  phone, so a backup restored there asks for sign-in again.
+- **Moving over.** Before the first scene of an iPhone player, once a run (`SignInStores.StartKeychain`, from
+  `CoreRuntime`), every session an older build kept in PlayerPrefs, for any app and server (the plug-in lists them from
+  NSUserDefaults), is written to the Keychain and its PlayerPrefs key deleted (`SignInStores.MoveAllFromSettings`). An
+  account or a Portal sign-in does the same for its own server when it makes its store, at start and when the server
+  changes (`KeychainSignInStore.MoveFromSettings`). Nobody is signed out by the update. `TokenFor` only reads.
+  Installing core again (`CoreRuntime.Install`, which the avatar's Awake calls through `AiRuntime.Install`) leaves the
+  keychain and the problems already logged as they are.
+- **A new install.** Keychain items outlive the app on iOS, and PlayerPrefs does not. So the first start of an install,
+  before it moves anything, deletes the sign-ins an earlier install of the app left in the Keychain (the items under the
+  bundle id whose account starts `Companion.Account.`; `CompanionKeychain_DeleteAll`), then marks the install in
+  PlayerPrefs (`Companion.Keychain.Installed`). Deleting and reinstalling the app signs out; an update keeps
+  PlayerPrefs, the mark with it, and the sign-in. If the Keychain refuses the delete, the install is not marked, the
+  sign-ins stay in PlayerPrefs for that run (nothing is written to the Keychain that a later delete would take), and the
+  next start tries again.
+- **When the Keychain refuses** (`errSecInteractionNotAllowed` before the first unlock, `errSecMissingEntitlement` in a
+  build signed without Keychain access, ...): a refused move or write keeps the session in PlayerPrefs, where it is read
+  from, and the log says why once per app, origin and run, with the OSStatus in words (`IosKeychain.Describe`); the next
+  start tries the move again. A refused read reads as signed out. Neither the token nor the session's JSON is logged.
+- **Signing out**, or the server ending the session, deletes the Keychain item and any copy in PlayerPrefs. If the
+  Keychain refuses the delete, a signed-out item (`{}`, no token) is written in its place; if it refuses that too, a
+  signed-out copy is left in PlayerPrefs, which is read before the Keychain, and the next start deletes the item. Either
+  way the old token never reads back, and the log says what was refused.
+- **Reads** of an item are remembered after the first (`CachedKeychain`), so Scan's `TokenFor` on every request does not
+  go to the Keychain each time; writes and deletes go through at once.
+- **The plug-in.** `Plugins/iOS/CompanionKeychain.mm` (`SecItemCopyMatching`, `SecItemUpdate` or `SecItemAdd`,
+  `SecItemDelete`, and the list of session keys in NSUserDefaults) is compiled into every product's iOS build: iOS only,
+  no define constraint, and it links Security (`FrameworkDependencies`). The builder's `ProductPlugins.EveryProduct` and
+  `tools/check-isolation.py` fail an iOS build whose Xcode project lacks it. Outside an iPhone player `IosKeychain`
+  refuses every call (`errSecUnimplemented`), and `CoreRuntime` leaves `SignInStores.Keychain` null.
+- **The privacy manifest.** Reading NSUserDefaults is one of the APIs Apple wants a reason for, in the manifest of the
+  binary that calls it. The plug-in is compiled into UnityFramework, whose manifest from Unity 6000.6 declares only file
+  timestamps (Unity's own UserDefaults reason, CA92.1, is in `UnityRuntime.framework`'s manifest, which does not cover
+  UnityFramework's code). So `Plugins/iOS/CompanionKeychain.xcprivacy` declares UserDefaults with CA92.1 (the app's own
+  defaults), with no tracking and no data collected; it is iOS only with no define constraint, like the plug-in, and
+  Unity merges it into `UnityFramework/PrivacyInfo.xcprivacy`. `ProductPlugins.EveryProduct` stops a build when its
+  import settings are wrong, and `tools/check-isolation.py` fails an iOS build whose
+  `UnityFramework/PrivacyInfo.xcprivacy` lacks UserDefaults with CA92.1.
+- **Not done.** Android keeps the tokens in PlayerPrefs, which is SharedPreferences in the app's private storage: plain
+  text, and carried by Android's backup unless the app opts out (`android:allowBackup`, which nothing in this project
+  sets); the Android Keystore is a follow-up. macOS keeps PlayerPrefs too (a plist in `~/Library/Preferences`). Backups
+  made before this change still hold the token in their PlayerPrefs, and a session the Keychain refused stays there
+  until a later start moves it.
+
+**Tests.** `KeychainSignInStoreTests` (the store, the moves at start, refusals and sign-out over a `MemoryKeychain`; a
+new install's delete, mark and move, in that order, and a reinstall signing out; a refused sign-out never reading the
+token back; starting twice in a run; `DeviceSignIn` and `PortalSignIn` keeping their tokens there; `CachedKeychain`;
+`IosKeychain` outside an iPhone; the OSStatus words) and `CompanionAccountKeychainTests` (an app's account with a
+keychain set; installing core again) in EditMode. The builder's `ProductPluginTests` check the plug-in's and the
+manifest's import settings, and `tools/test_check_isolation.py` the manifest check. The Keychain itself is checked on an
+iPhone only, and the merged manifest in an iOS build's Xcode project.
 
 ## Third-party code
 

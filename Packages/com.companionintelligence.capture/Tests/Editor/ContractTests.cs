@@ -96,6 +96,85 @@ namespace Companion.Capture.Tests
             Assert.AreEqual(-1, FrameSize.PickConfiguration(new List<FrameDimensions>()));
             Assert.AreEqual(-1, FrameSize.PickConfiguration(null));
         }
+
+        // ARKit's video formats on a recent iPhone, each at 60 fps then 30 fps. Its default, the first, is the whole 4:3
+        // sensor; 1920 x 1080 and 1280 x 720 are 16:9 crops of it.
+        private static readonly List<FrameDimensions> ArKitFormats = new List<FrameDimensions>
+        {
+            new FrameDimensions(1920, 1440), new FrameDimensions(1920, 1440),
+            new FrameDimensions(1920, 1080), new FrameDimensions(1920, 1080),
+            new FrameDimensions(1280, 720), new FrameDimensions(1280, 720),
+            new FrameDimensions(3840, 2880), new FrameDimensions(3840, 2880),
+        };
+
+        /// ARKit keeps the format it runs: the smallest 4:3 image that reaches 1280 is the 1920 x 1440 it starts with, so
+        /// nothing switches and the keyframes see the whole sensor. The smallest of any aspect would be the 16:9 1280 x 720,
+        /// which cuts off the top and bottom of the room (review 2026-12-02, U-07).
+        [Test]
+        public void OnArKit_TheWholeSensorIsKept()
+        {
+            Assert.AreEqual(0, FrameSize.PickConfiguration(ArKitFormats, 1280, 0), "1920 x 1440 at 60 fps runs");
+            Assert.AreEqual(1, FrameSize.PickConfiguration(ArKitFormats, 1280, 1), "1920 x 1440 at 30 fps runs: its frame rate stays");
+            Assert.AreEqual(0, FrameSize.PickConfiguration(ArKitFormats), "not known which runs: the sensor's 4:3");
+            Assert.AreEqual(0, FrameSize.PickConfiguration(ArKitFormats, 1280, 42), "an index that is not listed is not known");
+            Assert.AreEqual(6, FrameSize.PickConfiguration(ArKitFormats, 2000, 0), "a larger target: the 4:3 4K");
+        }
+
+        /// A 16:9 format that runs is kept to its aspect: the smallest 16:9 that reaches the target.
+        [Test]
+        public void TheRunningAspect_IsKept()
+        {
+            Assert.AreEqual(4, FrameSize.PickConfiguration(ArKitFormats, 1280, 2), "1920 x 1080 runs: 1280 x 720 reaches 1280");
+            Assert.AreEqual(4, FrameSize.PickConfiguration(ArKitFormats, 1280, 4));
+        }
+
+        /// ARCore lists a 640 x 480 CPU image, which it starts with, and larger ones. A 4:3 one that reaches 1280 is
+        /// picked; where there is none, the smallest of any aspect that does, as before.
+        [Test]
+        public void OnArCore_AFourThreeImageIsPickedWhereOneReachesTheTarget()
+        {
+            var withFourThree = new List<FrameDimensions>
+            {
+                new FrameDimensions(640, 480), new FrameDimensions(1280, 720), new FrameDimensions(1920, 1080), new FrameDimensions(1440, 1080),
+            };
+            Assert.AreEqual(3, FrameSize.PickConfiguration(withFourThree, 1280, 0));
+            var withoutFourThree = new List<FrameDimensions>
+            {
+                new FrameDimensions(640, 480), new FrameDimensions(1280, 720), new FrameDimensions(1920, 1080),
+            };
+            Assert.AreEqual(1, FrameSize.PickConfiguration(withoutFourThree, 1280, 0));
+            Assert.AreEqual(1, FrameSize.PickConfiguration(withoutFourThree, 1280, 1), "the next scan keeps what the first chose");
+        }
+
+        [Test]
+        public void SameAspect_AllowsForRounding()
+        {
+            Assert.IsTrue(FrameSize.SameAspect(new FrameDimensions(1920, 1440), new FrameDimensions(640, 480)));
+            Assert.IsTrue(FrameSize.SameAspect(new FrameDimensions(1281, 721), new FrameDimensions(1920, 1080)));
+            Assert.IsFalse(FrameSize.SameAspect(new FrameDimensions(1920, 1440), new FrameDimensions(1920, 1080)));
+            Assert.IsFalse(FrameSize.SameAspect(new FrameDimensions(0, 0), new FrameDimensions(0, 0)));
+        }
+
+        /// The whole camera image is converted unless it is more than twice the JPEG on a side (review 2026-12-02, U-19).
+        [TestCase(1920, 1440, 1280, 960, 1920, 1440)]
+        [TestCase(3840, 2880, 1280, 960, 2560, 1920)]
+        [TestCase(4032, 3024, 1280, 960, 2560, 1920)]
+        [TestCase(2560, 1920, 1280, 960, 2560, 1920)]
+        [TestCase(640, 480, 640, 480, 640, 480)]
+        public void TheConversionSize_IsTheWholeImageUpToTwiceTheJpeg(int width, int height, int scaledWidth, int scaledHeight,
+                                                                     int expectedWidth, int expectedHeight)
+        {
+            FrameDimensions converted = FrameSize.ConversionSize(width, height, new FrameDimensions(scaledWidth, scaledHeight));
+            Assert.AreEqual(expectedWidth, converted.Width);
+            Assert.AreEqual(expectedHeight, converted.Height);
+        }
+
+        [Test]
+        public void TheConversionSize_NeverScalesUp()
+        {
+            Assert.Throws<System.ArgumentOutOfRangeException>(() => FrameSize.ConversionSize(640, 480, new FrameDimensions(1280, 960)));
+            Assert.Throws<System.ArgumentOutOfRangeException>(() => FrameSize.ConversionSize(0, 480, new FrameDimensions(1, 1)));
+        }
     }
 
     public class CaptureProfileTests
@@ -174,18 +253,30 @@ namespace Companion.Capture.Tests
         [TestCase("pico4pro", false, true)]
         [TestCase("aura", false, true)]
         [TestCase("android", false, true)]
-        [TestCase("ios", false, false)]
+        [TestCase("ios", false, true)]
         [TestCase("macos", false, false)]
         [TestCase("editor", false, false)]
-        public void TheRoomMesh_IsRecordedOnQuest3_AndTheThermalState_ReadOnAndroid(string device, bool roomMesh, bool thermalState)
+        public void TheRoomMesh_IsRecordedOnQuest3_AndTheThermalState_ReadOnAndroidAndTheIPhone(string device, bool roomMesh, bool thermalState)
         {
             // The Scan app adds the mesh manager, and DeviceStatus reads the thermal state, only where these are set. On
             // each device that sends frames, the app's consent words name the room mesh and the temperature exactly
             // there (ScanConsentTests); the PICO 4 Pro sends none, and its words say that nothing is sent. Setting either
-            // for the iPhone changes its words, so it needs a new CopyVersion (review of #44, 2026-12-02).
+            // for the iPhone changed its words, so it took a new CopyVersion (review of #44, 2026-12-02; CopyVersion 4).
             CaptureProfile profile = CaptureProfile.ForDeviceId(device);
             Assert.AreEqual(roomMesh, profile.RoomMesh, "room mesh");
             Assert.AreEqual(thermalState, profile.ThermalState, "thermal state");
+        }
+
+        [TestCase(true, true)]
+        [TestCase(true, false)]
+        [TestCase(false, true)]
+        public void ALidarIPhone_RecordsTheRoomMeshWhereItMeshes_AndReadsItsThermalState(bool sceneDepth, bool meshing)
+        {
+            // ARKit's scene reconstruction where the runtime says the device meshes (DeviceSensing); the thermal state
+            // whatever it measures.
+            CaptureProfile profile = CaptureProfile.ForDeviceId("ios", new DeviceSensing(sceneDepth, meshing));
+            Assert.AreEqual(meshing, profile.RoomMesh, "room mesh");
+            Assert.IsTrue(profile.ThermalState, "thermal state");
         }
 
         [Test]

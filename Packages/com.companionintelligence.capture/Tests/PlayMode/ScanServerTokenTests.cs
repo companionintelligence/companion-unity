@@ -1,5 +1,8 @@
 // The Companion Account token on every Scan-server request: the real UnityWebRequest calls against MockScanServer on a
-// loopback port, which records each request's Authorization header and can answer 401 as a server with sign-in on does.
+// loopback port, which records each request's Authorization header and can answer 401 as a server with sign-in on does,
+// after reading the body, before it, or by dropping the connection. An upload cut off twice asks whoami, whose 401 or
+// 403 ends it, and a cancel while that check is out ends it with nothing more reported. Every attempt of a scan upload
+// carries the same Idempotency-Key.
 
 using System.Collections;
 using System.Collections.Generic;
@@ -24,7 +27,8 @@ namespace Companion.Capture.Tests.PlayMode
             // A finalize that lands forgets its session's pending record in the settings store: memory here, never the
             // Editor's own PlayerPrefs.
             ConfigOverrides.Store = new MemorySettingsStore();
-            _server = new MockScanServer();
+            // Through the mock's relay, which can drop a request's connection for real (Refusal.Dropped, DropNextUploads).
+            _server = new MockScanServer(canGoOffline: true);
             _endpoints = ServiceEndpoints.CreateEmpty();
             _endpoints.SetAssetValue(CompanionService.ScanServer, _server.BaseUrl);
             _endpoints.devCleartextHosts.Add("127.0.0.1");
@@ -114,6 +118,282 @@ namespace Companion.Capture.Tests.PlayMode
             yield return client.CreateSession((r, _) => second = r);
             Assert.IsTrue(second.Ok, second.Describe());
             Assert.AreEqual(1, _unauthorized);
+        }
+
+        // ── An upload that gets no answer (UploadPolicy.ShouldCheckSignIn) ───────────────────────────────────────────
+
+        private int Count(string route)
+        {
+            return _server.Authorizations.Count(p => p.Key == route);
+        }
+
+        /// The routes of the requests after the first to <paramref name="route"/>, in order (none when it was not asked).
+        private List<string> After(string route)
+        {
+            return _server.Authorizations.Select(p => p.Key).SkipWhile(key => key != route).Skip(1).ToList();
+        }
+
+        // The server counts at least the client's attempts: UnityWebRequest's transport may send a request again by
+        // itself, once, when a connection it reused closes before any answer.
+
+        [UnityTest]
+        public IEnumerator AnUploadCutOffTwice_AsksWhoAmI_AndAnExpiredSignInEndsItWithThe401()
+        {
+            _server.RequiredToken = "session-token-for-tests";
+            _server.RefuseWith = MockScanServer.Refusal.Dropped;
+            _token = "an-expired-token";
+            ScanServerClient client = Client();
+            ApiResult uploaded = default;
+            yield return client.UploadScan(Glb, "cut-off.glb", "{}", (r, _) => uploaded = r, "sess-test-1");
+
+            Assert.AreEqual(401, uploaded.Status, uploaded.Describe());
+            Assert.AreEqual(1, _unauthorized, "the app hears of the 401 once, and asks for the sign-in");
+            Assert.GreaterOrEqual(Count("POST /upload-scan"), UploadPolicy.NoResponsesBeforeSignInCheck);
+            CollectionAssert.DoesNotContain(After("GET " + ScanServer.WhoAmIPath), "POST /upload-scan", "no attempt after whoami refused the token");
+            Assert.IsNull(_server.Authorizations.Single(p => p.Key == "GET " + ScanServer.SignInStatusPath).Value, "the open status route gets no token");
+            Assert.AreEqual("Bearer an-expired-token", _server.Authorizations.Single(p => p.Key == "GET " + ScanServer.WhoAmIPath).Value);
+            Assert.IsEmpty(_server.Uploads);
+        }
+
+        [UnityTest]
+        public IEnumerator AServerThatRefusesBeforeReading_EndsALargeUploadWithA401_HoweverTheRefusalArrives()
+        {
+            // server/main.ts's guard answers 401 before it reads a body; a client still sending a large one may see the
+            // 401 or the connection closed. Either way the upload ends with the 401, and the app hears of it once.
+            _server.RequiredToken = "session-token-for-tests";
+            _server.RefuseWith = MockScanServer.Refusal.BeforeReading;
+            ScanServerClient client = Client();
+            var large = new byte[8 * 1024 * 1024];
+            System.Array.Copy(Glb, large, Glb.Length);
+            ApiResult uploaded = default;
+            yield return client.UploadScan(large, "large.glb", "{}", (r, _) => uploaded = r, "sess-test-1");
+
+            Assert.AreEqual(401, uploaded.Status, uploaded.Describe());
+            Assert.AreEqual(1, _unauthorized);
+            CollectionAssert.DoesNotContain(After("GET " + ScanServer.WhoAmIPath), "POST /upload-scan", "no attempt after whoami refused the token");
+            Assert.LessOrEqual(Count("GET " + ScanServer.WhoAmIPath), 1);
+            Assert.IsEmpty(_server.Uploads);
+        }
+
+        [UnityTest]
+        public IEnumerator AKeyframeCutOffTwice_AsksWhoAmI_AndStopsForTheSignIn()
+        {
+            _server.RequiredToken = _token = "session-token-for-tests";
+            ScanServerClient client = Client();
+            string session = null;
+            yield return client.CreateSession((r, id) => session = id);
+            Assert.IsNotNull(session);
+
+            _server.RefuseWith = MockScanServer.Refusal.Dropped;
+            _token = "an-expired-token";
+            ApiResult keyframe = default;
+            yield return client.UploadKeyframe(session, 0, Jpeg, "{\"index\":0}", r => keyframe = r);
+            Assert.AreEqual(401, keyframe.Status, keyframe.Describe());
+            Assert.AreEqual(1, _unauthorized);
+            string route = "POST /sessions/" + session + "/keyframes";
+            Assert.GreaterOrEqual(Count(route), UploadPolicy.NoResponsesBeforeSignInCheck);
+            Assert.AreEqual(1, Count("GET " + ScanServer.WhoAmIPath));
+            CollectionAssert.DoesNotContain(After("GET " + ScanServer.WhoAmIPath), route, "no attempt after whoami refused the token");
+            Assert.IsEmpty(_server.Keyframes);
+        }
+
+        // An account taken off the server's allowlist: whoami answers its token 403 (server/portal_auth.ts), while the guard
+        // answers that token's uploads 401, which a large one never sees. The app hears of the 403 as of a 401: its own
+        // check (core's DeviceSignIn.HandleUnauthorized) drops the token and opens the sign-in.
+
+        [UnityTest]
+        public IEnumerator AnAccountTheServerNoLongerTakes_EndsAScanUploadCutOffTwice_AsA401Does()
+        {
+            _server.RequiredToken = "session-token-for-tests";
+            _server.RefuseWith = MockScanServer.Refusal.Dropped;
+            _server.NotAllowedToken = _token = "token-of-an-account-taken-off-the-list";
+            ScanServerClient client = Client();
+            ApiResult uploaded = default;
+            yield return client.UploadScan(Glb, "not-allowed.glb", "{}", (r, _) => uploaded = r, "sess-test-1");
+
+            Assert.AreEqual(403, uploaded.Status, uploaded.Describe());
+            Assert.AreEqual(1, _unauthorized, "the app hears of the refusal once, and asks for the sign-in");
+            Assert.AreEqual("Bearer token-of-an-account-taken-off-the-list",
+                            _server.Authorizations.Single(p => p.Key == "GET " + ScanServer.WhoAmIPath).Value);
+            CollectionAssert.DoesNotContain(After("GET " + ScanServer.WhoAmIPath), "POST /upload-scan", "no third attempt");
+            Assert.IsEmpty(_server.Uploads);
+        }
+
+        [UnityTest]
+        public IEnumerator AnAccountTheServerNoLongerTakes_EndsAKeyframeCutOffTwice_AsA401Does()
+        {
+            _server.RequiredToken = _token = "session-token-for-tests";
+            ScanServerClient client = Client();
+            string session = null;
+            yield return client.CreateSession((r, id) => session = id);
+            Assert.IsNotNull(session);
+
+            _server.RefuseWith = MockScanServer.Refusal.Dropped;
+            _server.NotAllowedToken = _token = "token-of-an-account-taken-off-the-list";
+            ApiResult keyframe = default;
+            yield return client.UploadKeyframe(session, 0, Jpeg, "{\"index\":0}", r => keyframe = r);
+            Assert.AreEqual(403, keyframe.Status, keyframe.Describe());
+            Assert.AreEqual(1, _unauthorized, "the app hears of the refusal once, and asks for the sign-in");
+            Assert.AreEqual(1, Count("GET " + ScanServer.WhoAmIPath));
+            CollectionAssert.DoesNotContain(After("GET " + ScanServer.WhoAmIPath), "POST /sessions/" + session + "/keyframes", "no third attempt");
+            Assert.IsEmpty(_server.Keyframes);
+        }
+
+        // Consent withdrawn (or Stop's drain run out) while an upload's sign-in check is out: CancelUploads aborts the
+        // check, and the upload ends with its last attempt's own result. Nothing more is asked or reported, though whoami
+        // would have refused the token.
+
+        [UnityTest]
+        public IEnumerator AKeyframeCancelledWhileItsSignInCheckIsOut_AsksAndReportsNothingMore()
+        {
+            _server.RequiredToken = _token = "session-token-for-tests";
+            ScanServerClient client = Client();
+            string session = null;
+            yield return client.CreateSession((r, id) => session = id);
+            Assert.IsNotNull(session);
+
+            _server.RefuseWith = MockScanServer.Refusal.Dropped;
+            _token = "an-expired-token";
+            var cancel = new CancelDuringTheCheck(_server, client);
+            ApiResult keyframe = default;
+            yield return Alongside(client.UploadKeyframe(session, 0, Jpeg, "{\"index\":0}", r => { keyframe = r; cancel.Ended(); }), cancel.Step);
+
+            cancel.AssertEndedAtOnce();
+            Assert.AreEqual(0, keyframe.Status, "the cut-off attempt's own result: " + keyframe.Describe());
+            Assert.AreEqual(0, _unauthorized, "a cancelled upload reports nothing more");
+            Assert.AreEqual(0, Count("GET " + ScanServer.WhoAmIPath), "and asks nothing more");
+            CollectionAssert.DoesNotContain(After("GET " + ScanServer.SignInStatusPath), "POST /sessions/" + session + "/keyframes", "nor tries again");
+        }
+
+        [UnityTest]
+        public IEnumerator AScanUploadCancelledWhileItsSignInCheckIsOut_AsksAndReportsNothingMore()
+        {
+            _server.RequiredToken = "session-token-for-tests";
+            _server.RefuseWith = MockScanServer.Refusal.Dropped;
+            _token = "an-expired-token";
+            ScanServerClient client = Client();
+            var cancel = new CancelDuringTheCheck(_server, client);
+            ApiResult uploaded = default;
+            string stored = "unset";
+            yield return Alongside(client.UploadScan(Glb, "withdrawn.glb", "{}", (r, f) => { uploaded = r; stored = f; cancel.Ended(); }, "sess-test-1"),
+                                   cancel.Step);
+
+            cancel.AssertEndedAtOnce();
+            Assert.AreEqual(0, uploaded.Status, "the cut-off attempt's own result: " + uploaded.Describe());
+            Assert.IsNull(stored);
+            Assert.AreEqual(0, _unauthorized, "a cancelled upload reports nothing more");
+            Assert.AreEqual(0, Count("GET " + ScanServer.WhoAmIPath), "and asks nothing more");
+            CollectionAssert.DoesNotContain(After("GET " + ScanServer.SignInStatusPath), "POST /upload-scan", "nor tries again");
+            Assert.IsEmpty(_server.Uploads);
+        }
+
+        /// Holds the server's answer to an upload's sign-in check, and cancels the client's uploads once the check is held.
+        /// The server lets the held check go when it is disposed.
+        private sealed class CancelDuringTheCheck
+        {
+            private readonly MockScanServer _server;
+            private readonly ScanServerClient _client;
+            private float _cancelledAt = -1f;
+            private float _endedAt = -1f;
+
+            public CancelDuringTheCheck(MockScanServer server, ScanServerClient client)
+            {
+                _server = server;
+                _client = client;
+                server.HoldSignInChecks = true;
+            }
+
+            public void Step()
+            {
+                if (_cancelledAt >= 0f || _server.HeldSignInChecks == 0) return;
+                _cancelledAt = UnityEngine.Time.realtimeSinceStartup;
+                _client.CancelUploads();
+            }
+
+            public void Ended()
+            {
+                _endedAt = UnityEngine.Time.realtimeSinceStartup;
+            }
+
+            public void AssertEndedAtOnce()
+            {
+                Assert.GreaterOrEqual(_cancelledAt, 0f, "the upload was cancelled while its sign-in check was out");
+                Assert.GreaterOrEqual(_endedAt, _cancelledAt, "and ended after that");
+                Assert.Less(_endedAt - _cancelledAt, UploadPolicy.ControlTimeoutSeconds / 2f,
+                            "the check was aborted, not waited out to its timeout");
+            }
+        }
+
+        /// Runs <paramref name="routine"/> as a coroutine would, the routines it yields included, and calls
+        /// <paramref name="eachStep"/> before each of its steps and every frame it waits on a request: what the app's other
+        /// code does meanwhile, such as a withdrawal.
+        private static IEnumerator Alongside(IEnumerator routine, System.Action eachStep)
+        {
+            var nested = new Stack<IEnumerator>();
+            nested.Push(routine);
+            while (nested.Count > 0)
+            {
+                eachStep();
+                IEnumerator top = nested.Peek();
+                if (!top.MoveNext())
+                {
+                    nested.Pop();
+                    continue;
+                }
+                if (top.Current is IEnumerator inner)
+                {
+                    nested.Push(inner); // a nested routine, or a wait such as WaitForSecondsRealtime, stepped here
+                }
+                else if (top.Current is UnityEngine.AsyncOperation request)
+                {
+                    while (!request.isDone)
+                    {
+                        eachStep();
+                        yield return null;
+                    }
+                }
+                else
+                {
+                    yield return top.Current;
+                }
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator LostAnswers_WithAGoodSignIn_AreRetried_UnderOneKey()
+        {
+            _server.RequiredToken = _token = "session-token-for-tests";
+            _server.DropNextUploads(2);
+            ScanServerClient client = Client();
+            ApiResult uploaded = default;
+            string stored = null;
+            yield return client.UploadScan(Glb, "retried.glb", "{}", (r, f) => { uploaded = r; stored = f; }, "sess-test-1");
+
+            Assert.IsTrue(uploaded.Ok, uploaded.Describe());
+            Assert.IsNotNull(stored);
+            Assert.AreEqual(1, Count("GET " + ScanServer.WhoAmIPath), "asked once, after the second lost answer");
+            Assert.AreEqual(0, _unauthorized, "whoami took the token: nothing to sign in to");
+            string[] keys = _server.UploadKeys;
+            Assert.GreaterOrEqual(keys.Length, UploadPolicy.Attempts);
+            CollectionAssert.AreEqual(Enumerable.Repeat(ScanServer.UploadKey("sess-test-1", Glb), keys.Length), keys,
+                                      "every attempt names the same upload, so the server stores it once");
+            Assert.AreEqual(1, _server.Uploads.Length);
+        }
+
+        [UnityTest]
+        public IEnumerator LostAnswers_WithSignInOff_AskOnlyTheStatus()
+        {
+            _server.DropNextUploads(2);
+            ScanServerClient client = Client();
+            ApiResult uploaded = default;
+            yield return client.UploadScan(Glb, "retried.glb", "{}", (r, _) => uploaded = r);
+
+            Assert.IsTrue(uploaded.Ok, uploaded.Describe());
+            Assert.AreEqual(1, Count("GET " + ScanServer.SignInStatusPath));
+            Assert.AreEqual(0, Count("GET " + ScanServer.WhoAmIPath), "sign-in is off: there is no token to check");
+            string[] keys = _server.UploadKeys;
+            CollectionAssert.AreEqual(Enumerable.Repeat(ScanServer.UploadKey(null, Glb), keys.Length), keys);
+            StringAssert.StartsWith("no-session:", keys[0], "an upload without a session is named by its GLB alone");
         }
 
         [UnityTest]

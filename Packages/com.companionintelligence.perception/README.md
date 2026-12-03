@@ -10,6 +10,7 @@ across captures, and the scan extras v2 (a glTF `extras` block) with a v1 reader
 | `Runtime/Core` | `Companion.Perception` (no engine references) | `Geometry`, `Vocabulary`, `Tracking`, `Extras` (from companion-scan-unity #34), `Detection` (the `/detect` contract and the ray from a box into the room) and `Scene` (a session's extras document) |
 | `Runtime/Unity` | `Companion.Perception.Runtime` (Editor and Scan builds) | `DetectionClient`, `SceneProbe`, `PinView`, `DetectionPinner`, `TagIcons` |
 | `Tests/Editor` | `Companion.Perception.Tests` (EditMode, NUnit) | #34's 600 tests, and the detection tests |
+| `Tests/PlayMode` | `Companion.Perception.Tests.PlayMode` (PlayMode) | `DetectionPinnerFolderTests`: a scan's folder on the device, its upload to the capture package's `MockScanServer` |
 | `Tests~/DotNet` | (not imported by Unity) | Runs `Tests/Editor` with `dotnet`, outside Unity |
 | `Documentation~` | | `CONTRACT.md` and `scan-extras.v2.schema.json`, from #34 |
 
@@ -134,8 +135,20 @@ pinner wrote AR Foundation's pose and a centre of (0, 0) instead. The objects of
 the `consent` they gave.
 
 When it is the capture's finisher, `DetectionPinner` builds the scan with `ScanExport` from the tag book, the scene and
-the camera path, uploads it, keeps a copy in `scan-sessions/<session>/`, and writes `extras.json` there. A pin's card is
-a button: pressing it raises `PinSelected`, and the Scan app's panel renames, confirms or deletes the object. With
+the camera path, writes `extras.json` in `scan-sessions/<session>/`, keeps a copy of the scan there, and uploads it.
+From before the copy is written until an upload of the scan succeeds (the first, or one the Scan app sends again when
+a tag changes before the next scan starts), the folder holds a `not-uploaded` file
+(`SessionFolders.NotUploadedMarker`): after a failed upload the copy is the only one. Each time it writes a session's
+`extras.json`, `SessionFolders` deletes the folders of older scans past the newest `MaxSessions` (10) or last written
+more than `MaxAgeDays` (30) days ago. It never deletes the current session's folder, a PICO's `local-…` recording or a
+folder marked not uploaded, and a marked folder takes none of the 10 places. An app from before 2026-12-02 marked
+nothing and deleted nothing, so before the first deletion on a device `SessionFolders.MarkEarlierCopies` marks each
+folder it left that holds a `.glb` (its copy may be the only one) and writes `.not-uploaded-marks-v1` in
+`scan-sessions/`; until every such folder is marked, nothing is deleted. On an iPhone a scan's folder and files are
+kept out of iCloud and computer backups (iOS's no-backup flag) once the server has the scan, and kept in them while
+the folder is marked. `SessionFoldersTests` checks these rules, and `DetectionPinnerFolderTests` the order a scan
+takes them in, with its upload refused and taken. A pin's card is a button: pressing it raises `PinSelected`, and
+the Scan app's panel renames, confirms or deletes the object. With
 `holdToMove` (the Scan app sets it on phones and tablets), holding the card for a second (`PinDrag`) moves the pin: it
 follows the ray through the finger, with the finger's offset from the point kept, wherever `SceneProbe` meets the room,
 and the tag book takes the place where the finger lifts (`TagBook.Move`). The tap that would follow is swallowed, and
@@ -144,8 +157,10 @@ and the tag book takes the place where the finger lifts (`TagBook.Move`). The ta
 
 ## Running the tests
 
-In the Editor: Test Runner > EditMode > `Companion.Perception.Tests`. Outside Unity, with the .NET 8 SDK and a Unity
-6000.6 install (for its NUnit; Newtonsoft.Json 13.0.1 comes from NuGet):
+In the Editor: Test Runner > EditMode > `Companion.Perception.Tests`, and PlayMode >
+`Companion.Perception.Tests.PlayMode` (its tests are in the `iPhone` category, which `tools/gate.sh` runs; they keep
+the scans' folders in a temporary folder, `DetectionPinner.SessionsRootForTests`). Outside Unity, the EditMode tests
+only, with the .NET 8 SDK and a Unity 6000.6 install (for its NUnit; Newtonsoft.Json 13.0.1 comes from NuGet):
 
 ```
 Packages/com.companionintelligence.perception/Tests~/DotNet/run.sh [filter]

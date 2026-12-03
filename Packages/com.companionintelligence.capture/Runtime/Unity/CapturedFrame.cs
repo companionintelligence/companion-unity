@@ -45,8 +45,9 @@ namespace Companion.Capture
 
         /// The depth map of the moment this was taken, on a phone or tablet whose profile reads one
         /// (CaptureProfile.ArDepthImage); upright, so it lies over the JPEG. Null where there is none: a device without
-        /// depth, or a keyframe taken before ARCore had a depth image. Kept on the device, to place what the detector
-        /// finds in this picture.
+        /// depth, or a keyframe taken before the runtime had a depth image. Kept on the device, to place what the detector
+        /// finds in this picture; an iPhone or iPad with LiDAR also sends it with the keyframe (CaptureProfile.SendsArDepth),
+        /// as the keyframe's depth map.
         public FrameDepth Depth { get; set; }
 
         /// The pinhole to cast detection rays with: the frame's own, or one assumed from its field of view.

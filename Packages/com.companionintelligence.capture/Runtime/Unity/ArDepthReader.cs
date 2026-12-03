@@ -6,8 +6,10 @@ using UnityEngine.XR.ARSubsystems;
 
 namespace Companion.Capture
 {
-    /// A phone's or tablet's environment depth (ARCore, through AR Foundation's occlusion manager), read once per keyframe
-    /// while a scan records, so what the detector finds in that picture is placed from it (FrameDepth, DepthPlacement).
+    /// A phone's or tablet's environment depth (ARCore's, or ARKit's scene depth on an iPhone or iPad with LiDAR, through
+    /// AR Foundation's occlusion manager), read once per keyframe while a scan records, so what the detector finds in that
+    /// picture is placed from it (FrameDepth, DepthPlacement). An iPhone's also goes up with the keyframe
+    /// (CaptureProfile.SendsArDepth).
     ///
     /// - The occlusion manager runs only while a scan records (SetActive), so depth costs nothing the rest of the time.
     ///   Its occlusion preference is off: the depth is read, never drawn, so no pin or label is hidden behind it.
@@ -29,6 +31,7 @@ namespace Companion.Capture
 
         private readonly AROcclusionManager _manager;
         private readonly bool _ownsManager;
+        private readonly string _source;
         private bool _active;
         private bool _loggedFirst;
         private int _asked;
@@ -37,18 +40,21 @@ namespace Companion.Capture
         private float _nextWarning;
         private byte[] _buffer = new byte[0];
 
-        private ArDepthReader(AROcclusionManager manager, bool ownsManager)
+        private ArDepthReader(AROcclusionManager manager, bool ownsManager, string source)
         {
             _manager = manager;
             _ownsManager = ownsManager;
+            _source = string.IsNullOrEmpty(source) ? FrameDepth.ArCoreSource : source;
         }
 
         /// Why the last Create gave no reader, or null.
         public static string WhyNotCreated { get; private set; }
 
         /// The reader for the rig camera <paramref name="camera"/>: its occlusion manager, added (disabled) when it has
-        /// none, asking for ARCore's depth with occlusion off. Null when there is no camera (WhyNotCreated says so).
-        public static ArDepthReader Create(Camera camera)
+        /// none, asking for the runtime's environment depth with occlusion off. <paramref name="source"/> names what
+        /// measures it in the maps it reads (CaptureProfile.ArDepthSource). Null when there is no camera (WhyNotCreated
+        /// says so).
+        public static ArDepthReader Create(Camera camera, string source = FrameDepth.ArCoreSource)
         {
             WhyNotCreated = camera == null ? "the rig has no camera" : null;
             if (WhyNotCreated != null)
@@ -66,7 +72,7 @@ namespace Companion.Capture
             }
             manager.requestedEnvironmentDepthMode = EnvironmentDepthMode.Fastest;
             manager.requestedOcclusionPreferenceMode = OcclusionPreferenceMode.NoOcclusion;
-            return new ArDepthReader(manager, owns);
+            return new ArDepthReader(manager, owns, source);
         }
 
         /// Whether the reader is running (a scan is recording).
@@ -146,7 +152,7 @@ namespace Companion.Capture
                 ushort[] map = Map(image, out string why);
                 if (map == null) return Missing(why);
 
-                var depth = new FrameDepth(image.width, image.height, map, FrameDepth.ArCoreSource, image.timestamp > 0 ? image.timestamp : (double?)null)
+                var depth = new FrameDepth(image.width, image.height, map, _source, image.timestamp > 0 ? image.timestamp : (double?)null)
                     .Turned(rotationDegrees);
                 if (!_loggedFirst)
                 {

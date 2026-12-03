@@ -46,12 +46,22 @@ namespace Companion.Capture
     ///
     /// Every request but /health carries `Authorization: Bearer <token>` while there is a token: the app's Companion
     /// Account session on this server (core's CompanionAccount), read at each request, so a sign-in during a scan reaches
-    /// its next keyframe. A 401 is reported through Unauthorized, so the app can offer the sign-in.
+    /// its next keyframe. A 401 is reported through Unauthorized, so the app can offer the sign-in. An upload whose
+    /// attempts get no response twice in a row asks the server whether the sign-in is what is missing
+    /// (UploadPolicy.ShouldCheckSignIn): with sign-in on, the server refuses before it reads the body and cuts a large one
+    /// off, so the 401 itself never arrives. A refusal there (whoami's 401, or its 403 for an account the server no longer
+    /// takes) ends the upload and is reported through Unauthorized too.
     public sealed class ScanServerClient
     {
         private readonly EndpointCheck _endpoint;
         private readonly Func<string> _bearerToken;
         private UnityWebRequest _inflight;
+        /// The scan upload in flight (UploadScan), apart from the keyframes': CancelUploads lets it finish once its body is out.
+        private UnityWebRequest _scanUpload;
+        /// Every keyframe upload and sign-in check on its way (each names itself in _inflight as it is sent: Send lists
+        /// it), so CancelUploads aborts each. Two keyframes can overlap on one client, one kept on the device and the
+        /// scan's next, say, and _inflight names only the last of them. The scan upload is not listed: it is _scanUpload.
+        private readonly List<UnityWebRequestAsyncOperation> _uploads = new List<UnityWebRequestAsyncOperation>();
         private int _cancelGeneration;
         private int _requestsInFlight;
 
@@ -70,7 +80,8 @@ namespace Companion.Capture
             _bearerToken = bearerToken ?? (() => "");
         }
 
-        /// Raised when the server answers a request with 401 (on the main thread), before the request's own callback.
+        /// Raised when the server answers a request with 401, or an upload's sign-in check finds the token refused (whoami's
+        /// 401 or 403), on the main thread, before the request's own callback. Not raised for an upload cancelled meanwhile.
         public event Action<ApiResult> Unauthorized;
 
         public bool IsUsable => _endpoint.IsUsable;
@@ -80,6 +91,10 @@ namespace Companion.Capture
         /// Requests this client has sent that have not ended yet (answered, failed or aborted), on any route and whichever
         /// code sent them. ScanCapture asks iOS for background time when the app leaves while its clients have any.
         public int RequestsInFlight => _requestsInFlight;
+
+        /// A number that changes with the token the requests carry (a sign-in, a sign-out, another account), without
+        /// keeping the token: ScanCapture holds the keyframes a sign-in refused until it changes.
+        internal int TokenStamp => (_bearerToken() ?? "").GetHashCode();
 
         /// POST /sessions with an empty JSON body, as the web client sends it. Calls back with the new session id.
         public IEnumerator CreateSession(Action<ApiResult, string> done)
@@ -91,9 +106,9 @@ namespace Companion.Capture
             }
             using (var request = new UnityWebRequest(url, UnityWebRequest.kHttpVerbPOST))
             {
-                request.uploadHandler = new UploadHandlerRaw(Encoding.UTF8.GetBytes("{}"));
+                request.uploadHandler = new UploadHandlerRaw(Encoding.UTF8.GetBytes(ScanServer.CreateSessionJson));
                 request.downloadHandler = new DownloadHandlerBuffer();
-                request.SetRequestHeader("Content-Type", "application/json");
+                request.SetRequestHeader("Content-Type", ScanServer.JsonContentType);
                 request.timeout = UploadPolicy.ControlTimeoutSeconds;
                 Authorize(request);
                 yield return Send(request);
@@ -124,14 +139,15 @@ namespace Companion.Capture
             }
             int generation = _cancelGeneration;
             ApiResult result = default;
+            int noResponses = 0;
             for (int attempt = 0; attempt < UploadPolicy.Attempts; attempt++)
             {
                 var form = new List<IMultipartFormSection>
                 {
-                    new MultipartFormFileSection("image", jpeg, ScanServer.UploadFileName(index), "image/jpeg"),
-                    new MultipartFormDataSection("meta", metaJson),
+                    new MultipartFormFileSection(ScanServer.ImagePart, jpeg, ScanServer.UploadFileName(index), ScanServer.JpegType),
+                    new MultipartFormDataSection(ScanServer.MetaPart, metaJson),
                 };
-                if (depthPng != null) form.Add(new MultipartFormFileSection("depth", depthPng, ScanServer.DepthUploadFileName(index), "image/png"));
+                if (depthPng != null) form.Add(new MultipartFormFileSection(ScanServer.DepthPart, depthPng, ScanServer.DepthUploadFileName(index), ScanServer.PngType));
                 using (UnityWebRequest request = UnityWebRequest.Post(url, form))
                 {
                     request.timeout = UploadPolicy.UploadTimeoutSeconds;
@@ -143,6 +159,20 @@ namespace Companion.Capture
                 }
 
                 if (result.Ok || generation != _cancelGeneration || !UploadPolicy.IsRetryable(result.Status)) break;
+                noResponses = result.Status == 0 ? noResponses + 1 : 0;
+                if (UploadPolicy.ShouldCheckSignIn(noResponses))
+                {
+                    ApiResult refusal = default;
+                    yield return SignInRefusal(generation, r => refusal = r);
+                    // Cancelled while the check was out (consent withdrawn, or Stop's drain ran out): nothing more is
+                    // reported, whatever the check found.
+                    if (generation != _cancelGeneration) break;
+                    if (refusal.Status != 0)
+                    {
+                        result = SignInRefused(refusal);
+                        break;
+                    }
+                }
                 yield return new WaitForSecondsRealtime(UploadPolicy.BackoffSeconds(attempt));
                 if (generation != _cancelGeneration) break;
             }
@@ -170,7 +200,7 @@ namespace Companion.Capture
             {
                 request.uploadHandler = new UploadHandlerRaw(Encoding.UTF8.GetBytes(string.IsNullOrEmpty(bodyJson) ? "{}" : bodyJson));
                 request.downloadHandler = new DownloadHandlerBuffer();
-                request.SetRequestHeader("Content-Type", "application/json");
+                request.SetRequestHeader("Content-Type", ScanServer.JsonContentType);
                 request.timeout = UploadPolicy.ControlTimeoutSeconds;
                 Authorize(request);
                 yield return Send(request);
@@ -180,12 +210,16 @@ namespace Companion.Capture
             }
         }
 
-        /// Seconds the scan upload may take: a room mesh makes the GLB a few megabytes, which a slow tailnet hop needs time for.
-        public const int ScanUploadTimeoutSeconds = 180;
+        /// Seconds the scan upload may take (UploadPolicy.ScanUploadTimeoutSeconds).
+        public const int ScanUploadTimeoutSeconds = UploadPolicy.ScanUploadTimeoutSeconds;
 
         /// POST /upload-scan as multipart { file (the GLB), metadata (the sidecar JSON) }, as the web client sends a scan.
         /// Calls back with the result and the stored file name (null when the reply has none). Retried as a keyframe is.
-        public IEnumerator UploadScan(byte[] glb, string fileName, string metadataJson, Action<ApiResult, string> done)
+        /// CancelUploads stops the retries, but aborts the upload only while its body is still being sent. Every attempt
+        /// names the upload with the same Idempotency-Key (ScanServer.UploadKey, from <paramref name="sessionId"/> and the
+        /// GLB), so a retry of an upload whose reply was lost gets that reply and is not stored a second time.
+        public IEnumerator UploadScan(byte[] glb, string fileName, string metadataJson, Action<ApiResult, string> done,
+                                      string sessionId = null)
         {
             if (glb == null || glb.Length == 0)
             {
@@ -194,7 +228,7 @@ namespace Companion.Capture
             }
             if (glb.LongLength > ScanServer.MaxScanBytes)
             {
-                done(ApiResult.Refused("the GLB is larger than the server takes (" + glb.LongLength + " bytes)"), null);
+                done(ApiResult.Refused("the GLB is larger than the server takes (" + glb.LongLength + " bytes, at most " + ScanServer.MaxScanBytes + ")"), null);
                 yield break;
             }
             if (!TryUrl(ScanServer.UploadScanPath, out string url, out ApiResult refused))
@@ -202,25 +236,46 @@ namespace Companion.Capture
                 done(refused, null);
                 yield break;
             }
+            string key = ScanServer.UploadKey(sessionId, glb);
             int generation = _cancelGeneration;
             ApiResult result = default;
+            int noResponses = 0;
             for (int attempt = 0; attempt < UploadPolicy.Attempts; attempt++)
             {
                 var form = new List<IMultipartFormSection>
                 {
-                    new MultipartFormFileSection("file", glb, fileName, "model/gltf-binary"),
-                    new MultipartFormDataSection("metadata", metadataJson ?? "{}"),
+                    new MultipartFormFileSection(ScanServer.ScanFilePart, glb, fileName, ScanServer.GlbType),
+                    new MultipartFormDataSection(ScanServer.ScanMetadataPart, metadataJson ?? "{}"),
                 };
                 using (UnityWebRequest request = UnityWebRequest.Post(url, form))
                 {
                     request.timeout = ScanUploadTimeoutSeconds;
+                    request.SetRequestHeader(ScanServer.UploadKeyHeader, key);
                     Authorize(request);
-                    _inflight = request;
-                    yield return Send(request);
-                    _inflight = null;
+                    _scanUpload = request;
+                    UnityWebRequestAsyncOperation sending = Send(request);
+                    // Let go when the request ends, as RequestsInFlight is, whatever becomes of this coroutine.
+                    sending.completed += _ =>
+                    {
+                        if (_scanUpload == request) _scanUpload = null;
+                    };
+                    yield return sending;
+                    if (_scanUpload == request) _scanUpload = null; // before the request is disposed, whichever comes first
                     result = Seen(ApiResult.From(request));
                 }
                 if (result.Ok || generation != _cancelGeneration || !UploadPolicy.IsRetryable(result.Status)) break;
+                noResponses = result.Status == 0 ? noResponses + 1 : 0;
+                if (UploadPolicy.ShouldCheckSignIn(noResponses))
+                {
+                    ApiResult refusal = default;
+                    yield return SignInRefusal(generation, r => refusal = r);
+                    if (generation != _cancelGeneration) break; // cancelled while the check was out: nothing more is reported
+                    if (refusal.Status != 0)
+                    {
+                        result = SignInRefused(refusal);
+                        break;
+                    }
+                }
                 yield return new WaitForSecondsRealtime(UploadPolicy.BackoffSeconds(attempt));
                 if (generation != _cancelGeneration) break;
             }
@@ -233,7 +288,9 @@ namespace Companion.Capture
             done(result, stored);
         }
 
-        /// DELETE /scans/:filename: the uploaded scan, its sidecar and the sessions only it names. 404 means already gone.
+        /// DELETE /scans/:filename: the uploaded scan, its sidecar and the sessions only it names. 404 means already gone;
+        /// 202 that a job still works on the scan, and the server deletes it once that job has ended (asked again, 202 until
+        /// then and 404 after). Ok is true for both 200 and 202: PendingWithdrawalStore.Verdict tells them apart.
         public IEnumerator DeleteScan(string filename, Action<ApiResult> done)
         {
             if (!TryUrl(ScanServer.ScanPath(filename), out string url, out ApiResult refused))
@@ -244,7 +301,7 @@ namespace Companion.Capture
             using (var request = new UnityWebRequest(url, UnityWebRequest.kHttpVerbDELETE))
             {
                 request.downloadHandler = new DownloadHandlerBuffer();
-                request.timeout = UploadPolicy.ControlTimeoutSeconds;
+                request.timeout = UploadPolicy.DeleteTimeoutSeconds;
                 Authorize(request);
                 yield return Send(request);
                 done(Seen(ApiResult.From(request)));
@@ -267,7 +324,7 @@ namespace Companion.Capture
                 done(refused);
                 yield break;
             }
-            var form = new List<IMultipartFormSection> { new MultipartFormFileSection("image", jpeg, fileName, "image/jpeg") };
+            var form = new List<IMultipartFormSection> { new MultipartFormFileSection(ScanServer.ImagePart, jpeg, fileName, ScanServer.JpegType) };
             if (fields != null)
             {
                 foreach (KeyValuePair<string, string> field in fields)
@@ -284,10 +341,15 @@ namespace Companion.Capture
             }
         }
 
-        /// DELETE /sessions/:id, which removes that session's frames: the consent withdrawal. 404 means already gone.
-        public IEnumerator DeleteSession(string sessionId, Action<ApiResult> done)
+        /// DELETE /sessions/:id, which removes that session's frames: the consent withdrawal. 404 means already gone; 202 that
+        /// a job still reads the frames, and the server deletes them once it has ended (404 when asked after that). With
+        /// <paramref name="withScans"/> (ScanServer.WithScansQuery) the server deletes every scan made from the session too, as
+        /// DELETE /scans/:filename would, the one whose sidecar names the session among them: so a scan stored after its
+        /// upload's reply was lost goes as well. It answers 202 then also while such a scan is still being stored, 200 when
+        /// it deleted something and 404 when nothing was there.
+        public IEnumerator DeleteSession(string sessionId, Action<ApiResult> done, bool withScans = false)
         {
-            if (!TryUrl(ScanServer.SessionPath(sessionId), out string url, out ApiResult refused))
+            if (!TryUrl(ScanServer.SessionPath(sessionId) + (withScans ? ScanServer.WithScansQuery : ""), out string url, out ApiResult refused))
             {
                 done(refused);
                 yield break;
@@ -295,7 +357,7 @@ namespace Companion.Capture
             using (var request = new UnityWebRequest(url, UnityWebRequest.kHttpVerbDELETE))
             {
                 request.downloadHandler = new DownloadHandlerBuffer();
-                request.timeout = UploadPolicy.ControlTimeoutSeconds;
+                request.timeout = UploadPolicy.DeleteTimeoutSeconds;
                 Authorize(request);
                 yield return Send(request);
                 done(Seen(ApiResult.From(request)));
@@ -306,6 +368,13 @@ namespace Companion.Capture
         public IEnumerator ListSessions(Action<ApiResult> done)
         {
             yield return Get(ScanServer.SessionsPath, done);
+        }
+
+        /// GET /sessions/:id: one session record, as JSON text, with the indices of the keyframes it holds
+        /// (SessionKeyframes reads them).
+        public IEnumerator GetSession(string sessionId, Action<ApiResult> done)
+        {
+            yield return Get(ScanServer.SessionPath(sessionId), done);
         }
 
         /// GET /sessions/:id/keyframes/kf-NNNNN.jpg: one keyframe's JPEG, in the result's bytes callback.
@@ -343,12 +412,27 @@ namespace Companion.Capture
             }
         }
 
-        /// Aborts the upload in flight, and stops any upload from retrying. Used when consent is withdrawn.
+        /// Stops any upload from retrying, and aborts every keyframe upload in flight, and any sign-in check an upload has
+        /// out. Used when consent is withdrawn. The scan upload in flight is aborted only while its body is still being sent:
+        /// once the last byte is out, the server may store the scan under a name only its reply carries, so the reply is let
+        /// come (ScanUploadLanding), and the withdrawal deletes the scan by that name (review 2026-12-02, C-01).
         public void CancelUploads()
         {
             _cancelGeneration++;
-            if (_inflight != null) _inflight.Abort();
+            // Each upload still on its way, not only the last one sent: one that has ended may be disposed already.
+            foreach (UnityWebRequestAsyncOperation upload in _uploads.ToArray())
+            {
+                if (!upload.isDone) upload.webRequest.Abort();
+            }
+            if (_scanUpload != null && !BodySent(_scanUpload)) _scanUpload.Abort();
         }
+
+        /// True while a scan upload whose body is all sent waits for its reply: CancelUploads lets it finish.
+        public bool ScanUploadLanding => _scanUpload != null && BodySent(_scanUpload);
+
+        /// Whether the last byte of <paramref name="request"/>'s body is out: Unity's uploadProgress is -1 until it starts
+        /// sending, and 1 once it has sent it all.
+        private static bool BodySent(UnityWebRequest request) => request.uploadProgress >= 1f;
 
         private IEnumerator Get(string path, Action<ApiResult> done)
         {
@@ -364,6 +448,55 @@ namespace Companion.Capture
                 yield return Send(request);
                 done(Seen(ApiResult.From(request)));
             }
+        }
+
+        /// Asks the server whether an upload that got no response was refused for want of a sign-in: `/authenticate/status`
+        /// (open) says whether sign-in is on, and then `/authenticate/whoami` whether this client's token is good. Calls back
+        /// with the whoami answer when it refuses the token (UploadPolicy.IsSignInRefusal), and with no status (0)
+        /// otherwise: sign-in off, a good token, or no answer, all of which leave the upload to its own retries. An upload
+        /// cancelled since it began (<paramref name="generation"/>) asks nothing more: CancelUploads aborts the question
+        /// out, as it does an upload.
+        private IEnumerator SignInRefusal(int generation, Action<ApiResult> done)
+        {
+            ApiResult status = default;
+            yield return Ask(ScanServer.SignInStatusPath, false, r => status = r);
+            if (generation != _cancelGeneration || !status.Ok || !ScanServer.TryParseSignInStatus(status.Body, out bool signInOn) || !signInOn)
+            {
+                done(default);
+                yield break;
+            }
+            ApiResult whoAmI = default;
+            yield return Ask(ScanServer.WhoAmIPath, true, r => whoAmI = r);
+            done(UploadPolicy.IsSignInRefusal(whoAmI.Status) ? whoAmI : default);
+        }
+
+        /// A GET for the sign-in check, which reports nothing through Unauthorized itself: the upload that asked does. It is
+        /// the request in flight while it is out, so CancelUploads aborts it.
+        private IEnumerator Ask(string path, bool authorize, Action<ApiResult> done)
+        {
+            if (!TryUrl(path, out string url, out ApiResult refused))
+            {
+                done(refused);
+                yield break;
+            }
+            using (UnityWebRequest request = UnityWebRequest.Get(url))
+            {
+                request.timeout = UploadPolicy.ControlTimeoutSeconds;
+                if (authorize) Authorize(request);
+                _inflight = request;
+                yield return Send(request);
+                if (_inflight == request) _inflight = null;
+                done(ApiResult.From(request));
+            }
+        }
+
+        /// The sign-in check refused the token: reported through Unauthorized whether whoami said 401 or 403 (an account
+        /// taken off the server's allowlist, whose uploads its guard answers with 401: server/portal_auth.ts). The app's
+        /// own check then drops the token and opens the sign-in (core's DeviceSignIn.HandleUnauthorized).
+        private ApiResult SignInRefused(ApiResult refusal)
+        {
+            Unauthorized?.Invoke(refusal);
+            return refusal;
         }
 
         private bool TryUrl(string path, out string url, out ApiResult refused)
@@ -383,12 +516,19 @@ namespace Companion.Capture
         }
 
         /// Sends <paramref name="request"/>, counted in RequestsInFlight until it ends. The count follows the request's own
-        /// completion, so a request whose coroutine was stopped still leaves it when it ends.
+        /// completion, so a request whose coroutine was stopped still leaves it when it ends. An upload (the request
+        /// _inflight names as it is sent) is listed in _uploads until it ends, the same way.
         private UnityWebRequestAsyncOperation Send(UnityWebRequest request)
         {
             UnityWebRequestAsyncOperation sending = request.SendWebRequest();
             _requestsInFlight++;
-            sending.completed += _ => _requestsInFlight--;
+            bool upload = request == _inflight;
+            if (upload) _uploads.Add(sending);
+            sending.completed += _ =>
+            {
+                _requestsInFlight--;
+                if (upload) _uploads.Remove(sending);
+            };
             return sending;
         }
 

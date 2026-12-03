@@ -1,4 +1,8 @@
 using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
 
 namespace Companion.Capture
 {
@@ -7,13 +11,19 @@ namespace Companion.Capture
     /// | Call | Body | Reply |
     /// |---|---|---|
     /// | `POST /sessions` | none | `201` with the session record, whose `sessionId` the client keeps |
-    /// | `POST /sessions/:id/keyframes` | multipart `image` (JPEG file) and `meta` (JSON text), and on a Quest the `depth` file (16-bit PNG) that `meta.depth` describes | `{ ok, index }`, plus `depth` or `depthDropped` |
+    /// | `POST /sessions/:id/keyframes` | multipart `image` (JPEG file) and `meta` (JSON text), and from a Quest 3, an Aura or an iPhone with LiDAR the `depth` file (16-bit PNG) that `meta.depth` describes | `{ ok, index }`, plus `depth` or `depthDropped` |
     /// | `POST /sessions/:id/finalize` | JSON `{}` | the session record, with `finalizedAt` and `keyframeCount` |
-    /// | `DELETE /sessions/:id` | none | removes that session's frames; `404` once gone |
+    /// | `DELETE /sessions/:id`, `?withScans=1` for a withdrawal | none | removes that session's frames, and with `withScans` every scan made from it; `202` while a job still uses them, `404` once gone |
     /// | `GET /sessions` | none | every session record (the macOS viewer's list) |
+    /// | `GET /sessions/:id` | none | one session record, with `keyframeIndices`: the frames it holds |
     /// | `GET /sessions/:id/keyframes/kf-NNNNN.jpg` | none | one keyframe JPEG |
-    /// | `POST /upload-scan` | multipart `file` (the scan GLB) and `metadata` (the sidecar JSON) | `{ filename, size, job }` |
-    /// | `DELETE /scans/:filename` | none | removes the scan, its sidecar and the sessions only it names |
+    /// | `POST /upload-scan` | multipart `file` (the scan GLB) and `metadata` (the sidecar JSON), named by an `Idempotency-Key` header | `{ filename, size, job }` |
+    /// | `DELETE /scans/:filename` | none | removes the scan, its sidecar and the sessions only it names; `202` while a job still uses it, `404` once gone |
+    /// | `GET /authenticate/status` | none | `{ enabled }`: whether sign-in is on (open) |
+    /// | `GET /authenticate/whoami` | none | who the bearer token signs in, or `401` |
+    ///
+    /// Companion-Scan keeps these calls as data in tests/fixtures/scan-contract, which tools/sync-scan-contract.sh copies
+    /// to Tests/Fixtures~/scan-contract; Tests/Editor/ScanContractTests.cs builds each request here against it.
     ///
     /// A scan reaches the Spatial Editor as a GLB and its sidecar through `/upload-scan`; finalize then names that GLB
     /// (`glbFilename`) with the counts, as the web client's stream does.
@@ -23,14 +33,81 @@ namespace Companion.Capture
     /// whose cleartext policy keeps a release build on HTTPS.
     public static class ScanServer
     {
+        /// The version of the Scan contract (the fixtures' README) this code is written to.
+        public const int ContractVersion = 1;
+
         /// The server refuses an index at or past this (server/main.ts, MAX_KEYFRAMES_PER_SESSION).
         public const int MaxKeyframesPerSession = 2000;
 
-        /// The server refuses a scan GLB above this (server/main.ts, UPLOAD_MAX_SCAN_BYTES: 300 MB).
-        public const long MaxScanBytes = 300L * 1024 * 1024;
+        /// The server refuses an `/upload-scan` body above this many bytes (server/main.ts, UPLOAD_MAX_SCAN_BYTES): the GLB,
+        /// the sidecar and the form around them together.
+        public const long UploadMaxBytes = 300_000_000L;
+
+        /// What an upload leaves for its sidecar and the form: the server reads a sidecar up to 8,000,000 characters.
+        public const long MetadataRoomBytes = 10_000_000L;
+
+        /// The largest scan GLB the client sends: the server's cap less the sidecar's room.
+        public const long MaxScanBytes = UploadMaxBytes - MetadataRoomBytes;
 
         public const string SessionsPath = "/sessions";
         public const string UploadScanPath = "/upload-scan";
+        /// `GET /authenticate/status`: `{ enabled }`, open on every install.
+        public const string SignInStatusPath = "/authenticate/status";
+        /// `GET /authenticate/whoami`: `{ sub, email, name, via }` for the bearer token's account, 401 without a valid one.
+        public const string WhoAmIPath = "/authenticate/whoami";
+
+        /// The body of `POST /sessions`, as the web client sends it.
+        public const string CreateSessionJson = "{}";
+
+        /// The type a JSON body goes with (the contract's `request.headers`): the server answers 415 to a body that is not
+        /// blank and is sent as anything else.
+        public const string JsonContentType = "application/json";
+
+        /// The query that asks `DELETE /sessions/:id` to delete every scan made from the session too (the contract's
+        /// `request.query` in withdrawal.json).
+        public const string WithScansQuery = "?withScans=1";
+
+        /// The multipart parts: a keyframe's `image`, `meta` and `depth` (and /infer's `image`), and a scan's `file` and `metadata`.
+        public const string ImagePart = "image";
+        public const string MetaPart = "meta";
+        public const string DepthPart = "depth";
+        public const string ScanFilePart = "file";
+        public const string ScanMetadataPart = "metadata";
+        public const string JpegType = "image/jpeg";
+        public const string PngType = "image/png";
+        public const string GlbType = "model/gltf-binary";
+
+        /// The header an upload is named by, so that the server answers a repeat of one it stored with that upload's reply
+        /// and stores nothing (Companion-Scan server/scan_upload_replay.ts).
+        public const string UploadKeyHeader = "Idempotency-Key";
+
+        /// The key of one scan upload: its session id (`no-session` without a usable one), a colon, and the SHA-256 of the
+        /// GLB in lowercase hex. Every attempt of one upload sends the same key; the server also hashes the bytes, so the
+        /// same key with other bytes is another upload.
+        public static string UploadKey(string sessionId, byte[] glb)
+        {
+            if (glb == null) throw new ArgumentNullException(nameof(glb));
+            string session = IsKeyText(sessionId) ? sessionId : "no-session";
+            byte[] hash;
+            using (SHA256 sha = SHA256.Create()) hash = sha.ComputeHash(glb);
+            var sb = new StringBuilder(session.Length + 1 + hash.Length * 2);
+            sb.Append(session).Append(':');
+            foreach (byte b in hash) sb.Append(b.ToString("x2", CultureInfo.InvariantCulture));
+            return sb.ToString();
+        }
+
+        /// Printable ASCII without spaces, and short enough that the whole key stays within the server's 200 characters
+        /// (the contract's uploadKeyMaxChars): the server ignores a key of anything else.
+        private static bool IsKeyText(string text)
+        {
+            if (string.IsNullOrEmpty(text) || text.Length > 128) return false;
+            foreach (char c in text)
+            {
+                if (c < '!' || c > '~') return false;
+            }
+            return true;
+        }
+
         /// <summary>
         /// `GET /health`: `{ status, model, modelReady, mode, engineLoadState, uptimeMs, … }`. Open on every install (never
         /// behind the sign-in guard) and cheap, so the app reads it to show whether the server is reachable.
@@ -69,6 +146,46 @@ namespace Companion.Capture
             }
             sb.Append('}');
             return sb.ToString();
+        }
+
+        /// The model and the vision engine's state (`loading`, `ready` or `failed`) of a `GET /health` reply; false when the
+        /// reply is not the Scan server's health (no `status: "ok"`). A missing model or state reads as "".
+        public static bool TryParseHealth(string replyJson, out string model, out string engineLoadState)
+        {
+            model = "";
+            engineLoadState = "";
+            if (!JsonText.TryParse(replyJson, out object parsed, out _) || !(parsed is Dictionary<string, object> health)) return false;
+            if (!health.TryGetValue("status", out object status) || !"ok".Equals(status)) return false;
+            if (health.TryGetValue("model", out object m) && m is string modelText) model = modelText;
+            if (health.TryGetValue("engineLoadState", out object e) && e is string state) engineLoadState = state;
+            return true;
+        }
+
+        /// Whether sign-in is on, from a `GET /authenticate/status` reply; false when the reply has no boolean `enabled`.
+        public static bool TryParseSignInStatus(string replyJson, out bool enabled)
+        {
+            enabled = false;
+            if (!JsonText.TryParse(replyJson, out object parsed, out _) || !(parsed is Dictionary<string, object> reply)) return false;
+            if (!reply.TryGetValue("enabled", out object value) || !(value is bool on)) return false;
+            enabled = on;
+            return true;
+        }
+
+        /// The keyframe indices a `GET /sessions/:id` reply says the session holds, ascending and without repeats; false when
+        /// it lists none (a server older than contract version 1). Anything in the list that is not an index is passed over.
+        public static bool TryParseKeyframeIndices(string replyJson, out int[] indices)
+        {
+            indices = null;
+            if (!JsonText.TryParse(replyJson, out object parsed, out _) || !(parsed is Dictionary<string, object> session)) return false;
+            if (!session.TryGetValue("keyframeIndices", out object value) || !(value is List<object> list)) return false;
+            var found = new SortedSet<int>();
+            foreach (object item in list)
+            {
+                if (item is double d && d >= 0 && d < MaxKeyframesPerSession && Math.Floor(d) == d) found.Add((int)d);
+            }
+            indices = new int[found.Count];
+            found.CopyTo(indices);
+            return true;
         }
 
         /// The stored file name of an `/upload-scan` reply; false when the reply has none (the wrong server, or a failure page).

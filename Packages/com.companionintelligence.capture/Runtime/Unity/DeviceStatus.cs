@@ -1,16 +1,33 @@
+#if UNITY_IOS && !UNITY_EDITOR
+#define COMPANION_CAPTURE_IOS
+#endif
 using System;
+using System.Runtime.InteropServices;
 using UnityEngine;
 
 namespace Companion.Capture
 {
     /// The device's battery and heat, as a keyframe record and the device snapshot carry them. The battery comes from
-    /// Unity (SystemInfo); the thermal status and headroom from Android's PowerManager over JNI (API 29 and 30; a Quest
-    /// 3 runs API 32 or later), only while ReadsThermalState is set. Each value is read at most every RefreshSeconds, so
-    /// a keyframe costs no JNI call.
+    /// Unity (SystemInfo). The thermal state is read only while ReadsThermalState is set (the capture profile says so:
+    /// the Android devices and the iPhone). On Android the thermal status and headroom come from PowerManager over JNI
+    /// (API 29 and 30; a Quest 3 runs API 32 or later). On iOS the thermal state comes from the capture package's plug-in
+    /// (Plugins/iOS/CompanionCapture.mm), put on Android's scale (ThermalScale.FromIos); iOS gives no headroom. Each value
+    /// is read at most every RefreshSeconds, so a keyframe costs no call to the system.
+    ///
+    /// Elsewhere (the Editor, a desktop player) a stand-in answers for the plug-in. It reads nothing unless a test sets
+    /// ThermalStateForTests.
     public static class DeviceStatus
     {
         /// How long a reading stays fresh.
         public const float RefreshSeconds = 10f;
+
+#if COMPANION_CAPTURE_IOS
+        [DllImport("__Internal")] private static extern int CompanionCapture_ThermalState();
+#else
+        /// Tests only: the thermal state the stand-in gives, as iOS numbers it (0 nominal to 3 critical). -1 gives none.
+        internal static int ThermalStateForTests = -1;
+        private static int CompanionCapture_ThermalState() => ThermalStateForTests;
+#endif
 
         private static float _readAt = float.NegativeInfinity;
         private static bool _readsThermalState;
@@ -19,10 +36,10 @@ namespace Companion.Capture
         private static int? _thermalStatus;
         private static double? _thermalHeadroom;
 
-        /// True when the thermal state is read: ScanCapture.Configure sets it from the capture profile
-        /// (CaptureProfile.ThermalState), and until then it is false. Reading the thermal state on another platform (an
-        /// iPhone's) means setting ThermalState in that device's profile, which changes the Scan app's consent words for
-        /// it and so needs a new ScanConsent.CopyVersion.
+        /// True when the thermal state is read, on Android and on iOS alike: ScanCapture.Configure sets it from the capture
+        /// profile (CaptureProfile.ThermalState), and until then it is false. Reading the thermal state on another device
+        /// means setting ThermalState in that device's profile, which changes the Scan app's consent words for it and so
+        /// needs a new ScanConsent.CopyVersion (the iPhone's came with CopyVersion 4).
         public static bool ReadsThermalState
         {
             get => _readsThermalState;
@@ -54,7 +71,9 @@ namespace Companion.Capture
             }
         }
 
-        /// Android's PowerManager.getCurrentThermalStatus(): 0 none, 1 light, 2 moderate, 3 severe, 4 critical, 5 emergency, 6 shutdown.
+        /// The thermal status on Android's scale (ThermalScale): 0 none, 1 light, 2 moderate, 3 severe, 4 critical,
+        /// 5 emergency, 6 shutdown. Android's PowerManager.getCurrentThermalStatus(), or iOS's thermal state put on that
+        /// scale. Null where the device does not say.
         public static int? ThermalStatus
         {
             get
@@ -64,7 +83,8 @@ namespace Companion.Capture
             }
         }
 
-        /// PowerManager.getThermalHeadroom(10 s ahead): 1.0 is where throttling starts; null when the device does not say.
+        /// PowerManager.getThermalHeadroom(10 s ahead): 1.0 is where throttling starts; null when the device does not say
+        /// (always on iOS).
         public static double? ThermalHeadroom
         {
             get
@@ -74,21 +94,8 @@ namespace Companion.Capture
             }
         }
 
-        /// The name a record uses for a thermal status.
-        public static string ThermalStatusName(int status)
-        {
-            switch (status)
-            {
-                case 0: return "none";
-                case 1: return "light";
-                case 2: return "moderate";
-                case 3: return "severe";
-                case 4: return "critical";
-                case 5: return "emergency";
-                case 6: return "shutdown";
-                default: return "unknown";
-            }
-        }
+        /// The name a record uses for a thermal status (ThermalScale.Name).
+        public static string ThermalStatusName(int status) => ThermalScale.Name(status);
 
         /// Fills a keyframe context's battery and thermal fields.
         public static KeyframeContext Apply(KeyframeContext context)
@@ -144,7 +151,17 @@ namespace Companion.Capture
                 _thermalHeadroom = null;
                 Debug.LogWarning("[scan] the thermal status could not be read: " + e.Message);
             }
+#else
+            // iOS's thermal state through the plug-in, or the stand-in's elsewhere.
+            _thermalStatus = ThermalScale.FromIos(CompanionCapture_ThermalState());
+            _thermalHeadroom = null;
 #endif
+        }
+
+        /// Tests only: the next read asks the system (or the stand-in) again, whenever the last one was.
+        internal static void RefreshNowForTests()
+        {
+            _readAt = float.NegativeInfinity;
         }
     }
 }

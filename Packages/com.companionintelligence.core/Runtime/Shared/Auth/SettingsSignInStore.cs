@@ -15,7 +15,9 @@ namespace Companion.Core.Auth
     /// <para>The session is <c>{"token","email","name"}</c>, plus <c>refresh_token</c>, <c>expires_at_ms</c> (Unix ms) and
     /// <c>scope</c> when the session has them (a CI Portal sign-in). A session kept before those existed reads back as
     /// it was.</para>
-    /// <para>PlayerPrefs is plain text in the app's private storage, not a secure store; see the package README.</para>
+    /// <para>PlayerPrefs is plain text in the app's private storage, not a secure store. On an iPhone the apps keep the
+    /// session in the Keychain instead (<see cref="KeychainSignInStore"/>, chosen by <see cref="SignInStores"/>), and this
+    /// store holds only the rest; see the package README.</para>
     /// </summary>
     public sealed class SettingsSignInStore : ISignInStore
     {
@@ -65,38 +67,64 @@ namespace Companion.Core.Auth
             return server.Scheme + "://" + server.HostForUrl + (server.IsDefaultPort ? string.Empty : ":" + server.Port.ToString(CultureInfo.InvariantCulture));
         }
 
-        private ISettingsStore Settings => _settings ?? ConfigOverrides.Store;
+        /// <summary>The settings store as it is now: the one given, or <see cref="ConfigOverrides.Store"/>.</summary>
+        internal ISettingsStore Settings => _settings ?? ConfigOverrides.Store;
+
+        /// <summary>The session's key: <c>Companion.Account.&lt;client id&gt;.&lt;escaped origin&gt;.Session</c>.</summary>
+        internal string SessionKey => Key + ".Session";
+
+        /// <summary>
+        /// The client id and origin of a session's key (<see cref="SessionKey"/>), when <paramref name="key"/> is one this
+        /// store would write for a client id without dots (as <see cref="DeviceClientIds"/> are); false for any other key.
+        /// </summary>
+        internal static bool TryReadSessionKey(string key, out string clientId, out string origin)
+        {
+            clientId = origin = null;
+            const string end = ".Session";
+            if (key == null || !key.StartsWith(KeyPrefix, StringComparison.Ordinal) || !key.EndsWith(end, StringComparison.Ordinal)) return false;
+            string middle = key.Substring(KeyPrefix.Length, Math.Max(0, key.Length - KeyPrefix.Length - end.Length));
+            int dot = middle.IndexOf('.');
+            if (dot <= 0 || dot == middle.Length - 1) return false;
+            string id = middle.Substring(0, dot), unescaped = Uri.UnescapeDataString(middle.Substring(dot + 1));
+            if (string.IsNullOrWhiteSpace(id) || unescaped.IndexOf("://", StringComparison.Ordinal) <= 0) return false;
+            if (new SettingsSignInStore(null, id, unescaped).SessionKey != key) return false;
+            clientId = id;
+            origin = unescaped;
+            return true;
+        }
 
         public ShellSession Session
         {
-            get
-            {
-                string json = Settings.GetString(Key + ".Session");
-                if (string.IsNullOrEmpty(json) || !MiniJson.TryGetString(json, "token", out string token) || string.IsNullOrEmpty(token)) return null;
-                MiniJson.TryGetString(json, "email", out string email);
-                MiniJson.TryGetString(json, "name", out string name);
-                MiniJson.TryGetString(json, "refresh_token", out string refreshToken);
-                MiniJson.TryGetString(json, "expires_at_ms", out string expiresAt);
-                MiniJson.TryGetString(json, "scope", out string scope);
-                long.TryParse(expiresAt, NumberStyles.Integer, CultureInfo.InvariantCulture, out long expiresAtUnixMs);
-                return new ShellSession
-                {
-                    token = token,
-                    server = Origin,
-                    email = email,
-                    name = name,
-                    refreshToken = string.IsNullOrEmpty(refreshToken) ? null : refreshToken,
-                    expiresAtUnixMs = Math.Max(0, expiresAtUnixMs),
-                    scope = string.IsNullOrEmpty(scope) ? null : scope,
-                };
-            }
+            get => ReadSession(Settings.GetString(SessionKey), Origin);
             set
             {
                 ISettingsStore settings = Settings;
-                if (value == null || string.IsNullOrEmpty(value.token)) settings.DeleteKey(Key + ".Session");
-                else settings.SetString(Key + ".Session", SessionJson(value));
+                if (value == null || string.IsNullOrEmpty(value.token)) settings.DeleteKey(SessionKey);
+                else settings.SetString(SessionKey, SessionJson(value));
                 settings.Save();
             }
+        }
+
+        /// <summary>A session as kept (<see cref="SessionJson"/>), for <paramref name="origin"/>; null when it holds no token.</summary>
+        internal static ShellSession ReadSession(string json, string origin)
+        {
+            if (string.IsNullOrEmpty(json) || !MiniJson.TryGetString(json, "token", out string token) || string.IsNullOrEmpty(token)) return null;
+            MiniJson.TryGetString(json, "email", out string email);
+            MiniJson.TryGetString(json, "name", out string name);
+            MiniJson.TryGetString(json, "refresh_token", out string refreshToken);
+            MiniJson.TryGetString(json, "expires_at_ms", out string expiresAt);
+            MiniJson.TryGetString(json, "scope", out string scope);
+            long.TryParse(expiresAt, NumberStyles.Integer, CultureInfo.InvariantCulture, out long expiresAtUnixMs);
+            return new ShellSession
+            {
+                token = token,
+                server = origin,
+                email = email,
+                name = name,
+                refreshToken = string.IsNullOrEmpty(refreshToken) ? null : refreshToken,
+                expiresAtUnixMs = Math.Max(0, expiresAtUnixMs),
+                scope = string.IsNullOrEmpty(scope) ? null : scope,
+            };
         }
 
         /// <summary>A session as kept: token, email and name always; refresh token, expiry and scope only when it has them.</summary>

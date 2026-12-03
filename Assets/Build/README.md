@@ -35,7 +35,7 @@ SDK levels, graphics API and activity; per product: the app id `com.companionint
 | pico4pro | PICO Integration | PXR_Loader | `COMPANION_PICO_ROUTE=integration`: PICO's Integration SDK 3.4.0 is installed for this build only. |
 | aura | Android XR | OpenXR | Android XR feature group: support and session; hand interaction, XR Hands joints, Meta hand aim; the project's see-through feature. Resizeable activity, Run Without Focus. minSdk 30. |
 | android | ARCore | ARCore | OpenGL ES 3, classic activity, minSdk 26 (Unity 6.5 and later refuse lower; ARCore alone needs 24). ARCore required, its depth optional. |
-| ios | ARKit | ARKit | Unity writes an Xcode project; `COMPANION_IOS_TEAM_ID` sets the signing team. |
+| ios | ARKit | ARKit | Unity writes an Xcode project; `COMPANION_IOS_TEAM_ID` sets the signing team. iOS 17.0 and later; ARKit required for Scan, optional for Compass and the avatar (see below). |
 | macos | none | none | Mono desktop test build. |
 
 **Quest hands.** The Quest profile enables XR Hands' joint subsystem, `com.unity.openxr.feature.input.handtrackingsubsystem`.
@@ -85,6 +85,35 @@ apps that take typing (Scan, Avatar's server addresses in Settings, Compass's ty
 On Windows, `tools/build.ps1 -Product <p> -Device <d> -Out <dir> [-Development] [-ScanServerUrl <url>]` does what
 `tools/build.sh` does.
 
+**iPhone builds** (`IosProject`, review 2026-12-02 U-16: every iPhone build until then said iOS 16.0, build 0, no
+`arkit`, and had no ARKit):
+- **ARKit.** The ARKit package compiles its runtime and its build steps with `UNITY_XR_ARKIT_LOADER_ENABLED`. Unity's
+  editor adds that define when the iOS ARKit loader is switched on in a window, but never in batch mode, so builds
+  left out ARKit's plug-in (`libUnityARKit.a`) and built the player with the package's stand-ins for ARKit's native
+  calls. `ProjectSettings.asset` keeps the define in the iPhone scripting defines; the editor must start with
+  `-buildTarget iOS` (`tools/build.sh` does), and the builder stops an iPhone build in an editor that did not compile
+  the steps (`IosProject.PreflightProblem`).
+- **arkit in Info.plist.** Per product, the builder sets the ARKit settings' requirement, and the ARKit package's own
+  post-build step writes `arkit` into `UIRequiredDeviceCapabilities` from it: required for Scan (a phone without AR
+  tracking scans no camera frames), optional for Compass and the avatar (both drop to 3DoF).
+- **iOS 17.0 and later** (`IosProject.MinimumVersion`). Xcode 27's SDK builds for nothing older than 15.0 and recommends
+  17.0; nothing the apps call needs 18, and every iPhone that runs 17 has ARKit. IL2CPP compiles the player's C++ for
+  iOS 11.0 whatever the project says, which gave 566 "no longer supported by libc++" warnings, so `IosProjectPatcher`
+  gives IL2CPP's compile step `--compiler-flags="-mios-version-min=17.0"` and raises every target of the Xcode project
+  (GameAssembly's stays at 15.0 otherwise).
+- **Version and build number** (`IosProject.TryVersionAndNumber`). The version is Player Settings' (`0.1.0`, the three
+  apps alike). The build number is `-buildNumber <n>` on the command line (the Unity workflow passes the commit count
+  it takes on the runner), else `COMPANION_BUILD_NUMBER` from the builder's environment, else the project's commit
+  count (`git rev-list --count HEAD`). There is no count without git, in a shallow clone (its count is its depth, the
+  same for every build) or when git refuses the checkout, and git gets 10 seconds before the builder ends it. With no
+  number a release iPhone build stops, since App Store Connect takes each number once per version; a development build
+  is number 1, with a warning. The builder sets the variable for the rest of its run, so the avatar's own iOS step
+  writes the same number, and puts it back after the run.
+- **The record.** Every iPhone build records `version`, `buildNumber`, `minimumOs` and its capabilities
+  (`requiredFeatures`), and fails when Info.plist lacks the camera text, asks for `arkit` wrongly, has a version or
+  build number of 0, or lets a release build send plain http everywhere (`NSAllowsArbitraryLoads`), or when a target,
+  or IL2CPP's compile, builds for an iOS older than 17.0, or the project lacks ARKit's plug-in (`IosProjectTests`).
+
 **A build's own server.** `-scanServerUrl https://<host>:<port>` (or `COMPANION_BUILD_SCAN_SERVER_URL` in the builder's
 environment) writes `companion-build.json` where the player reads its streaming assets, so the build carries the
 address and no committed file changes. `BuildOverridesWriter` writes it for each target:
@@ -124,17 +153,52 @@ kept out of the others' builds:
   native plug-in whose define constraints the build's defines don't meet, and the builder passes the product define
   through `extraScriptingDefines`, so nothing is toggled for a build. Today those are the geo package's
   `Plugins/iOS/CompanionGeoLocation.mm` (Compass) and the capture package's `Plugins/iOS/CompanionCapture.mm` (Scan:
-  background time for a scan's uploads, and the camera's authorization). `ProductPluginGuard` stops any build when a
+  background time for uploads, camera authorization and thermal state). `ProductPluginGuard` stops any build when a
   listed plug-in has lost its constraint. Every iOS build checks its Xcode project too: the build fails when it names
   another product's plug-in or lacks its own (`productPlugins` in the build record; `ProductPluginTests`).
+  Core's `Plugins/iOS/CompanionKeychain.mm`, where every app keeps its sign-in tokens on an iPhone, is the other kind
+  (`ProductPlugins.EveryProduct`): it carries no define constraint, the guard stops a build when it has gained one, and
+  an iOS build whose Xcode project lacks it fails. Its privacy manifest, `CompanionKeychain.xcprivacy` (it reads
+  NSUserDefaults: UserDefaults, CA92.1), is listed there too: the guard checks its import settings the same way, and
+  Unity merges it into `UnityFramework/PrivacyInfo.xcprivacy` rather than naming it in the Xcode project.
 - **Purpose strings and permissions.** iOS: the location text is Compass's only and the microphone text the avatar's
   only (`UsageText`). Android: Compass's build hooks add the location permissions, and `ProductPermissionPatcher`
   removes RECORD_AUDIO from Scan and Compass.
 
 `tools/check-isolation.py <out-dir>` reads the artifacts of a run and fails when a product carries another's
-plug-in (the geo plug-in outside Compass, the capture plug-in outside Scan), purpose string or permission, or when
-Compass or Scan lacks its own plug-in (`tools/test_check_isolation.py`). `tools/build-matrix.sh` runs it on the whole
-matrix and `tools/gate.sh` on the gate's build, and both run `tools/test_check_isolation.py`, which needs no build.
+plug-in (the geo plug-in outside Compass, the capture plug-in outside Scan), purpose string or permission, when
+Compass or Scan lacks its own plug-in, when any product lacks the Keychain plug-in, or when an iOS build's
+`UnityFramework/PrivacyInfo.xcprivacy` lacks UserDefaults with CA92.1, the Keychain plug-in's reason
+(`tools/test_check_isolation.py`). For an iPhone build it also checks what the record does (above): the camera text,
+`arkit` for Scan only, a version and build number that are not 0, every target at iOS 17.0 or later, ARKit's plug-in,
+and no `NSAllowsArbitraryLoads` in a release build. `tools/build-matrix.sh` runs it on the whole matrix and
+`tools/gate.sh` on the gate's build, and both run `tools/test_check_isolation.py`, which needs no build.
+
+## The gate and the tests
+
+`tools/gate.sh` runs the EditMode tests, then `tools/test_check_isolation.py`, then the PlayMode tests in the `iPhone`
+category, then one build (Scan on quest3 unless `GATE_PRODUCT` and `GATE_DEVICE` say otherwise) with the checks above.
+The EditMode run has every EditMode test, the iPhone's build checks among them (`IosProjectTests`: a generated
+Info.plist and Xcode project). The `iPhone` category is what runs as on an iPhone in the Editor: the phone panel and
+dock tests as on an iPhone 15 without LiDAR, and one with LiDAR's depth (`ScanPanelPhoneTouchTests` runs for the
+Android phone and for the iPhone), the iPhone's consent page with LiDAR and without (`ScanConsentPageTests`), its camera
+refusal (`ScanCaptureFlowTests`), the camera image's hold after the phone turns and its conversion and encoding
+(`ArCpuImageFrameSourceTests`, `FrameEncoderTests`), the scene depth a LiDAR iPhone sends with each keyframe
+(`ScanCaptureArDepthTests`), the capture's pauses and relaunches (`ScanCaptureLifecycleTests`), and the scans' folders
+the phone keeps, around an upload refused and taken (`DetectionPinnerFolderTests`, in the perception package; iOS's
+backup flag itself is set only on a phone). A test that runs as on an iPhone carries `[Category("iPhone")]`, or its
+fixture does, so the gate runs it. `GATE_PLAYMODE=all` runs every PlayMode test instead, another value runs the category
+it names, `GATE_PLAYMODE=0` runs none, and `GATE_BUILD=0` skips the build.
+The gate fails when a run leaves no results or runs no test.
+
+The PlayMode tests alone, as the gate runs them (with the project closed in the Editor):
+
+```
+Unity -batchmode -projectPath . -runTests -testPlatform PlayMode [-testCategory iPhone] \
+  -testResults Builds/playmode-results.xml -logFile Builds/playmode.log
+```
+
+In the Editor: Window > General > Test Runner, the PlayMode tab, then Run All, or pick `iPhone` in its category list.
 
 ## Scenes
 

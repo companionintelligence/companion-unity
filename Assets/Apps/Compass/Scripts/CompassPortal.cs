@@ -15,7 +15,8 @@ namespace Companion.Apps.Compass
     /// Memories while approving the code, the access token's audience names it (<c>urn:ci:device:&lt;id&gt;</c>); the Portal's
     /// list of the person's Memories gives its address (<see cref="PortalMemoryFinder"/>), and Compass then reads it with
     /// the token (<see cref="MemoryConnection.UseBearer"/>). Nothing here is drawn: <see cref="PortalAccountPage"/> shows it.
-    /// <para>The tokens are kept by core's settings store (PlayerPrefs on a device) per Portal and app. Call everything from
+    /// <para>The tokens are kept per Portal and app where core's <see cref="SignInStores"/> keeps them: the Keychain on an
+    /// iPhone, PlayerPrefs elsewhere; a settings store given here (tests) keeps them on that store. Call everything from
     /// Unity's main thread; <see cref="Tick"/> each frame. No token is logged or shown.</para>
     /// </summary>
     public sealed class CompassPortal
@@ -43,7 +44,7 @@ namespace Companion.Apps.Compass
         // The audience the last search was for: a renewal (same audience) does not search again.
         private string _lookedUpFor;
 
-        /// <param name="settings">Where the tokens are kept; null for core's store (PlayerPrefs in the player).</param>
+        /// <param name="settings">Where the tokens are kept (tests); null for where core's <see cref="SignInStores"/> keeps them: the Keychain on an iPhone, PlayerPrefs elsewhere.</param>
         public CompassPortal(IHttpTransport transport, ISettingsStore settings, string deviceName, string devicePlatform,
                              Func<long> clockMs = null, Func<long> unixTimeMs = null)
         {

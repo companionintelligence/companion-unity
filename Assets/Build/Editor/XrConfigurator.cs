@@ -63,6 +63,7 @@ namespace Companion.Build
             EditorUtility.SetDirty(general);
 
             SetLoaders(manager, group, profile.Loaders, log);
+            if (profile.Route == XrRoute.ARKit) SetArkitRequirement(profile, log);
 
             if (profile.UsesOpenXR) ConfigureOpenXR(profile, group, log);
             AssetDatabase.SaveAssets();
@@ -77,6 +78,28 @@ namespace Companion.Build
             var issues = ValidationIssues(profile.Group, applyAutomaticFixes: true, out int errors);
             if (errors > 0) throw new InvalidOperationException("Meta XR Simulator OpenXR validation failed: " + string.Join("; ", issues));
             return log + string.Join("; ", issues);
+        }
+
+        /// <summary>
+        /// ARKit required for the products that cannot work without it, optional for the rest
+        /// (<see cref="IosProject.RequiresArkit"/>). The ARKit package's own post-build step writes "arkit" into Info.plist's
+        /// UIRequiredDeviceCapabilities from this, so the App Store offers Scan only to devices with ARKit. Until 2026-12-02 the
+        /// project's one setting (Required) stood for all three apps, and that step never ran (see
+        /// <see cref="IosProject.ArkitStepsCompiled"/>). The setting is in Assets/XR, which the builder puts back after the build
+        /// (<see cref="SettingsSnapshot.Covers"/>).
+        /// </summary>
+        internal static void SetArkitRequirement(BuildProfile profile, StringBuilder log)
+        {
+            var arkit = UnityEditor.XR.ARKit.ARKitSettings.GetOrCreateSettings();
+            var wanted = IosProject.RequiresArkit(profile.Product)
+                ? UnityEditor.XR.ARKit.ARKitSettings.Requirement.Required
+                : UnityEditor.XR.ARKit.ARKitSettings.Requirement.Optional;
+            if (arkit.requirement != wanted)
+            {
+                arkit.requirement = wanted;
+                EditorUtility.SetDirty(arkit);
+            }
+            log.Append("ARKit ").Append(wanted).Append("; ");
         }
 
         /// <summary>Makes <paramref name="loaderTypes"/>, in order, the only loaders of the group.</summary>

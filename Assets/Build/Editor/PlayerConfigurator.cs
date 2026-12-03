@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using Companion.Core.Devices;
 using UnityEditor;
 using UnityEditor.Build;
@@ -64,7 +65,7 @@ namespace Companion.Build
             switch (profile.Target)
             {
                 case BuildTarget.Android: ApplyAndroid(profile); break;
-                case BuildTarget.iOS: ApplyIos(profile); break;
+                case BuildTarget.iOS: ApplyIos(profile, development); break;
                 case BuildTarget.StandaloneOSX: ApplyMac(profile); break;
             }
         }
@@ -138,10 +139,10 @@ namespace Companion.Build
             PlayerSettings.allowedAutorotateToLandscapeRight = true;
         }
 
-        static void ApplyIos(BuildProfile profile)
+        static void ApplyIos(BuildProfile profile, bool development)
         {
             PlayerSettings.SetScriptingBackend(NamedBuildTarget.iOS, ScriptingImplementation.IL2CPP);
-            PlayerSettings.iOS.targetOSVersionString = "16.0";
+            PlayerSettings.iOS.targetOSVersionString = IosProject.MinimumVersion;
             PlayerSettings.iOS.sdkVersion = iOSSdkVersion.DeviceSDK;
             PlayerSettings.iOS.targetDevice = iOSTargetDevice.iPhoneAndiPad;
             PlayerSettings.iOS.cameraUsageDescription = UsageText.Camera(profile.Product);
@@ -150,7 +151,32 @@ namespace Companion.Build
             PlayerSettings.iOS.appleEnableAutomaticSigning = true;
             var team = Environment.GetEnvironmentVariable(AppleTeamVariable);
             if (!string.IsNullOrWhiteSpace(team)) PlayerSettings.iOS.appleDeveloperTeamID = team.Trim();
+            ApplyIosVersion(development);
             AllowAllOrientations();
+        }
+
+        /// <summary>
+        /// The version is the project's (Player Settings' bundleVersion, the same for the three apps); the build number is
+        /// <see cref="IosProject.BuildNumberVariable"/>, else the project's commit count (<see cref="IosProject.TryVersionAndNumber"/>).
+        /// Until 2026-12-02 every iPhone build was number 0. Throws, failing the build, on a version or number Apple refuses,
+        /// or on a release build with no number to give; a development build without one is number 1, with a warning.
+        /// </summary>
+        static void ApplyIosVersion(bool development)
+        {
+            string version = PlayerSettings.bundleVersion;
+            string root = Directory.GetParent(Application.dataPath)?.FullName ?? Directory.GetCurrentDirectory();
+            string gitProblem = null;
+            bool ok = IosProject.TryVersionAndNumber(version, Environment.GetEnvironmentVariable(IosProject.BuildNumberVariable),
+                                                     () => IosProject.CommitCount(root, out gitProblem), development,
+                                                     out string number, out string error, out string warning);
+            if (gitProblem != null) Debug.LogWarning("[Companion.Build] Could not count the project's commits for the build number: " + gitProblem);
+            if (!ok) throw new InvalidOperationException(error);
+            if (warning != null) Debug.LogWarning("[Companion.Build] " + warning);
+            PlayerSettings.iOS.buildNumber = number;
+            // The avatar's own iOS step sets its build number from the same variable, else 1. Set here for the rest of this run
+            // (CLI puts it back afterwards), it writes this number too.
+            Environment.SetEnvironmentVariable(IosProject.BuildNumberVariable, number);
+            Debug.Log("[Companion.Build] iOS " + IosProject.MinimumVersion + " and later, version " + version + " (" + number + ")");
         }
 
         static void ApplyMac(BuildProfile profile)

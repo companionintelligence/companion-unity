@@ -110,6 +110,34 @@ namespace Companion.Perception.Tests
         }
 
         [Test]
+        public void EveryRecord_NamesTheRuntimeThatReportedIt()
+        {
+            var graph = new SceneGraph();
+            Assert.AreEqual(SceneGraph.MetaOpenXrSource, graph.Source, "Meta's until the recorder knows the loader, as every scan was");
+            graph.Source = SceneGraph.ArKitSource;
+            graph.SetPlane(ScenePlaneRecord.FromUnity("f", PlaneClasses.Floor, "horizontal-up", PoseF.Identity, Square));
+            graph.SetVolume(SceneVolumeRecord.FromUnity("v", BoxClasses.Table, new PoseF(1, 0.4f, 1, 0, 0, 0, 1), new Vec3(1.2, 0.8, 0.6)));
+            graph.SetMesh(SceneMeshRecord.FromUnity("m", "GLOBAL_MESH", PoseF.Identity, new float[] { 0, 0, 0, 1, 0, 0, 0, 0, 1 }, new[] { 0, 1, 2 }));
+
+            JObject summary = graph.SummaryJson(null, false, false);
+            Assert.AreEqual("arkit", (string)summary["source"]);
+            foreach (string kind in new[] { "planes", "volumes", "meshes" })
+            {
+                Assert.AreEqual("arkit", (string)summary[kind][0]["source"], kind);
+            }
+        }
+
+        [TestCase("UnityEngine.XR.ARKit.ARKitLoader", "arkit", TestName = "AnIPhonesLoader_IsARKit")]
+        [TestCase("UnityEngine.XR.ARCore.ARCoreLoader", "arcore", TestName = "AnAndroidPhonesLoader_IsARCore")]
+        [TestCase("UnityEngine.XR.OpenXR.OpenXRLoader", "meta-openxr", TestName = "AQuestsLoader_IsMetaOpenXR")]
+        [TestCase("UnityEngine.XR.Simulation.SimulationLoader", null, TestName = "AnotherLoader_NamesNoSource")]
+        [TestCase(null, null, TestName = "NoLoader_NamesNoSource")]
+        public void TheActiveLoader_NamesTheScenesSource(string loader, string source)
+        {
+            Assert.AreEqual(source, SceneGraph.SourceForLoader(loader));
+        }
+
+        [Test]
         public void AMeshKeepsItsFrontFaces_WhenMirrored()
         {
             // Unity: a triangle in y = 0 whose front (clockwise seen from above, Unity's rule) faces +Y.

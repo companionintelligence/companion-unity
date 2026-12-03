@@ -32,6 +32,9 @@ namespace Companion.Capture
         public DateTime SavedAtUtc { get; set; }
         /// Finalizes the server failed for it (TryAgain). One that got no answer, or a sign-in, is not counted.
         public int Attempts { get; set; }
+        /// Keyframes of the session still waiting on the device to be sent (KeyframeQueue). Its finalize waits until they
+        /// are sent: the server counts the keyframes it holds when it finalizes.
+        public int QueuedFrames { get; set; }
 
         /// The finalize body, as ScanCapture sends it.
         public string FinalizeJson => ScanServer.FinalizeJson(GlbFilename, DetectionCount, PoseCount);
@@ -106,6 +109,22 @@ namespace Companion.Capture
             return true;
         }
 
+        /// Notes that <paramref name="queued"/> keyframes of <paramref name="sessionId"/> on <paramref name="server"/> wait on
+        /// the device. A change counts as a write of the session's state (SavedAtUtc moves to <paramref name="utcNow"/>), so
+        /// a session whose keyframes still go up is not given up for its age. False when the session is not pending.
+        public bool SetQueued(string sessionId, string server, int queued, DateTime utcNow)
+        {
+            List<PendingFinalize> scans = All();
+            PendingFinalize scan = scans.Find(s => s.SessionId == sessionId && s.Server == server);
+            if (scan == null) return false;
+            queued = Math.Max(0, queued);
+            if (scan.QueuedFrames == queued) return true;
+            scan.QueuedFrames = queued;
+            scan.SavedAtUtc = utcNow;
+            Write(scans);
+            return true;
+        }
+
         /// Records the answer to a finalize of <paramref name="sessionId"/>. TryAgain keeps the session, one attempt more,
         /// until it has had MaxAttempts; Waiting keeps it as it is; any other verdict forgets it. True when it is kept.
         public bool Settle(string sessionId, PendingVerdict verdict)
@@ -175,6 +194,7 @@ namespace Companion.Capture
                 sb.Append(",\"savedAt\":");
                 JsonText.AppendString(sb, Utc(scan.SavedAtUtc).ToString("o", CultureInfo.InvariantCulture));
                 sb.Append(",\"attempts\":").Append(scan.Attempts.ToString(CultureInfo.InvariantCulture));
+                if (scan.QueuedFrames > 0) sb.Append(",\"queued\":").Append(scan.QueuedFrames.ToString(CultureInfo.InvariantCulture));
                 sb.Append('}');
             }
             sb.Append(']');
@@ -204,6 +224,7 @@ namespace Companion.Capture
                     PoseCount = Count(entry, "poseCount"),
                     SavedAtUtc = When(Text(entry, "savedAt")),
                     Attempts = Count(entry, "attempts") ?? 0,
+                    QueuedFrames = Count(entry, "queued") ?? 0,
                 });
             }
             return scans;

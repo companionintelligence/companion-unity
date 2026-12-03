@@ -442,7 +442,8 @@ namespace Companion.Build.Tests
             {
                 string pbxproj = Path.Combine(xcode, "Unity-iPhone.xcodeproj", "project.pbxproj");
                 Directory.CreateDirectory(Path.GetDirectoryName(pbxproj));
-                File.WriteAllText(pbxproj, "90E7A0BE0F8000EC471D5D5D /* CompanionGeoLocation.mm in Sources */");
+                File.WriteAllText(pbxproj, "90E7A0BE0F8000EC471D5D5D /* CompanionGeoLocation.mm in Sources */\n" +
+                                           "2F0C6B1E8D4A4F7B9E3A5C17 /* CompanionKeychain.mm in Sources */");
                 var record = Record(compass);
                 record.CheckPackage(compass, BuildResult.Succeeded, xcode, Given, new string[0]);
                 CollectionAssert.AreEqual(new[] { "CompanionGeoLocation.mm" }, record.productPlugins);
@@ -1002,9 +1003,13 @@ namespace Companion.Build.Tests
     {
         const string GeoPlugin = "Packages/com.companionintelligence.geo/Plugins/iOS/CompanionGeoLocation.mm";
         const string CapturePlugin = "Packages/com.companionintelligence.capture/Plugins/iOS/CompanionCapture.mm";
+        const string KeychainPlugin = "Packages/com.companionintelligence.core/Plugins/iOS/CompanionKeychain.mm";
+        const string KeychainManifest = "Packages/com.companionintelligence.core/Plugins/iOS/CompanionKeychain.xcprivacy";
 
         static ProductPlugin Geo => ProductPlugins.ProductOnly.Single(p => p.Path == GeoPlugin);
         static ProductPlugin Capture => ProductPlugins.ProductOnly.Single(p => p.Path == CapturePlugin);
+        static CommonPlugin Keychain => ProductPlugins.EveryProduct.Single(p => p.Path == KeychainPlugin);
+        static CommonPlugin KeychainPrivacy => ProductPlugins.EveryProduct.Single(p => p.Path == KeychainManifest);
 
         [Test]
         public void TheGeoPlugin_IsCompassOnly_OnIos()
@@ -1024,6 +1029,63 @@ namespace Companion.Build.Tests
             Assert.AreEqual(BuildTarget.iOS, Capture.Platform);
             CollectionAssert.AreEqual(new[] { "COMPANION_PRODUCT_SCAN" }, Capture.Constraints);
             Assert.AreEqual("CompanionCapture.mm", Capture.FileName);
+        }
+
+        [Test]
+        public void TheKeychainPlugin_IsEveryProducts_OnIos()
+        {
+            // Every product signs in, and on an iPhone keeps its tokens in the Keychain through it rather than in PlayerPrefs
+            // (review 2026-12-02, U-05); core's IosKeychain, in every product's player, calls it.
+            Assert.AreEqual(BuildTarget.iOS, Keychain.Platform);
+            Assert.AreEqual("CompanionKeychain.mm", Keychain.FileName);
+            CollectionAssert.DoesNotContain(ProductPlugins.ProductOnly.Select(p => p.Path).ToArray(), KeychainPlugin, "no product's own");
+        }
+
+        [Test]
+        public void TheKeychainPlugin_HasNoDefineConstraint_IsIosOnly_AndLinksSecurity()
+        {
+            var keychain = (PluginImporter)AssetImporter.GetAtPath(KeychainPlugin);
+            Assert.IsTrue(keychain.isNativePlugin);
+            Assert.IsTrue(keychain.GetCompatibleWithPlatform(BuildTarget.iOS));
+            Assert.IsFalse(keychain.GetCompatibleWithPlatform(BuildTarget.Android), "Android keeps the tokens in PlayerPrefs for now");
+            Assert.IsFalse(keychain.GetCompatibleWithEditor());
+            CollectionAssert.IsEmpty(keychain.DefineConstraints.Where(c => !string.IsNullOrWhiteSpace(c)), "every product's builds carry it");
+            StringAssert.Contains("Security", keychain.GetPlatformData(BuildTarget.iOS, "FrameworkDependencies"),
+                                  "SecItemCopyMatching and the rest are Security.framework's");
+        }
+
+        [Test]
+        public void TheKeychainPluginsPrivacyManifest_IsEveryProducts_OnIos_AndMergedNotNamed()
+        {
+            // The plug-in reads this app's NSUserDefaults, a required-reason API that UnityFramework's own manifest does not
+            // declare (review 2026-12-02, U-05): Unity merges this one into UnityFramework/PrivacyInfo.xcprivacy.
+            Assert.AreEqual(BuildTarget.iOS, KeychainPrivacy.Platform);
+            Assert.AreEqual("CompanionKeychain.xcprivacy", KeychainPrivacy.FileName);
+            Assert.IsTrue(KeychainPrivacy.IsPrivacyManifest);
+            Assert.IsFalse(Keychain.IsPrivacyManifest);
+            CollectionAssert.DoesNotContain(ProductPlugins.ProductOnly.Select(p => p.Path).ToArray(), KeychainManifest, "no product's own");
+        }
+
+        [Test]
+        public void TheKeychainPluginsPrivacyManifest_HasNoDefineConstraint_AndIsIosOnly()
+        {
+            var manifest = (PluginImporter)AssetImporter.GetAtPath(KeychainManifest);
+            Assert.IsNotNull(manifest, "imported as a plug-in, which is what Unity merges");
+            Assert.IsTrue(manifest.GetCompatibleWithPlatform(BuildTarget.iOS));
+            Assert.IsFalse(manifest.GetCompatibleWithPlatform(BuildTarget.Android));
+            Assert.IsFalse(manifest.GetCompatibleWithEditor());
+            CollectionAssert.IsEmpty(manifest.DefineConstraints.Where(c => !string.IsNullOrWhiteSpace(c)), "every product's builds carry it");
+        }
+
+        [Test]
+        public void EveryBuild_MeetsTheKeychainPluginsConstraints()
+        {
+            foreach (var plugin in ProductPlugins.EveryProduct)
+            {
+                var constraints = ((PluginImporter)AssetImporter.GetAtPath(plugin.Path)).DefineConstraints;
+                foreach (var profile in BuildMatrix.All())
+                    Assert.IsTrue(ProductPlugins.Meets(profile.Defines, constraints), plugin.FileName + ", " + profile.Id + " with " + string.Join(" ", profile.Defines));
+            }
         }
 
         [Test]
@@ -1091,16 +1153,37 @@ namespace Companion.Build.Tests
             StringAssert.Contains("not a plug-in", ProductPlugins.Problem(Geo, false, false, false, null));
         }
 
+        [Test]
+        public void Problem_SaysWhatIsWrongWithTheImportSettingsOfAPluginEveryProductCarries()
+        {
+            Assert.IsNull(ProductPlugins.Problem(Keychain, true, true, true, new string[0]));
+            Assert.IsNull(ProductPlugins.Problem(Keychain, true, true, true, new[] { "" }), "a blank constraint is none");
+            StringAssert.Contains("every product's builds need it", ProductPlugins.Problem(Keychain, true, true, true, new[] { "COMPANION_PRODUCT_SCAN" }));
+            StringAssert.Contains("not enabled for iOS", ProductPlugins.Problem(Keychain, true, true, false, new string[0]));
+            StringAssert.Contains("not a native plug-in", ProductPlugins.Problem(Keychain, true, false, true, new string[0]));
+            StringAssert.Contains("update ProductPlugins.EveryProduct", ProductPlugins.Problem(Keychain, false, false, false, null));
+
+            // A privacy manifest is not code: whether Unity counts it native is not asked.
+            Assert.IsNull(ProductPlugins.Problem(KeychainPrivacy, true, false, true, new string[0]));
+            StringAssert.Contains("every product's builds need it", ProductPlugins.Problem(KeychainPrivacy, true, false, true, new[] { "COMPANION_PRODUCT_SCAN" }));
+            StringAssert.Contains("not enabled for iOS", ProductPlugins.Problem(KeychainPrivacy, true, false, false, new string[0]));
+        }
+
         const string WithGeo =
             "6C2251639E86A3BD78FFE210 /* CompanionGeoLocation.mm in Sources */ = {isa = PBXBuildFile; fileRef = 90E7A0BE0F8000EC471D5D5D /* CompanionGeoLocation.mm */; };";
         const string WithoutGeo =
             "5D7F19380E184069C583310F /* CoreMotion.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 8AD878CBF57B80A1B6B7961A /* CoreMotion.framework */; };";
         const string WithCapture =
             "3B9E0C1A7F264D58A1C0E2F4 /* CompanionCapture.mm in Sources */ = {isa = PBXBuildFile; fileRef = 6E1D4A2C9B8F4E07B3A5C6D8 /* CompanionCapture.mm */; };";
+        const string WithKeychain =
+            "2F0C6B1E8D4A4F7B9E3A5C17 /* CompanionKeychain.mm in Sources */ = {isa = PBXBuildFile; fileRef = 7A1E3C5B9D2F4E6A8B0C1D2E /* CompanionKeychain.mm */; };";
 
-        /// <summary>The line naming the product's own plug-in in its Xcode project; the avatar has none.</summary>
+        /// <summary>
+        /// The lines naming the product's own plug-ins in its Xcode project: the Keychain plug-in, which every product has,
+        /// and the product's own (the avatar has none).
+        /// </summary>
         static string Own(CompanionProduct product) =>
-            product == CompanionProduct.Compass ? WithGeo : product == CompanionProduct.Scan ? WithCapture : "";
+            WithKeychain + "\n" + (product == CompanionProduct.Compass ? WithGeo : product == CompanionProduct.Scan ? WithCapture : "");
 
         [TestCase(CompanionProduct.Scan)]
         [TestCase(CompanionProduct.Avatar)]
@@ -1114,8 +1197,8 @@ namespace Companion.Build.Tests
         [Test]
         public void TheXcodeProjectCheck_FailsCompassWithoutItsPlugin()
         {
-            CollectionAssert.IsEmpty(ProductPlugins.CheckXcodeProject(WithGeo, CompanionProduct.Compass));
-            StringAssert.Contains("lacks its own plug-in", ProductPlugins.CheckXcodeProject(WithoutGeo, CompanionProduct.Compass).Single());
+            CollectionAssert.IsEmpty(ProductPlugins.CheckXcodeProject(WithGeo + "\n" + WithKeychain, CompanionProduct.Compass));
+            StringAssert.Contains("lacks its own plug-in", ProductPlugins.CheckXcodeProject(WithoutGeo + "\n" + WithKeychain, CompanionProduct.Compass).Single());
             CollectionAssert.IsEmpty(ProductPlugins.NamedIn(WithoutGeo));
         }
 
@@ -1132,9 +1215,23 @@ namespace Companion.Build.Tests
         public void TheXcodeProjectCheck_FailsScanWithoutItsPlugin()
         {
             // Without it, Scan's player would not link: the capture assembly calls into it.
-            CollectionAssert.IsEmpty(ProductPlugins.CheckXcodeProject(WithCapture, CompanionProduct.Scan));
+            CollectionAssert.IsEmpty(ProductPlugins.CheckXcodeProject(WithCapture + "\n" + WithKeychain, CompanionProduct.Scan));
             StringAssert.Contains("lacks its own plug-in CompanionCapture.mm",
-                                  ProductPlugins.CheckXcodeProject(WithoutGeo, CompanionProduct.Scan).Single());
+                                  ProductPlugins.CheckXcodeProject(WithoutGeo + "\n" + WithKeychain, CompanionProduct.Scan).Single());
+        }
+
+        [TestCase(CompanionProduct.Scan)]
+        [TestCase(CompanionProduct.Compass)]
+        [TestCase(CompanionProduct.Avatar)]
+        public void TheXcodeProjectCheck_WantsTheKeychainPluginInEveryProduct(CompanionProduct product)
+        {
+            // Without it no product's player would link: core's IosKeychain, in every product, calls into it.
+            CollectionAssert.IsEmpty(ProductPlugins.CheckXcodeProject(Own(product), product), "every product may carry it");
+            string without = Own(product).Replace(WithKeychain, WithoutGeo);
+            StringAssert.Contains("lacks CompanionKeychain.mm, which every product's builds carry",
+                                  ProductPlugins.CheckXcodeProject(without, product).Single());
+            CollectionAssert.DoesNotContain(ProductPlugins.NamedIn(Own(product)), "CompanionKeychain.mm", "the record lists product-only plug-ins");
+            StringAssert.DoesNotContain("CompanionKeychain.xcprivacy", Own(product), "Unity merges the manifest, so no project names it");
         }
 
         [Test]

@@ -30,7 +30,9 @@ Unity -batchmode -quit -projectPath . -executeMethod Companion.Avatar.EditorTool
 ```
 
 Build for a device with the core builder, for example `tools/build.sh avatar quest3 Builds/avatar-quest3`. An iOS
-build's number is `COMPANION_BUILD_NUMBER` (else 1); its version is the project's.
+build's number is the core builder's (`-buildNumber`, else `COMPANION_BUILD_NUMBER`, else the project's commit count:
+see `Assets/Build/README.md`), and the builder sets `COMPANION_BUILD_NUMBER` to it for the avatar's own iOS step. That
+step uses 1 only in a build made without the core builder and without the variable. Its version is the project's.
 
 ## Using it
 

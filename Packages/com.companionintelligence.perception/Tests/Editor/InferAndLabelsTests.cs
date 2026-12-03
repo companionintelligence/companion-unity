@@ -126,7 +126,7 @@ namespace Companion.Perception.Tests
             Assert.IsTrue(stuck.MoveNext(), "up to the request's own timeout");
             now = InferService.TimeoutSeconds;
             Assert.IsFalse(stuck.MoveNext(), "never longer: by then the request has ended one way or the other");
-            Assert.AreEqual(75, InferService.TimeoutSeconds, "the /infer timeout bounds the wait");
+            Assert.AreEqual(90, InferService.TimeoutSeconds, "the /infer timeout bounds the wait");
 
             Assert.IsFalse(InferService.WaitForReply(() => false, () => now, InferService.TimeoutSeconds).MoveNext(),
                            "nothing in flight: the scan is built at once, as before");

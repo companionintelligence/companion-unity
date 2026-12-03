@@ -32,6 +32,31 @@ namespace Companion.Build
         public override string ToString() => Path + " (" + DeviceCatalog.ProductName(Product) + ", " + Platform + ")";
     }
 
+    /// <summary>A native plug-in that every product's builds carry on one platform: it has no define constraint.</summary>
+    public readonly struct CommonPlugin
+    {
+        /// <summary>The plug-in's asset path, such as <c>Packages/com.companionintelligence.core/Plugins/iOS/CompanionKeychain.mm</c>.</summary>
+        public string Path { get; }
+        public BuildTarget Platform { get; }
+
+        public CommonPlugin(string path, BuildTarget platform)
+        {
+            Path = path;
+            Platform = platform;
+        }
+
+        /// <summary>The file name, as the Xcode project Unity writes names the file.</summary>
+        public string FileName => System.IO.Path.GetFileName(Path);
+
+        /// <summary>
+        /// A privacy manifest (<c>.xcprivacy</c>): Unity merges it into <c>UnityFramework/PrivacyInfo.xcprivacy</c> rather than
+        /// naming it in the Xcode project, so the project is not searched for it, and it is not code.
+        /// </summary>
+        public bool IsPrivacyManifest => Path != null && Path.EndsWith(".xcprivacy", StringComparison.OrdinalIgnoreCase);
+
+        public override string ToString() => Path + " (every product, " + Platform + ")";
+    }
+
     /// <summary>
     /// Native plug-ins that ship only in one product's builds: the native side of <see cref="ProductAssemblyFilter"/>.
     /// Today those are Compass's CoreLocation and CoreMotion plug-in and Scan's UIKit and AVFoundation plug-in, which
@@ -48,9 +73,16 @@ namespace Companion.Build
     /// plug-in has nothing that calls it. Nothing is changed for a build, so switching products leaves git clean.
     /// </para>
     /// <para>
-    /// Two checks keep it so: <see cref="ProductPluginGuard"/> stops any build when a plug-in has lost its constraint,
-    /// and <see cref="CheckXcodeProject"/> reads the Xcode project of every iOS build (the build record fails on a
-    /// problem). <c>tools/check-isolation.py</c> checks the artifacts of a matrix or gate run the same way.
+    /// Core's Keychain plug-in is the other kind (<see cref="EveryProduct"/>): every product signs in, and on an iPhone
+    /// keeps its tokens in the Keychain through it, so it carries no define constraint and every product's Xcode project
+    /// must name it. Its privacy manifest goes with it: the plug-in reads NSUserDefaults (UserDefaults, CA92.1), which
+    /// UnityFramework's own manifest does not declare, and Unity merges the plug-in's into it.
+    /// </para>
+    /// <para>
+    /// Two checks keep it so: <see cref="ProductPluginGuard"/> stops any build when a plug-in has lost its constraint
+    /// (or the Keychain plug-in gained one), and <see cref="CheckXcodeProject"/> reads the Xcode project of every iOS
+    /// build (the build record fails on a problem). <c>tools/check-isolation.py</c> checks the artifacts of a matrix or
+    /// gate run the same way.
     /// </para>
     /// </summary>
     public static class ProductPlugins
@@ -59,9 +91,22 @@ namespace Companion.Build
         {
             // Compass's location and heading sources on iOS; Companion.Geo.Unity's IosSources calls it.
             new ProductPlugin("Packages/com.companionintelligence.geo/Plugins/iOS/CompanionGeoLocation.mm", CompanionProduct.Compass, BuildTarget.iOS),
-            // Scan's background time for a scan's requests and its camera authorization on iOS; BackgroundTask and
-            // RuntimePermissions (Companion.Capture.Runtime) call it.
+            // Scan's background time for a scan's requests, its camera authorization and the thermal state on iOS;
+            // BackgroundTask, RuntimePermissions and DeviceStatus (Companion.Capture.Runtime) call it.
             new ProductPlugin("Packages/com.companionintelligence.capture/Plugins/iOS/CompanionCapture.mm", CompanionProduct.Scan, BuildTarget.iOS),
+        };
+
+        /// <summary>
+        /// Native plug-ins every product's builds carry: no define constraint. Code is named in every Xcode project; a
+        /// privacy manifest is merged into UnityFramework's (<see cref="CommonPlugin.IsPrivacyManifest"/>).
+        /// </summary>
+        public static readonly IReadOnlyList<CommonPlugin> EveryProduct = new[]
+        {
+            // Where the sign-in tokens are kept on iOS: the Keychain, not PlayerPrefs; core's IosKeychain calls it.
+            new CommonPlugin("Packages/com.companionintelligence.core/Plugins/iOS/CompanionKeychain.mm", BuildTarget.iOS),
+            // Its privacy manifest: it reads this app's NSUserDefaults (UserDefaults, CA92.1). tools/check-isolation.py fails
+            // an Xcode project whose UnityFramework/PrivacyInfo.xcprivacy lacks it.
+            new CommonPlugin("Packages/com.companionintelligence.core/Plugins/iOS/CompanionKeychain.xcprivacy", BuildTarget.iOS),
         };
 
         /// <summary>
@@ -101,11 +146,36 @@ namespace Companion.Build
             return null;
         }
 
-        /// <summary>The problems with every product-only plug-in's import settings in this project; empty when all are right.</summary>
+        /// <summary>
+        /// What is wrong with the import settings of a plug-in every product carries, or null when nothing is: it must exist
+        /// as a native plug-in (a privacy manifest only as a plug-in), be enabled for its platform, and carry no define
+        /// constraint.
+        /// </summary>
+        internal static string Problem(CommonPlugin plugin, bool found, bool native, bool onPlatform, string[] constraints)
+        {
+            if (!found) return plugin.Path + " is not a plug-in in this project. If it moved, update ProductPlugins.EveryProduct.";
+            if (!native && !plugin.IsPrivacyManifest) return plugin.Path + " is not a native plug-in.";
+            if (!onPlatform) return plugin.Path + " is not enabled for " + plugin.Platform + ", so no product would get it.";
+            var have = (constraints ?? new string[0]).Where(c => !string.IsNullOrWhiteSpace(c)).ToArray();
+            if (have.Length > 0)
+                return plugin.Path + " has the define constraints [" + string.Join(", ", have) + "], but every product's builds need it. " +
+                       "Clear them in its import settings (the .meta file).";
+            return null;
+        }
+
+        /// <summary>The problems with the import settings of the plug-ins in <see cref="ProductOnly"/> and <see cref="EveryProduct"/>; empty when all are right.</summary>
         public static List<string> ImportProblems()
         {
             var problems = new List<string>();
             foreach (var plugin in ProductOnly)
+            {
+                var importer = AssetImporter.GetAtPath(plugin.Path) as PluginImporter;
+                string problem = importer == null
+                    ? Problem(plugin, false, false, false, null)
+                    : Problem(plugin, true, importer.isNativePlugin, importer.GetCompatibleWithPlatform(plugin.Platform), importer.DefineConstraints);
+                if (problem != null) problems.Add(problem);
+            }
+            foreach (var plugin in EveryProduct)
             {
                 var importer = AssetImporter.GetAtPath(plugin.Path) as PluginImporter;
                 string problem = importer == null
@@ -118,7 +188,8 @@ namespace Companion.Build
 
         /// <summary>
         /// The problems with the <c>project.pbxproj</c> Unity wrote for <paramref name="product"/>'s iOS build: another
-        /// product's plug-in named in it, or one of its own missing. Empty when it is right.
+        /// product's plug-in named in it, one of its own missing, or code every product carries missing (a privacy manifest
+        /// is merged, not named). Empty when it is right.
         /// </summary>
         public static List<string> CheckXcodeProject(string pbxproj, CompanionProduct product)
         {
@@ -133,6 +204,12 @@ namespace Companion.Build
                     problems.Add("The " + DeviceCatalog.ProductName(product) + " Xcode project lacks its own plug-in " + plugin.FileName +
                                  ": was the product define passed to the build?");
             }
+            foreach (var plugin in EveryProduct.Where(p => p.Platform == BuildTarget.iOS && !p.IsPrivacyManifest))
+            {
+                if ((pbxproj ?? string.Empty).IndexOf(plugin.FileName, StringComparison.Ordinal) < 0)
+                    problems.Add("The " + DeviceCatalog.ProductName(product) + " Xcode project lacks " + plugin.FileName +
+                                 ", which every product's builds carry: has it gained a define constraint?");
+            }
             return problems;
         }
 
@@ -144,8 +221,8 @@ namespace Companion.Build
 
     /// <summary>
     /// Stops a build when a product-only plug-in has lost its define constraint (a reset in the Inspector, a rewritten
-    /// <c>.meta</c>), before Unity would copy it into every product's build. It checks on every platform, so the
-    /// gate's default Android build catches it too.
+    /// <c>.meta</c>), before Unity would copy it into every product's build, and when a plug-in every product carries has
+    /// gained one. It checks on every platform, so the gate's default Android build catches it too.
     /// </summary>
     public sealed class ProductPluginGuard : IPreprocessBuildWithReport
     {
@@ -155,7 +232,7 @@ namespace Companion.Build
         {
             var problems = ProductPlugins.ImportProblems();
             if (problems.Count > 0)
-                throw new BuildFailedException("Product-only plug-ins are not set up: " + string.Join(" ", problems));
+                throw new BuildFailedException("Native plug-ins are not set up: " + string.Join(" ", problems));
         }
     }
 }

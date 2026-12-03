@@ -47,6 +47,8 @@ namespace Companion.Capture.Tests.PlayMode
         private int _failScanDeletes;
         private readonly List<KeyValuePair<string, string>> _authorizations = new List<KeyValuePair<string, string>>();
         private string _requiredToken;
+        private bool _holdKeyframes;
+        private int _heldKeyframes;
         private volatile bool _running = true;
 
         public MockScanServer()
@@ -102,6 +104,25 @@ namespace Companion.Capture.Tests.PlayMode
             get { lock (_lock) return _requiredToken; }
             set { lock (_lock) _requiredToken = value; }
         }
+
+        /// While set, a keyframe upload is read but neither recorded nor answered until it is cleared: an answer that
+        /// has not come back yet (disposing the server drops it). The server answers one request at a time, so others
+        /// wait too.
+        public bool HoldKeyframes
+        {
+            get { lock (_lock) return _holdKeyframes; }
+            set
+            {
+                lock (_lock)
+                {
+                    _holdKeyframes = value;
+                    Monitor.PulseAll(_lock);
+                }
+            }
+        }
+
+        /// How many keyframe uploads HoldKeyframes has held so far.
+        public int HeldKeyframes { get { lock (_lock) return _heldKeyframes; } }
 
         private void Serve()
         {
@@ -242,6 +263,12 @@ namespace Companion.Capture.Tests.PlayMode
                     if (index < 0 || index >= ScanServer.MaxKeyframesPerSession) { Reply(context, 400, "{\"error\":\"index must be 0…1999\"}"); return; }
                     lock (_lock)
                     {
+                        if (_holdKeyframes) _heldKeyframes++;
+                        while (_holdKeyframes && _running) Monitor.Wait(_lock);
+                        if (!_running) return; // disposed while held: the listener closes the connection
+                    }
+                    lock (_lock)
+                    {
                         _keyframes.Add(new Keyframe { SessionId = id, Meta = metaText, ImageBytes = image.Data.Length, ImageName = image.FileName, ImageType = image.ContentType });
                     }
                     Reply(context, 200, "{\"ok\":true,\"index\":" + index + "}");
@@ -375,6 +402,7 @@ namespace Companion.Capture.Tests.PlayMode
         public void Dispose()
         {
             _running = false;
+            lock (_lock) Monitor.PulseAll(_lock); // lets a held keyframe go
             try
             {
                 _listener.Stop();

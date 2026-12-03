@@ -53,6 +53,7 @@ namespace Companion.Capture
         private readonly Func<string> _bearerToken;
         private UnityWebRequest _inflight;
         private int _cancelGeneration;
+        private int _requestsInFlight;
 
         /// A client that sends <paramref name="bearerToken"/> (when not empty) with each request.
         public ScanServerClient(EndpointCheck endpoint, string bearerToken)
@@ -76,6 +77,10 @@ namespace Companion.Capture
         public string Address => _endpoint.UrlOrUnavailable("Scan server");
         public string Problem => _endpoint.IsUsable ? null : _endpoint.ToString();
 
+        /// Requests this client has sent that have not ended yet (answered, failed or aborted), on any route and whichever
+        /// code sent them. ScanCapture asks iOS for background time when the app leaves while its clients have any.
+        public int RequestsInFlight => _requestsInFlight;
+
         /// POST /sessions with an empty JSON body, as the web client sends it. Calls back with the new session id.
         public IEnumerator CreateSession(Action<ApiResult, string> done)
         {
@@ -91,7 +96,7 @@ namespace Companion.Capture
                 request.SetRequestHeader("Content-Type", "application/json");
                 request.timeout = UploadPolicy.ControlTimeoutSeconds;
                 Authorize(request);
-                yield return request.SendWebRequest();
+                yield return Send(request);
 
                 ApiResult result = Seen(ApiResult.From(request));
                 string sessionId = null;
@@ -132,7 +137,7 @@ namespace Companion.Capture
                     request.timeout = UploadPolicy.UploadTimeoutSeconds;
                     Authorize(request);
                     _inflight = request;
-                    yield return request.SendWebRequest();
+                    yield return Send(request);
                     _inflight = null;
                     result = Seen(ApiResult.From(request));
                 }
@@ -150,7 +155,10 @@ namespace Companion.Capture
             yield return FinalizeSession(sessionId, "{}", done);
         }
 
-        /// POST /sessions/:id/finalize with a body (ScanServer.FinalizeJson): the GLB the session made and its counts.
+        /// POST /sessions/:id/finalize with a body (ScanServer.FinalizeJson): the GLB the session made and its counts. One
+        /// that lands also forgets the session's pending record (ScanCapture.Pending), whichever code sent it: Stop, the
+        /// next launch's retry, or a later finalize of the same session naming another copy of its scan. Otherwise a
+        /// record a failed finalize left would be sent at the next launch over the newer one.
         public IEnumerator FinalizeSession(string sessionId, string bodyJson, Action<ApiResult> done)
         {
             if (!TryUrl(ScanServer.FinalizePath(sessionId), out string url, out ApiResult refused))
@@ -165,8 +173,10 @@ namespace Companion.Capture
                 request.SetRequestHeader("Content-Type", "application/json");
                 request.timeout = UploadPolicy.ControlTimeoutSeconds;
                 Authorize(request);
-                yield return request.SendWebRequest();
-                done(Seen(ApiResult.From(request)));
+                yield return Send(request);
+                ApiResult result = Seen(ApiResult.From(request));
+                if (result.Ok) ScanCapture.Pending.Remove(sessionId, Address);
+                done(result);
             }
         }
 
@@ -206,7 +216,7 @@ namespace Companion.Capture
                     request.timeout = ScanUploadTimeoutSeconds;
                     Authorize(request);
                     _inflight = request;
-                    yield return request.SendWebRequest();
+                    yield return Send(request);
                     _inflight = null;
                     result = Seen(ApiResult.From(request));
                 }
@@ -236,7 +246,7 @@ namespace Companion.Capture
                 request.downloadHandler = new DownloadHandlerBuffer();
                 request.timeout = UploadPolicy.ControlTimeoutSeconds;
                 Authorize(request);
-                yield return request.SendWebRequest();
+                yield return Send(request);
                 done(Seen(ApiResult.From(request)));
             }
         }
@@ -269,7 +279,7 @@ namespace Companion.Capture
             {
                 request.timeout = timeoutSeconds;
                 Authorize(request);
-                yield return request.SendWebRequest();
+                yield return Send(request);
                 done(Seen(ApiResult.From(request)));
             }
         }
@@ -287,7 +297,7 @@ namespace Companion.Capture
                 request.downloadHandler = new DownloadHandlerBuffer();
                 request.timeout = UploadPolicy.ControlTimeoutSeconds;
                 Authorize(request);
-                yield return request.SendWebRequest();
+                yield return Send(request);
                 done(Seen(ApiResult.From(request)));
             }
         }
@@ -310,7 +320,7 @@ namespace Companion.Capture
             {
                 request.timeout = UploadPolicy.ControlTimeoutSeconds;
                 Authorize(request);
-                yield return request.SendWebRequest();
+                yield return Send(request);
                 ApiResult result = Seen(ApiResult.From(request));
                 result.Body = null;
                 done(result, result.Ok ? request.downloadHandler.data : null);
@@ -328,7 +338,7 @@ namespace Companion.Capture
             using (UnityWebRequest request = UnityWebRequest.Get(url))
             {
                 request.timeout = UploadPolicy.ControlTimeoutSeconds;
-                yield return request.SendWebRequest();
+                yield return Send(request);
                 done(ApiResult.From(request));
             }
         }
@@ -351,7 +361,7 @@ namespace Companion.Capture
             {
                 request.timeout = UploadPolicy.ControlTimeoutSeconds;
                 Authorize(request);
-                yield return request.SendWebRequest();
+                yield return Send(request);
                 done(Seen(ApiResult.From(request)));
             }
         }
@@ -370,6 +380,16 @@ namespace Companion.Capture
                 refused = ApiResult.Refused(e.Message);
                 return false;
             }
+        }
+
+        /// Sends <paramref name="request"/>, counted in RequestsInFlight until it ends. The count follows the request's own
+        /// completion, so a request whose coroutine was stopped still leaves it when it ends.
+        private UnityWebRequestAsyncOperation Send(UnityWebRequest request)
+        {
+            UnityWebRequestAsyncOperation sending = request.SendWebRequest();
+            _requestsInFlight++;
+            sending.completed += _ => _requestsInFlight--;
+            return sending;
         }
 
         private void Authorize(UnityWebRequest request)

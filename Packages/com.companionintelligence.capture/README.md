@@ -11,6 +11,7 @@ Camera frames with poses on each device, keyframe selection, and Scan server ses
 | `Runtime/Unity` | `Companion.Capture.Runtime` (Editor and Scan builds: `COMPANION_PRODUCT_SCAN \|\| UNITY_EDITOR`) | The frame sources, the Camera2 facts, the device pose, the Scan server client, the on-device recorder and `ScanCapture` |
 | `Tests/Editor` | `Companion.Capture.Tests` (EditMode, NUnit) | The tests of `Runtime/Core` |
 | `Tests~/DotNet` | (not imported by Unity) | Runs `Tests/Editor` with `dotnet`, outside Unity |
+| `Plugins/iOS` | (native: Scan's iOS builds only, `COMPANION_PRODUCT_SCAN`) | `CompanionCapture.mm`: the UIKit background task `BackgroundTask` holds for a scan's requests, and the camera's authorization from AVFoundation, which `RuntimePermissions` reads and asks for |
 
 ## Where the code comes from
 
@@ -102,7 +103,7 @@ Camera frames with poses on each device, keyframe selection, and Scan server ses
   upload in flight and deletes the uploaded scan (`DELETE /scans/:filename`) and the session's frames
   (`DELETE /sessions/:id`) on the server the session ran on, even when `SetClient` has since pointed the capture at
   another one (that one takes the next scan); a scan that lands while the withdrawal runs is deleted once its name
-  comes back. Leaving the app finalizes. Where the device gives no frames, `LocalSessionRecorder` keeps
+  comes back. Leaving the app pauses the walk (below). Where the device gives no frames, `LocalSessionRecorder` keeps
   pose-only records on the device instead. Its `KeyframeCaptured` event hands each keyframe to the perception package.
   From the Aura scaffold's `AuraScanController`.
   - A headset camera permission granted at Start restarts the camera manager: Meta's provider checks it once, when it
@@ -114,6 +115,43 @@ Camera frames with poses on each device, keyframe selection, and Scan server ses
     `lens` (Camera2's lens pose and calibration, Meta's vendor keys), `trackingState`, `battery` and `thermal`
     (`DeviceStatus`: SystemInfo, and Android's PowerManager over JNI, read at most every 10 s). The server keeps them
     in `keyframes.jsonl` as sent.
+  - Leaving the app (Control Center, a notification, a call, the screen locking, the Home gesture; on Android the
+    permission dialog too) pauses the walk: no keyframe is taken while the app is away (`PausePolicy`). Back within
+    `pauseGraceSeconds`, the same session goes on; away longer, the walk ends as Stop ends it, with the frames it sent.
+    The grace is 60 s, not measured: Control Center, a notification, Siri or a short call are over well within it.
+    iOS and Android stop the player loop while the app is away, so the walk ends when the app is back. The away time
+    is the wall clock's; the 5 s drain before the finalize counts only time the app runs. Tests: `PausePolicyTests`,
+    and in `ScanCaptureLifecycleTests` `AShortPause_GoesOnWithTheSameSession`,
+    `ALongPause_EndsTheWalk_AndTheScanIsSaved`, `APauseForThePermissionDialog_LeavesTheStartGoing` and
+    `TheLastKeyframesDrain_DoesNotRunOut_WhileTheAppIsAway`.
+  - The screen stays on (`Screen.sleepTimeout`) from Start until the capture is idle, except while the app is away: a
+    scan is hands-off for long stretches, and a phone that locks itself pauses the app
+    (`TheScreen_StaysOn_FromStartUntilIdle`).
+  - A request in flight as the app leaves gets background time on iOS: the capture's own (a session opening, a
+    keyframe, the scan's model, a finalize, a delete) and any other sent through its clients, which count what they
+    have in flight (`ScanServerClient.RequestsInFlight`). `BackgroundTask` holds a UIKit background task
+    (`Plugins/iOS/CompanionCapture.mm`, listed in `ProductPlugins.ProductOnly`) until the app is back or iOS's time
+    runs out. Elsewhere it does nothing (`ARequestInFlight_GetsBackgroundTime_WhileTheAppIsAway`,
+    `ARequestOnTheCapturesClient_GetsBackgroundTime_WhicheverCodeSentIt`).
+  - Each session it opens is kept in the settings store (`PendingFinalizeStore`, PlayerPrefs on a device) with what is
+    left to do: its id, its server, and the GLB name and counts once the finisher gave them. A finalize of the session
+    that lands clears it, whichever code sent it (`ScanServerClient.FinalizeSession`), so a later finalize naming
+    another copy of the scan is not overwritten at the next launch; a 404 or a withdrawal clears it too. A session the
+    system cut off, or whose finalize failed in a way worth trying again, is finalized at the next launch
+    (`Configure`, or `SetClient` for a session on another server). A server error (5xx, 408, 429) uses one of 10
+    tries; no answer or a sign-in (401, 403) uses none, as the server may be out of reach or the person signed out
+    for a while. Either way a record is kept at most 14 days. Tests: `PendingFinalizeTests`, and in
+    `ScanCaptureLifecycleTests` `AScanCutOffByTheSystem_IsFinalizedAtTheNextLaunch`,
+    `AFinalizeThatFails_IsSentAgainAtTheNextLaunch_NamingItsModel`,
+    `AFinalizeThatLandsLater_LeavesNothingForTheNextLaunch_WhicheverCodeSentIt`,
+    `ASessionTheServerNoLongerHas_IsForgotten`, `ASessionOnAnotherServer_WaitsForThatServer`,
+    `ARetryDuringARun_LeavesThatRunsOwnScanAndItsFailedFinalize` and `AWithdrawnScan_IsNotFinalizedAtTheNextLaunch`.
+  - On an iPhone, Start asks AVFoundation for the camera (`CaptureProfile.IosCamera`, through
+    `Plugins/iOS/CompanionCapture.mm`) before a session opens: a refused camera opens none, and the status says how to
+    allow it. Unity's `Application.HasUserAuthorization` is not used: it answers for the camera only in a player that
+    uses `WebCamTexture`. Tests: `ContractTests.TheIphone_AsksForItsCamera_BeforeASessionOpens` and
+    `ScanCaptureFlowTests.ARefusedCameraOnAnIphone_OpensNoSession_AndSaysWhy`, which stand in for the plug-in's
+    answer; device check 11 is the plug-in's own.
 - **`XrPlatform`** reaches what only one vendor's provider does without referencing it. `Runtime/Quest`
   (`Companion.Capture.Quest`: Android and the Editor, Quest Scan builds only) fills it with Meta OpenXR's scene capture
   (Space Setup, `MetaOpenXRSessionSubsystem.TryRequestSceneCapture`) and display refresh rates, so the iOS and other
@@ -174,6 +212,21 @@ None of this has run on a device. Each check answers what the code cannot.
 9. **Quest 3, keyframe facts.** `keyframes.jsonl` lines carry `camera: "left"`, `imageTimestamp`, `frameTimestampNs`,
    `headPose`, `lens`, `trackingState`, `battery` and `thermal`; check the thermal values change on a warm headset.
 10. **Recentre.** Holding the Meta button to recentre during a scan moves `epoch` on by one in the next keyframe.
+11. **iPhone, camera refused.** Refuse the camera at the first Start scan: the status asks to allow the camera, and the
+    server has no new session.
+12. **iPhone, screen on.** With Auto-Lock at 30 s, a scan left hands-off for 60 s is still recording; once it is
+    stopped, the phone locks as usual.
+13. **iPhone, leaving the app.** Control Center for 3 s, or a short call: the scan goes on in the same session ("back
+    after N s"). In the background for more than a minute: the scan ends when the app is back, and is saved. Swipe the
+    app away while the scan is being saved: the next launch finalizes the session ("finalized now: session ...").
+14. **Quest 3, headset off.** Take the headset off for 10 s during a scan and put it back on: the scan goes on in the
+    same session (`[scan] back after N s` in the log). Off for 90 s: the scan ends when it is back on, and is saved.
+    Both assume that taking the headset off pauses the app (`OnApplicationPause`); with no "back after" line, it only
+    lost focus, and the walk was not paused.
+15. **Android phone, Home.** The Home gesture for 3 s during a scan: the same session goes on ("back after 3 s"), and
+    the screen stays on while the scan records once the app is back.
+16. **Aura (`WebCamTexture`), away and back.** Leave the app for a few seconds during a scan: the camera gives frames
+    again when it is back, and the keyframes go on in the same session.
 
 ## Running the tests
 

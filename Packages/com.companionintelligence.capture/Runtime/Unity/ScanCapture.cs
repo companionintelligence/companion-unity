@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.IO;
+using Companion.Core.Settings;
 using UnityEngine;
 using UnityEngine.XR;
 using UnityEngine.XR.ARFoundation;
@@ -13,6 +14,8 @@ namespace Companion.Capture
     /// the session naming that GLB, and Withdraw deletes the session's frames (and the uploaded scan) on the server. Where
     /// the device gives no camera frames (CaptureProfile.UploadsKeyframes is false), the poses are kept on the device
     /// instead (LocalSessionRecorder).
+    /// Leaving the app pauses the walk, and a long absence ends it (PausePolicy); a session this run could not finalize
+    /// is finalized at the next launch (PendingFinalizeStore).
     ///
     /// The session logic is the Aura scaffold's AuraScanController, with the per-frame rules in KeyframeGate and the UI
     /// left to the app (it calls StartScan, StopScan and WithdrawConsent, and reads Phase, Status and the gate's counts).
@@ -36,6 +39,10 @@ namespace Companion.Capture
         [Header("Camera path")]
         [Tooltip("Seconds between two samples of the camera path the scan's GLB draws.")]
         public float pathIntervalSeconds = 0.25f;
+
+        [Header("Leaving the app")]
+        [Tooltip("Seconds the app may be away (Control Center, a call, the screen locked) before the walk ends. Not measured.")]
+        public float pauseGraceSeconds = (float)PausePolicy.GraceSeconds;
 
         /// The most camera path samples kept: about 80 minutes at four a second.
         public const int MaxPathSamples = 20000;
@@ -82,6 +89,13 @@ namespace Companion.Capture
         private readonly List<XRInputSubsystem> _inputs = new List<XRInputSubsystem>();
         private float _nextInputScan;
         private volatile bool _originChanged;
+        /// When the app left the foreground, and the clock that stands still while it is away.
+        private readonly PausePolicy _pause = new PausePolicy();
+        /// The session that was recording when the app left, if one was: only that walk can end for the time away.
+        private string _sessionAtPause;
+        private bool _keepingAwake;
+        /// True while sessions an earlier run left unfinalized are being finalized (RetryPendingFinalizes).
+        private bool _retrying;
 
         /// Called with each keyframe as it is taken, before it is uploaded: the frame, its index, and the session id.
         public event Action<CapturedFrame, int, string> KeyframeCaptured;
@@ -133,6 +147,8 @@ namespace Companion.Capture
         public IReadOnlyList<PoseF> CameraPath => _path;
         /// How many times the tracking origin moved during this walk (each starts a new epoch).
         public int OriginChanges { get; private set; }
+        /// True while the capture keeps the screen on: from Start until it is idle again, except while the app is away.
+        public bool KeepsScreenAwake => _keepingAwake;
 
         /// Sets what the capture runs on. Call before StartScan; the app calls it once it has built the rig.
         public void Configure(CaptureProfile profile, ScanServerClient client, Transform cameraTransform, ARCameraManager cameraManager)
@@ -159,6 +175,7 @@ namespace Companion.Capture
                 ? ArDepthReader.Create(cameraTransform.GetComponent<Camera>())
                 : null;
             SetStatus(profile.Summary);
+            RetryPendingFinalizes();
         }
 
         /// Points the capture at another Scan server (the settings panel). Only while idle; the next scan uses it. A finished
@@ -167,11 +184,13 @@ namespace Companion.Capture
         {
             if (_phase != Phase.Idle || _setupInFlight) return false;
             _client = client;
+            RetryPendingFinalizes();
             Changed?.Invoke();
             return true;
         }
 
-        /// Starts a scan. Pressing Start is the person's yes: frames go to the server until Stop, Withdraw or the app pauses.
+        /// Starts a scan. Pressing Start is the person's yes: frames go to the server until Stop or Withdraw, or until the
+        /// app has been away longer than pauseGraceSeconds. While the app is away none are taken.
         public void StartScan()
         {
             if (_profile == null || _phase != Phase.Idle || _setupInFlight) return;
@@ -187,8 +206,8 @@ namespace Companion.Capture
             StartCoroutine(Open(_run));
         }
 
-        /// Ends the walk. The last upload gets up to UploadPolicy.DrainSeconds to land, the Finisher uploads the scan, then
-        /// the session is finalized.
+        /// Ends the walk. The last upload gets up to UploadPolicy.DrainSeconds of the app's running time to land, the
+        /// Finisher uploads the scan, then the session is finalized.
         public void StopScan()
         {
             if (_phase != Phase.Recording) return;
@@ -233,6 +252,8 @@ namespace Companion.Capture
             client?.CancelUploads();
             ReleaseFrames();
             _phase = Phase.Withdrawing;
+            // A withdrawn session is not finalized, now or at a later launch.
+            if (!string.IsNullOrEmpty(target)) Pending.Remove(target);
             // Said at once, so the press is answered before the delete is; Delete says how it went.
             SetStatus(string.IsNullOrEmpty(target)
                 ? "consent withdrawn: nothing had been sent"
@@ -358,6 +379,8 @@ namespace Companion.Capture
         {
             _sessionId = sessionId;
             _sessionClient = client;
+            // Kept until the session is finalized or withdrawn: a later launch finalizes it if this run cannot.
+            Remember(sessionId, client, PendingStage.Recording, default);
             _lastSessionId = null;
             _lastGlbFilename = null;
             _lastWasLocal = false;
@@ -454,7 +477,9 @@ namespace Companion.Capture
             // Finished frames reach OnFrame from here, whatever the phase: one that lands after Stop is dropped there.
             _frames?.Pump();
             WatchTrackingOrigin();
+            KeepScreenAwake(_phase != Phase.Idle && !_pause.IsAway);
             if (_phase != Phase.Recording || _gate == null || _pose == null) return;
+            if (_pause.IsAway) return; // no keyframes until the app is back
             float now = Time.realtimeSinceStartup;
             if (_originChanged)
             {
@@ -611,8 +636,9 @@ namespace Companion.Capture
                 yield break;
             }
 
-            float deadline = Time.realtimeSinceStartup + UploadPolicy.DrainSeconds;
-            while ((_uploadInFlight || _captureInFlight) && run == _run && Time.realtimeSinceStartup < deadline) yield return null;
+            // The active clock stands still while the app is away, so a suspension does not use up the drain.
+            double deadline = ActiveNow + UploadPolicy.DrainSeconds;
+            while ((_uploadInFlight || _captureInFlight) && run == _run && ActiveNow < deadline) yield return null;
             if (run != _run) yield break; // withdrawn meanwhile: the withdrawal deletes the session
 
             // The server this session lives on, whatever the settings point at by the time the finisher is done.
@@ -625,6 +651,7 @@ namespace Companion.Capture
             if (Finisher != null && client != null && client.IsUsable)
             {
                 SetStatus("uploading the scan's model");
+                Remember(sessionId, client, PendingStage.Finishing, default);
                 bool finished = false;
                 IEnumerator work = null;
                 try
@@ -650,16 +677,20 @@ namespace Companion.Capture
                 _lastGlbFilename = finish.GlbFilename;
             }
 
+            // Cut off from here on, the next launch sends this finalize again; one that lands forgets it (the client does).
+            Remember(sessionId, client, PendingStage.Finalizing, finish);
             ApiResult result = default;
             yield return client.FinalizeSession(sessionId, ScanServer.FinalizeJson(finish.GlbFilename, finish.DetectionCount, finish.PoseCount),
                                                 r => result = r);
             if (run != _run) yield break;
+            bool tryAgain = Settle(sessionId, result, out _);
 
             _phase = Phase.Idle;
             LastFinalizeFailed = !result.Ok;
             string sent = "finalized: session " + sessionId + ", " + _gate.Sent + " keyframes sent";
             if (!string.IsNullOrEmpty(finish.Status)) sent += "; " + finish.Status;
-            SetStatus(result.Ok ? sent : "finalize failed: " + result.Describe() + (string.IsNullOrEmpty(finish.Status) ? "" : "; " + finish.Status));
+            SetStatus(result.Ok ? sent : "finalize failed: " + result.Describe() + (string.IsNullOrEmpty(finish.Status) ? "" : "; " + finish.Status) +
+                                         (tryAgain ? "; the app tries again when it next starts" : ""));
         }
 
         /// Sends the last scan again with the changes made since Stop (TagBook.Resavable): the Finisher builds and uploads
@@ -841,14 +872,172 @@ namespace Companion.Capture
             _originChanged = true;
         }
 
+        /// Leaving the app pauses the walk: back within pauseGraceSeconds, the same session goes on; away longer, the walk
+        /// ends as Stop ends it (PausePolicy). iOS and Android stop the player loop while the app is away, so that end
+        /// comes when the app is back, and a run the system ends meanwhile leaves its session to the next launch
+        /// (RetryPendingFinalizes). While away the screen may sleep, and on iOS a request in flight gets background time
+        /// to land (BackgroundTask).
         private void OnApplicationPause(bool paused)
         {
-            // Leaving the app ends the walk, so the session is finalized with the frames it holds.
-            if (paused) StopScan();
+            if (paused)
+            {
+                if (!_pause.IsAway) _sessionAtPause = _phase == Phase.Recording ? _sessionId : null;
+                _pause.Leave(DateTime.UtcNow, Time.realtimeSinceStartupAsDouble);
+                KeepScreenAwake(false);
+                if (RequestInFlight) BackgroundTask.Begin("Companion Scan upload");
+                return;
+            }
+            if (!_pause.IsAway) return; // Unity's call as the component starts
+            double away = _pause.Return(DateTime.UtcNow, Time.realtimeSinceStartupAsDouble);
+            BackgroundTask.End();
+            // Only the walk that was recording when the app left ends for the time away. One that began meanwhile, where the
+            // player loop runs while paused (the Editor), lost none.
+            if (_phase != Phase.Recording || _sessionId != _sessionAtPause) return;
+            if (PausePolicy.EndsWalk(away, pauseGraceSeconds))
+            {
+                SetStatus("the app was away for " + Mathf.RoundToInt((float)away) + " s, longer than a scan waits (" +
+                          Mathf.RoundToInt(pauseGraceSeconds) + " s), so the scan ends with the frames it sent");
+                StopScan();
+            }
+            else if (away >= 1.0)
+            {
+                SetStatus("back after " + Mathf.RoundToInt((float)away) + " s: the scan goes on (session " + _sessionId + ")");
+            }
+        }
+
+        /// Tests only: the app pausing and coming back, as Unity reports it.
+        internal void PauseForTests(bool paused) => OnApplicationPause(paused);
+
+        /// Tests only: a frame is being taken or a keyframe uploaded.
+        internal bool KeyframeInFlightForTests => _captureInFlight || _uploadInFlight;
+
+        /// True while a request is on its way to the server: a session opening, a keyframe, the scan's model, a finalize
+        /// or a delete, and any other request the capture's clients have sent, whichever code sent it (they count them).
+        private bool RequestInFlight =>
+            _phase == Phase.Opening || _phase == Phase.Finalizing || _phase == Phase.Withdrawing || _uploadInFlight || _retrying ||
+            Sending(_client) || Sending(_sessionClient);
+
+        private static bool Sending(ScanServerClient client) => client != null && client.RequestsInFlight > 0;
+
+        /// The player's clock less the time the app was away.
+        private double ActiveNow => _pause.ActiveSeconds(Time.realtimeSinceStartupAsDouble);
+
+        /// Tests only: gets what would be written to Screen.sleepTimeout, in its place.
+        internal static Action<int> SleepTimeoutForTests;
+
+        /// Keeps the screen on (Screen.sleepTimeout NeverSleep) or leaves it to the system's setting, Auto-Lock on an
+        /// iPhone. A scan is hands-off for long stretches, and a phone that locks itself pauses the app. Written only when
+        /// it changes.
+        private void KeepScreenAwake(bool awake)
+        {
+            if (awake == _keepingAwake) return;
+            _keepingAwake = awake;
+            int timeout = awake ? SleepTimeout.NeverSleep : SleepTimeout.SystemSetting;
+            if (SleepTimeoutForTests != null) SleepTimeoutForTests(timeout);
+            else Screen.sleepTimeout = timeout;
+        }
+
+        /// The settings key (PlayerPrefs on a device) that holds the sessions not yet finalized.
+        internal const string PendingFinalizeKey = "Companion.Capture.PendingFinalize";
+
+        /// The sessions this app opened and has not finalized, in the settings store as it is at each call: PlayerPrefs on
+        /// a device, memory in tests.
+        internal static readonly PendingFinalizeStore Pending = new PendingFinalizeStore(
+            () => ConfigOverrides.Store.GetString(PendingFinalizeKey),
+            text =>
+            {
+                ISettingsStore store = ConfigOverrides.Store;
+                if (string.IsNullOrEmpty(text)) store.DeleteKey(PendingFinalizeKey);
+                else store.SetString(PendingFinalizeKey, text);
+                store.Save();
+            });
+
+        /// Keeps what is left to do for <paramref name="sessionId"/> on <paramref name="client"/>'s server, so a later
+        /// launch finalizes it if this run cannot (suspended, ended by the system, offline).
+        private static void Remember(string sessionId, ScanServerClient client, PendingStage stage, ScanFinish finish)
+        {
+            if (string.IsNullOrEmpty(sessionId) || client == null || !client.IsUsable) return;
+            Pending.Put(new PendingFinalize
+            {
+                SessionId = sessionId,
+                Server = client.Address,
+                Stage = stage,
+                GlbFilename = finish.GlbFilename,
+                DetectionCount = finish.DetectionCount,
+                PoseCount = finish.PoseCount,
+                SavedAtUtc = DateTime.UtcNow,
+            });
+        }
+
+        /// Settles the pending record of a finalize that was answered. True when it is kept, to be sent again at the next
+        /// launch.
+        private static bool Settle(string sessionId, ApiResult result, out PendingVerdict verdict)
+        {
+            verdict = PendingFinalizeStore.Verdict(result.Ok, result.Status);
+            return Pending.Settle(sessionId, verdict);
+        }
+
+        /// Finalizes, on the server the capture points at now, the sessions an earlier run left unfinalized: it was
+        /// suspended or ended before its finalize landed. Configure and SetClient start it; a session on another server
+        /// waits until the capture points there.
+        private void RetryPendingFinalizes()
+        {
+            if (_retrying || _client == null || !_client.IsUsable || !isActiveAndEnabled || Pending.All().Count == 0) return;
+            _retrying = true;
+            StartCoroutine(RetryPending(_client));
+        }
+
+        private IEnumerator RetryPending(ScanServerClient client)
+        {
+            foreach (PendingFinalize dropped in Pending.Prune(DateTime.UtcNow))
+            {
+                Debug.LogWarning("[scan] gave up finalizing session " + dropped.SessionId + " on " + dropped.Server + ": " +
+                                 (dropped.Attempts >= PendingFinalizeStore.MaxAttempts
+                                     ? "the server failed " + dropped.Attempts + " tries"
+                                     : "it waited " + PendingFinalizeStore.MaxAgeDays + " days for that server to take it"));
+            }
+            foreach (PendingFinalize scan in Pending.All())
+            {
+                // This run's own sessions are finalized by Stop.
+                if (scan.Server != client.Address || scan.SessionId == _sessionId || scan.SessionId == _lastSessionId) continue;
+                ApiResult result = default;
+                yield return client.FinalizeSession(scan.SessionId, scan.FinalizeJson, r => result = r);
+                if (result.Ok)
+                {
+                    // The client has forgotten the session already: a finalize that lands leaves nothing pending.
+                    ReportRetry("a scan the app could not finalize last time is finalized now: session " + scan.SessionId +
+                                (scan.Stage == PendingStage.Finishing ? " (its model's upload was cut off, so it names none)" : ""));
+                    continue;
+                }
+                if (Pending.Find(scan.SessionId) == null) continue; // forgotten meanwhile
+                bool kept = Settle(scan.SessionId, result, out PendingVerdict verdict);
+                if (verdict == PendingVerdict.Gone)
+                {
+                    Debug.Log("[scan] session " + scan.SessionId + " is no longer on the server: nothing to finalize");
+                }
+                else
+                {
+                    ReportRetry("a scan from last time (session " + scan.SessionId + ") is not finalized: " + result.Describe() +
+                                (kept ? "; the app tries again when it next starts" : "; given up"));
+                }
+            }
+            _retrying = false;
+            if (_client != client) RetryPendingFinalizes(); // the server changed meanwhile
+        }
+
+        /// What a retry at launch did: on the status line while the capture is idle, else in the log only. A failed finalize
+        /// of this run's last scan keeps the line: the app shows it with that scan.
+        private void ReportRetry(string text)
+        {
+            if (_phase == Phase.Idle && !LastFinalizeFailed) SetStatus(text);
+            else Debug.Log("[scan] " + text);
         }
 
         private void OnDisable()
         {
+            KeepScreenAwake(false);
+            BackgroundTask.End();
+            _retrying = false;
             ReleaseFrames();
             _local?.Dispose();
             _depth?.SetActive(false);

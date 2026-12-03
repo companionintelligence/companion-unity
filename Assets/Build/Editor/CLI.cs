@@ -85,8 +85,6 @@ namespace Companion.Build
             foreach (var pair in overrides)
                 Debug.Log("[Companion.Build] This build's " + pair.Key + ": " + Companion.Core.Settings.BuildOverrides.DescribeWithoutHost(pair.Value) +
                           " (written into the player's streaming assets)");
-            if (overrides.Count > 0 && profile.Target != BuildTarget.Android)
-                Debug.LogWarning("[Companion.Build] The build's addresses are written for Android builds only; this " + profile.Target + " build keeps the committed ones.");
 
             if (!VendorPackages.IsReady(profile, out var add, out var remove))
             {
@@ -127,6 +125,7 @@ namespace Companion.Build
                 BuildContext.Current = profile;
                 BuildContext.Development = development;
                 BuildContext.Overrides = overrides;
+                BuildContext.PostBuildProblems.Clear();
                 PlayerConfigurator.Apply(profile, development);
                 record.xrSetup = XrConfigurator.Apply(profile);
                 record.render = RenderConfigurator.Apply(profile);
@@ -163,11 +162,9 @@ namespace Companion.Build
                 {
                     record.CheckXrOperator(location, development);
                     record.permissions = ApkContents.Permissions(location).ToArray();
-                    record.CheckOverrides(location, overrides.Count > 0);
                     record.CheckManifest(ApkContents.Manifest(location), ManifestExpectations.For(profile));
                 }
-                if (profile.Target == BuildTarget.iOS && record.result == "Succeeded")
-                    record.CheckProductPlugins(location, profile.Product);
+                record.CheckPackage(profile, report.summary.result, location, overrides, BuildContext.PostBuildProblems);
             }
             catch (Exception e)
             {
@@ -180,6 +177,7 @@ namespace Companion.Build
                 BuildContext.Current = null;
                 BuildContext.Development = false;
                 BuildContext.Overrides = new Dictionary<string, string>();
+                BuildContext.PostBuildProblems.Clear();
                 try { snapshot.Restore(); }
                 catch (Exception e) { Debug.LogWarning("[Companion.Build] Restoring the settings failed: " + e.Message); }
                 VendorPackages.RestoreIfChanged();
@@ -300,8 +298,13 @@ namespace Companion.Build
             public string[] productPlugins = new string[0];
             /// <summary>The build's own addresses, without their hosts ("ScanServer: https, port 5173").</summary>
             public string[] overrides = new string[0];
-            /// <summary>Android builds: whether the APK carries build addresses in its streaming assets.</summary>
-            public bool overridesInApk;
+            /// <summary>
+            /// Whether the package carries build addresses in its streaming assets: the APK's <c>assets/</c>, the iOS Xcode
+            /// project's <c>Data/Raw</c>, the macOS app's <c>Contents/Resources/Data/StreamingAssets</c>. False when nothing
+            /// was checked: a build Unity did not finish, or an Android build exported as a Gradle project. Named
+            /// <c>overridesInApk</c> until 2026-12-02, when only Android builds were checked.
+            /// </summary>
+            public bool overridesInPackage;
             /// <summary>Android builds: the manifest's SDK levels (0 when unknown) and features (aapt2 dump badging).</summary>
             public int minSdk;
             public int targetSdk;
@@ -341,22 +344,79 @@ namespace Companion.Build
             }
 
             /// <summary>
-            /// Records whether the APK carries build addresses, and fails the build when that is not what it was given: a
-            /// test build that silently fell back to the committed server, or a build carrying an earlier build's
-            /// addresses, would send a room's frames somewhere nobody meant.
+            /// The checks every target's build gets once <see cref="Read"/> has its result, after an APK's own: an iOS Xcode
+            /// project's product plug-ins (<see cref="CheckProductPlugins"/>), the package's addresses
+            /// (<see cref="CheckOverrides"/>), and the post-build steps' problems (<see cref="BuildContext.PostBuildProblems"/>),
+            /// which Unity only logs. Each adds its own failure, and none skips another.
             /// </summary>
-            public void CheckOverrides(string apkPath, bool expected)
+            public void CheckPackage(BuildProfile profile, BuildResult unityResult, string location, IReadOnlyDictionary<string, string> given,
+                                     IEnumerable<string> postBuildProblems)
             {
-                string entry = "assets/" + Companion.Core.Settings.BuildOverrides.FileName;
-                overridesInApk = ApkContents.HasEntryContaining(apkPath, entry);
-                if (overridesInApk == expected) return;
-                result = "Failed";
-                errors = errors.Concat(new[]
+                // The plug-in check runs only while nothing has failed the build, so it goes before the address check.
+                if (profile.Target == BuildTarget.iOS && result == "Succeeded")
+                    CheckProductPlugins(location, profile.Product);
+                // Only a build Unity finished: a failed one ran no post-build step, and its own errors say why. Only a package
+                // of the target's kind: an APK is a file, so an Android build exported as a Gradle project (a folder) is not
+                // read; the Xcode project and the macOS app are folders.
+                bool package = profile.Target == BuildTarget.Android ? File.Exists(location) : Directory.Exists(location);
+                if (unityResult == BuildResult.Succeeded && package)
+                    CheckOverrides(profile.Target, location, given);
+                // A step logs its problem as an error too, which Read may already have taken from the build report.
+                foreach (var problem in postBuildProblems ?? Enumerable.Empty<string>())
                 {
-                    expected
-                        ? "The build was given its addresses but the APK has no " + entry + "."
-                        : "The APK carries " + entry + " but the build was given no addresses (an earlier build's file?).",
-                }).ToArray();
+                    if (errors.Any(e => e.Contains(problem))) result = "Failed";
+                    else Fail(problem);
+                }
+            }
+
+            /// <summary>
+            /// Records whether the package carries build addresses, and fails the build when they are not the ones it was
+            /// given: a test build that silently fell back to the committed server, or a build carrying an earlier build's
+            /// addresses, would send a room's frames somewhere nobody meant. The APK is read as a zip; the iOS Xcode project
+            /// and the macOS app are folders (<see cref="BuildOverridesWriter.StreamingAssetsFolder"/>).
+            /// </summary>
+            public void CheckOverrides(BuildTarget target, string artifact, IReadOnlyDictionary<string, string> given)
+            {
+                bool expected = given != null && given.Count > 0;
+                string name = Companion.Core.Settings.BuildOverrides.FileName;
+                string package, entry, text = null;
+                if (target == BuildTarget.Android)
+                {
+                    package = "the APK";
+                    entry = "assets/" + name;
+                    text = ApkContents.ReadEntryContaining(artifact, entry);
+                }
+                else
+                {
+                    string folder = BuildOverridesWriter.StreamingAssetsFolder(target);
+                    if (folder == null)
+                    {
+                        overridesInPackage = false;
+                        if (expected) Fail("The build was given its addresses but the builder writes none into a " + target + " build.");
+                        return;
+                    }
+                    package = target == BuildTarget.iOS ? "the Xcode project" : "the app";
+                    entry = Path.Combine(folder, name);
+                    string file = Path.Combine(artifact, entry);
+                    if (File.Exists(file)) text = File.ReadAllText(file);
+                }
+                overridesInPackage = text != null;
+                if (expected && text == null) Fail("The build was given its addresses but " + package + " has no " + entry + ".");
+                else if (!expected && text != null) Fail("The build was given no addresses but " + package + " carries " + entry + " (an earlier build's file?).");
+                else if (expected && !Holds(text, given)) Fail("The build was given other addresses than " + package + "'s " + entry + " holds (an earlier build's file?).");
+            }
+
+            /// <summary>True when the file's text names exactly the <paramref name="given"/> addresses.</summary>
+            static bool Holds(string text, IReadOnlyDictionary<string, string> given)
+            {
+                if (!Companion.Core.Settings.BuildOverrides.TryParse(text, out var found, out _)) return false;
+                return found.Count == given.Count && given.All(p => found.TryGetValue(p.Key, out var url) && url == p.Value);
+            }
+
+            void Fail(string error)
+            {
+                result = "Failed";
+                errors = errors.Concat(new[] { error }).ToArray();
             }
 
             /// <summary>
@@ -519,6 +579,19 @@ namespace Companion.Build
             using (var zip = new System.IO.Compression.ZipArchive(stream, System.IO.Compression.ZipArchiveMode.Read))
                 return zip.Entries.Any(e => e.FullName.IndexOf(text, StringComparison.Ordinal) >= 0);
         }
+
+        /// <summary>The text of the first entry whose name contains <paramref name="text"/>; null when there is none.</summary>
+        public static string ReadEntryContaining(string apkPath, string text)
+        {
+            using (var stream = File.OpenRead(apkPath))
+            using (var zip = new System.IO.Compression.ZipArchive(stream, System.IO.Compression.ZipArchiveMode.Read))
+            {
+                var entry = zip.Entries.FirstOrDefault(e => e.FullName.IndexOf(text, StringComparison.Ordinal) >= 0);
+                if (entry == null) return null;
+                using (var reader = new StreamReader(entry.Open()))
+                    return reader.ReadToEnd();
+            }
+        }
     }
 
     /// <summary>What each build is known to lack, for the build record and the report.</summary>
@@ -569,7 +642,7 @@ namespace Companion.Build
                     yield return "Camera permission prompt comes from AR Foundation; no in-app explanation screen.";
                     if (profile.Product == CompanionProduct.Scan)
                     {
-                        yield return "Scan: on a phone the consent text still speaks of a headset and Space Setup, and Android's back button does not close an open page.";
+                        yield return "Scan: Android's back button does not close an open page.";
                         yield return "Scan: keyframes carry no depth on phones (ARCore Depth is optional in the ARCore settings and not read yet).";
                     }
                     break;

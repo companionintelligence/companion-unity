@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -24,29 +25,145 @@ namespace Companion.Build
         /// player's streaming assets as <see cref="Companion.Core.Settings.BuildOverrides.FileName"/>. Empty for none.
         /// </summary>
         public static IReadOnlyDictionary<string, string> Overrides { get; internal set; } = new Dictionary<string, string>();
+
+        /// <summary>
+        /// What went wrong in a post-build step, such as a macOS app that could not be signed again. Unity only logs an
+        /// exception from a post-build callback and still reports the build as succeeded, so the steps list their problems
+        /// here and <see cref="CLI"/> fails the build record for each. <see cref="CLI"/> empties it when a build starts and
+        /// when it ends.
+        /// </summary>
+        internal static List<string> PostBuildProblems { get; } = new List<string>();
     }
 
     /// <summary>
-    /// Writes the build's addresses (<see cref="BuildContext.Overrides"/>) into the Android Gradle project's assets, where
-    /// the player's streaming assets go, so a test build points at the test server while every committed asset stays as
-    /// it is. The app reads the file at start (<c>BuildOverridesFile</c>), after the in-app setting. Unity keeps the
-    /// Gradle project between builds, so a build given no addresses removes the file an earlier build wrote.
+    /// Writes the build's addresses (<see cref="BuildContext.Overrides"/>) where the player reads its streaming assets, so
+    /// a test build points at the test server while every committed asset stays as it is. The app reads the file at start
+    /// (<c>BuildOverridesFile</c>), after the in-app setting. Each target has its own step, and all of them write through
+    /// <see cref="Apply"/>:
+    /// <list type="bullet">
+    /// <item>Android: the Gradle project's assets, once Unity has generated the project; Gradle packs them into the APK.
+    /// Unity keeps the Gradle project between builds, so a build given no addresses removes the file an earlier build
+    /// wrote.</item>
+    /// <item>iOS: the Xcode project's <c>Data/Raw</c>, after Unity has written the project; Xcode copies <c>Data</c> into
+    /// the app. Until 2026-12-02 only Android builds got the file, and an iPhone test build used the committed server.</item>
+    /// <item>macOS: the app's <c>Contents/Resources/Data/StreamingAssets</c>, after Unity has written the app. Unity signs
+    /// the app (ad hoc) inside the player build, before the post-build callbacks, so the app is signed again once the file
+    /// is in. When it cannot be, the build fails (<see cref="BuildContext.PostBuildProblems"/>).</item>
+    /// </list>
+    /// The builder's record then checks that the package holds the addresses the build was given, and fails the build when
+    /// it does not (<c>CLI.BuildRecord.CheckOverrides</c>).
     /// </summary>
-    public sealed class BuildOverridesWriter : IPostGenerateGradleAndroidProject
+    public sealed class BuildOverridesWriter : IPostGenerateGradleAndroidProject, IPostprocessBuildWithReport
     {
         public int callbackOrder => 1200;
 
-        public void OnPostGenerateGradleAndroidProject(string path)
+        public void OnPostGenerateGradleAndroidProject(string path) =>
+            Apply(Path.Combine(path, StreamingAssetsFolder(BuildTarget.Android)), Addresses);
+
+        public void OnPostprocessBuild(BuildReport report) =>
+            AfterPlayerBuild(report.summary.platform, report.summary.outputPath, Addresses, app => SignAgain(app, CodeSignWithUnity));
+
+        /// <summary>
+        /// The post-build step: <see cref="WriteIntoPlayer"/>, then <paramref name="sign"/> for a macOS app it changed.
+        /// An Xcode project needs no signing here, since Xcode signs the app it builds. True when the player changed.
+        /// </summary>
+        internal static bool AfterPlayerBuild(BuildTarget target, string output, IReadOnlyDictionary<string, string> addresses,
+                                              Action<string> sign)
         {
-            string assets = Path.Combine(path, "src", "main", "assets");
-            IReadOnlyDictionary<string, string> addresses = BuildContext.Current != null ? BuildContext.Overrides : null;
+            if (!WriteIntoPlayer(target, output, addresses)) return false;
+            if (target == BuildTarget.StandaloneOSX) sign(output);
+            return true;
+        }
+
+        /// <summary>The addresses <see cref="CLI"/> was given for this build; none for a build it did not start.</summary>
+        static IReadOnlyDictionary<string, string> Addresses => BuildContext.Current != null ? BuildContext.Overrides : null;
+
+        /// <summary>
+        /// The folder the player of <paramref name="target"/> reads as its streaming assets
+        /// (<c>Application.streamingAssetsPath</c>), relative to what the build step gets: the Gradle project's
+        /// <c>unityLibrary</c> module for Android (the APK's <c>assets/</c>), the Xcode project for iOS (the app's
+        /// <c>Data/Raw</c>), the app for macOS. Null for a target the builder writes no file for.
+        /// </summary>
+        internal static string StreamingAssetsFolder(BuildTarget target)
+        {
+            switch (target)
+            {
+                case BuildTarget.Android: return Path.Combine("src", "main", "assets");
+                case BuildTarget.iOS: return Path.Combine("Data", "Raw");
+                case BuildTarget.StandaloneOSX: return Path.Combine("Contents", "Resources", "Data", "StreamingAssets");
+                default: return null;
+            }
+        }
+
+        /// <summary>
+        /// Puts the file into the iOS or macOS player Unity wrote at <paramref name="output"/> (the Xcode project, the app),
+        /// or takes out one an earlier build left there. True when it changed the player's files;
+        /// false for other targets (Android's file went in with the Gradle project) and when nothing is at
+        /// <paramref name="output"/> (the build record fails a build that left nothing).
+        /// </summary>
+        internal static bool WriteIntoPlayer(BuildTarget target, string output, IReadOnlyDictionary<string, string> addresses)
+        {
+            if (target != BuildTarget.iOS && target != BuildTarget.StandaloneOSX) return false;
+            if (string.IsNullOrEmpty(output) || !Directory.Exists(output))
+            {
+                if (addresses != null && addresses.Count > 0)
+                    Debug.LogWarning("[Companion.Build] No " + target + " player at " + output + " to write the build's addresses into.");
+                return false;
+            }
+            return Apply(Path.Combine(output, StreamingAssetsFolder(target)), addresses);
+        }
+
+        /// <summary>
+        /// Writes the file into <paramref name="folder"/> when there are addresses, else deletes one an earlier build left
+        /// there. True when the folder changed.
+        /// </summary>
+        internal static bool Apply(string folder, IReadOnlyDictionary<string, string> addresses)
+        {
             if (addresses == null || addresses.Count == 0)
             {
-                if (RemoveStale(assets)) Debug.Log("[Companion.Build] Removed an earlier build's " + Companion.Core.Settings.BuildOverrides.FileName + " from " + assets);
-                return;
+                if (!RemoveStale(folder)) return false;
+                Debug.Log("[Companion.Build] Removed an earlier build's " + Companion.Core.Settings.BuildOverrides.FileName + " from " + folder);
+                return true;
             }
-            string written = Write(assets, addresses);
+            string written = Write(folder, addresses);
             Debug.Log("[Companion.Build] Wrote the build's addresses (" + string.Join(", ", addresses.Keys) + ") to " + written);
+            return true;
+        }
+
+        /// <summary>
+        /// Signs a macOS app again after its streaming assets changed. Unity signs the app (ad hoc) inside the player build,
+        /// so a file added in a post-build callback is outside the bundle's seal: <c>codesign --verify</c> reports it, and
+        /// macOS calls a downloaded copy damaged. When <paramref name="codeSign"/> fails, the problem goes into
+        /// <see cref="BuildContext.PostBuildProblems"/> and fails the build, since Unity would only log the exception.
+        /// </summary>
+        internal static void SignAgain(string app, Action<string> codeSign)
+        {
+            try
+            {
+                codeSign(app);
+                Debug.Log("[Companion.Build] Signed " + app + " again (ad hoc) after changing its streaming assets");
+            }
+            catch (Exception e)
+            {
+                string problem = "Could not sign " + app + " again after changing its streaming assets (" + CLI.FirstLine(e.Message) +
+                                 "), so its signature no longer covers its files; run codesign --force --sign - on it.";
+                BuildContext.PostBuildProblems.Add(problem);
+                Debug.LogError("[Companion.Build] " + problem);
+            }
+        }
+
+        /// <summary>
+        /// Unity's own ad-hoc signing of a macOS app, the one its player build uses. Every Mac editor compiles it in
+        /// (Unity references the macOS build support for any target there); another editor only when it started with the
+        /// macOS target.
+        /// </summary>
+        static void CodeSignWithUnity(string app)
+        {
+#if UNITY_EDITOR_OSX || UNITY_STANDALONE_OSX
+            UnityEditor.OSXStandalone.MacOSCodeSigning.CodeSignAppBundle(app);
+#else
+            throw new PlatformNotSupportedException("this editor signs macOS apps only when it starts with -buildTarget StandaloneOSX");
+#endif
         }
 
         /// <summary>Writes the file into <paramref name="assetsFolder"/> and returns its path.</summary>

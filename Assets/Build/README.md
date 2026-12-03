@@ -86,11 +86,30 @@ On Windows, `tools/build.ps1 -Product <p> -Device <d> -Out <dir> [-Development] 
 `tools/build.sh` does.
 
 **A build's own server.** `-scanServerUrl https://<host>:<port>` (or `COMPANION_BUILD_SCAN_SERVER_URL` in the builder's
-environment) writes `companion-build.json` into the Android Gradle project's assets, so the APK's streaming assets
-carry the address and no committed file changes. Plain http is refused for a release build. Unity keeps the Gradle
-project between builds, so a build given no address removes the file an earlier build wrote. The build record lists the
-address without its host (`overrides`), and fails the build when the APK lacks the file it was given, or carries one it
-was not (`overridesInApk`).
+environment) writes `companion-build.json` where the player reads its streaming assets, so the build carries the
+address and no committed file changes. `BuildOverridesWriter` writes it for each target:
+
+| Target | Where | When |
+| --- | --- | --- |
+| Android | The Gradle project's `unityLibrary/src/main/assets`, which the APK carries as `assets/` | After Unity generates the Gradle project |
+| iOS | The Xcode project's `Data/Raw`, which Xcode copies into the app | After Unity writes the Xcode project |
+| macOS | The app's `Contents/Resources/Data/StreamingAssets` | After Unity writes the app. Unity has signed the app (ad hoc) by then, so the builder signs it again; if it cannot, the build fails |
+
+Plain http is refused for a release build. Unity keeps the Gradle project between builds, so a build given no address
+removes the file an earlier build wrote. The build record lists the address without its host (`overrides`) and whether
+the package carries the file (`overridesInPackage`). It fails the build when the package lacks the address it was
+given, holds another, or carries a file the build was not given. Only a build Unity finished is checked, and on
+Android only an APK; an exported Gradle project is not.
+
+A macOS app is signed again with Unity's own signer. A Mac editor always has it; a Windows or Linux editor only when it
+starts with `-buildTarget StandaloneOSX`, as `tools/build.ps1` does. When the signing fails, the app's signature no
+longer covers its files and macOS calls a downloaded copy damaged, so the build fails. Unity only logs an exception
+from a post-build step and still reports the build as built, so the builder fails the record for such a problem itself
+(`BuildContext.PostBuildProblems`).
+
+Until 2026-12-02 only Android builds got the file, so an iPhone build given `-scanServerUrl` used the committed server,
+and the record's field was `overridesInApk`. `BuildOverridesTests` (`Tests/Editor/BuildMatrixTests.cs`) cover each
+target's place for the file, the signing again, and the record's checks.
 
 ## What each product carries
 
@@ -103,17 +122,19 @@ kept out of the others' builds:
 - **Native plug-ins.** A plug-in that one product uses carries `COMPANION_PRODUCT_<X>` as a define constraint in its
   import settings (its `.meta`), and is listed in `ProductPlugins.ProductOnly`. Unity's player build leaves out a
   native plug-in whose define constraints the build's defines don't meet, and the builder passes the product define
-  through `extraScriptingDefines`, so nothing is toggled for a build. Today that is the geo package's
-  `Plugins/iOS/CompanionGeoLocation.mm` (Compass). `ProductPluginGuard` stops any build when a listed plug-in has lost
-  its constraint. Every iOS build checks its Xcode project too: the build fails when it names another product's
-  plug-in or lacks its own (`productPlugins` in the build record).
+  through `extraScriptingDefines`, so nothing is toggled for a build. Today those are the geo package's
+  `Plugins/iOS/CompanionGeoLocation.mm` (Compass) and the capture package's `Plugins/iOS/CompanionCapture.mm` (Scan:
+  background time for a scan's uploads, and the camera's authorization). `ProductPluginGuard` stops any build when a
+  listed plug-in has lost its constraint. Every iOS build checks its Xcode project too: the build fails when it names
+  another product's plug-in or lacks its own (`productPlugins` in the build record; `ProductPluginTests`).
 - **Purpose strings and permissions.** iOS: the location text is Compass's only and the microphone text the avatar's
   only (`UsageText`). Android: Compass's build hooks add the location permissions, and `ProductPermissionPatcher`
   removes RECORD_AUDIO from Scan and Compass.
 
 `tools/check-isolation.py <out-dir>` reads the artifacts of a run and fails when a product carries another's
-plug-in, purpose string or permission. `tools/build-matrix.sh` runs it on the whole matrix and `tools/gate.sh` on the
-gate's build.
+plug-in (the geo plug-in outside Compass, the capture plug-in outside Scan), purpose string or permission, or when
+Compass or Scan lacks its own plug-in (`tools/test_check_isolation.py`). `tools/build-matrix.sh` runs it on the whole
+matrix and `tools/gate.sh` on the gate's build.
 
 ## Scenes
 

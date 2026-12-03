@@ -7,7 +7,8 @@ Reads what a matrix or gate run left in <out-dir> (only the named stems, such as
 
 - iOS, the Xcode project Unity wrote (companion-<product>-ios/): only Compass's may name the geo plug-in
   (CompanionGeoLocation) or link CoreLocation, only Compass's Info.plist may carry a location purpose string, and
-  Compass's must have all three. Only the avatar's may carry a microphone purpose string.
+  Compass's must have all three. Only Scan's may name the capture plug-in (CompanionCapture: a scan's background time
+  and camera authorization), and Scan's must. Only the avatar's may carry a microphone purpose string.
 - Android, the permissions in companion-<product>-<device>.build.json (aapt2, written by the builder): only Compass
   asks for location, and Compass asks for fine and coarse location. Only the avatar may ask for RECORD_AUDIO.
 
@@ -22,6 +23,7 @@ import re
 import sys
 
 GEO_PLUGIN = "CompanionGeoLocation"
+CAPTURE_PLUGIN = "CompanionCapture"
 LOCATION_KEYS = ("NSLocationWhenInUseUsageDescription", "NSLocationAlwaysAndWhenInUseUsageDescription",
                  "NSLocationAlwaysUsageDescription", "NSLocationUsageDescription")
 MICROPHONE_KEY = "NSMicrophoneUsageDescription"
@@ -45,6 +47,9 @@ def check_ios(project_dir, product):
 
     geo_lines = sum(1 for line in pbxproj.splitlines() if GEO_PLUGIN in line)
     geo_files = glob.glob(os.path.join(project_dir, "Libraries", "**", GEO_PLUGIN + "*"), recursive=True)
+    # The plug-in's file name: the assemblies' own generated sources are Companion.Capture*.cpp, with a dot.
+    capture_lines = sum(1 for line in pbxproj.splitlines() if CAPTURE_PLUGIN + ".mm" in line)
+    capture_files = glob.glob(os.path.join(project_dir, "Libraries", "**", CAPTURE_PLUGIN + ".mm"), recursive=True)
     core_location = re.search(r"\bCoreLocation\.framework\b", pbxproj) is not None
     location_keys = [k for k in LOCATION_KEYS if k in plist]
     microphone = MICROPHONE_KEY in plist
@@ -68,11 +73,22 @@ def check_ios(project_dir, product):
             problems.append("CoreLocation.framework is linked")
         if location_keys:
             problems.append("Info.plist carries %s" % ", ".join(location_keys))
+    if product == "scan":
+        if capture_lines == 0:
+            problems.append("its project does not name %s.mm" % CAPTURE_PLUGIN)
+        if not capture_files:
+            problems.append("Libraries/ has no %s.mm" % CAPTURE_PLUGIN)
+    else:
+        if capture_lines:
+            problems.append("project.pbxproj names %s.mm on %d lines" % (CAPTURE_PLUGIN, capture_lines))
+        if capture_files:
+            problems.append("Libraries/ holds %s" % ", ".join(os.path.relpath(p, project_dir) for p in capture_files))
     if microphone and product != "avatar":
         problems.append("Info.plist carries %s" % MICROPHONE_KEY)
 
-    seen = "%s %s, CoreLocation %s, location text %s, microphone text %s" % (
+    seen = "%s %s, %s %s, CoreLocation %s, location text %s, microphone text %s" % (
         GEO_PLUGIN, "named on %d lines" % geo_lines if geo_lines else "absent",
+        CAPTURE_PLUGIN, "named on %d lines" % capture_lines if capture_lines else "absent",
         "linked" if core_location else "absent",
         ", ".join(location_keys) if location_keys else "none",
         "yes" if microphone else "none")

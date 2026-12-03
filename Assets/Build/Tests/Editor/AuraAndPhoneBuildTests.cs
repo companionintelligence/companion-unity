@@ -200,5 +200,17 @@ namespace Companion.Build.Tests
             Assert.IsTrue(phone.Any(g => g.Contains("no depth on phones")), string.Join("\n", phone));
             Assert.IsTrue(phone.Any(g => g.Contains("back button")), string.Join("\n", phone));
         }
+
+        // Version 3 of the consent gives a phone its own words (Scan's ScanConsentTests), so a phone build's record no longer
+        // lists the consent's headset wording as a gap; the iPhone shares the phones' list.
+        [TestCase(CompanionDevice.AndroidPhone)]
+        [TestCase(CompanionDevice.IPhone)]
+        public void KnownGaps_OfAPhoneScanBuild_NoLongerListTheConsentWording(CompanionDevice device)
+        {
+            var phone = KnownGaps.For(BuildMatrix.Create(CompanionProduct.Scan, device, XrRoute.KhronosOpenXR, development: true),
+                                      true, new[] { "Assets/Apps/Scan/Scenes/Scan.unity" }).ToArray();
+            Assert.IsTrue(phone.Any(g => g.StartsWith("Scan: ")), "the phone's Scan gaps are listed:\n" + string.Join("\n", phone));
+            Assert.IsFalse(phone.Any(g => g.Contains("consent")), string.Join("\n", phone));
+        }
     }
 }

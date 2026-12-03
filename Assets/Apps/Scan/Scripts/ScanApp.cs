@@ -174,6 +174,9 @@ namespace Companion.Apps.Scan
         /// Tells a sign-in made now from the account's other changes (OnAccountChanged).
         private SignInWatch _signInWatch;
         private AccountPage _accountPage;
+        /// A sign-in the Scan server asked for while a scan recorded on a phone: the dock's chip asks for it, and the sign-in
+        /// page opens once the scan has stopped (AskForSignInAtStop).
+        private bool _signInAtStop;
         private readonly ScanServerHealth _health = new ScanServerHealth();
         private bool _checkHealthNow;
         private Layout _layout = Layout.Wide;
@@ -509,7 +512,17 @@ namespace Companion.Apps.Scan
                 Show(Mode.Settings);
             };
             foreach (Button button in _accountPage.Buttons) Register(Mode.Account, button);
+            if (_dock == null) return;
+            // On a phone the code is approved on the phone itself, in its browser: the page's open button, in Sign out's
+            // place while a code shows (review of the iOS clients, 2026-12-02, U-06).
+            _accountPage.OpenInBrowserLabel = OpenInBrowserLabel(_traits);
+            Register(Mode.Account, _accountPage.OpenInBrowserButton);
         }
+
+        /// The sign-in page's open button on a phone or tablet: iOS opens the address in Safari (the person's default browser,
+        /// unless they chose another); Android in the person's browser, under the name Compass's sign-in page gives the same
+        /// button ("Open in browser" took two lines on a phone held upright).
+        internal static string OpenInBrowserLabel(DeviceTraits traits) => traits.Stack == XrStack.ARKit ? "Open in Safari" : "Open link";
 
         /// Opens the sign-in page and starts the sign-in (a code, or the account when signed in already).
         private void OpenAccount()
@@ -1151,25 +1164,63 @@ namespace Companion.Apps.Scan
             if (_account == null || _account.SignIn == null) return;
             _account.SignIn.HandleUnauthorized(needsSignIn =>
             {
-                if (needsSignIn) PromptSignIn();
+                if (!needsSignIn) return;
+                if (_dock != null && Recording) AskForSignInAtStop();
+                else PromptSignIn();
             });
         }
 
-        private void PromptSignIn()
+        /// <summary>
+        /// A phone recording a scan when the Scan server asks for a sign-in: the sign-in page would fill the screen, over the
+        /// very view being scanned (review of the iOS clients, 2026-12-02, U-11). The scan goes on, its keyframes kept on the
+        /// phone until the sign-in (ScanCapture.HeldForSignIn); the dock's chip asks for the sign-in, and the page opens at
+        /// Stop (<see cref="OpenSignInIfStopped"/>). Headsets open the page at once: their panel is beside the view.
+        /// </summary>
+        private void AskForSignInAtStop()
+        {
+            if (_signInAtStop) return;
+            _signInAtStop = true;
+            _notice = SignInAtStopNotice;
+            Debug.Log("[scan] the Scan server asks for a sign-in while a scan records: its keyframes wait on this phone, and the sign-in page opens at Stop");
+            Refresh();
+        }
+
+        /// What the dock says when the Scan server asks for a sign-in while a scan records on a phone.
+        internal const string SignInAtStopNotice =
+            "The Scan server asks you to sign in. Keep scanning: the frames wait on this phone, and the sign-in opens when you stop.";
+
+        /// The chip's line while a scan records with a sign-in asked for (AskForSignInAtStop), with the keyframes waiting.
+        internal static string SignInAtStopLine(int waiting) => "Sign in at Stop" + (waiting > 0 ? " · " + waiting + " waiting" : "");
+
+        /// Opens the sign-in page the Scan server asked for while a scan recorded on a phone, once the scan has stopped.
+        /// True when it did (the page is shown and refreshed).
+        private bool OpenSignInIfStopped()
+        {
+            if (!_signInAtStop || Recording) return false;
+            _signInAtStop = false;
+            return PromptSignIn();
+        }
+
+        /// Shows the sign-in page in place of a plain error; true when it opened it now.
+        private bool PromptSignIn()
         {
             if (_panel == null || _accountPage == null)
             {
                 Debug.Log("[scan] the Scan server asks for a sign-in: open Settings > Companion Account on a device with the panel");
-                return;
+                return false;
             }
             _notice = "The Scan server asks you to sign in: Settings > Companion Account.";
-            if (_mode == Mode.Account) return;
+            if (_mode == Mode.Account) return false;
             Debug.Log("[scan] the Scan server asks for a sign-in; showing the sign-in page");
             OpenAccount();
             // The hand panel shows itself where it is (a hidden one comes back on its hand); a desktop's comes in front.
             if (_anchor != null) _anchor.Reveal();
             else if (_dock == null) _panel.PlaceInFront();
+            return true;
         }
+
+        /// Tests only: whether a sign-in asked for while recording on a phone waits for Stop (AskForSignInAtStop).
+        internal bool SignInAtStopForTests => _signInAtStop;
 
         /// Tests only: a Scan-server request was refused with 401, as ScanServerClient reports one.
         internal void UnauthorizedForTests() => OnScanServerUnauthorized(ApiResult.Refused("HTTP 401"));
@@ -1216,6 +1267,12 @@ namespace Companion.Apps.Scan
         {
             DeviceSignIn signIn = _account.SignIn;
             DeviceSignInState state = signIn != null ? signIn.State : DeviceSignInState.Idle;
+            if (_signInAtStop && (state == DeviceSignInState.SignedIn || state == DeviceSignInState.NotNeeded))
+            {
+                // Signed in while the scan records (a code approved earlier), or the server needs none now: nothing to ask at Stop.
+                _signInAtStop = false;
+                if (_notice == SignInAtStopNotice) _notice = "";
+            }
             if (!_signInWatch.SignedInJustNow(signIn, state, signIn != null && signIn.HasToken) || _capture == null) return;
             SignInRetries++;
             _capture.RetryPendingNow();
@@ -1345,6 +1402,8 @@ namespace Companion.Apps.Scan
         private void Refresh()
         {
             if (_panel == null || _capture == null || FrozenForTests) return;
+            // The sign-in a phone's scan asked for while recording opens once it has stopped; showing it refreshed the panel.
+            if (OpenSignInIfStopped()) return;
             _nextRefresh = Time.unscaledTime + 0.5f;
             if (_resendAfterSave && !_capture.IsResaving)
             {
@@ -1442,6 +1501,7 @@ namespace Companion.Apps.Scan
                 FinalizeFailed = _capture.LastFinalizeFailed,
                 ServerReachable = PosesOnly || _health.Current == ScanServerHealth.State.Unknown ? (bool?)null : _health.IsReachable,
                 DepthReady = _capture.DepthStep == DepthStepState.Ready,
+                HeldForSignIn = _capture.HeldForSignIn,
             });
         }
 
@@ -1513,6 +1573,12 @@ namespace Companion.Apps.Scan
                 // The step at the start of a scan: the chip asks for movement until depth is measured (DepthStartStep).
                 line = DepthStepLine;
                 tone = StatusTone.Busy;
+            }
+            else if (phase == ScanCapture.Phase.Recording && _signInAtStop)
+            {
+                // The Scan server asked for a sign-in: the scan goes on, and the sign-in page opens at Stop (AskForSignInAtStop).
+                line = SignInAtStopLine(_capture.Gate != null ? _capture.Gate.Waiting : 0);
+                tone = StatusTone.Bad;
             }
             else if (phase == ScanCapture.Phase.Recording && objects > 0) line += " · " + objects + (objects == 1 ? " object" : " objects");
             _dock.SetState(_status.Badge, _status.BadgeTone, line, tone);

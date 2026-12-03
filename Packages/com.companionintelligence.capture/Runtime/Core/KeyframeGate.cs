@@ -146,6 +146,16 @@ namespace Companion.Capture
             _pausedUntil = now + _failurePause;
         }
 
+        /// A keyframe kept on the device for a sign-in: its server refused one for want of a sign-in (401, 403), and this
+        /// one waits on the device, tried or not, until the person signs in. Capture goes on without the pause: a try with
+        /// the same token would be refused the same way, so the walk is kept on the device meanwhile (review of the iOS
+        /// clients, 2026-12-02, U-11).
+        public void KeptForSignIn()
+        {
+            Failed++;
+            Waiting++;
+        }
+
         /// A keyframe that waited on the device reached the server.
         public void WaitingSent()
         {

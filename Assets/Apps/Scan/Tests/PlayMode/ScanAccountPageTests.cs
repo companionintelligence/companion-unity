@@ -103,7 +103,17 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             Assert.AreEqual(FilterMode.Point, page.QrTexture2D.filterMode);
             Assert.AreEqual(ScanTestScene.TestServer + "/authenticate/device", page.UriText.text, "the short address");
             StringAssert.IsMatch("^Expires in [45]:[0-5][0-9]$", page.CountdownText.text, "the five minutes counting down");
-            StringAssert.Contains("Approve this code on your phone", page.StatusText.text);
+            if (page.OpenInBrowserLabel != null)
+            {
+                // A phone's page: the code is approved on the phone itself, with the open button (U-06).
+                StringAssert.StartsWith("Tap " + page.OpenInBrowserLabel + " to approve on this device", page.AddressText.text);
+                Assert.IsTrue(page.OpenInBrowserButton.gameObject.activeInHierarchy, "the open button shows");
+            }
+            else
+            {
+                StringAssert.Contains("Approve this code on your phone", page.StatusText.text);
+                Assert.IsFalse(page.OpenInBrowserButton.gameObject.activeInHierarchy, "no open button off a phone");
+            }
             StringAssert.Contains("Scan sends this sign-in with every request", page.StatusText.text, "what signing in does in Scan");
         }
 
@@ -309,6 +319,21 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             server.SignInEnabled = true;
             app.UnauthorizedForTests();
             yield return Until(() => app.Page == "Account", 2f, "the sign-in page");
+            AssertCodeShown(app, "WDJB-MJHT", "WDJBMJHT");
+        }
+
+        [UnityTest]
+        public IEnumerator A401WhileRecording_OnAHeadset_OpensTheSignInPageAtOnce()
+        {
+            // A phone keeps the page for Stop, since it would cover the view being scanned (ScanPanelPhoneTouchTests). A
+            // headset's panel is beside the view, and a code approved meanwhile lets the scan's keyframes go up at once.
+            yield return ScanTestScene.Load(CompanionDevice.Quest3, ScanTestScene.TestServer);
+            yield return ScanTestScene.WaitForButton("Settings");
+            ScanApp app = ScanTestScene.App();
+            app.SetPhaseForTests("Recording");
+            app.UnauthorizedForTests();
+            yield return Until(() => app.Page == "Account", 2f, "the sign-in page");
+            Assert.IsFalse(app.SignInAtStopForTests);
             AssertCodeShown(app, "WDJB-MJHT", "WDJBMJHT");
         }
 

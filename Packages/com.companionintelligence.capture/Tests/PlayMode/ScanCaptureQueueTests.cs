@@ -458,6 +458,52 @@ namespace Companion.Capture.Tests.PlayMode
         }
 
         [UnityTest]
+        [Category("iPhone")]
+        public IEnumerator KeyframesRefusedForWantOfASignIn_WhileRecording_AreKeptWithNoTryAndNoPause_UntilSignedIn()
+        {
+            // A 401 while recording paused capture for ten seconds at each keyframe, and each keyframe tried with the token
+            // refused asked for the sign-in again (review of 2026-12-02, U-11). Now the scan goes on: its keyframes are kept
+            // on the device without a try (HeldForSignIn), and go up once the token changes.
+            UnityEngine.Object.DestroyImmediate(_capture.gameObject);
+            ScanCapture.FailurePauseSecondsForTests = 30f; // a pause would stop the walk for longer than the test waits
+            string token = "a-session-token";
+            _server.RequiredToken = token;
+            int prompts = 0;
+            ScanServerClient client = ClientFor(_server, () => token);
+            client.Unauthorized += _ => prompts++;
+            _capture = NewCapture(client);
+            yield return Recording();
+            string session = _capture.SessionId;
+            Assert.IsFalse(_capture.HeldForSignIn);
+
+            // The server no longer takes that token: the keyframe is kept, and those after it are kept without a try.
+            _server.RequiredToken = "the-next-session-token";
+            yield return WalkUntil(() => _capture.HeldForSignIn, 20f, "a keyframe refused for want of a sign-in");
+            Assert.AreEqual(1, prompts, "the refusal asked for the sign-in");
+            int requests = _server.Authorizations.Length;
+            int kept = _capture.Gate.Waiting;
+            Assert.AreEqual(1, kept);
+            yield return WalkUntil(() => _capture.Gate.Waiting >= kept + 3, 10f, "three more keyframes kept, with no pause between them");
+            Assert.IsTrue(_capture.HeldForSignIn);
+            Assert.AreEqual(requests, _server.Authorizations.Length, "none is tried with the token refused");
+            Assert.AreEqual(1, prompts, "so the sign-in is not asked for again");
+            Assert.AreEqual(_capture.Gate.Waiting, _capture.QueueForTests.Count(client.Address, session), "each waits on the device");
+            StringAssert.Contains("until the server takes your sign-in", _capture.Status);
+
+            // Signed in: the next keyframes go up, and the kept ones between them.
+            token = "the-next-session-token";
+            yield return WalkUntil(() => _capture.Gate.Waiting == 0, 20f, "the keyframes kept for the sign-in on the server");
+            Assert.IsFalse(_capture.HeldForSignIn);
+            _capture.StopScan();
+            yield return Until(() => _capture.CurrentPhase == ScanCapture.Phase.Idle, 20f, "the finalize");
+            Assert.IsFalse(_capture.LastFinalizeFailed, _capture.Status);
+            CollectionAssert.AreEqual(new[] { session }, _server.Finalized);
+            CollectionAssert.AreEqual(Enumerable.Range(0, _capture.Gate.NextIndex).ToArray(), Held(session), "every keyframe taken is on the server");
+            Assert.AreEqual(0, _capture.WaitingKeyframes);
+            Assert.AreEqual(1, prompts, "nothing more was refused");
+        }
+
+        [UnityTest]
         public IEnumerator KeyframesRefusedForWantOfASignIn_AskForItOnce_AndGoUpOnceSignedIn()
         {
             // Kept for the sign-in a server asks for (401), the keyframes were tried again every WaitingRetrySeconds while

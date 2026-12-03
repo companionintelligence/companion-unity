@@ -60,6 +60,12 @@ namespace Companion.Core.Auth
         SessionEnded,
         /// <summary>Not a failure: the person signed out. Comes with Idle.</summary>
         SignedOut,
+        /// <summary>
+        /// The server is https, but the address it gave to sign in at is plain http, so the code is not shown. A Scan server
+        /// behind its proxy without APP_BASE_URL gave <c>http://localhost:8000/…</c> (review of the iOS clients, 2026-12-02,
+        /// C-02).
+        /// </summary>
+        InsecureAddress,
     }
 
     /// <summary>The sign-in client ids of the Unity apps, as the Scan server and CI Portal know them.</summary>
@@ -76,7 +82,8 @@ namespace Companion.Core.Auth
     /// <list type="bullet">
     /// <item><c>GET /authenticate/status</c> → <c>{"enabled": bool}</c>. False: no sign-in is needed there.</item>
     /// <item><c>POST /authenticate/device/code {client_id, device_name, device_platform}</c> → <c>{device_code, user_code,
-    /// verification_uri, verification_uri_complete, expires_in, interval}</c>.</item>
+    /// verification_uri, verification_uri_complete, expires_in, interval}</c>. From an https server, a plain-http address is
+    /// refused (<see cref="DeviceSignInProblem.InsecureAddress"/>).</item>
     /// <item><c>POST /authenticate/device/token {grant_type, device_code, client_id}</c> → 200 <c>{access_token, token_type,
     /// expires_in, email, name}</c>, or 400 <c>authorization_pending</c>, <c>slow_down</c>, <c>access_denied</c>,
     /// <c>expired_token</c> or <c>invalid_grant</c>.</item>
@@ -513,6 +520,20 @@ namespace Companion.Core.Auth
                 SetProblem(DeviceSignInState.Failed, DeviceSignInProblem.BadReply, "The " + Label + "'s code was not usable.");
                 return;
             }
+            // An https server's sign-in page is https too. A plain-http address would carry the sign-in in the clear, and the
+            // one a Scan server gives from behind its proxy without APP_BASE_URL, http://localhost:8000/…, no phone can open
+            // (review of the iOS clients, 2026-12-02, C-02).
+            string plain = !Server.IsHttps ? null : IsPlainHttp(uri) ? uri : IsPlainHttp(complete) ? complete : null;
+            if (plain != null)
+            {
+                // Without its query: verification_uri_complete carries the code.
+                string shown = Truncate(new Uri(plain.Trim()).GetLeftPart(UriPartial.Path), 120);
+                Log("the code's address to sign in at is plain http: " + shown);
+                SetProblem(DeviceSignInState.Failed, DeviceSignInProblem.InsecureAddress,
+                           "The " + Label + " gave a sign-in address that is not https (" + shown + "), so this app does not show it. " +
+                           "Its owner sets the address it gives: APP_BASE_URL on a Companion Scan server.");
+                return;
+            }
             _deviceCode = deviceCode;
             UserCode = userCode.Trim();
             VerificationUri = uri.Trim();
@@ -868,6 +889,9 @@ namespace Companion.Core.Auth
             if (string.IsNullOrWhiteSpace(value) || !Uri.TryCreate(value.Trim(), UriKind.Absolute, out Uri uri)) return false;
             return uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp;
         }
+
+        private static bool IsPlainHttp(string value) =>
+            !string.IsNullOrWhiteSpace(value) && Uri.TryCreate(value.Trim(), UriKind.Absolute, out Uri uri) && uri.Scheme == Uri.UriSchemeHttp;
 
         private static string Truncate(string s, int max) => s.Length <= max ? s : s.Substring(0, max);
 

@@ -22,7 +22,9 @@ namespace Companion.Core.UI
     /// </list>
     /// Otherwise a headline and the details: the account and Sign out once signed in, why not, or that the server needs no
     /// sign-in. The buttons, in a row along the bottom: Cancel (Back when nothing is under way), New code, Sign out. Cancel
-    /// stops the sign-in and closes the page (<see cref="Closed"/>); the host goes back to its settings.
+    /// stops the sign-in and closes the page (<see cref="Closed"/>); the host goes back to its settings. On a phone the host
+    /// names a button that opens the address in the phone's browser (<see cref="OpenInBrowserLabel"/>), shown with a code
+    /// in Sign out's place, so the code is approved on the phone itself.
     /// </summary>
     public sealed class AccountPage : MonoBehaviour
     {
@@ -32,6 +34,7 @@ namespace Companion.Core.UI
         public const string CancelName = "AccountCancel";
         public const string NewCodeName = "AccountNewCode";
         public const string SignOutName = "AccountSignOut";
+        public const string OpenInBrowserName = "AccountOpenInBrowser";
 
         /// <summary>The page's measurements in canvas units: the host's button row and its panel's text sizes.</summary>
         public readonly struct Metrics
@@ -80,8 +83,34 @@ namespace Companion.Core.UI
         public Button CancelButton { get; private set; }
         public Button NewCodeButton { get; private set; }
         public Button SignOutButton { get; private set; }
+        /// <summary>
+        /// Opens the address with the code in it in this device's browser (<see cref="OpenInBrowserLabel"/>). It is not in
+        /// <see cref="Buttons"/>: a host that names it adds it to its page list itself.
+        /// </summary>
+        public Button OpenInBrowserButton { get; private set; }
         /// <summary>Cancel, New code and Sign out, for the host's page list (and its tests).</summary>
         public IReadOnlyList<Button> Buttons => _buttons;
+
+        /// <summary>
+        /// The label of a button that opens the address with the code in it (<c>verification_uri_complete</c>) in this
+        /// device's browser, where the person approves the code and comes back: "Open in Safari" on an iPhone. It shows
+        /// while a code does, in Sign out's place, and the page then says to tap it. The sign-in polls on meanwhile, so
+        /// the page is signed in on the person's return. Null (the default): no such button, as on a headset, whose
+        /// browser is not where the person approves (review of the iOS clients, 2026-12-02, U-06).
+        /// </summary>
+        public string OpenInBrowserLabel
+        {
+            get => _openInBrowserLabel;
+            set
+            {
+                _openInBrowserLabel = string.IsNullOrWhiteSpace(value) ? null : value;
+                if (_openInBrowserLabel != null && OpenInBrowserButton != null) OpenInBrowserButton.GetComponent<IconButton>().SetLabel(_openInBrowserLabel);
+                _dirty = true;
+            }
+        }
+
+        /// <summary>Tests only: where the open button sends the address instead of the system's browser.</summary>
+        internal static Action<string> OpenUrlForTests;
 
         /// <summary>The code in large letters (shown while a code is).</summary>
         public Text CodeText { get; private set; }
@@ -121,6 +150,7 @@ namespace Companion.Core.UI
         private Metrics _metrics;
         private Texture2D _qrTexture;
         private Sprite _qrSprite;
+        private string _openInBrowserLabel;
         private bool _dirty = true;
         private bool _layoutDirty = true;
         private int _shownSeconds = -1;
@@ -164,6 +194,8 @@ namespace Companion.Core.UI
             CancelButton = AddButton(CancelName, "Cancel", UiIcon.Close, ButtonTone.Normal, 0, OnCancel);
             NewCodeButton = AddButton(NewCodeName, "New code", UiIcon.Reset, ButtonTone.Normal, 1, OnNewCode);
             SignOutButton = AddButton(SignOutName, "Sign out", UiIcon.SignOut, ButtonTone.Caution, 2, OnSignOut);
+            OpenInBrowserButton = AddButton(OpenInBrowserName, "Open in browser", UiIcon.Phone, ButtonTone.Primary, 2, OnOpenInBrowser, listed: false);
+            OpenInBrowserButton.gameObject.SetActive(false);
 
             Account.Changed += MarkDirty;
         }
@@ -177,8 +209,11 @@ namespace Companion.Core.UI
             return text;
         }
 
-        /// <summary>A button in column <paramref name="column"/> of three along the bottom, the host's gap between them.</summary>
-        private Button AddButton(string name, string text, UiIcon icon, ButtonTone tone, int column, Action onClick)
+        /// <summary>
+        /// A button in column <paramref name="column"/> of three along the bottom, the host's gap between them; in
+        /// <see cref="Buttons"/> unless <paramref name="listed"/> is false.
+        /// </summary>
+        private Button AddButton(string name, string text, UiIcon icon, ButtonTone tone, int column, Action onClick, bool listed = true)
         {
             Button button = WorldUi.AddButton(_root, name, text, _theme, _metrics.ButtonFont, icon, tone, _metrics.IconSize, _metrics.Corner);
             float gap = _metrics.Gap;
@@ -187,7 +222,7 @@ namespace Companion.Core.UI
                             new Vector2(from * gap, 0f), new Vector2(to * gap - gap, _metrics.ButtonHeight));
             button.GetComponent<IconButton>().Layout();
             button.onClick.AddListener(() => onClick());
-            _buttons.Add(button);
+            if (listed) _buttons.Add(button);
             return button;
         }
 
@@ -220,6 +255,14 @@ namespace Companion.Core.UI
         private void OnNewCode() => Account.SignIn?.NewCode();
 
         private void OnSignOut() => Account.SignIn?.SignOut();
+
+        private void OnOpenInBrowser()
+        {
+            DeviceSignIn signIn = Account.SignIn;
+            if (signIn == null || signIn.State != DeviceSignInState.ShowingCode || string.IsNullOrEmpty(signIn.VerificationUriComplete)) return;
+            if (OpenUrlForTests != null) OpenUrlForTests(signIn.VerificationUriComplete);
+            else Application.OpenURL(signIn.VerificationUriComplete);
+        }
 
         private void MarkDirty() => _dirty = true;
 
@@ -257,6 +300,7 @@ namespace Companion.Core.UI
             DeviceSignIn signIn = Account.SignIn;
             DeviceSignInState state = signIn != null ? signIn.State : DeviceSignInState.Idle;
             bool code = state == DeviceSignInState.ShowingCode;
+            bool openHere = code && _openInBrowserLabel != null;
 
             CodeText.gameObject.SetActive(code);
             CodeBesideText.gameObject.SetActive(code);
@@ -268,9 +312,13 @@ namespace Companion.Core.UI
             {
                 CodeText.text = signIn.GroupedCode;
                 CodeBesideText.text = signIn.GroupedCode;
-                AddressText.text = "On your phone, open this address and enter the code, or scan the QR code:";
+                AddressText.text = openHere
+                    ? "Tap " + _openInBrowserLabel + " to approve on this device, then come back here. Or open this address on another device and enter the code:"
+                    : "On your phone, open this address and enter the code, or scan the QR code:";
                 UriText.text = signIn.VerificationUri;
-                StatusText.text = signIn.Message + "\n" + Account.Purpose;
+                // With the open button, the line above says what to do: the sign-in's own "Approve this code on your phone"
+                // would only say it again, and less exactly. A problem still shows.
+                StatusText.text = openHere && signIn.Problem == DeviceSignInProblem.None ? Account.Purpose : signIn.Message + "\n" + Account.Purpose;
                 StatusText.color = _theme.Body;
                 ShowQr(signIn.VerificationUriComplete);
             }
@@ -294,7 +342,8 @@ namespace Companion.Core.UI
             NewCodeButton.gameObject.SetActive(offerCode);
             NewCodeButton.interactable = offerCode && signIn.CanAskForCode;
             _waitingToAsk = offerCode && !signIn.CanAskForCode;
-            SignOutButton.gameObject.SetActive(signIn != null && signIn.HasToken && state != DeviceSignInState.Checking);
+            SignOutButton.gameObject.SetActive(!openHere && signIn != null && signIn.HasToken && state != DeviceSignInState.Checking);
+            OpenInBrowserButton.gameObject.SetActive(openHere);
             if (TitleTarget != null && gameObject.activeInHierarchy) TitleTarget.text = PageTitle;
             _shownSeconds = -1;
             UpdateCountdown();
@@ -455,15 +504,17 @@ namespace Companion.Core.UI
             CountdownText.alignment = tall ? TextAnchor.UpperCenter : TextAnchor.LowerLeft;
             if (tall)
             {
-                float below = codeBeside + line * 2f + line + line + gap * 2f;
+                // What to do takes two lines, three when it also says to tap the open button.
+                float address = line * (OpenInBrowserButton.gameObject.activeSelf ? 3f : 2f);
+                float below = codeBeside + address + line + line + gap * 2f;
                 float qrSide = Mathf.Max(1f, Mathf.Min(w * 0.72f, midHeight - below - gap));
                 float top = midTop - Mathf.Max(0f, (midHeight - (qrSide + gap + below)) * 0.5f);
                 Place(QrImage.rectTransform, (w - qrSide) * 0.5f, top - qrSide, qrSide, qrSide);
                 float y = top - qrSide - gap;
                 Place(CodeBesideText.rectTransform, 0f, y - codeBeside, w, codeBeside);
                 y -= codeBeside + gap * 0.5f;
-                Place(AddressText.rectTransform, 0f, y - line * 2f, w, line * 2f);
-                y -= line * 2f;
+                Place(AddressText.rectTransform, 0f, y - address, w, address);
+                y -= address;
                 Place(UriText.rectTransform, 0f, y - line, w, line);
                 y -= line + gap;
                 Place(CountdownText.rectTransform, 0f, y - line, w, line);

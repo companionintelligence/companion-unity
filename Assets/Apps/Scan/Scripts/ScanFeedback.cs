@@ -56,6 +56,8 @@ namespace Companion.Apps.Scan
         public bool? ServerReachable;
         /// The step at the start of the scan saw depth measured (ScanCapture.DepthStep is Ready).
         public bool DepthReady;
+        /// The scan's keyframes are kept on the device until the server takes a sign-in (ScanCapture.HeldForSignIn).
+        public bool HeldForSignIn;
     }
 
     /// Turns a stream of snapshots into cues: each cue is a change from the last snapshot (a count that went up, a phase
@@ -87,7 +89,9 @@ namespace Companion.Apps.Scan
             // Counts restart with each session: only a rise within one is news.
             if (now.DepthReady && !was.DepthReady && now.Phase == ScanCapture.Phase.Recording) cues.Add(ScanCue.DepthReady);
             if (now.Sent > was.Sent && now.Phase == ScanCapture.Phase.Recording) cues.Add(ScanCue.KeyframeSent);
-            if (now.Failed > was.Failed) cues.Add(ScanCue.KeyframeFailed);
+            // Held for a sign-in, each keyframe counts as failed: the refusal that starts the hold is heard, the ones held
+            // after it are not (review of the iOS clients, 2026-12-02, U-11).
+            if (now.Failed > was.Failed && !(was.HeldForSignIn && now.HeldForSignIn)) cues.Add(ScanCue.KeyframeFailed);
             if (now.Objects > was.Objects && now.Phase == ScanCapture.Phase.Recording) cues.Add(ScanCue.ObjectsFound);
             if (now.TaggingFailures > was.TaggingFailures) cues.Add(ScanCue.TaggingFailed);
             if (now.Export != was.Export)

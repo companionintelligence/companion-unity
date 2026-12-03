@@ -62,6 +62,25 @@ namespace Companion.Apps.Scan.Tests
         }
 
         [Test]
+        public void KeyframesHeldForASignIn_AreHeardOnce_AtTheRefusalThatStartsTheHold()
+        {
+            var cues = new ScanCues();
+            cues.Observe(Recording(sent: 2));
+            var refused = Recording(sent: 2, failed: 1);
+            refused.HeldForSignIn = true;
+            CollectionAssert.AreEqual(new[] { ScanCue.KeyframeFailed }, cues.Observe(refused), "the refusal is heard");
+            for (int kept = 2; kept <= 4; kept++)
+            {
+                var held = Recording(sent: 2, failed: kept);
+                held.HeldForSignIn = true;
+                CollectionAssert.IsEmpty(cues.Observe(held), "a keyframe kept while held is not heard: " + kept);
+            }
+            CollectionAssert.AreEqual(new[] { ScanCue.KeyframeSent }, cues.Observe(Recording(sent: 3, failed: 4)), "signed in: the next one goes up");
+            CollectionAssert.AreEqual(new[] { ScanCue.KeyframeFailed }, cues.Observe(Recording(sent: 3, failed: 5)),
+                                      "a failure after the hold is heard again");
+        }
+
+        [Test]
         public void AStartThatOpensNoSession_IsHeardAsAFailure()
         {
             var cues = new ScanCues();

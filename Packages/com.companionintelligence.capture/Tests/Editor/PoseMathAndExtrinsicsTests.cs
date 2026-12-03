@@ -70,6 +70,26 @@ namespace Companion.Capture.Tests
         }
 
         [Test]
+        public void UnsetPoses_AreTheOriginUnturned_GiveOrTakeRounding()
+        {
+            // What the tablet's first keyframe carried in every scan from 30 Nov to 2 Dec, while ARCore said it was
+            // tracking: the tags it saw were placed from the origin, in one heap.
+            Assert.IsTrue(PoseMath.IsUnset(new PoseF(0, 0, 0, 0, 0, 0, 1)), "the identity (2 Dec, 18:39)");
+            Assert.IsTrue(PoseMath.IsUnset(new PoseF(0, 0, 0, 1.5887387e-8f, 1.5887387e-8f, 0, 1)), "rounding (2 Dec, 18:57)");
+            Assert.IsTrue(PoseMath.IsUnset(new PoseF(0, 0, 0, -2.6671056e-8f, -5.762265e-8f, 0, 1)), "rounding (1 Dec, 14:54)");
+            Assert.IsTrue(PoseMath.IsUnset(new PoseF(0, 0, 0, 0, 0, 0, -1)), "the identity's other quaternion");
+            Assert.IsTrue(PoseMath.IsUnset(new PoseF(-0f, 0, 0, 0, 0, 0, 1)), "negative zero is zero");
+
+            Assert.IsFalse(PoseMath.IsUnset(new PoseF(0.0001f, 0, 0, 0, 0, 0, 1)), "a tenth of a millimetre from the origin");
+            Assert.IsFalse(PoseMath.IsUnset(new PoseF(0, 0, 0, 0.0000873f, 0, 0, 1)), "turned a hundredth of a degree");
+            Assert.IsFalse(PoseMath.IsUnset(new PoseF(0, 0, 0, 0.0087f, 0, 0, 0.99996f)), "turned one degree");
+            // The tablet's next keyframe, 1.2 s later.
+            Assert.IsFalse(PoseMath.IsUnset(new PoseF(-0.1764f, 0.1129f, 0.0416f, -0.2945f, 0.0589f, 0.0238f, -0.9535f)), "a real pose");
+            Assert.IsFalse(PoseMath.IsUnset(new PoseF(0, 0, 0, 0, 0, 0, 0)), "a zero quaternion is not usable, not unset");
+            Assert.IsFalse(PoseMath.IsUnset(new PoseF(float.NaN, 0, 0, 0, 0, 0, 1)), "NaN is not usable, not unset");
+        }
+
+        [Test]
         public void Normalized_ScalesTheQuaternion_AndMakesZeroTheIdentity()
         {
             PoseF n = PoseMath.Normalized(new PoseF(1, 2, 3, 0, 0, 0, 2));

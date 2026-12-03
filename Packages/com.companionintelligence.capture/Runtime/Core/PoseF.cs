@@ -119,6 +119,21 @@ namespace Companion.Capture
             return n > 0.5 && n < 1.5;
         }
 
+        /// How far from the origin, in metres and in each quaternion part, a pose may be and still count as unset: 10 µm,
+        /// and about a thousandth of a degree. The tablet's unset camera was exactly at the origin with a rotation up to 6e-8
+        /// from the identity's, which is float rounding; a camera in a hand is never this close to both.
+        public const float UnsetTolerance = 1e-5f;
+
+        /// The pose a tracked transform has before the tracker has written one: the origin, unturned, give or take float
+        /// rounding (UnsetTolerance). A camera in a hand is never there, so a phone's AR camera found there has no pose yet,
+        /// whatever its session says.
+        public static bool IsUnset(PoseF p)
+        {
+            return Math.Abs(p.X) < UnsetTolerance && Math.Abs(p.Y) < UnsetTolerance && Math.Abs(p.Z) < UnsetTolerance &&
+                   Math.Abs(p.Qx) < UnsetTolerance && Math.Abs(p.Qy) < UnsetTolerance && Math.Abs(p.Qz) < UnsetTolerance &&
+                   Math.Abs(Math.Abs(p.Qw) - 1f) < UnsetTolerance;
+        }
+
         /// The straight-line distance between two positions, in metres.
         public static float DistanceMetres(PoseF a, PoseF b)
         {

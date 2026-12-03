@@ -163,6 +163,11 @@ namespace Companion.Capture
             _phase = Phase.Finalizing;
             _gate.End();
             _depth?.SetActive(false);
+            if (_pose != null && _pose.UnsetPoses > 0)
+            {
+                Debug.Log("[scan] the AR camera had no pose yet in " + _pose.UnsetPoses +
+                          " frames while its session said it was tracking: no keyframe was taken with one");
+            }
             _lastSessionId = _sessionId;
             _lastWasLocal = _local != null;
             Changed?.Invoke();

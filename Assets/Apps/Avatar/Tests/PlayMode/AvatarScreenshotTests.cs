@@ -21,13 +21,13 @@ namespace Companion.Avatar.Tests.PlayMode
     /// Pictures of the avatar's panels on a Quest rig, for a development contact sheet (tools/contact-sheet.ps1): the
     /// first-run notice about the answers, the main panel, Settings, and the Companion Account's sign-in, each seen from
     /// the viewer's eye (<see cref="PanelPictures"/>). The app runs with an AI config and a conversation that have no
-    /// servers, its settings are in memory and the sign-in is the in-memory FakeSignInServer, so nothing is sent. They are
-    /// written as PNGs under <c>AVATAR_SCREENSHOT_DIR</c> when it is set; either way each picture must show the panel.
+    /// servers, its settings are in memory and CI Portal's sign-in is the in-memory FakePortal, so nothing is sent. They
+    /// are written as PNGs under <c>AVATAR_SCREENSHOT_DIR</c> when it is set; either way each picture must show the panel.
     /// </summary>
     public class AvatarScreenshotTests : InputTestFixture
     {
         private const string DirectoryVariable = "AVATAR_SCREENSHOT_DIR";
-        private const string Server = "https://scan.example.org:5173";
+        private const string Portal = "https://portal.example.org";
 
         private QuestInputDriver _driver;
         private MemorySettingsStore _settings;
@@ -44,8 +44,8 @@ namespace Companion.Avatar.Tests.PlayMode
             _driver.RegisterOpenXrLayouts();
             _settings = new MemorySettingsStore();
             ConfigOverrides.Store = _settings;
-            _settings.SetString(ServiceEndpoints.PrefsKey(CompanionService.ScanServer), Server);
-            CompanionAccount.TransportForTests = new FakeSignInServer { Interval = 1 };
+            _settings.SetString(ServiceEndpoints.PrefsKey(CompanionService.Portal), Portal);
+            CompanionAccount.TransportForTests = new FakePortal { Interval = 1, VerificationUri = Portal + "/device" };
             _written.Clear();
         }
 
@@ -102,11 +102,11 @@ namespace Companion.Avatar.Tests.PlayMode
             }
             yield return CaptureShown("02-main");
 
-            // Settings, and the Companion Account's sign-in in it, against the Scan server's in-memory sign-in routes.
+            // Settings, and the Companion Account's sign-in in it, against CI Portal's in-memory device grant.
             _settingsHost = new GameObject("Avatar settings for pictures");
             AvatarSettingsPanel settings = _settingsHost.AddComponent<AvatarSettingsPanel>();
             settings.Configure(_config, null);
-            yield return Until(() => settings.Account.Server.IsUsable, 5f, "the account's Scan server address");
+            yield return Until(() => settings.Account.Server.IsUsable, 5f, "the account's CI Portal address");
             settings.Open();
             yield return Until(() => Find("Account") != null, 5f, "the account row");
             yield return Capture("03-settings", settings.Panel);

@@ -86,6 +86,15 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             return go != null ? go.GetComponent<Button>() : null;
         }
 
+        /// Shows a page of the app by name, as its buttons would: a tag's pages for the tag <paramref name="tag"/> (the field
+        /// page with its default field, the new-field page for an unnamed field).
+        public static void ShowPage(ScanApp app, string page, string tag)
+        {
+            if (page == "Tag") app.ShowTagForTests(tag);
+            else if (page.StartsWith("Tag")) app.ShowTagPageForTests(tag, page);
+            else app.ShowForTests(page);
+        }
+
         /// The scene's scan app, once its panel is built.
         public static ScanApp App()
         {

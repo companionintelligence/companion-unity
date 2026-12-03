@@ -115,6 +115,16 @@ namespace Companion.Perception.Scene
             "chair", "table", "sofa", "bed", "lamp", "tv", "shelf", "desk", "plant", "door", "window", "other",
         });
 
+        /// <summary>
+        /// The general nouns the Scan server's vision model is asked to name things with (<c>CORE_LABELS</c> of its
+        /// <c>/infer</c> prompt), in its order. The model may also answer with another single general noun.
+        /// </summary>
+        public static readonly IReadOnlyList<string> VisionLabels = Array.AsReadOnly(new[]
+        {
+            "sofa", "chair", "table", "desk", "tv", "monitor", "lamp", "plant", "bed", "shelf", "cabinet", "door", "window",
+            "rug", "sink", "counter", "picture", "pillow", "tree", "bush",
+        });
+
         private static readonly Regex Separators = new Regex("[_-]+");
         private static readonly Regex Spaces = new Regex(@"\s+");
         private static readonly Regex SingleWord = new Regex("^[a-z]+$", RegexOptions.ECMAScript);

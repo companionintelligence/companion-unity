@@ -6,6 +6,7 @@ using System.Linq;
 using Companion.Perception.Facts;
 using Companion.Perception.Scene;
 using Companion.Perception.Tagging;
+using Newtonsoft.Json.Linq;
 using NUnit.Framework;
 
 namespace Companion.Perception.Tests
@@ -440,6 +441,184 @@ namespace Companion.Perception.Tests
             var book = new TagBook();
             TaggedObject table = book.SetVolume("v1", "table", "TABLE", Table, 0);
             Assert.AreEqual("table · 1.2 × 0.6 × 0.8 m", TagBook.Summary(table), "metres once a side reaches one, as the editor's card");
+        }
+
+        // ── The tag sheet: Memory's fields and a person's own ────────────────────────────────────────────────────────
+
+        [Test]
+        public void APersonsFact_IsTheirs_Logged_AndALaterSightingLeavesIt()
+        {
+            var book = new TagBook();
+            TaggedObject chair = book.ObserveTrack(3, "chair", 0.7, new Vec3(1, 0, 1), null, Sighting(0.7, new ObjectFacts { Colors = new[] { "red" } }));
+
+            Assert.IsTrue(book.SetFacts(chair.Key, new ObjectFacts { Colors = new[] { "blue" } }, new[] { "colors" }, At));
+
+            CollectionAssert.AreEqual(new[] { "blue" }, chair.Facts.Facts.Colors);
+            Assert.AreEqual(FactSource.User, chair.Facts.SourceOf("colors"));
+            Assert.IsTrue(chair.ReviewedByUser);
+            Assert.AreEqual(LabelSource.Vision, chair.LabelSource, "a fact is not the label: the type stays the model's until the person picks one");
+            TagEdit edit = book.Edits.Single();
+            Assert.AreEqual("fact", edit.Action);
+            Assert.AreEqual("colors", edit.Field);
+            Assert.AreEqual("chair", edit.Before);
+            Assert.AreEqual("chair", edit.After);
+            Assert.IsTrue(JToken.DeepEquals(new JArray("red"), edit.ValueBefore));
+            Assert.IsTrue(JToken.DeepEquals(new JArray("blue"), edit.ValueAfter));
+
+            book.ObserveTrack(3, "chair", 0.9, new Vec3(1, 0, 1), null, Sighting(0.9, new ObjectFacts { Colors = new[] { "green" } }));
+            CollectionAssert.AreEqual(new[] { "blue" }, chair.Facts.Facts.Colors, "a more confident sighting does not replace a person's value");
+
+            Assert.IsFalse(book.SetFacts(chair.Key, new ObjectFacts { Colors = new[] { "blue" } }, new[] { "colors" }, At), "the same value again is no change");
+            Assert.AreEqual(1, book.Edits.Count);
+            Assert.IsFalse(book.SetFacts(chair.Key, new ObjectFacts(), new[] { "weight" }, At), "only Memory's facts are facts");
+            Assert.AreEqual(1, book.Edits.Count);
+        }
+
+        [Test]
+        public void AClearedFact_StaysEmpty_WhenTheModelSaysItAgain()
+        {
+            var book = new TagBook();
+            TaggedObject lamp = book.ObserveTrack(4, "lamp", 0.6, new Vec3(0, 1, 2), null, Sighting(0.6, new ObjectFacts { Brand = "IKEA", MassG = 900 }));
+
+            Assert.IsTrue(book.SetFacts(lamp.Key, null, new[] { "brand" }, At));
+
+            Assert.IsNull(lamp.Facts.Facts.Brand);
+            Assert.IsTrue(lamp.Facts.ClearedByUser("brand"));
+            Assert.IsNull(book.Edits.Single().ValueAfter);
+            Assert.AreEqual("IKEA", (string)book.Edits.Single().ValueBefore);
+            book.ObserveTrack(4, "lamp", 0.95, new Vec3(0, 1, 2), null, Sighting(0.95, new ObjectFacts { Brand = "IKEA", MassG = 1100 }));
+            Assert.IsNull(lamp.Facts.Facts.Brand, "the person said it has none");
+            Assert.AreEqual(1100, lamp.Facts.Facts.MassG, "the rest still learn from better sightings");
+            Assert.IsNull(lamp.Facts.SourcesJson()["brand"], "a cleared fact has no source to upload");
+            Assert.IsFalse(book.SetFacts(lamp.Key, null, new[] { "brand" }, At), "clearing it again is no change");
+
+            // A size is set as three facts at once; the ones nobody set and the person left empty are not changes.
+            Assert.IsTrue(book.SetFacts(lamp.Key, new ObjectFacts { HeightMm = 1500 }, new[] { "lengthMm", "widthMm", "heightMm" }, At));
+            Assert.AreEqual("heightMm", book.Edits.Last().Field);
+            Assert.AreEqual(2, book.Edits.Count);
+        }
+
+        [Test]
+        public void MemorysOtherFields_AreFacts_InMemorysNames()
+        {
+            var book = new TagBook();
+            TaggedObject tv = book.ObserveTrack(5, "tv", 0.8, new Vec3(0, 1, 3), null, Sighting(0.8));
+            var values = new ObjectFacts
+            {
+                PurchasePrice = 799.5, Currency = "EUR", Quantity = 2, AcquiredAt = "2024-05-01", AcquisitionMethod = "gift",
+                AcquiredFrom = "Grandma", ManufacturedAt = "2023-01-15", ExpiresAt = "not a day",
+            };
+
+            Assert.IsTrue(book.SetFacts(tv.Key, values, new[] { "purchasePrice", "currency", "quantity", "acquiredAt", "acquisitionMethod", "acquiredFrom", "manufacturedAt", "expiresAt" }, At));
+
+            JObject json = tv.Facts.Facts.ToJson();
+            CollectionAssert.AreEqual(new[] { "currency", "purchasePrice", "quantity", "acquiredAt", "acquisitionMethod", "acquiredFrom", "manufacturedAt" },
+                                      json.Properties().Select(p => p.Name), "in the keys' order; a day that is not one is no value");
+            Assert.AreEqual(799.5, (double)json["purchasePrice"]);
+            Assert.AreEqual(JTokenType.Integer, json["quantity"].Type);
+            Assert.AreEqual(7, book.Edits.Count, "one edit per fact that changed: expiresAt had none and has none");
+        }
+
+        [Test]
+        public void APersonsDescription_StaysThroughSightings_AndAWithdrawal()
+        {
+            var book = new TagBook();
+            TaggedObject chair = book.ObserveTrack(3, "chair", 0.5, new Vec3(1, 0, 1), null, Sighting(0.5, null, "a chair"));
+            Assert.IsTrue(book.SetDescription(chair.Key, "  Grandma's   reading chair ", At));
+            Assert.AreEqual("Grandma's reading chair", chair.Description);
+            book.ObserveTrack(3, "chair", 0.9, new Vec3(1, 0, 1), null, Sighting(0.9, null, "red office chair"));
+            Assert.AreEqual("Grandma's reading chair", chair.Description, "later sightings leave a person's description");
+            TagEdit edit = book.Edits.Last();
+            Assert.AreEqual("fact", edit.Action);
+            Assert.AreEqual("description", edit.Field);
+            Assert.AreEqual("a chair", (string)edit.ValueBefore);
+            Assert.IsFalse(book.SetDescription(chair.Key, "Grandma's reading chair", At), "no change");
+
+            TaggedObject table = book.SetVolume("v1", "table", "TABLE", Table, 0);
+            Assert.IsTrue(book.SetDescription(table.Key, "oak, from the flat in Leeds", At));
+            book.Withdraw();
+            Assert.AreEqual("oak, from the flat in Leeds", table.Description, "a withdrawal takes the model's words, not the person's");
+        }
+
+        [Test]
+        public void OwnFields_AreAdded_Changed_AndRemoved_InTheOrderAdded()
+        {
+            var book = new TagBook();
+            TaggedObject box = book.ObserveTrack(6, "box", 0.7, new Vec3(0, 0, 1), null, Sighting(0.7));
+
+            Assert.IsTrue(book.SetField(box.Key, "Serial number", FieldType.Text, "AB-12", At));
+            Assert.IsTrue(book.SetField(box.Key, "Fragile", FieldType.Boolean, true, At));
+            Assert.IsTrue(book.SetField(box.Key, "shelf", FieldType.Integer, 3, At));
+            Assert.IsTrue(book.SetField(box.Key, "Weight kg", FieldType.Number, 2.5, At));
+            Assert.IsTrue(book.SetField(box.Key, "Packed", FieldType.Date, "2026-11-30", At));
+            CollectionAssert.AreEqual(new[] { "Serial number", "Fragile", "shelf", "Weight kg", "Packed" }, box.Fields.Select(f => f.Key));
+            Assert.AreEqual(3L, box.Fields[2].Value);
+            Assert.IsTrue(box.ReviewedByUser);
+
+            Assert.IsTrue(book.SetField(box.Key, "serial NUMBER", FieldType.Text, "AB-13", At), "the same name, case ignored, is the same field");
+            Assert.AreEqual("serial NUMBER", box.Fields[0].Key, "in its place, with the new spelling");
+            Assert.AreEqual("AB-13", box.Fields[0].Value);
+            Assert.AreEqual(5, box.Fields.Count);
+            Assert.IsFalse(book.SetField(box.Key, "Fragile", FieldType.Boolean, true, At), "no change");
+            Assert.IsFalse(book.SetField(box.Key, "Brand", FieldType.Text, "Acme", At), "Memory's own fields are facts");
+            Assert.IsFalse(book.SetField(box.Key, "Description", FieldType.Text, "a box", At));
+            Assert.IsFalse(book.SetField(box.Key, "count", FieldType.Integer, 2.5, At), "a whole number is whole");
+            Assert.IsFalse(book.SetField(box.Key, "Opened", FieldType.Date, "2026-13-01", At), "a day is a real day");
+            Assert.IsFalse(book.SetField(box.Key, "  ", FieldType.Text, "x", At));
+            Assert.IsFalse(book.SetField(box.Key, "Note", FieldType.Text, "   ", At), "empty text is no value");
+
+            Assert.IsTrue(book.RemoveField(box.Key, "FRAGILE", At));
+            CollectionAssert.AreEqual(new[] { "serial NUMBER", "shelf", "Weight kg", "Packed" }, box.Fields.Select(f => f.Key));
+            TagEdit removed = book.Edits.Last();
+            Assert.AreEqual("field", removed.Action);
+            Assert.AreEqual("Fragile", removed.Field);
+            Assert.AreEqual("boolean", removed.FieldTypeBefore);
+            Assert.IsNull(removed.FieldTypeAfter);
+            Assert.AreEqual(true, (bool)removed.ValueBefore);
+            Assert.IsNull(removed.ValueAfter);
+            Assert.IsFalse(book.RemoveField(box.Key, "Fragile", At), "it is gone");
+
+            TagEdit changed = book.Edits[5];
+            Assert.AreEqual("string", changed.FieldTypeBefore);
+            Assert.AreEqual("string", changed.FieldTypeAfter);
+            Assert.AreEqual("AB-12", (string)changed.ValueBefore);
+        }
+
+        [Test]
+        public void FactsAndFields_ChangeOnlyWhenTheTagCanBeEdited()
+        {
+            var book = new TagBook();
+            TaggedObject chair = book.ObserveTrack(3, "chair", 0.7, new Vec3(1, 0, 1), null, Sighting(0.7));
+            TaggedObject table = book.SetVolume("v1", "table", "TABLE", Table, 0);
+            book.Recording = false;
+
+            Assert.IsFalse(book.SetFacts(chair.Key, new ObjectFacts { Brand = "x" }, new[] { "brand" }, At));
+            Assert.IsFalse(book.SetDescription(chair.Key, "x", At));
+            Assert.IsFalse(book.SetField(chair.Key, "Note", FieldType.Text, "x", At));
+            Assert.IsTrue(book.SetField(table.Key, "Note", FieldType.Text, "x", At), "the room's volumes change at any time");
+            Assert.IsTrue(book.SetFacts(table.Key, new ObjectFacts { Brand = "x" }, new[] { "brand" }, At));
+
+            book.Resavable = true;
+            Assert.IsTrue(book.SetField(chair.Key, "Note", FieldType.Text, "x", At), "and the scan's own while it can be sent again");
+            book.Delete(chair.Key, At);
+            Assert.IsFalse(book.SetField(chair.Key, "Note", FieldType.Text, "y", At), "not a deleted one");
+        }
+
+        [Test]
+        public void AnAdoptedTrack_BringsItsFieldsAndItsPersonsDescription_ToTheVolume()
+        {
+            var book = new TagBook();
+            TaggedObject table = book.SetVolume("v1", "table", "TABLE", Table, 0);
+            TaggedObject track = book.ObserveTrack(8, "table", 0.8, new Vec3(1, 0.4, 2), null, Sighting(0.8, null, "wooden table"));
+            book.SetField(track.Key, "Seats", FieldType.Integer, 6, At);
+            book.SetDescription(track.Key, "the family table", At);
+            book.SetField(table.Key, "Seats", FieldType.Integer, 4, At);
+
+            Assert.IsTrue(book.Adopt(8, "v1"));
+
+            Assert.AreEqual("the family table", table.Description);
+            Assert.IsTrue(table.DescriptionByUser);
+            Assert.AreEqual(4L, table.Fields.Single().Value, "the volume's own value of a field stays");
         }
     }
 }

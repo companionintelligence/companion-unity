@@ -558,6 +558,38 @@ namespace Companion.Perception
             return done;
         }
 
+        /// <summary>Sets facts a person chose (<see cref="TagBook.SetFacts"/>): each key takes its value in <paramref name="values"/>, or is cleared.</summary>
+        public bool SetFacts(string key, ObjectFacts values, params string[] factKeys)
+        {
+            bool done = _book.SetFacts(key, values, factKeys, Iso(DateTimeOffset.UtcNow));
+            Changed?.Invoke();
+            return done;
+        }
+
+        /// <summary>The person's description of the object (<see cref="TagBook.SetDescription"/>); empty clears it.</summary>
+        public bool SetDescription(string key, string text)
+        {
+            bool done = _book.SetDescription(key, text, Iso(DateTimeOffset.UtcNow));
+            Changed?.Invoke();
+            return done;
+        }
+
+        /// <summary>Adds or changes one of the person's own fields (<see cref="TagBook.SetField"/>).</summary>
+        public bool SetField(string key, string fieldKey, FieldType type, object value)
+        {
+            bool done = _book.SetField(key, fieldKey, type, value, Iso(DateTimeOffset.UtcNow));
+            Changed?.Invoke();
+            return done;
+        }
+
+        /// <summary>Removes one of the person's own fields (<see cref="TagBook.RemoveField"/>).</summary>
+        public bool RemoveField(string key, string fieldKey)
+        {
+            bool done = _book.RemoveField(key, fieldKey, Iso(DateTimeOffset.UtcNow));
+            Changed?.Invoke();
+            return done;
+        }
+
         /// <summary>
         /// Moves the object to <paramref name="point"/> (Unity's frame): its place is the person's from now on
         /// (<see cref="TagBook.Move"/>). False when it cannot be moved now (<see cref="TagBook.CanMove"/>).
@@ -902,6 +934,18 @@ namespace Companion.Perception
                             ["before"] = edit.Before,
                             ["after"] = edit.After,
                         };
+                        // A fact's or a person's own field's change: its name, its type for a field, its values (JSON, null for none).
+                        if (edit.Field != null)
+                        {
+                            entry["field"] = edit.Field;
+                            if (edit.Action == "field")
+                            {
+                                entry["type_before"] = edit.FieldTypeBefore;
+                                entry["type_after"] = edit.FieldTypeAfter;
+                            }
+                            entry["value_before"] = edit.ValueBefore != null ? edit.ValueBefore.DeepClone() : JValue.CreateNull();
+                            entry["value_after"] = edit.ValueAfter != null ? edit.ValueAfter.DeepClone() : JValue.CreateNull();
+                        }
                         // A move's places, in the document's frame (unity-world), as the objects' poses are.
                         if (edit.From.HasValue) entry["from"] = PointJson(edit.From.Value);
                         if (edit.To.HasValue) entry["to"] = PointJson(edit.To.Value);

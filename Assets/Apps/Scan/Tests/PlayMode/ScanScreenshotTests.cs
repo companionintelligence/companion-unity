@@ -5,6 +5,8 @@ using Companion.Core.Devices;
 using Companion.Core.Tests.PlayMode;
 using Companion.Core.UI;
 using Companion.Core.XR;
+using Companion.Perception.Facts;
+using Companion.Perception.Tagging;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.TestTools;
@@ -125,6 +127,42 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             yield return TagPage(app, tag);
             yield return Capture(device, "08-tag-while-recording", app);
 
+            // The pages the sheet opens: the type, a field to add, a number, the colours, a day, and a new field's kind.
+            yield return TagSubPage(app, tag, "TagType");
+            yield return Capture(device, "08a-tag-type", app);
+            yield return TagSubPage(app, tag, "TagAdd");
+            yield return Capture(device, "08b-tag-add-field", app);
+            yield return TagSubPage(app, tag, "TagField", "massG");
+            yield return Capture(device, "08c-tag-weight", app);
+            yield return TagSubPage(app, tag, "TagField", "colors");
+            yield return Capture(device, "08d-tag-colour", app);
+            yield return TagSubPage(app, tag, "TagField", "acquiredAt");
+            yield return Capture(device, "08e-tag-acquired", app);
+            yield return TagSubPage(app, tag, "TagNewType", "Serial number");
+            yield return Capture(device, "08f-tag-new-field", app);
+
+            // A tag a person has filled in: a name, colours, a size, more of Memory's fields, and two of their own.
+            var facts = new ObjectFacts();
+            facts.SetTextOf("name", "Grandma's chair");
+            facts.SetWordsOf("colors", new[] { "brown", "beige" });
+            facts.SetNumberOf("lengthMm", 620);
+            facts.SetNumberOf("widthMm", 580);
+            facts.SetNumberOf("heightMm", 940);
+            facts.SetTextOf("brand", "Ercol");
+            facts.SetTextOf("condition", "good");
+            facts.SetNumberOf("purchasePrice", 120);
+            facts.SetTextOf("currency", "GBP");
+            facts.SetTextOf("acquiredAt", "2019-06-02");
+            Assert.IsTrue(app.Pinner.SetFacts(tag, facts, "name", "colors", "lengthMm", "widthMm", "heightMm", "brand", "condition", "purchasePrice",
+                                              "currency", "acquiredAt"));
+            Assert.IsTrue(app.Pinner.SetField(tag, "Reupholstered", FieldType.Boolean, true));
+            Assert.IsTrue(app.Pinner.SetField(tag, "Serial number", FieldType.Text, "EC-4410"));
+            yield return TagPage(app, tag);
+            yield return Capture(device, "08g-tag-filled-in", app);
+            // Its colours page: the chosen ones lit, a tick on their swatches.
+            yield return TagSubPage(app, tag, "TagField", "colors");
+            yield return Capture(device, "08h-tag-colours-chosen", app);
+
             // Stop: the scan was uploaded, and a change to its tags is sent again (TagBook.Resavable).
             app.SetPhaseForTests(null);
             app.Pinner.Book.Recording = false;
@@ -158,6 +196,13 @@ namespace Companion.Apps.Scan.Tests.PlayMode
         private static IEnumerator TagPage(ScanApp app, string key)
         {
             app.ShowTagForTests(key);
+            app.NoticeForTests("");
+            yield return null;
+        }
+
+        private static IEnumerator TagSubPage(ScanApp app, string key, string page, string field = null)
+        {
+            app.ShowTagPageForTests(key, page, field);
             app.NoticeForTests("");
             yield return null;
         }

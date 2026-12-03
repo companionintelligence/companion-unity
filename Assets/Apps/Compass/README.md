@@ -196,9 +196,11 @@ key is never logged. An empty key removes it.
 
 Home > Settings > Companion Account signs in to the CI Portal with a code (core's `PortalSignIn`, RFC 8628's device
 grant; client id `companion-unity-compass`), on Compass's own page (`PortalAccountPage`: core's `AccountPage` draws the
-Scan server's sign-in only). The page shows the Portal's address and the code, how long the code lasts and its QR code
-beside them, with New code and Cancel; a phone also has Open link, which opens the Portal's page in the browser. Signed
-in, it shows the account and the Memory read, with Sign out (and Find my Memory when none was found).
+Scan server's sign-in only). The page shows the Portal's address (an https one without `https://`, as it is typed) and
+the code, how long the code lasts and, under them, its QR code, with New code and Cancel; a phone also has Open link,
+which opens the Portal's page in the browser. Signed in, it shows the account and the Memory read, with Sign out (and
+Find my Memory when none was found). Each state's text fits the panel, which cuts a body off past about nine lines;
+`CompassScreenshotTests` checks that on a Quest and a phone.
 
 **Which Portal:** the `portalUrl` launch option, else core's order for `Companion.Url.Portal` (PlayerPrefs, where
 Settings > Companion Account > Portal address keeps a typed one, then `COMPANION_PORTAL_URL`, then the build's file,

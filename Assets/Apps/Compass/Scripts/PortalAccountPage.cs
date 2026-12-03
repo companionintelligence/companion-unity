@@ -11,9 +11,12 @@ namespace Companion.Apps.Compass
     /// <summary>
     /// "Sign in to Companion" in Compass: the CI Portal sign-in (<see cref="CompassPortal"/>) on Compass's own panel, as a
     /// <see cref="CompassUi.Screen"/>. While a code is shown: the address to open and the code, how long it lasts, the QR
-    /// code of the address with the code in it beside them, New code, Open link (on a phone or a computer, which can open the
+    /// code of the address with the code in it under them, New code, Open link (on a phone or a computer, which can open the
     /// Portal's page themselves) and Cancel. Signed in: the account, the Memory Compass reads with it (or why none), Sign
     /// out and Back. With no Portal address: why, and Portal address to type one.
+    /// <para>The panel's text is cut off past <c>CompassUi</c>'s greatest body height (about nine lines), so each state's text
+    /// is kept within it, and the QR code is under the text: beside it, the text's column was narrower than a Portal's
+    /// address (<c>hub.companionintelligence.com</c> alone).</para>
     /// <para>Core's AccountPage draws the Scan server's sign-in (<c>CompanionAccount</c>) only, so Compass builds its own
     /// from the same parts until core's page takes a Portal sign-in.</para>
     /// </summary>
@@ -22,6 +25,12 @@ namespace Companion.Apps.Compass
         /// <summary>The page's title until signed in, and after (core's AccountPage's own).</summary>
         public const string Title = "Sign in to Companion";
         public const string SignedInTitle = "Companion Account";
+
+        /// <summary>The QR code's side, under the text.</summary>
+        public const float QrMm = 140f;
+
+        /// <summary>The line under the QR code.</summary>
+        public const string ScanCaption = "Or scan this with a phone: the code is filled in.";
 
         /// <summary>Tests only: where Open link goes instead of the system's browser.</summary>
         internal static Action<string> OpenUrlForTests;
@@ -103,7 +112,7 @@ namespace Companion.Apps.Compass
             DeviceSignIn signIn = _portal.SignIn?.SignIn;
             DeviceSignInState state = State;
             bool code = state == DeviceSignInState.ShowingCode && _portal.HasAddress;
-            // The QR code first: the text says to scan it only when there is one.
+            // The QR code first: its caption says to scan it only when there is one.
             ShowQr(code ? signIn.VerificationUriComplete : null);
             var screen = new CompassUi.Screen
             {
@@ -111,6 +120,9 @@ namespace Companion.Apps.Compass
                 TitleIcon = UiIcon.Account,
                 Body = Body(),
                 Picture = _qr,
+                PictureLarge = _qr != null,
+                PictureMaxMm = QrMm,
+                Caption = _qr != null ? ScanCaption : null,
             };
 
             if (!_portal.HasAddress)
@@ -145,7 +157,7 @@ namespace Companion.Apps.Compass
                 lines.Add("No CI Portal address is set.");
                 string why = _portal.Address.Status == Companion.Core.Net.EndpointStatus.NotConfigured ? null : _portal.Address.Message;
                 if (!string.IsNullOrEmpty(why)) lines.Add(why);
-                lines.Add("Type your Portal's (Portal address), or give it at launch (portalUrl).");
+                lines.Add("Press Portal address to type one, or give it at launch (portalUrl).");
                 lines.Add(_purpose);
                 return Join(lines);
             }
@@ -153,28 +165,31 @@ namespace Companion.Apps.Compass
             switch (signIn.State)
             {
                 case DeviceSignInState.ShowingCode:
-                    lines.Add("Open this address on your phone or computer and enter the code" + (_qr != null ? ", or scan the QR code:" : ":"));
-                    lines.Add(signIn.VerificationUri);
+                    // The address is the Portal's own: no "CI Portal" line under it.
+                    lines.Add("Open this address on your phone or computer and enter the code:");
+                    lines.Add(AsTyped(signIn.VerificationUri));
                     lines.Add(signIn.GroupedCode);
                     lines.Add("Expires in " + (signIn.SecondsLeft / 60).ToString(CultureInfo.InvariantCulture) + ":" +
                               (signIn.SecondsLeft % 60).ToString("00", CultureInfo.InvariantCulture));
                     if (_canOpenLinks) lines.Add("Or press Open link to approve it here.");
                     lines.Add("Pick your Memory on the Portal's page: Compass reads it with this sign-in.");
-                    lines.Add(signIn.Message);
-                    break;
+                    // The sign-in's own "Approve this code on your phone." says again what the first line does, and its
+                    // line pushed the page's last one off a phone's panel: only a problem shows.
+                    if (signIn.Problem != DeviceSignInProblem.None) lines.Add(signIn.Message);
+                    return Join(lines);
                 case DeviceSignInState.Checking:
                     lines.Add("Asking the CI Portal for a code…");
                     break;
                 case DeviceSignInState.SignedIn:
+                    // What the sign-in reads is the Memory line's to say: no purpose under it.
                     lines.Add("Signed in as " + signIn.Account + ".");
                     lines.Add(MemoryLine());
                     lines.Add(_portal.SignIn.RenewalMessage);
-                    lines.Add(_purpose);
                     break;
                 default:
                     lines.Add(Headline(signIn));
                     lines.Add(signIn.Message);
-                    if (signIn.CanAskForCode) lines.Add("Press New code to sign in with a code from your phone.");
+                    if (signIn.CanAskForCode) lines.Add("Press New code to sign in with your phone.");
                     lines.Add(_purpose);
                     break;
             }
@@ -256,6 +271,10 @@ namespace Companion.Apps.Compass
         }
 
         private static string Join(List<string> lines) => string.Join("\n", lines.FindAll(l => !string.IsNullOrEmpty(l)));
+
+        /// <summary>An address as a person types it: an https one without its scheme, which browsers add.</summary>
+        internal static string AsTyped(string url) =>
+            url != null && url.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ? url.Substring("https://".Length) : url;
 
         internal static string HostOf(string url) =>
             Uri.TryCreate(url, UriKind.Absolute, out Uri uri) ? uri.Host + (uri.IsDefaultPort ? string.Empty : ":" + uri.Port) : url;

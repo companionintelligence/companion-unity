@@ -35,6 +35,9 @@ namespace Companion.Apps.Compass
             /// <summary>The picture fills the panel's width (the photo viewer) rather than sitting beside the body.</summary>
             public bool PictureLarge;
 
+            /// <summary>A large picture's greatest height in mm when it is not <see cref="LargePictureMaxMm"/> (a QR code's is less).</summary>
+            public float PictureMaxMm;
+
             /// <summary>A line under a large picture: where it is from and its licence.</summary>
             public string Caption;
 
@@ -81,6 +84,7 @@ namespace Companion.Apps.Compass
         private float _statusHeight = StatusHeight;
         private bool _pictureShown;
         private bool _pictureLarge;
+        private float _pictureMaxMm = LargePictureMaxMm;
 
         public WorldPanel Panel => _panel;
 
@@ -186,6 +190,7 @@ namespace Companion.Apps.Compass
             _actionCount = screen.Actions.Count;
             _pictureShown = screen.HasPicture;
             _pictureLarge = screen.PictureLarge;
+            _pictureMaxMm = screen.PictureMaxMm > 0f ? screen.PictureMaxMm : LargePictureMaxMm;
             _picture.texture = screen.Picture;
             _picture.enabled = screen.Picture != null;
             _caption.text = screen.Caption ?? string.Empty;
@@ -231,7 +236,7 @@ namespace Companion.Apps.Compass
             float listHeight = _rows > 0 ? _rows * RowHeight + (_rows - 1) * RowGap : 0f;
             bool large = _pictureShown && _pictureLarge;
             bool thumbnail = _pictureShown && !_pictureLarge;
-            Vector2 largeSize = large ? FitPicture(width, LargePictureMaxMm) : Vector2.zero;
+            Vector2 largeSize = large ? FitPicture(width, _pictureMaxMm) : Vector2.zero;
             float pictureBlock = large ? largeSize.y + PartGap + CaptionHeight + PartGap : 0f;
 
             // The body's width decides how tall its text is: narrower beside a thumbnail.

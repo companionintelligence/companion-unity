@@ -348,6 +348,50 @@ namespace Companion.Core.Tests
             Assert.AreEqual(DeviceSignInProblem.BadReply, _signIn.Problem, "a code reply without a device code or address");
         }
 
+        /// C-02 of the 2026-12-02 iOS review: behind its proxy without APP_BASE_URL, a Scan server gives this address.
+        [Test]
+        public void AnHttpsServer_GivingAPlainHttpAddress_IsRefused_AndSaysWhy()
+        {
+            _server.VerificationUri = "http://localhost:8000/authenticate/device";
+            _signIn.Begin();
+            Assert.AreEqual(DeviceSignInState.Failed, _signIn.State);
+            Assert.AreEqual(DeviceSignInProblem.InsecureAddress, _signIn.Problem);
+            StringAssert.Contains("not https (http://localhost:8000/authenticate/device)", _signIn.Message);
+            StringAssert.Contains("APP_BASE_URL", _signIn.Message);
+            Assert.IsNull(_signIn.UserCode, "no code is shown");
+            Assert.IsNull(_signIn.VerificationUri);
+            Advance(30);
+            Assert.AreEqual(0, Polls, "no polls for a code not shown");
+            Assert.IsTrue(_signIn.CanAskForCode, "New code may ask again");
+        }
+
+        [Test]
+        public void AnHttpsServer_GivingAPlainHttpAddressWithTheCode_IsRefusedToo_AndTheMessageLeavesOutTheCode()
+        {
+            _server.Enqueue(DeviceSignIn.CodePath, FakeSignInServer.Json(200,
+                "{\"device_code\":\"" + new string('d', 43) + "\",\"user_code\":\"WDJBMJHT\"," +
+                "\"verification_uri\":\"https://scan.example.org:5173/authenticate/device\"," +
+                "\"verification_uri_complete\":\"http://scan.example.org:8000/authenticate/device?user_code=WDJBMJHT\"," +
+                "\"expires_in\":300,\"interval\":5}"));
+            _signIn.Begin();
+            Assert.AreEqual(DeviceSignInProblem.InsecureAddress, _signIn.Problem);
+            StringAssert.Contains("(http://scan.example.org:8000/authenticate/device)", _signIn.Message);
+            StringAssert.DoesNotContain("WDJBMJHT", _signIn.Message);
+            Advance(30);
+            Assert.AreEqual(0, Polls);
+        }
+
+        [Test]
+        public void APlainHttpServer_MayGiveAPlainHttpAddress()
+        {
+            // A Scan server on the local network over plain http: its own page is plain http too.
+            _server.VerificationUri = "http://192.168.1.20:8000/authenticate/device";
+            _signIn = Make(DeviceClientIds.Scan, "http://192.168.1.20:8000");
+            ShowCode();
+            Assert.AreEqual("http://192.168.1.20:8000/authenticate/device", _signIn.VerificationUri);
+            Assert.AreEqual("http://192.168.1.20:8000/authenticate/device?user_code=WDJBMJHT", _signIn.VerificationUriComplete);
+        }
+
         [Test]
         public void NoServerAddress_SaysSignInNeedsOne_AndSendsNothing()
         {

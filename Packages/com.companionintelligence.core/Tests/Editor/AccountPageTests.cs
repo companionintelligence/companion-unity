@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Linq;
 using Companion.Core.Auth;
 using Companion.Core.Devices;
@@ -86,6 +87,7 @@ namespace Companion.Core.Tests
             Assert.AreEqual("Cancel", page.CancelButton.GetComponent<IconButton>().Label.text);
             Assert.IsTrue(page.NewCodeButton.gameObject.activeSelf);
             Assert.IsFalse(page.SignOutButton.gameObject.activeSelf, "nothing to sign out of yet");
+            Assert.IsFalse(page.OpenInBrowserButton.gameObject.activeSelf, "no open button unless the host names one");
 
             // Everything on the page lies inside the panel's content, the QR code is square and the text clears the buttons.
             RectTransform content = panel.Content;
@@ -154,6 +156,80 @@ namespace Companion.Core.Tests
             Assert.LessOrEqual(uri.yMax, beside.yMin + 0.01f, "then the address");
             Assert.AreEqual(TextAnchor.UpperCenter, page.UriText.alignment);
             Assert.AreEqual(inside.width, uri.width, 0.5f, "the address has the whole width");
+        }
+
+        /// U-06 of the 2026-12-02 iOS review: on a phone the code is approved on the phone itself, in its browser.
+        [Test]
+        public void OnAPhone_TheOpenButton_OpensTheAddressWithTheCode_InSignOutsPlace_AndThePollsGoOn()
+        {
+            long now = 0;
+            CompanionAccount.ClockForTests = () => now;
+            var opened = new List<string>();
+            AccountPage.OpenUrlForTests = opened.Add;
+            try
+            {
+                CompanionAccount account = Account();
+                var panel = WorldPanel.Create(AccountPage.Title, new Vector2(391f, 894f), DisplayKind.Screen, null, PanelStyle.Screen);
+                panel.transform.SetParent(_root.transform, false);
+                AccountPage page = AccountPage.Create(panel.Content, panel.Theme, AccountPage.Metrics.For(PanelStyle.Screen, 52f, 8f, 13, 18f, 12f), account);
+                page.OpenInBrowserLabel = "Open in Safari";
+                page.Open();
+
+                Assert.AreEqual(DeviceSignInState.ShowingCode, account.SignIn.State, account.SignIn.Message);
+                Assert.IsTrue(page.OpenInBrowserButton.gameObject.activeSelf, "shown with the code");
+                var open = page.OpenInBrowserButton.GetComponent<IconButton>();
+                Assert.AreEqual("Open in Safari", open.Label.text);
+                Assert.IsTrue(open.FitsOnOneLine(open.Label.text), "its label on one line, in a third of the phone's width");
+                RectTransform content = panel.Content;
+                Assert.AreEqual(RectIn((RectTransform)page.SignOutButton.transform, content), RectIn((RectTransform)page.OpenInBrowserButton.transform, content),
+                                "in Sign out's place");
+                CollectionAssert.DoesNotContain(page.Buttons, page.OpenInBrowserButton, "a host that names it lists it itself");
+                StringAssert.StartsWith("Tap Open in Safari to approve on this device, then come back here.", page.AddressText.text);
+                StringAssert.Contains("on another device", page.AddressText.text, "the code can still be approved elsewhere");
+                StringAssert.DoesNotContain("on your phone", page.StatusText.text, "the line above says what to do");
+                StringAssert.Contains("only links this device", page.StatusText.text);
+                AssertInsideAndAboveTheButtons(page, content, 52f + 8f);
+                AssertNoOverlap(page, content);
+
+                page.OpenInBrowserButton.onClick.Invoke();
+                CollectionAssert.AreEqual(new[] { Server + "/authenticate/device?user_code=WDJBMJHT" }, opened, "the address with the code in it");
+
+                // While the browser has the screen the app may miss a poll; the next one, when the person is back, signs in.
+                _server.Enqueue(DeviceSignIn.TokenPath, FakeSignInServer.NoAnswer());
+                now += 5000;
+                account.SignIn.Tick();
+                Assert.AreEqual(DeviceSignInState.ShowingCode, account.SignIn.State, "a poll with no answer keeps the code");
+                _server.Approve();
+                now += 5000;
+                account.SignIn.Tick();
+                page.Refresh();
+                Assert.AreEqual(DeviceSignInState.SignedIn, account.SignIn.State);
+                Assert.IsFalse(page.OpenInBrowserButton.gameObject.activeSelf, "no code: nothing to open");
+                Assert.IsTrue(page.SignOutButton.gameObject.activeSelf, "Sign out in its place again");
+            }
+            finally
+            {
+                CompanionAccount.ClockForTests = null;
+                AccountPage.OpenUrlForTests = null;
+            }
+        }
+
+        /// C-02 of the 2026-12-02 iOS review: no code, no QR code and nothing to open for a plain-http address.
+        [Test]
+        public void APlainHttpAddressFromAnHttpsServer_IsNotShown_AndThePageSaysWhy()
+        {
+            _server.VerificationUri = "http://localhost:8000/authenticate/device";
+            CompanionAccount account = Account();
+            AccountPage page = HandPanelPage(account, out _);
+            page.OpenInBrowserLabel = "Open in Safari";
+            page.Open();
+            Assert.AreEqual(DeviceSignInProblem.InsecureAddress, account.SignIn.Problem);
+            Assert.AreEqual("Couldn't sign in", page.HeadlineText.text);
+            StringAssert.Contains("not https (http://localhost:8000/authenticate/device)", page.StatusText.text);
+            Assert.IsFalse(page.CodeText.gameObject.activeSelf, "no code");
+            Assert.IsFalse(page.QrImage.gameObject.activeSelf, "nor its QR code");
+            Assert.IsFalse(page.OpenInBrowserButton.gameObject.activeSelf, "nor anything to open");
+            Assert.IsTrue(page.NewCodeButton.gameObject.activeSelf, "New code asks again");
         }
 
         [Test]

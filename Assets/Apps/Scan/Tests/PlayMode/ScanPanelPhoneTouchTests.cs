@@ -5,6 +5,7 @@ using System.Text;
 using Companion.Core.Devices;
 using Companion.Core.UI;
 using Companion.Core.XR;
+using Companion.Perception;
 using Companion.Perception.Tagging;
 using NUnit.Framework;
 using UnityEngine;
@@ -377,6 +378,34 @@ namespace Companion.Apps.Scan.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator SettingsOnDetect_ShowsAllItsText_InPortrait() => SettingsOnDetectShowsAllItsText(true);
+
+        [UnityTest]
+        public IEnumerator SettingsOnDetect_ShowsAllItsText_InLandscape() => SettingsOnDetectShowsAllItsText(false);
+
+        /// Tagging on /detect adds two buttons to Settings. With them, the page's text is whole in the states that make it
+        /// longest: no address, and a typed address that was refused.
+        private IEnumerator SettingsOnDetectShowsAllItsText(bool portrait)
+        {
+            yield return LoadPhone(portrait);
+            ScanApp app = ScanTestScene.App();
+            app.KeyboardStandInForTests = true;
+            yield return Tap("Settings");
+            yield return Tap("Backend");
+            yield return null;
+            Assert.IsNotNull(ScanTestScene.FindButton("EditDetection"), "Tagging on /detect offers its address");
+            Assert.IsNotNull(ScanTestScene.FindButton("ClearDetection"));
+            StringAssert.Contains("/detect has no address", app.Panel.Body.text);
+            ScanTestScene.AssertAllShown(app.Panel.Body);
+
+            yield return Tap("EditDetection");
+            app.TypeForTests("detect.example.org");
+            yield return null;
+            StringAssert.Contains("not a server address", app.Panel.Body.text);
+            ScanTestScene.AssertAllShown(app.Panel.Body);
+        }
+
+        [UnityTest]
         public IEnumerator EveryButtonOnEveryPage_IsTapped_InPortrait() => TapEveryButtonOnEveryPage(true);
 
         [UnityTest]
@@ -390,6 +419,8 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             Assert.AreEqual(RenderMode.ScreenSpaceCamera, app.Panel.Canvas.renderMode, "the test draws a phone's screen into a texture");
             Assert.AreEqual(portrait, camera.pixelHeight > camera.pixelWidth, "the phone is held " + (portrait ? "upright" : "sideways"));
             string tag = AddTag(app);
+            // On /detect, Settings also has the buttons for its address.
+            app.Pinner.backend = DetectionPinner.Backend.Detect;
             // The app stops refreshing (its own updates and the capture's events), so each page stays as shown while its
             // buttons are tapped one by one.
             app.enabled = false;
@@ -436,7 +467,8 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             Assert.AreEqual(app.ButtonsByPage().Values.Sum(b => b.Count), pressed.Count, "every button was tapped");
             CollectionAssert.IsSubsetOf(new[] { "Main/Start", "Main/Stop", "Main/AddTag", "Main/Detect", "Main/Settings", "Main/StatusChip",
                                                 "Status/Back", "Consent/Allow", "Consent/Decline", "Settings/Back", "Settings/EditServer",
-                                                "Settings/ResetServer", "Settings/Backend", "Settings/Withdraw", "Tag/Done", "Tag/Confirm",
+                                                "Settings/ResetServer", "Settings/Backend", "Settings/EditDetection",
+                                                "Settings/ClearDetection", "Settings/Withdraw", "Tag/Done", "Tag/Confirm",
                                                 "Tag/Delete", "Tag/Row type", "Tag/Row name", "TagType/Back", "TagType/Other", "TagType/Label chair",
                                                 "TagField/Back", "TagField/StepUp", "TagField/Done", "TagAdd/Back", "TagAdd/OwnField",
                                                 "TagNewType/Back", "TagNewType/Type float", "Placing/Cancel" }, pressed);

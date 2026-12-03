@@ -95,6 +95,14 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             else app.ShowForTests(page);
         }
 
+        /// Fails when a text is cut off: some of its characters have no place in its box.
+        public static void AssertAllShown(Text text)
+        {
+            Canvas.ForceUpdateCanvases();
+            Assert.GreaterOrEqual(text.cachedTextGenerator.characterCountVisible, text.text.TrimEnd().Length,
+                "cut off in " + text.rectTransform.rect.size + " at size " + text.fontSize + ": \"" + text.text + "\"");
+        }
+
         /// The scene's scan app, once its panel is built.
         public static ScanApp App()
         {

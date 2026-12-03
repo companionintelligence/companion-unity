@@ -16,5 +16,5 @@ MonoBehaviour:
   - service: 0
     url: 
   - service: 1
-    url: https://beta-glass.capybara-ulmer.ts.net:8010
+    url: 
   devCleartextHosts: []

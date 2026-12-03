@@ -258,6 +258,14 @@ namespace Companion.Perception
             Changed?.Invoke();
         }
 
+        /// <summary>The detection service's client after its address changed.</summary>
+        public void SetDetectionClient(DetectionClient detection)
+        {
+            _detection = detection;
+            Status = BackendUsable ? "ready: " + BackendAddress : "tagging off: " + BackendProblem();
+            Changed?.Invoke();
+        }
+
         /// <summary>The person's consent, for the session's extras: the notice's version, when, and the server it named.</summary>
         public void SetConsent(string noticeVersion, string agreedAtUtc, string server)
         {

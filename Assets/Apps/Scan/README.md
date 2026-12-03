@@ -20,14 +20,14 @@ Avatar and Compass builds. A second product that needs them adds its own define 
 
 ## Servers
 
-No Scan server address is committed, since this repository is public. `Settings/ScanEndpoints.asset` names the kit's
-detection service only. Companion Core's `ServiceEndpoints` resolves each address as PlayerPrefs, then the environment,
-then the asset, and release builds refuse plain HTTP.
+No server address is committed, since this repository is public: `Settings/ScanEndpoints.asset` leaves both empty.
+Companion Core's `ServiceEndpoints` resolves each address as PlayerPrefs, then the environment, then the asset, and
+release builds refuse plain HTTP.
 
 | Service | Address | Override |
 | --- | --- | --- |
 | Scan server (`/sessions`) | none committed | `Companion.Url.ScanServer`, `COMPANION_SCAN_SERVER_URL` |
-| Detection (`POST /detect`) | `https://beta-glass.capybara-ulmer.ts.net:8010` | `Companion.Url.Detection`, `COMPANION_DETECTION_URL` |
+| Detection (`POST /detect`) | none committed | `Companion.Url.Detection`, `COMPANION_DETECTION_URL` |
 
 Tokens are never in an asset: `Companion.Token.ScanServer` / `COMPANION_SCAN_SERVER_TOKEN` and
 `Companion.Token.Detection` / `COMPANION_DETECTION_TOKEN`, sent as `Authorization: Bearer` when set. Sign-in is off on
@@ -39,6 +39,11 @@ the team's Scan server, and the detection service runs without a token. A Compan
 Android build: `-scanServerUrl` (below). For the Editor and the macOS app, which has no Settings page:
 `COMPANION_SCAN_SERVER_URL` in the environment. Until one is set, a device that sends keyframes reads OFFLINE, and Start
 says where to set it instead of asking consent.
+
+**Setting the detection service.** Only Tagging on `/detect` needs it. On a phone or headset: in Settings, switch Tagging
+to `/detect`, then Detection address, which is kept in PlayerPrefs; Clear removes it. In the Editor, also
+`COMPANION_DETECTION_URL`. No build flag sets it. With none, Settings and the status row say that `/detect` has no
+address, and a scan runs without tags.
 
 **A test build's server.** `Companion.Build.CLI.Build ... -scanServerUrl https://<host>:<port>` (or the builder's
 environment variable `COMPANION_BUILD_SCAN_SERVER_URL`) writes the address into the APK's streaming assets as
@@ -52,7 +57,8 @@ the same Wi-Fi, or `127.0.0.1` through `adb reverse`); before, the build refused
 system keyboard (Quest builds declare `oculus.software.overlay_keyboard`) and stores the address as the PlayerPrefs
 override, "Use build's" clears it. With no usable address it says "not set", or "not usable (see below)" followed by
 the reason, and never the stand-in address a missing server gets. Tagging goes to the Scan server's vision model
-(`POST /infer`, as the web scanner) by default; Settings can switch to the Grounding DINO service (`POST /detect`).
+(`POST /infer`, as the web scanner) by default; Settings can switch to the Grounding DINO service (`POST /detect`), and
+then shows Detection address and Clear beside the switch.
 
 ## Companion Account (sign in with a code)
 
@@ -112,7 +118,7 @@ panel, with a way back in the bottom-left corner:
 | --- | --- |
 | Main | Start scan / Stop scan, Add tag, Detect; Space Setup, Settings, Withdraw |
 | Consent | Allow, Not now |
-| Settings | Back, Type address, Use build's; Tagging: /infer or /detect; Companion Account |
+| Settings | Back, Type address, Use build's; Tagging: /infer or /detect (on /detect with Detection address and Clear beside it); Companion Account |
 | Companion Account | Cancel (Back when nothing is under way), New code, Sign out |
 | Tag (the tag's sheet) | Done, Confirm, Delete; above them a row per field: Type, Name, Colour, Size, Memory's other fields and the person's own once they have a value, and + Add field (More fields when they need another page) |
 | Tag: type | Back, ‹, ›, Other; the types as chips with their icons: the vision model's nouns first, then the vocabulary's |

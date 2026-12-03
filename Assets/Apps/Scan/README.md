@@ -9,7 +9,7 @@ its addresses and its UI. The capture and the detection are in `com.companionint
 | `Scripts/ScanApp.cs` | The app: reads the build's server address, asks for the room's scene permission, then adds the scene managers to the rig (planes and raycasts; on Quest also Space Setup's bounding boxes and room mesh), the capture (`ScanCapture`), tagging and pins (`DetectionPinner`), the scene recorder, the Companion Account (core's `CompanionAccount`, whose token goes with each Scan-server request), and a panel (Start scan or Stop scan, Add tag, Detect, Space Setup, Settings, Withdraw), every button with an icon: above a hand on headsets, in front on the desktop, and docked to the screen on phones and tablets (`ScanPhoneDock`: Start or Stop, Add tag, Detect and Settings in a bar along the lower edge, the scan's state in a chip at the top that opens the Status page, the other pages full screen while open; Withdraw is on Settings, and there is no Space Setup) |
 | `Scripts/ScanStatusView.cs` | The panel's main page: a state badge (READY, CONNECTING, REC 01:23, SAVING, SAVED, NOT FINALIZED, OFFLINE) and a row for the server, keyframes, tagging, the room and the scan's upload, each with its icon in the colour of its state |
 | `Scripts/ScanFeedback.cs` | The scan's cues (`ScanCues`: started, stopped, keyframe sent or failed, objects found, uploaded, finalize failed, server lost or back) as sounds and controller pulses |
-| `Scripts/ScanConsent.cs` | The yes to sending camera frames and the room's layout, asked before the first scan and kept per server as the web client keeps it (`src/capture/keyframe-consent.ts`). Version 3 of the words is each device's own, held to its capture profile by `Tests/Editor/ScanConsentTests.cs`: a phone is asked about where the phone was, the flat surfaces it finds, no depth images and its device details (an iPhone's without temperature); a Quest 3 about Space Setup, its room mesh and the depth images that go with each keyframe; an Aura about the flat surfaces it finds and its depth images. A yes to an older version is asked again |
+| `Scripts/ScanConsent.cs` | The yes to sending camera frames and the room's layout, asked before the first scan and kept per server as the web client keeps it (`src/capture/keyframe-consent.ts`). Version 3 of the words is each device's own: a phone is asked about where the phone was, the flat surfaces it finds, no depth images and its device details (an iPhone's without temperature); a Quest 3 about Space Setup, its room mesh and the depth images that go with each keyframe; an Aura about the flat surfaces it finds and its depth images. `Tests/Editor/ScanConsentTests.cs` holds each device's words to the `CaptureProfile` flags the capture, the app and `DeviceStatus` act on (`UploadsKeyframes`, `Pose`, `ScenePermissions`, `RoomMesh`, `EnvironmentDepth`, `ThermalState`). On `/detect` the words also say that photos go to the detection service. A yes to an older version is asked again |
 | `Scripts/SessionViewer.cs` | The macOS build: the Scan server's sessions and four keyframes of the selected one |
 | `Editor/ScanSceneBuilder.cs` | Writes `Scenes/Scan.unity`, `Settings/ScanEndpoints.asset` and `build-scenes.txt` (menu Companion > Scan, or `-executeMethod Companion.Apps.Scan.Editor.ScanSceneBuilder.Build`) |
 | `build-scenes.txt` | The scenes `Companion.Build.CLI` builds for `-product scan` |
@@ -29,10 +29,10 @@ release builds refuse plain HTTP.
 | Scan server (`/sessions`) | none committed | `Companion.Url.ScanServer`, `COMPANION_SCAN_SERVER_URL` |
 | Detection (`POST /detect`) | none committed | `Companion.Url.Detection`, `COMPANION_DETECTION_URL` |
 
-**Tailscale.** Both addresses, like any `*.ts.net` address, are names on a Tailscale network: a phone or headset
-reaches them only while the Tailscale app on it is connected to that tailnet (on an iPhone, with Tailscale's VPN
-switched on). Without it the server row says "not reachable" and the badge OFFLINE; once Tailscale connects, the next
-health check (every 10 s while idle) finds the server.
+**Tailscale.** An address under `*.ts.net` is a name on a Tailscale network: a phone or headset reaches it only while
+the Tailscale app on it is connected to that tailnet (on an iPhone, with Tailscale's VPN switched on). Without it the
+server row says "not reachable" and the badge OFFLINE; once Tailscale connects, the next health check (every 10 s while
+idle) finds the server.
 
 Tokens are never in an asset: `Companion.Token.ScanServer` / `COMPANION_SCAN_SERVER_TOKEN` and
 `Companion.Token.Detection` / `COMPANION_DETECTION_TOKEN`, sent as `Authorization: Bearer` when set. Sign-in is off on
@@ -40,15 +40,17 @@ the team's Scan server, and the detection service runs without a token. A Compan
 (below) comes before the configured Scan-server token. Portal sign-in for the Scan server (the Quest app's
 `shell=quest` route) is not wired in.
 
-**Setting the Scan server.** On a phone or headset: Settings > Type address, which is kept in PlayerPrefs. For an
-Android build: `-scanServerUrl` (below). For the Editor and the macOS app, which has no Settings page:
-`COMPANION_SCAN_SERVER_URL` in the environment. Until one is set, a device that sends keyframes reads OFFLINE, and Start
-says where to set it instead of asking consent.
+**Setting the Scan server.** On a phone or headset: Settings > Type address, which is kept in PlayerPrefs. For a test
+build (Android, iOS or macOS): `-scanServerUrl` (below). For the Editor, or a macOS app built without it (it has no
+Settings page): `COMPANION_SCAN_SERVER_URL` in the environment. Until one is set, a device that sends keyframes reads
+OFFLINE, and Start says where to set it instead of asking consent.
 
 **Setting the detection service.** Only Tagging on `/detect` needs it. On a phone or headset: in Settings, switch Tagging
 to `/detect`, then Detection address, which is kept in PlayerPrefs; Clear removes it. In the Editor, also
 `COMPANION_DETECTION_URL`. No build flag sets it. With none, Settings and the status row say that `/detect` has no
-address, and a scan runs without tags.
+address, and a scan runs without tags. Tagging changes only while no scan runs, and each launch starts on `/infer`. On
+`/detect` the photos go to the detection service too, so Start asks for consent every time, in words that say so, and
+the page names the service under the Scan server; the scan's extras record the yes as version `3+detect`.
 
 **A test build's server.** `Companion.Build.CLI.Build ... -scanServerUrl https://<host>:<port>` (or the builder's
 environment variable `COMPANION_BUILD_SCAN_SERVER_URL`) writes the address into the player's streaming assets (the
@@ -89,6 +91,12 @@ list to revoke). Settings shows the account's state in a line.
 - **Kept per server:** the token is kept in PlayerPrefs for this app and the server's origin, so it never goes to
   another server; changing the address in Settings switches to that server's sign-in. At start a kept token is checked
   with `GET /authenticate/whoami`, and a 401 or 403 drops it.
+- **Scans that wait for a sign-in:** the finalize of a scan an earlier run left unfinalized is sent again at each
+  launch, and a 401 or 403 uses up none of its tries. A sign-in made here (a code approved) sends it again at once
+  (`ScanCapture.RetryPendingNow`), not at the next launch. A kept token checked at start is no such sign-in, since the
+  launch's retry carried it, and neither is the sign-in a change of server brings (that server's kept token, checked at
+  once): changing the server in Settings retries that server's scans by itself, and a code approved there afterwards
+  sends them again as here (`ScanApp.SignInWatch`; `ScanSignInRetryTests`, and `ScanAccountPageTests` in PlayMode).
 
 Compass and Avatar have the same page in their settings, against this Scan server's address, but send the token
 nowhere: their own servers (Companion Memory, the LLM and speech) do not take it.
@@ -211,10 +219,10 @@ the URP asset for the build only): before this the URP mobile asset's 0.8 and no
 
 | Device | Sends | Keeps on the device | Detection and pins |
 | --- | --- | --- | --- |
-| Quest 3 | keyframes: the left passthrough camera, the head pose with the lens offset; the scan's GLB and sidecar (objects with facts, Space Setup's planes, volumes and room mesh) | `extras.json` (frames, objects, planes, consent, edits), a copy of the GLB and sidecar | yes |
+| Quest 3 | keyframes: the left passthrough camera's image with the head pose, the lens offset and intrinsics, the battery and temperature, and the headset's depth image when it has one; the scan's GLB and sidecar, `quest-scan-<time>.glb` (objects with facts, Space Setup's planes, volumes and room mesh, the camera path) | `extras.json` (frames, objects, planes, consent, edits), a copy of the GLB and sidecar | yes |
 | PICO 4 Pro | nothing: no camera frames | `poses.jsonl`, `session.json`, `extras.json` (planes, when a plane subsystem runs) | no |
-| XREAL Aura | keyframes: camera 0 through WebCamTexture, the head pose | `extras.json` | yes |
-| Android phone or tablet | keyframes: ARCore's image and camera pose | `extras.json` | yes |
+| XREAL Aura | keyframes: camera 0's image through WebCamTexture with the head pose and intrinsics, the battery and temperature, and Android XR's depth image when the runtime gives one (not yet checked on an Aura); the scan's GLB and sidecar, `aura-scan-<time>.glb` (objects with facts, the planes Android XR finds, the camera path) | `extras.json` (frames, objects, planes, consent, edits), a copy of the GLB and sidecar | yes |
+| Android phone or tablet | keyframes: ARCore's image with the camera pose and intrinsics, and the battery and temperature (no depth: ARCore's depth image only places tags on the device, and is not saved or sent); the scan's GLB and sidecar, `android-scan-<time>.glb` (objects with facts, ARCore's planes, the camera path) | `extras.json` (frames, objects, planes, consent, edits), a copy of the GLB and sidecar | yes |
 | iPhone | keyframes: ARKit's image with the camera pose and intrinsics, and the battery (no depth, no room mesh, no temperature); the scan's GLB and sidecar, `ios-scan-<time>.glb` (objects with facts, ARKit's planes, the camera path) | `extras.json` (frames, objects, planes, consent, edits), a copy of the GLB and sidecar | yes |
 | macOS | nothing: the session viewer | nothing | no |
 

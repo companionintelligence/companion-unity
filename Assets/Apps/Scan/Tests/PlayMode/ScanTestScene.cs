@@ -28,10 +28,12 @@ namespace Companion.Apps.Scan.Tests.PlayMode
         /// <summary>
         /// Loads Scan.unity with the rig built for <paramref name="device"/>, through the rig's own Awake. The settings and the
         /// sign-in are in memory (<see cref="Settings"/>, <see cref="SignInServer"/>); <paramref name="scanServer"/>, when
-        /// given, is the Scan server's address as typed in Settings, and <paramref name="prepare"/> can put more in the
-        /// settings before the app starts.
+        /// given, is the Scan server's address as typed in Settings, <paramref name="prepare"/> can put more in the
+        /// settings before the app starts, and <paramref name="signIn"/> can queue or hold the sign-in server's replies
+        /// before the app's first request (a kept sign-in is checked as the app starts).
         /// </summary>
-        public static IEnumerator Load(CompanionDevice device, string scanServer = null, System.Action<MemorySettingsStore> prepare = null)
+        public static IEnumerator Load(CompanionDevice device, string scanServer = null, System.Action<MemorySettingsStore> prepare = null,
+                                       System.Action<FakeSignInServer> signIn = null)
         {
             // No /health requests from a test run.
             ScanApp.HealthChecksOffForTests = true;
@@ -40,6 +42,7 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             if (scanServer != null) Settings.SetString(ServiceEndpoints.PrefsKey(CompanionService.ScanServer), scanServer);
             prepare?.Invoke(Settings);
             SignInServer = new FakeSignInServer();
+            signIn?.Invoke(SignInServer);
             CompanionAccount.TransportForTests = SignInServer;
             CompanionRig.TraitsOverrideForTests = DeviceCatalog.Traits(device);
             try

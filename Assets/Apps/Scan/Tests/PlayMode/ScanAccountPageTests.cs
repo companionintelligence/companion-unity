@@ -288,5 +288,75 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             Assert.AreEqual(DeviceSignInProblem.SessionEnded, app.Account.SignIn.Problem);
             Assert.IsNull(app.Account.TokenFor(app.Account.Server), "and the Scan client sends none");
         }
+
+        /// A sign-in made now asks the capture to finalize what earlier runs left waiting for one
+        /// (ScanCapture.RetryPendingNow): a finalize refused with 401 or 403 uses up no try, and it waited for the next launch
+        /// (review of #44, 2026-12-02). Here a 401 opens the sign-in page and the code is approved. Then Settings point the
+        /// app at another server, whose sign-in is a new one (the capture's SetClient retries there by itself), and a
+        /// sign-in there asks again. Nothing is pending, so the capture sends nothing: ScanCaptureLifecycleTests, in the
+        /// capture package, check what a retry sends.
+        [UnityTest]
+        public IEnumerator ASignIn_AsksTheCaptureToRetry_AndASignInOnAnotherServerAsksAgain()
+        {
+            yield return ScanTestScene.Load(CompanionDevice.Quest3, ScanTestScene.TestServer);
+            FakeSignInServer server = ScanTestScene.SignInServer;
+            server.Interval = 1;
+            yield return ScanTestScene.WaitForButton("Settings");
+            ScanApp app = ScanTestScene.App();
+            Assert.AreEqual(0, app.SignInRetries, "no sign-in at the start");
+
+            app.UnauthorizedForTests();
+            yield return Until(() => app.Page == "Account", 2f, "the sign-in page");
+            AssertCodeShown(app, "WDJB-MJHT", "WDJBMJHT");
+            Assert.AreEqual(0, app.SignInRetries, "a code shown is no sign-in yet");
+            server.Approve();
+            yield return Until(() => app.Account.SignIn.State == DeviceSignInState.SignedIn, 5f, "the approved sign-in");
+            Assert.AreEqual(1, app.SignInRetries, "the sign-in asks the capture to retry");
+
+            ScanTestScene.FindButton(AccountPage.CancelName).onClick.Invoke();
+            Assert.AreEqual("Settings", app.Page);
+            DeviceSignIn first = app.Account.SignIn;
+            app.KeyboardStandInForTests = true;
+            ScanTestScene.FindButton("EditServer").onClick.Invoke();
+            app.TypeForTests("https://other.example.org:5173");
+            Assert.AreNotSame(first, app.Account.SignIn, "the other server has a sign-in of its own");
+            Assert.AreEqual(DeviceSignInState.Idle, app.Account.SignIn.State, "none kept for it");
+            Assert.AreEqual(1, app.SignInRetries, "another server's sign-in is no sign-in made now");
+
+            ScanTestScene.FindButton("Account").onClick.Invoke();
+            yield return Until(() => app.Account.SignIn.State == DeviceSignInState.ShowingCode, 2f, "a code for the other server");
+            server.Approve();
+            yield return Until(() => app.Account.SignIn.State == DeviceSignInState.SignedIn, 5f, "the sign-in on the other server");
+            Assert.AreEqual(2, app.SignInRetries, "a sign-in there asks again");
+        }
+
+        /// A kept sign-in is checked with whoami as the app starts, and the capture's retry at launch sends its token
+        /// anyway: the check is no sign-in made now, so it asks the capture for nothing more. whoami's answer is held here
+        /// until the app has started, so the capture starts while the token is being checked.
+        [UnityTest]
+        public IEnumerator AKeptSignIn_CheckedAtStart_AsksTheCaptureForNoRetry()
+        {
+            EndpointUrl.TryParse(ScanTestScene.TestServer, out EndpointUrl url, out _);
+            // A sign-in kept from an earlier run, which the server still takes.
+            yield return ScanTestScene.Load(CompanionDevice.Quest3, ScanTestScene.TestServer,
+                settings => SettingsSignInStore.For(settings, DeviceClientIds.Scan, url).Session = new ShellSession { token = "kept-session", email = "someone@example.org" },
+                signIn =>
+                {
+                    signIn.Enqueue(DeviceSignIn.WhoAmIPath, FakeSignInServer.Json(200, "{\"sub\":\"user-1\",\"email\":\"someone@example.org\",\"name\":\"Someone Example\",\"via\":\"device\"}"));
+                    signIn.Hold = true;
+                });
+            yield return ScanTestScene.WaitForButton("Settings");
+            ScanApp app = ScanTestScene.App();
+            FakeSignInServer server = ScanTestScene.SignInServer;
+            Assert.AreEqual(DeviceSignInState.Checking, app.Account.SignIn.State, "whoami not answered yet");
+
+            server.Hold = false;
+            server.Release();
+            yield return Until(() => app.Account.SignIn.State == DeviceSignInState.SignedIn, 2f, "whoami's answer");
+            Assert.AreEqual("Bearer kept-session", server.To(DeviceSignIn.WhoAmIPath).Single().Authorization);
+            Assert.IsTrue(app.Account.SignIn.Verified, "the server took the kept token");
+            Assert.AreEqual("kept-session", StoredToken());
+            Assert.AreEqual(0, app.SignInRetries, "a kept sign-in checked at the start asks for no retry");
+        }
     }
 }

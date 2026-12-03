@@ -919,7 +919,11 @@ namespace Companion.Perception
             ExportStatus = finish.Status;
             Export = result.Ok ? ExportStep.Uploaded : ExportStep.Failed;
             UploadedFile = result.Ok ? stored : null;
-            if (result.Ok) _editsExported = _editsBuilt;
+            if (result.Ok)
+            {
+                _editsExported = _editsBuilt;
+                MarkUploaded(sessionId);
+            }
             Changed?.Invoke();
             done(finish);
         }
@@ -990,9 +994,11 @@ namespace Companion.Perception
                 Directory.CreateDirectory(folder);
                 LastExtrasPath = Path.Combine(folder, "extras.json");
                 File.WriteAllText(LastExtrasPath, ExtrasWriter.ToJson(extras));
+                SetBackup(folder);
                 _extrasWrittenFor = sessionId;
                 Debug.Log("[scan] scene written: " + extras.Objects.Count + " objects, " + extras.Planes.Count + " planes, " +
                           extras.Frames.Count + " frames, in " + LastExtrasPath);
+                PruneSessionFolders(sessionId);
             }
             catch (Exception e)
             {
@@ -1010,17 +1016,11 @@ namespace Companion.Perception
             try
             {
                 string folder = SessionFolder(sessionId);
-                Directory.CreateDirectory(folder);
-                string glbPath = Path.Combine(folder, fileName);
-                string jsonPath = Path.Combine(folder, Path.ChangeExtension(fileName, ".json"));
-                File.WriteAllBytes(glbPath, glb);
-                File.WriteAllText(jsonPath, sidecar);
-                // A scan sent again with changes leaves only its latest copy on the device.
-                foreach (string earlier in _localCopy)
-                {
-                    if (earlier != glbPath && earlier != jsonPath && File.Exists(earlier)) File.Delete(earlier);
-                }
-                _localCopy = new[] { glbPath, jsonPath };
+                // Marked before the copy is written, and unmarked only once an upload of it succeeds (MarkUploaded): until
+                // then the copy may be the only one, so the folder is not pruned and stays in the phone's backups. A scan
+                // sent again with changes leaves only its latest copy on the device.
+                _localCopy = SessionFolders.WriteCopy(folder, fileName, glb, sidecar, _localCopy);
+                SetBackup(folder);
             }
             catch (Exception e)
             {
@@ -1051,7 +1051,72 @@ namespace Companion.Perception
         private static string SessionFolder(string sessionId)
         {
             if (!ScanServer.IsFolderName(sessionId)) throw new ArgumentException("the session id is not a folder name", nameof(sessionId));
-            return Path.Combine(Application.persistentDataPath, "scan-sessions", sessionId);
+            return Path.Combine(SessionsRoot, sessionId);
+        }
+
+        /// <summary>The folder that holds the sessions' folders on the device.</summary>
+        private static string SessionsRoot => SessionsRootForTests ?? Path.Combine(Application.persistentDataPath, "scan-sessions");
+
+        /// <summary>Tests only: the folder the sessions' folders go in (a temporary one), so a test neither writes nor prunes
+        /// the Editor's own scan-sessions. Null: the persistent data folder's.</summary>
+        internal static string SessionsRootForTests;
+
+        /// <summary>
+        /// Deletes the folders of older scans on the device, past the newest SessionFolders.MaxSessions or older than its
+        /// MaxAgeDays; this session's folder stays, and so does a scan whose model has not reached the server
+        /// (SessionFolders.NotUploadedMarker). Each scan's files used to stay on the device for good, unmarked: before it
+        /// deletes anything, the first prune marks those that hold a model (SessionFolders.MarkEarlierCopies).
+        /// </summary>
+        private static void PruneSessionFolders(string currentSession)
+        {
+            try
+            {
+                var problems = new List<string>();
+                List<string> deleted = SessionFolders.Prune(SessionsRoot, currentSession, DateTime.UtcNow, problems);
+                if (deleted.Count > 0) Debug.Log("[scan] deleted the folders of " + deleted.Count + " older scans on the device: " + string.Join(", ", deleted));
+                foreach (string problem in problems) Debug.LogWarning("[scan] pruning the older scans' folders on the device: " + problem);
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning("[scan] the older scans' folders on the device could not be listed: " + e.Message);
+            }
+        }
+
+        /// <summary>
+        /// An upload of the session's scan succeeded: its folder loses the not-uploaded mark, so it goes in time like any
+        /// other scan's, and leaves the phone's backups (<see cref="SetBackup"/>).
+        /// </summary>
+        private static void MarkUploaded(string sessionId)
+        {
+            try
+            {
+                string folder = SessionFolder(sessionId);
+                SessionFolders.MarkUploaded(folder);
+                SetBackup(folder);
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning("[scan] the scan's folder on the device could not be marked as uploaded: " + e.Message);
+            }
+        }
+
+        /// <summary>
+        /// Puts a session's folder and its files out of the phone's backups once the server has the scan, and back in while
+        /// the folder holds the only copy (SessionFolders.SetBackup). An iPhone backs up Documents, where the persistent data
+        /// folder is, to iCloud and to the computer it syncs with; no other device backs the folder up.
+        /// </summary>
+        private static void SetBackup(string sessionFolder)
+        {
+#if UNITY_IOS && !UNITY_EDITOR
+            try
+            {
+                SessionFolders.SetBackup(sessionFolder, UnityEngine.iOS.Device.SetNoBackupFlag, UnityEngine.iOS.Device.ResetNoBackupFlag);
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning("[scan] the session's files could not be put in or out of the phone's backup: " + e.Message);
+            }
+#endif
         }
 
         private static ScanPlane ToScanPlane(ARPlane plane)

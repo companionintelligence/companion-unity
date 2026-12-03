@@ -244,3 +244,18 @@ The files on a device are under the app's persistent data folder, `scan-sessions
 the app's Documents: in Xcode, Window > Devices and Simulators, select the phone, then Companion Scan under Installed
 Apps, and Download Container from the … menu under the list. The files are in the saved `.xcappdata` (Show Package
 Contents) under `AppData/Documents/scan-sessions/`.
+
+The device keeps the folders of the newest 10 scans, none last written more than 30 days ago: when a scan's files are
+written, older scans' folders past that go (`SessionFolders` in the perception package holds both numbers). The server
+has the model of each of those scans, though not its `extras.json`; pull a copy off the device before it goes. A scan
+whose model did not reach the server (its status badge says NOT SAVED) stays, whatever its age, and takes none of the
+10 places: its folder holds a `not-uploaded` file until the model is sent. The app sends the scan again when a tag
+changes before the next scan starts, and withdrawing the scan removes its folder; otherwise nothing in the app removes
+it, so pull it off the device. A PICO's recordings (`local-…`) were never uploaded, so they stay too. On an iPhone the
+folders and files of scans the server has are kept out of iCloud and computer backups (iOS's no-backup flag), and a
+scan not yet sent stays in them. Until 2026-12-02 every scan stayed on the device, and an iPhone backed them all up.
+That app noted no upload, so before it deletes anything the updated app marks each folder left then that holds a
+model (its `not-uploaded` file says it came from the earlier app) and keeps it as a scan not sent, whether the server
+has the model or not; the app never sends those scans again, so pull them off the device. A folder of then without a
+model goes in time as any other, and until every folder of then with a model is marked, nothing goes
+(`SessionFoldersTests`, `DetectionPinnerFolderTests`).

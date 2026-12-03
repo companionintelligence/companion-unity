@@ -1,6 +1,7 @@
 // FrameEncoder's camera-image path (review 2026-12-02, U-08 and U-19): the RGBA32 bytes an AR Foundation CPU image is
 // converted to, averaged down, turned upright and encoded on a worker, in buffers kept from one keyframe to the next.
-// The JPEGs are decoded again with Texture2D.LoadImage to see where the picture went.
+// The JPEGs are decoded again with Texture2D.LoadImage to see where the picture went. In the iPhone category, as the
+// iPhone review's fixes: tools/gate.sh runs them.
 
 using System;
 using System.Collections;
@@ -10,6 +11,7 @@ using UnityEngine.TestTools;
 
 namespace Companion.Capture.Tests.PlayMode
 {
+    [Category("iPhone")]
     public class FrameEncoderTests
     {
         // A camera image in four quarters, rows from the top: red top left, green top right, blue bottom left, white

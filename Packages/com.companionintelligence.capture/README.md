@@ -243,7 +243,8 @@ a device that sends none is told that nothing is sent.
     `ScanSignInRetryTests` (EditMode), and in `ScanAccountPageTests`
     `ASignIn_AsksTheCaptureToRetry_AndASignInOnAnotherServerAsksAgain` and
     `AKeptSignIn_CheckedAtStart_AsksTheCaptureForNoRetry`. `ScanCaptureLifecycleTests` and `ScanAccountPageTests` are
-    PlayMode tests, which `tools/gate.sh` does not run: they are run by hand (Running the tests, below).
+    PlayMode tests: `tools/gate.sh` runs the first, which is in the iPhone category, and both with `GATE_PLAYMODE=all`
+    (Running the tests, below).
   - A withdrawal keeps each delete in the settings store (`PendingWithdrawalStore`, PlayerPrefs on a device) before it
     sends it, and asks again until the server confirms it with 200 or 404 (review 2026-12-02, C-01). A delete may take
     30 s (`UploadPolicy.DeleteTimeoutSeconds`): the Scan server first asks the jobs working on the scan to stop and
@@ -422,9 +423,10 @@ loopback port: `ScanCaptureFlowTests`, `ScanCaptureLifecycleTests`, `ScanCapture
 `ScanCaptureArDepthTests` run `ScanCapture`, and `ScanServerTokenTests` sends `ScanServerClient`'s requests itself. The Scan
 app's `Tests/PlayMode` (`Companion.Apps.Scan.Tests.PlayMode`) loads the app's scene as each device and goes through its
 pages, among them the consent page (`ScanConsentPageTests`, which also checks that the longer `/detect` page fits the
-Quest 3 hand panel) and the Companion Account page (`ScanAccountPageTests`). `tools/gate.sh` runs EditMode tests only,
-so these are run by hand until R-12 of the iOS review's roadmap (2026-12-02) makes the gate run them: Test Runner >
-PlayMode, or, with no Editor open on the project and no other Unity job running on the Mac,
+Quest 3 hand panel) and the Companion Account page (`ScanAccountPageTests`). After the EditMode tests `tools/gate.sh`
+runs the PlayMode tests in the `iPhone` category, and every one with `GATE_PLAYMODE=all` (`Assets/Build/README.md`, The
+gate and the tests). To run these two assemblies alone: Test Runner > PlayMode, or, with no Editor open on the project
+and no other Unity job running on the Mac,
 
 ```
 "$UNITY" -batchmode -projectPath . -runTests -testPlatform PlayMode \

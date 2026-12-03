@@ -52,6 +52,8 @@ namespace Companion.Apps.Scan.Tests.PlayMode
                     ScenePath, new LoadSceneParameters(LoadSceneMode.Single));
 #else
                 Assert.Ignore("Loads the scene by its asset path, which only the Editor can do.");
+                // Keeps this an iterator in a player's test build, where the line above is its only statement.
+                yield break;
 #endif
             }
             finally
@@ -144,8 +146,15 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             return Rect.MinMaxRect(min.x, min.y, max.x, max.y);
         }
 
-        /// The centre of a UI element on its screen: where a finger taps it.
-        public static Vector2 ScreenPoint(RectTransform rect) => ScreenRect(rect).center;
+        /// Where a finger taps a UI element on its screen: inside it, a little left of and below its centre. Not the exact
+        /// centre, which is on the rect's diagonals: there RectTransformUtility.RectangleContainsScreenPoint, which the UI's
+        /// raycaster asks, answered no for one chip of the iPhone's TagAdd page, though that point is the chip's own (0, 0),
+        /// and yes a pixel to any side of it (Unity 6000.6.10f1).
+        public static Vector2 ScreenPoint(RectTransform rect)
+        {
+            Rect r = ScreenRect(rect);
+            return new Vector2(r.xMin + r.width * 0.45f, r.yMin + r.height * 0.4f);
+        }
 
         /// How much of a screen the visible UI covers.
         public struct Coverage

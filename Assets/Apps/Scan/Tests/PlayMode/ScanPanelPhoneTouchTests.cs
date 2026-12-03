@@ -10,6 +10,7 @@ using Companion.Perception.Tagging;
 using Companion.Perception.Vocabulary;
 using NUnit.Framework;
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
 using UnityEngine.TestTools;
 using UnityEngine.UI;
@@ -19,23 +20,79 @@ using UnityEngine.XR.ARSubsystems;
 namespace Companion.Apps.Scan.Tests.PlayMode
 {
     /// <summary>
-    /// The scan app's own scene, started as on an Android phone or tablet (ARCore rig, camera feed behind the scene), driven
-    /// by a simulated touchscreen: a tap reaches the screen panel through the XR UI input module's touch input and the
-    /// canvas's graphic raycaster. On the Editor's own screen the panel is an overlay, as on a device. For portrait and
-    /// landscape the rig's camera draws a 6.4 inch phone's screen (1080 by 2400 pixels at 420 dpi, 411 by 914 dp) into a
-    /// texture, held either way (ScreenTestSurface). No scan starts (a test shows the recording state without one), and
-    /// the tapped buttons that would do more than change the page count their taps instead, so nothing is sent anywhere.
+    /// The scan app's own scene, started as on an Android phone or tablet (ARCore rig) and as on an iPhone (ARKit rig), the
+    /// camera feed behind the scene, driven by a simulated touchscreen: a tap reaches the screen panel through the XR UI
+    /// input module's touch input and the canvas's graphic raycaster. On the Editor's own screen the panel is an overlay,
+    /// as on a device. For portrait and landscape the rig's camera draws the phone's screen into a texture, held either way
+    /// (<see cref="PhoneScreen"/>): a 6.4 inch Android phone's (1080 by 2400 pixels at 420 dpi, 411 by 914 dp) or an iPhone
+    /// 15's (1179 by 2556 pixels at 460 ppi, 410 by 889 dp). No scan starts (a test shows the recording state without one),
+    /// and the tapped buttons that would do more than change the page count their taps instead, so nothing is sent
+    /// anywhere. Until 2026-12-02 only the Android phone ran (review of the iOS clients, U-17); the iPhone's run is in the
+    /// iPhone category, which tools/gate.sh runs. Its iPhone has no LiDAR, as an iPhone 15 has none (ScanApp.LidarForTests),
+    /// but in the one test of an iPhone with LiDAR's depth.
     /// </summary>
+    [TestFixture(CompanionDevice.AndroidPhone)]
+    [TestFixture(CompanionDevice.IPhone, Category = "iPhone")]
     public class ScanPanelPhoneTouchTests : InputTestFixture
     {
+        /// <summary>
+        /// A phone's screen as the tests draw it: its sides in pixels, its density, and its safe area held upright and held
+        /// sideways (pixels from the lower left; turned to the left, so the top of the phone is on the left).
+        /// </summary>
+        private sealed class PhoneScreen
+        {
+            public int ShortSide, LongSide;
+            public float PixelsPerDp;
+            public Rect SafeUpright, SafeSideways;
+
+            public ScreenTestSurface Surface(bool portrait, Rect safeArea = default) =>
+                portrait ? new ScreenTestSurface(ShortSide, LongSide, PixelsPerDp, safeArea)
+                         : new ScreenTestSurface(LongSide, ShortSide, PixelsPerDp, safeArea);
+        }
+
+        private const int AndroidShort = ScreenTestSurface.PhoneShortSide, AndroidLong = ScreenTestSurface.PhoneLongSide;
+        private const float AndroidDp = ScreenTestSurface.PhonePixelsPerDp;
+
+        /// <summary>ScreenTestSurface's phone. Its safe area leaves out a 32 dp camera cutout and a 24 dp gesture bar: at the top
+        /// and the bottom upright, the cutout on the left sideways.</summary>
+        private static readonly PhoneScreen AndroidScreen = new PhoneScreen
+        {
+            ShortSide = AndroidShort,
+            LongSide = AndroidLong,
+            PixelsPerDp = AndroidDp,
+            SafeUpright = new Rect(0f, 24f * AndroidDp, AndroidShort, AndroidLong - 56f * AndroidDp),
+            SafeSideways = new Rect(32f * AndroidDp, 24f * AndroidDp, AndroidLong - 32f * AndroidDp, AndroidShort - 24f * AndroidDp),
+        };
+
+        /// <summary>An iPhone 15, its safe area as iOS gives it (UIKit's insets at 3 pixels a point): upright, 59 points for the
+        /// Dynamic Island at the top and 34 for the home indicator at the bottom; sideways, 59 points on either side and 21 at
+        /// the bottom.</summary>
+        private static readonly PhoneScreen IPhoneScreen = new PhoneScreen
+        {
+            ShortSide = 1179,
+            LongSide = 2556,
+            PixelsPerDp = 460f / ScreenArea.DpPerInch,
+            SafeUpright = new Rect(0f, 102f, 1179f, 2556f - 177f - 102f),
+            SafeSideways = new Rect(177f, 63f, 2556f - 2f * 177f, 1179f - 63f),
+        };
+
+        private readonly CompanionDevice _device;
+        private readonly PhoneScreen _phone;
         private Touchscreen _touch;
         private ScreenTestSurface _surface;
         private readonly List<Object> _made = new List<Object>();
+
+        public ScanPanelPhoneTouchTests(CompanionDevice device)
+        {
+            _device = device;
+            _phone = device == CompanionDevice.IPhone ? IPhoneScreen : AndroidScreen;
+        }
 
         public override void TearDown()
         {
             ScanTestScene.Unload();
             WorldUi.ScreenForTests = null;
+            ScanApp.LidarForTests = null;
             _surface?.Release();
             _surface = null;
             foreach (Object made in _made)
@@ -46,17 +103,17 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             base.TearDown();
         }
 
-        /// Loads the scene as on a phone: on the Editor's own screen (no <paramref name="portrait"/>), or on a phone's
-        /// screen held upright or sideways, with an optional safe area (pixels from the lower left).
+        /// Loads the scene as on the fixture's phone: on the Editor's own screen (no <paramref name="portrait"/>), or on the
+        /// phone's screen held upright or sideways, with an optional safe area (pixels from the lower left).
         private IEnumerator LoadPhone(bool? portrait, Rect safeArea = default)
         {
             _touch = InputSystem.AddDevice<Touchscreen>();
             if (portrait.HasValue)
             {
-                _surface = ScreenTestSurface.Phone(portrait.Value, safeArea);
+                _surface = _phone.Surface(portrait.Value, safeArea);
                 WorldUi.ScreenForTests = _surface;
             }
-            yield return ScanTestScene.Load(CompanionDevice.AndroidPhone);
+            yield return ScanTestScene.Load(_device);
             Assert.IsNull(CompanionRig.Instance.RightRay, "phones have no rays; touch drives the panel");
             yield return ScanTestScene.WaitForButton("Settings");
             // The canvases lay out at the end of a frame.
@@ -74,6 +131,16 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             for (int i = 0; i < 2; i++) yield return null;
             EndTouch(1, point, screen: _touch);
             for (int i = 0; i < 2; i++) yield return null;
+        }
+
+        /// The UI a tap at <paramref name="point"/> reaches, topmost first, with each one's parent: what took a tap that
+        /// missed its button.
+        private static string HitsAt(Vector2 point)
+        {
+            var hits = new List<RaycastResult>();
+            EventSystem.current.RaycastAll(new PointerEventData(EventSystem.current) { position = point }, hits);
+            return hits.Count == 0 ? "nothing" : string.Join(", ", hits.Take(5).Select(h =>
+                (h.gameObject.transform.parent != null ? h.gameObject.transform.parent.name + "/" : "") + h.gameObject.name));
         }
 
         private IEnumerator Tap(string name)
@@ -235,9 +302,36 @@ namespace Companion.Apps.Scan.Tests.PlayMode
         [UnityTest]
         public IEnumerator ThePhone_ReadsDepthOnlyWhileScanning_AndHidesNothingBehindIt()
         {
+            // The iPhone as one without LiDAR, whatever the AR runtime the tests run on measures (ArSensing).
+            if (_device == CompanionDevice.IPhone) ScanApp.LidarForTests = false;
             yield return LoadPhone(null);
             yield return null;
             var depth = CompanionRig.Instance.Camera.GetComponent<AROcclusionManager>();
+            if (_device == CompanionDevice.IPhone)
+            {
+                // An iPhone without LiDAR: its scan sends no depth (the capture's "ios" profile and the consent's words say
+                // so), so nothing reads it, and nothing can hide a pin behind it.
+                Assert.IsNull(depth, "an iPhone without LiDAR reads no depth");
+                yield break;
+            }
+            AssertDepthIsReadOnlyWhileScanning(depth);
+        }
+
+        [UnityTest]
+        public IEnumerator AnIPhoneWithLidar_ReadsItsSceneDepthOnlyWhileScanning_AndHidesNothingBehindIt()
+        {
+            if (_device != CompanionDevice.IPhone) Assert.Ignore("an iPhone's LiDAR; the Android phone's depth is the test above");
+            // As the AR runtime of an iPhone with LiDAR says (ArSensing): its keyframes carry ARKit's scene depth (the
+            // capture's "ios" profile, SendsArDepth), and its tags are placed from it as an Android phone's are.
+            ScanApp.LidarForTests = true;
+            yield return LoadPhone(null);
+            yield return null;
+            AssertDepthIsReadOnlyWhileScanning(CompanionRig.Instance.Camera.GetComponent<AROcclusionManager>());
+        }
+
+        /// The camera's occlusion manager as ArDepthReader leaves it while no scan records.
+        private static void AssertDepthIsReadOnlyWhileScanning(AROcclusionManager depth)
+        {
             Assert.IsNotNull(depth, "without depth a tag lands on the plane behind or under its object");
             Assert.IsFalse(depth.enabled, "depth is read while a scan records, and costs nothing otherwise");
             Assert.AreNotEqual(EnvironmentDepthMode.Disabled, depth.requestedEnvironmentDepthMode);
@@ -254,7 +348,9 @@ namespace Companion.Apps.Scan.Tests.PlayMode
         [UnityTest]
         public IEnumerator AfterAScanStops_ATagsTypeCanStillBeChanged_ByTouch_UntilTheNextScan()
         {
-            yield return LoadPhone(null);
+            // On the phone's screen held upright. In batch mode the Editor's own screen is 640 by 480 pixels, where the
+            // tag's sheet has room only for its type row and More, and the name row is on the sheet's second page.
+            yield return LoadPhone(true);
             ScanApp app = ScanTestScene.App();
             string tag = AddTag(app);
             Assert.IsTrue(app.Pinner.Book.TryGet(tag, out TaggedObject item));
@@ -520,14 +616,15 @@ namespace Companion.Apps.Scan.Tests.PlayMode
                     Assert.IsTrue(screen.Contains(r.min) && screen.Contains(r.max - Vector2.one * 0.01f), what + " is not wholly on the screen: " + r + " in " + screen);
                     Assert.GreaterOrEqual(Mathf.Min(width, height), 44f - 0.01f, what + " is smaller than a fingertip's 44 dp: " + width + " by " + height + " dp");
                     yield return Tap(button, what);
-                    Assert.AreEqual(1, clicks, what + " was not pressed by a tap at " + ScanTestScene.ScreenPoint((RectTransform)button.transform) + " (" + r + ")");
+                    Vector2 at = ScanTestScene.ScreenPoint((RectTransform)button.transform);
+                    Assert.AreEqual(1, clicks, what + " was not pressed by a tap at " + at + " (" + r + "): the UI there is " + HitsAt(at));
                     pressed.Add(what);
                     var icon = button.GetComponent<IconButton>();
                     report.AppendLine(what + " | " + (icon != null ? "\"" + icon.Label.text + "\"" : "state chip") + " | " +
                                       width.ToString("0") + " x " + height.ToString("0") + " dp");
                 }
             }
-            TestContext.WriteLine((portrait ? "Portrait" : "Landscape") + " (" + screen.width + "x" + screen.height + " px, " + dp + " px/dp): page/button | label | hit area\n" + report);
+            TestContext.WriteLine(_device + ", " + (portrait ? "portrait" : "landscape") + " (" + screen.width + "x" + screen.height + " px, " + dp + " px/dp): page/button | label | hit area\n" + report);
             Assert.AreEqual(app.ButtonsByPage().Values.Sum(b => b.Count), pressed.Count, "every button was tapped");
             CollectionAssert.IsSubsetOf(new[] { "Main/Start", "Main/Stop", "Main/AddTag", "Main/Detect", "Main/Settings", "Main/StatusChip",
                                                 "Status/Back", "Consent/Allow", "Consent/Decline", "Settings/Back", "Settings/EditServer",
@@ -582,7 +679,7 @@ namespace Companion.Apps.Scan.Tests.PlayMode
 
             TestContext.WriteLine("{0} ({1}x{2} px): while recording the UI covers {3:P1} of the camera view ({4:P1} with a message), " +
                                   "the middle {5:P0}; the wide card covered {6:P1}; an open page covers {7:P1}.\nRecording: {8}\nWith a message: {9}",
-                                  portrait ? "Portrait" : "Landscape", screen.width, screen.height, recording.Screen, withMessage.Screen,
+                                  _device + ", " + (portrait ? "portrait" : "landscape"), screen.width, screen.height, recording.Screen, withMessage.Screen,
                                   withMessage.Middle, before.Screen, page.Screen, recording.Parts, withMessage.Parts);
             Assert.Less(recording.Screen, 0.15f, "while a scan records the dock covers little of the camera view: " + recording.Parts);
             Assert.Less(withMessage.Screen, 0.20f, "even with a message: " + withMessage.Parts);
@@ -593,23 +690,35 @@ namespace Companion.Apps.Scan.Tests.PlayMode
         }
 
         [UnityTest]
-        public IEnumerator TheDock_KeepsToTheSafeArea()
+        public IEnumerator TheDock_KeepsToTheSafeArea() => DockKeepsToTheSafeArea(true);
+
+        [UnityTest]
+        public IEnumerator TheDock_KeepsToTheSafeArea_Sideways() => DockKeepsToTheSafeArea(false);
+
+        /// The phone's safe area (<see cref="PhoneScreen"/>): upright, the cutout or the Dynamic Island at the top and the
+        /// gesture bar or the home indicator at the bottom; sideways, the cutout or the island at the side.
+        private IEnumerator DockKeepsToTheSafeArea(bool portrait)
         {
-            // A phone with a 32 dp camera cutout at the top and a 24 dp gesture bar at the bottom.
-            float dp = ScreenTestSurface.PhonePixelsPerDp;
-            var safe = new Rect(0f, 24f * dp, ScreenTestSurface.PhoneShortSide, ScreenTestSurface.PhoneLongSide - 56f * dp);
-            yield return LoadPhone(true, safe);
+            Rect safe = portrait ? _phone.SafeUpright : _phone.SafeSideways;
+            float dp = _phone.PixelsPerDp;
+            yield return LoadPhone(portrait, safe);
             ScanApp app = ScanTestScene.App();
+            Assert.AreEqual(dp, app.Panel.ScreenArea.PixelsPerDp, 1e-4f, "the screen's density");
             Rect bar = ScanTestScene.ScreenRect(app.Dock.Bar);
             Rect chip = ScanTestScene.ScreenRect((RectTransform)app.Dock.Chip.transform);
-            Assert.AreEqual(safe.yMin + ScanPhoneDock.Margin * dp, bar.yMin, 1f, "the bar sits just above the gesture bar");
-            Assert.AreEqual(safe.center.x, bar.center.x, 1f, "centred");
-            Assert.AreEqual(safe.yMax - ScanPhoneDock.Margin * dp, chip.yMax, 1f, "the chip sits just below the cutout");
+            Assert.AreEqual(safe.yMin + ScanPhoneDock.Margin * dp, bar.yMin, 1f, "the bar sits just above the safe area's lower edge");
+            Assert.AreEqual(safe.center.x, bar.center.x, 1f, "centred in the safe area");
+            Assert.AreEqual(safe.yMax - ScanPhoneDock.Margin * dp, chip.yMax, 1f, "the chip sits just below its upper edge");
+            Assert.AreEqual(safe.center.x, chip.center.x, 1f, "centred too");
+            Assert.IsTrue(Within(bar, safe) && Within(chip, safe), "the bar " + bar + " and the chip " + chip + " are in the safe area " + safe);
             yield return Tap("Settings");
             Rect card = ScanTestScene.ScreenRect(app.Panel.Card);
-            Assert.GreaterOrEqual(card.yMin, safe.yMin, "an open page keeps out of the gesture bar");
-            Assert.LessOrEqual(card.yMax, safe.yMax, "and the cutout");
+            Assert.IsTrue(Within(card, safe), "an open page keeps to the safe area: " + card + " in " + safe);
         }
+
+        /// True when <paramref name="inner"/> lies inside <paramref name="outer"/>, to within a pixel.
+        private static bool Within(Rect inner, Rect outer) =>
+            inner.xMin >= outer.xMin - 1f && inner.xMax <= outer.xMax + 1f && inner.yMin >= outer.yMin - 1f && inner.yMax <= outer.yMax + 1f;
 
         [UnityTest]
         public IEnumerator TheDock_FollowsTheScreen_WhenThePhoneTurns()
@@ -621,7 +730,7 @@ namespace Companion.Apps.Scan.Tests.PlayMode
 
             // The phone turns sideways: its camera's screen is landscape now.
             Camera camera = CompanionRig.Instance.Camera;
-            var sideways = new RenderTexture(ScreenTestSurface.PhoneLongSide, ScreenTestSurface.PhoneShortSide, 24) { name = "Screen for tests, turned" };
+            var sideways = new RenderTexture(_phone.LongSide, _phone.ShortSide, 24) { name = "Screen for tests, turned" };
             _made.Add(sideways);
             camera.targetTexture = sideways;
             yield return null;

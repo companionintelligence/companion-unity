@@ -80,6 +80,15 @@ namespace Companion.Build
             AssetDatabase.Refresh();
         }
 
+        /// <summary>Whether a snapshot holds the file at <paramref name="path"/> (relative to the project), so a build that
+        /// changes it leaves it as it was.</summary>
+        internal static bool Covers(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return false;
+            path = path.Replace('\\', '/');
+            return path == PlayerSettingsPath || Folders.Any(folder => path.StartsWith(folder + "/", StringComparison.Ordinal));
+        }
+
         static IEnumerable<string> FilesUnder(IEnumerable<string> folders) =>
             folders.Where(Directory.Exists)
                 .SelectMany(folder => Directory.GetFiles(folder, "*", SearchOption.AllDirectories))

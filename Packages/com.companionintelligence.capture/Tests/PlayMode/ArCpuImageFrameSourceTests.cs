@@ -2,7 +2,8 @@
 // a clock the test sets in place of Screen.orientation and Unity's time, and the running camera configuration found in
 // the runtime's list (U-07). The AR camera here has no XR loader behind it, so it stays enabled with no camera subsystem
 // (its OnEnable only warns), and TryBeginCapture's next check after the hold is "the camera subsystem is not running".
-// The frames themselves need a device (the package README's device checks 2 and 22).
+// The frames themselves need a device (the package README's device checks 2 and 22). In the iPhone category, as the
+// iPhone review's fixes: tools/gate.sh runs them.
 
 using System;
 using NUnit.Framework;
@@ -15,6 +16,7 @@ using Object = UnityEngine.Object;
 
 namespace Companion.Capture.Tests.PlayMode
 {
+    [Category("iPhone")]
     public class ArCpuImageFrameSourceTests
     {
         private const string Held = "keyframes wait a moment: the phone turned";

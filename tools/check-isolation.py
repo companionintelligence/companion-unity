@@ -12,6 +12,11 @@ Reads what a matrix or gate run left in <out-dir> (only the named stems, such as
   Every product's must name core's Keychain plug-in (CompanionKeychain: where the sign-in tokens are kept on an iPhone),
   and its UnityFramework/PrivacyInfo.xcprivacy must declare the plug-in's read of NSUserDefaults (UserDefaults, CA92.1),
   which Unity merges in from the plug-in's own CompanionKeychain.xcprivacy.
+  Every product's Info.plist has a camera purpose string (ARKit runs the camera in all three) and a real version and
+  build number (not 0); only Scan's asks for arkit in UIRequiredDeviceCapabilities, as only Scan cannot work without
+  it. Every target builds for iOS 17.0 or later (IosProject.MinimumVersion in Assets/Build/Editor/IosProject.cs) and
+  IL2CPP's compile step is told the same (IosProjectPatcher: else libc++ warns on every file), the project names ARKit's
+  plug-in (libUnityARKit.a), and a release build does not allow plain http everywhere (NSAllowsArbitraryLoads).
 - Android, the permissions in companion-<product>-<device>.build.json (aapt2, written by the builder): only Compass
   asks for location, and Compass asks for fine and coarse location. Only the avatar may ask for RECORD_AUDIO.
 
@@ -39,6 +44,16 @@ LOCATION_PERMISSIONS = ("android.permission.ACCESS_FINE_LOCATION", "android.perm
                         "android.permission.ACCESS_BACKGROUND_LOCATION")
 COMPASS_PERMISSIONS = ("android.permission.ACCESS_FINE_LOCATION", "android.permission.ACCESS_COARSE_LOCATION")
 RECORD_AUDIO = "android.permission.RECORD_AUDIO"
+# IosProject.MinimumVersion in Assets/Build/Editor/IosProject.cs; tools/test_check_isolation.py keeps the two the same.
+MINIMUM_IOS = "17.0"
+CAMERA_KEY = "NSCameraUsageDescription"
+ARKIT = "arkit"
+# IosProject.RequiresArkit: Compass and the avatar drop to 3DoF on a phone without AR tracking.
+ARKIT_PRODUCTS = ("scan",)
+ARKIT_PLUGIN = "libUnityARKit.a"
+DEPLOYMENT_TARGET = re.compile(r'IPHONEOS_DEPLOYMENT_TARGET = "?([0-9][0-9.]*)"?;')
+# The flag IosProjectPatcher gives IL2CPP's compile step, as the project file spells it (quotes escaped in the script).
+IL2CPP_MINIMUM = re.compile(r'--compiler-flags=\\"-mios-version-min=([0-9][0-9.]*)\\"')
 
 
 def declared_reasons(manifest, api_type):
@@ -50,7 +65,21 @@ def declared_reasons(manifest, api_type):
     return reasons
 
 
-def check_ios(project_dir, product):
+def version_numbers(text):
+    """A dotted version as three numbers, to compare: "17.0" -> (17, 0, 0); None when it is not one."""
+    if not isinstance(text, str) or not re.match(r"^[0-9]+(\.[0-9]+){0,2}$", text.strip()):
+        return None
+    numbers = tuple(int(part) for part in text.strip().split("."))
+    return numbers + (0,) * (3 - len(numbers))
+
+
+def is_version(text):
+    """A version or build number Apple takes that is not zero, such as 0.1.0 or 7 (IosProject.IsVersion)."""
+    numbers = version_numbers(text)
+    return numbers is not None and any(numbers)
+
+
+def check_ios(project_dir, product, development=False):
     """Problems with one Xcode project, and what was seen."""
     problems = []
     pbxproj_path = os.path.join(project_dir, "Unity-iPhone.xcodeproj", "project.pbxproj")
@@ -126,12 +155,45 @@ def check_ios(project_dir, product):
                 problems.append("UnityFramework/PrivacyInfo.xcprivacy does not declare %s with %s (%s.mm reads NSUserDefaults)"
                                 % (USER_DEFAULTS, USER_DEFAULTS_REASON, KEYCHAIN_PLUGIN))
 
-    seen = "%s %s, %s %s, CoreLocation %s, location text %s, microphone text %s" % (
+    if not str(plist.get(CAMERA_KEY) or "").strip():
+        problems.append("Info.plist has no %s" % CAMERA_KEY)
+    capabilities = plist.get("UIRequiredDeviceCapabilities") or []
+    arkit = ARKIT in capabilities
+    if product in ARKIT_PRODUCTS and not arkit:
+        problems.append("Info.plist's UIRequiredDeviceCapabilities has no %s" % ARKIT)
+    elif product not in ARKIT_PRODUCTS and arkit:
+        problems.append("Info.plist's UIRequiredDeviceCapabilities asks for %s" % ARKIT)
+    version, build = plist.get("CFBundleShortVersionString"), plist.get("CFBundleVersion")
+    if not is_version(version):
+        problems.append("Info.plist's CFBundleShortVersionString is %r" % (version,))
+    if not is_version(build):
+        problems.append("Info.plist's CFBundleVersion is %r" % (build,))
+    targets = DEPLOYMENT_TARGET.findall(pbxproj)
+    old = sorted(set(t for t in targets if (version_numbers(t) or (0, 0, 0)) < version_numbers(MINIMUM_IOS)))
+    if not targets:
+        problems.append("project.pbxproj sets no IPHONEOS_DEPLOYMENT_TARGET")
+    elif old:
+        problems.append("project.pbxproj builds for iOS %s, older than %s" % (", ".join(old), MINIMUM_IOS))
+    il2cpp = IL2CPP_MINIMUM.search(pbxproj)
+    if not il2cpp or (version_numbers(il2cpp.group(1)) or (0, 0, 0)) < version_numbers(MINIMUM_IOS):
+        problems.append("IL2CPP's compile step is not told to build for iOS %s (--compiler-flags=-mios-version-min), "
+                        "so libc++ warns on every file it compiles" % MINIMUM_IOS)
+    if ARKIT_PLUGIN not in pbxproj:
+        problems.append("project.pbxproj does not name %s (the ARKit package's build steps did not run)" % ARKIT_PLUGIN)
+    transport = plist.get("NSAppTransportSecurity") or {}
+    arbitrary = transport.get("NSAllowsArbitraryLoads") is True
+    if arbitrary and not development:
+        problems.append("Info.plist allows plain http everywhere (NSAllowsArbitraryLoads) in a release build")
+
+    lowest = min(targets, key=lambda t: version_numbers(t) or (0, 0, 0)) if targets else "none"
+    seen = "%s %s, %s %s, CoreLocation %s, location text %s, microphone text %s, arkit %s, iOS %s, version %s (%s)" % (
         GEO_PLUGIN, "named on %d lines" % geo_lines if geo_lines else "absent",
         CAPTURE_PLUGIN, "named on %d lines" % capture_lines if capture_lines else "absent",
         "linked" if core_location else "absent",
         ", ".join(location_keys) if location_keys else "none",
-        "yes" if microphone else "none")
+        "yes" if microphone else "none",
+        "required" if arkit else "optional",
+        lowest, version, build)
     seen += ", %s %s, user defaults %s" % (KEYCHAIN_PLUGIN, "named on %d lines" % keychain_lines if keychain_lines else "absent",
                                            ", ".join(user_defaults) if user_defaults else "undeclared")
     return problems, seen
@@ -178,7 +240,7 @@ def main(argv):
             continue
         product, device = record.get("product"), record.get("device")
         if device == "ios":
-            problems, seen = check_ios(os.path.join(out, stem), product)
+            problems, seen = check_ios(os.path.join(out, stem), product, bool(record.get("development")))
         elif record.get("buildTarget") == "Android":
             problems, seen = check_android(record)
             if problems is None:

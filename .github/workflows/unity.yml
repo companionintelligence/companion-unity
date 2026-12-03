@@ -72,6 +72,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           lfs: false
+          # Every commit: an iPhone build's number is the commit count, and a shallow clone counts only its depth.
+          fetch-depth: 0
+      - name: Count the commits for the build number
+        id: commits
+        run: echo "count=$(git rev-list --count HEAD)" >> "$GITHUB_OUTPUT"
       - name: Pick the Unity build target
         id: target
         run: |
@@ -94,7 +99,9 @@ jobs:
           unityVersion: auto
           targetPlatform: ${{ steps.target.outputs.platform }}
           buildMethod: Companion.Build.CLI.Build
-          customParameters: -product ${{ inputs.product }} -device ${{ inputs.device }} -out build/companion
+          # -buildNumber: counted here, on the runner, so the editor in the builder's container need not run git. A release
+          # iPhone build without a number stops (Assets/Build/README.md).
+          customParameters: -product ${{ inputs.product }} -device ${{ inputs.device }} -out build/companion -buildNumber ${{ steps.commits.outputs.count }}
           allowDirtyBuild: true
       - uses: actions/upload-artifact@v4
         if: always()

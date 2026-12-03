@@ -3,7 +3,8 @@
 // keyframe's drain at Stop counted on the app's running time, a session the app could not finalize, finalized at the
 // next launch (review 2026-12-02, U-01 and U-02) or at a sign-in (review of #44), and a withdrawal's deletes, asked for
 // until the server confirms them (C-01). PauseForTests stands in for Unity's OnApplicationPause. The Editor keeps running
-// while the app is "away", which a phone does not, so the tests check what is sent rather than what ran meanwhile.
+// while the app is "away", which a phone does not, so the tests check what is sent rather than what ran meanwhile. They
+// are in the iPhone category, as the iPhone review's fixes: tools/gate.sh runs them.
 
 using System;
 using System.Collections;
@@ -16,6 +17,7 @@ using UnityEngine.TestTools;
 
 namespace Companion.Capture.Tests.PlayMode
 {
+    [Category("iPhone")]
     public class ScanCaptureLifecycleTests
     {
         private MockScanServer _server;

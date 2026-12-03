@@ -15,6 +15,7 @@ using UnityEngine.TestTools;
 
 namespace Companion.Capture.Tests.PlayMode
 {
+    [Category("iPhone")]
     public class ScanCaptureArDepthTests
     {
         /// The camera image's pinhole: 640 x 480, the 4:3 of ARKit's scene depth.

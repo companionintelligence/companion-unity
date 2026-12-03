@@ -63,6 +63,7 @@ namespace Companion.Capture.Tests.PlayMode
         private bool _offline;
         private int _unanswered;
         private int _failScanDeletes;
+        private int _failScanUploads;
         private readonly List<KeyValuePair<string, string>> _authorizations = new List<KeyValuePair<string, string>>();
         private string _requiredToken;
         private string _notAllowedToken;
@@ -198,6 +199,13 @@ namespace Companion.Capture.Tests.PlayMode
 
         /// How many connections the relay closed unread while Offline was set: one or more for each request sent meanwhile.
         public int Unanswered { get { lock (_lock) return _unanswered; } }
+
+        /// The next `count` scan uploads are read, then answer 503 and store nothing. The client tries one scan's upload
+        /// UploadPolicy.Attempts times, so that many fail it.
+        public void FailNextScanUploads(int count)
+        {
+            lock (_lock) _failScanUploads = count;
+        }
 
         /// Every request's "METHOD /path" and its Authorization header (null when it had none), in order.
         public KeyValuePair<string, string>[] Authorizations { get { lock (_lock) return _authorizations.ToArray(); } }
@@ -508,6 +516,20 @@ namespace Companion.Capture.Tests.PlayMode
                 // server/main.ts: multipart { file (.glb), metadata? }; the stored name gets a time prefix.
                 Dictionary<string, Part> form = Multipart(ReadAll(request.InputStream), request.ContentType);
                 if (!form.TryGetValue("file", out Part file) || file.FileName == null) { Reply(context, 400, "{\"error\":\"Missing file field (expected .glb)\"}"); return; }
+                bool refuse = false;
+                lock (_lock)
+                {
+                    if (_failScanUploads > 0)
+                    {
+                        _failScanUploads--;
+                        refuse = true;
+                    }
+                }
+                if (refuse)
+                {
+                    Reply(context, 503, "{\"error\":\"down for a moment\"}");
+                    return;
+                }
                 string stored;
                 lock (_lock)
                 {

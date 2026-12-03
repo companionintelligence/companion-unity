@@ -16,9 +16,11 @@ namespace Companion.Apps.Scan.Tests.PlayMode
     /// The consent page Start scan opens, in the scan app's own scene, in each device's own words. Until version 3 an iPhone
     /// was asked about "the headset", Space Setup and the headset's depth sensing, and a Quest 3 was told its depth images
     /// were not sent (review of the iOS clients, 2026-12-02). Version 4 tells an iPhone of its temperature, and one with
-    /// LiDAR of its depth images and room mesh. On /detect the words name the detection service too. No scan starts: without a yes to these words Start only opens the page,
-    /// and nothing presses Allow, so nothing is sent. Like the other scene tests it runs on the input test fixture's own
-    /// devices. The room mesh's manager is there with LiDAR only, and on an iPhone it meshes only while a scan records.
+    /// LiDAR of its depth images and room mesh. On /detect the words name the detection service too. No scan starts:
+    /// without a yes to these words Start only opens the page, and nothing presses Allow, so nothing is sent. Like the other
+    /// scene tests it runs on the input test fixture's own devices. The room mesh's manager is there with LiDAR only, and on
+    /// an iPhone it meshes only while a scan records. The iPhone's tests, with LiDAR and without (ScanApp.LidarForTests),
+    /// are in the iPhone category, which tools/gate.sh runs.
     /// </summary>
     public class ScanConsentPageTests : InputTestFixture
     {
@@ -32,8 +34,11 @@ namespace Companion.Apps.Scan.Tests.PlayMode
         }
 
         [UnityTest]
+        [Category("iPhone")]
         public IEnumerator OnAnIPhone_AYesToVersion3_IsAskedAgain_AboutThePhone()
         {
+            // An iPhone without LiDAR, whatever the AR runtime the tests run on measures (ArSensing).
+            ScanApp.LidarForTests = false;
             yield return ScanTestScene.Load(CompanionDevice.IPhone, ScanTestScene.TestServer);
             yield return ScanTestScene.WaitForButton("Start");
             ScanApp app = ScanTestScene.App();
@@ -56,7 +61,7 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             StringAssert.Contains("No depth images are sent.", body);
             StringAssert.Contains("the model, software versions, battery and temperature", body, "an iPhone sends its thermal state now");
             StringAssert.Contains("Server: " + server, body);
-            // The Editor's AR runtime measures nothing besides the camera: an iPhone without LiDAR.
+            // Nothing of a headset's, and nothing of a LiDAR scanner's.
             foreach (string notSent in new[] { "headset", "Space Setup", "room mesh", "LiDAR" })
             {
                 StringAssert.DoesNotContain(notSent, body, "an iPhone's words");
@@ -68,6 +73,7 @@ namespace Companion.Apps.Scan.Tests.PlayMode
         }
 
         [UnityTest]
+        [Category("iPhone")]
         public IEnumerator OnAnIPhoneWithLidar_TheWordsSayItsDepthImagesAndRoomMeshGo()
         {
             // As the AR runtime of an iPhone with LiDAR says (ArSensing): scene depth and meshing.
@@ -94,6 +100,7 @@ namespace Companion.Apps.Scan.Tests.PlayMode
         }
 
         [UnityTest]
+        [Category("iPhone")]
         public IEnumerator OnAnIPhoneWithLidar_TheRoomMeshIsBuiltOnlyWhileAScanRecords()
         {
             // ARKit's scene reconstruction ran from launch to quit (review of the iOS clients, 2026-12-02): CPU, memory and

@@ -1,0 +1,28 @@
+{
+    "name": "Companion.Perception.Tests.PlayMode",
+    "rootNamespace": "Companion.Perception.Tests.PlayMode",
+    "references": [
+        "Companion.Perception",
+        "Companion.Perception.Runtime",
+        "Companion.Capture",
+        "Companion.Capture.Runtime",
+        "Companion.Capture.Tests.PlayMode",
+        "Companion.Core",
+        "Companion.Core.Shared",
+        "UnityEngine.TestRunner"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": true,
+    "precompiledReferences": [
+        "nunit.framework.dll"
+    ],
+    "autoReferenced": false,
+    "defineConstraints": [
+        "UNITY_INCLUDE_TESTS",
+        "COMPANION_PRODUCT_SCAN || UNITY_EDITOR"
+    ],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

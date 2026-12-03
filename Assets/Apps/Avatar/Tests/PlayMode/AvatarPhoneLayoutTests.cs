@@ -27,15 +27,17 @@ namespace Companion.Avatar.Tests.PlayMode
     /// The Avatar scene started as on an iPhone (ARKit rig), on a 6.4 inch phone's screen (1080 by 2400 pixels, 411 by
     /// 914 dp) held upright or sideways and on a small iPhone's (375 by 667 points), and driven by a simulated
     /// touchscreen: the screen around the avatar, the first run, Settings (which opens by itself, since no server is built
-    /// in) and typing a server there. The settings are in memory, the avatar choice is put back after each test and the
-    /// language model's requests go to a recording transport, so nothing is sent or kept. Set
-    /// <c>AVATAR_SCREENSHOT_DIR</c> to keep a picture of each screen.
+    /// in) and typing a server there. The settings are in memory, the avatar choice and its model address are put back
+    /// after each test (no model is downloaded), CI Portal's sign-in is the in-memory FakePortal and the language model's
+    /// requests go to a recording transport, so nothing is sent or kept. Set <c>AVATAR_SCREENSHOT_DIR</c> to keep a
+    /// picture of each screen.
     /// </summary>
     public class AvatarPhoneLayoutTests : InputTestFixture
     {
         private const string ScenePath = "Assets/Apps/Avatar/Scenes/Avatar.unity";
         private const string Llm = "https://llm.example.invalid:11443";
         private const string Speech = "https://speech.example.invalid:18000";
+        private const string Portal = "https://portal.example.org";
         private const string ScreenshotVariable = "AVATAR_SCREENSHOT_DIR";
         private const string Question = "What can you help me with while I cook?";
         private const string Answer = "I can talk you through a recipe, keep track of the steps you tell me, and suggest what to " +
@@ -47,6 +49,7 @@ namespace Companion.Avatar.Tests.PlayMode
         private RecordingTransport _transport;
         private AvatarApp _app;
         private string _savedStyle;
+        private string _savedModelUrl;
 
         private float Dp => _surface.PixelsPerDp;
 
@@ -56,13 +59,19 @@ namespace Companion.Avatar.Tests.PlayMode
         public override void Setup()
         {
             base.Setup();
-            // The avatar choice is kept in PlayerPrefs itself, not in the settings store: keep what the Editor has, and
-            // start every test from the model.
+            // The avatar choice and its model address are kept in PlayerPrefs itself, not in the settings store: keep what
+            // the Editor has, and start every test from the bundled model, which needs no download.
             _savedStyle = PlayerPrefs.HasKey(AvatarStyles.PreferenceKey) ? PlayerPrefs.GetString(AvatarStyles.PreferenceKey) : null;
             PlayerPrefs.DeleteKey(AvatarStyles.PreferenceKey);
+            _savedModelUrl = PlayerPrefs.HasKey(AvatarModelSourcePreference.PreferenceKey)
+                ? PlayerPrefs.GetString(AvatarModelSourcePreference.PreferenceKey)
+                : null;
+            PlayerPrefs.DeleteKey(AvatarModelSourcePreference.PreferenceKey);
             _settings = new MemorySettingsStore();
             ConfigOverrides.Store = _settings;
-            CompanionAccount.TransportForTests = new FakeSignInServer();
+            // The Companion Account is on CI Portal: its address as typed in Settings, and its sign-in in memory.
+            _settings.SetString(ServiceEndpoints.PrefsKey(CompanionService.Portal), Portal);
+            CompanionAccount.TransportForTests = new FakePortal { VerificationUri = Portal + "/device" };
             _transport = new RecordingTransport();
         }
 
@@ -79,6 +88,8 @@ namespace Companion.Avatar.Tests.PlayMode
             ConfigOverrides.ResetToDefaults();
             if (_savedStyle == null) PlayerPrefs.DeleteKey(AvatarStyles.PreferenceKey);
             else PlayerPrefs.SetString(AvatarStyles.PreferenceKey, _savedStyle);
+            if (_savedModelUrl == null) PlayerPrefs.DeleteKey(AvatarModelSourcePreference.PreferenceKey);
+            else PlayerPrefs.SetString(AvatarModelSourcePreference.PreferenceKey, _savedModelUrl);
             PlayerPrefs.Save();
             base.TearDown();
         }
@@ -167,7 +178,10 @@ namespace Companion.Avatar.Tests.PlayMode
 
             AvatarSettingsPanel settings = _app.SettingsPanel;
             Assert.IsTrue(settings.IsOpen, "no server is built in, so Settings opens by itself");
-            Assert.IsNull(settings.Scroll.content.Find("CompanionAccount"), "no Scan server: no account row");
+            // The account is CI Portal's, not a Scan server's: Settings always has its row, and no one is signed in yet.
+            Transform account = settings.Scroll.content.Find("CompanionAccount");
+            Assert.IsNotNull(account, "the Companion Account row");
+            StringAssert.Contains("Companion Account:  not signed in", account.Find("Label").GetComponent<Text>().text);
             yield return Capture("settings-first-run-portrait");
 
             yield return TypeServer(SettingId.LlmEndpoint, Llm, "settings-typing-portrait");
@@ -228,12 +242,14 @@ namespace Companion.Avatar.Tests.PlayMode
                                         string.Join(", ", reached));
             if (picture != null) yield return Capture(picture); // scrolled to the last row
 
-            // A tap that moves a few dp is still a tap.
+            // A tap that moves a few dp is still a tap. From the bundled model, < goes to the Green Orb: > would choose the
+            // catalog's first model and download it.
             yield return ScrollTo((RectTransform)scroll.content.Find("AvatarStyle"));
-            Button next = scroll.content.Find("AvatarStyle/>").GetComponent<Button>();
-            Vector2 point = ScreenRect((RectTransform)next.transform).center;
+            Button previous = scroll.content.Find("AvatarStyle/<").GetComponent<Button>();
+            Vector2 point = ScreenRect((RectTransform)previous.transform).center;
             yield return Swipe(point, point + new Vector2(0f, 4f * Dp), 2);
-            StringAssert.Contains("The avatar is now", settings.NoticeShown, "a slightly moving tap pressed >");
+            StringAssert.Contains("The avatar is now the Green Orb", settings.NoticeShown, "a slightly moving tap pressed <");
+            Assert.AreEqual(string.Empty, AvatarModelSourcePreference.Url, "no model address was chosen");
         }
 
         [UnityTest]

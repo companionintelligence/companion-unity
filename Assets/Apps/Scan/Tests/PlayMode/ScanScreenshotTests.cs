@@ -9,6 +9,7 @@ using Companion.Perception.Facts;
 using Companion.Perception.Tagging;
 using NUnit.Framework;
 using UnityEngine;
+using UnityEngine.InputSystem;
 using UnityEngine.TestTools;
 using UnityEngine.UI;
 
@@ -20,9 +21,10 @@ namespace Companion.Apps.Scan.Tests.PlayMode
     /// on a Quest 3 and an XREAL Aura, seen from the viewer's eye (<see cref="PanelPictures"/>). The scan's states are shown
     /// with <see cref="ScanApp.SetPhaseForTests"/>, so no scan starts and nothing is sent; the sign-in is the in-memory
     /// FakeSignInServer, and the tag is one placed by hand. They are written as PNGs under <c>SCAN_SCREENSHOT_DIR</c>
-    /// (a folder per device) when it is set; either way each picture must show the page (it is not one colour).
+    /// (a folder per device) when it is set; either way each picture must show the page (it is not one colour). Like the
+    /// other scene tests it runs on the input test fixture's own devices, so the Editor's input state is left as it was.
     /// </summary>
-    public class ScanScreenshotTests
+    public class ScanScreenshotTests : InputTestFixture
     {
         private const string DirectoryVariable = "SCAN_SCREENSHOT_DIR";
 
@@ -36,8 +38,7 @@ namespace Companion.Apps.Scan.Tests.PlayMode
         private ScreenTestSurface _surface;
         private readonly List<string> _written = new List<string>();
 
-        [TearDown]
-        public void TearDown()
+        public override void TearDown()
         {
             ScanTestScene.Unload();
             WorldUi.ScreenForTests = null;
@@ -45,6 +46,7 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             _surface = null;
             if (_written.Count > 0) Debug.Log("[ScanScreenshots] wrote " + _written.Count + " pictures:\n" + string.Join("\n", _written));
             _written.Clear();
+            base.TearDown();
         }
 
         [UnityTest]

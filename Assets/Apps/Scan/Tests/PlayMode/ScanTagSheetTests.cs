@@ -9,6 +9,7 @@ using Companion.Perception.Facts;
 using Companion.Perception.Tagging;
 using NUnit.Framework;
 using UnityEngine;
+using UnityEngine.InputSystem;
 using UnityEngine.TestTools;
 using UnityEngine.UI;
 
@@ -20,19 +21,20 @@ namespace Companion.Apps.Scan.Tests.PlayMode
     /// name is a field of its own, a person's own fields are added, remembered on the device and offered on the next tag,
     /// a yes/no field flips with a tap, a field's × takes two taps, and numbers, colours and days are set without the
     /// keyboard. The keyboard is a stand-in (ScanApp.KeyboardStandInForTests): what a test types reaches the app as the
-    /// system keyboard's text would.
+    /// system keyboard's text would. Like the other scene tests it runs on the input test fixture's own devices, so the
+    /// Editor's input state is left as it was.
     /// </summary>
-    public class ScanTagSheetTests
+    public class ScanTagSheetTests : InputTestFixture
     {
         private ScreenTestSurface _surface;
 
-        [TearDown]
-        public void TearDown()
+        public override void TearDown()
         {
             ScanTestScene.Unload();
             WorldUi.ScreenForTests = null;
             _surface?.Release();
             _surface = null;
+            base.TearDown();
         }
 
         private IEnumerator LoadPhone()

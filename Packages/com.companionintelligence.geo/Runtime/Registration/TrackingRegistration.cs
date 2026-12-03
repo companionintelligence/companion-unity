@@ -81,9 +81,10 @@ namespace Companion.Geo.Registration
         public double MaxTrajectorySigmaDeg { get; set; } = 25;
 
         /// <summary>
-        /// Whether the compass always keeps a say after the user has aimed. Off: an aim wins while it is better than a
-        /// compass reading, so a rough aim ("I face north") or one the tracking frame's drift has made worse than a
-        /// reading sits beside the compass instead. Either way, beside an aim the compass counts as one reading.
+        /// Whether the compass always keeps a say after the user has aimed. Off: an aim wins only while it is better
+        /// than one compass reading. One that is worse, as "I face north" (about 20 degrees) usually is, or one the
+        /// tracking frame's drift has worn down, sits beside the compass instead. Either way, beside an aim the
+        /// compass counts as one reading.
         /// </summary>
         public bool CompassAfterAim { get; set; }
 
@@ -241,8 +242,8 @@ namespace Companion.Geo.Registration
         /// <summary>
         /// Whether the compass counts towards north, given the aim's variance now. An aim silences it only while the aim
         /// is the better of the two: a fresh aim at the sun or a place (about 1.5 to 3 degrees) wins over a compass reading
-        /// (4 to 15), until the tracking frame's drift makes it worse than one. A rough aim, such as "I face north" at
-        /// 20 degrees, never silences it.
+        /// (4 to 15 degrees, more where the field is steep), until the tracking frame's drift makes it worse than one.
+        /// A rough aim, such as "I face north" at 20 degrees, silences it only where a reading is worse still.
         /// </summary>
         private bool CompassCounts(double aimVarianceDeg2)
         {

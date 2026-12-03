@@ -9,10 +9,12 @@ folder holds only what the Avatar app uses: its scene, app UI and config. The in
 | `Scenes/Avatar.unity` | The start scene: the core rig, the avatar (`CI_Companion.glb`), the language model and its reply check, speech in and out, the conversation loop, the app and its settings panel. Made by `Editor/AvatarSceneBuilder.cs`; do not edit it by hand, rebuild it. |
 | `build-scenes.txt` | The scenes the builder ships (the first is the start scene). |
 | `Config/` | `AvatarLlm` (an Ollama server, llava:7b, `num_ctx` 4096, reply check `granite3-guardian:2b`), `AvatarVoice` (a self-hosted speech server with OpenAI-style routes, such as Speaches), `AvatarAi` (both, the model names offered before the server's list is read, the report address). No server address is committed. |
-| `Scripts/AvatarApp.cs` | Start-up: the transport policy, the first-run AI notice, the avatar placed in front of the user, push-to-talk, the main panel. |
+| `Scripts/AvatarApp.cs` | Start-up: the transport policy, the first-run AI notice, the avatar placed in front of the user, push-to-talk, the main panel (a phone's is `AvatarPhoneDock`). |
+| `Scripts/AvatarPhoneDock.cs` | A phone's or tablet's main screen: status, transcript, the typed question and the button bar, around the avatar. |
 | `Scripts/AvatarSettingsPanel.cs` | The settings, on core's world-space UI: the avatar row (`AvatarStylePreference`), the Companion Account row (core's sign-in page), then the rows of `AiSettingsModel`. |
 | `Editor/OrbPreviewCapture.cs` | Renders the Green Orb at rest, listening, thinking and speaking to PNG files (Companion > Avatar > Capture orb preview). |
 | `Tests/Editor` | The scene's wiring, the config (no server address) and the transcript. |
+| `Tests/PlayMode` | The account row and page, the talk hint, and the phone layout. |
 
 Rebuild the scene and the config assets:
 
@@ -24,8 +26,8 @@ Build for a device with the core builder, for example `tools/build.sh avatar que
 
 ## Using it
 
-- **Talk:** hold either controller's grip on a headset, hold the panel's "Hold to talk" button (a hand's pinch, a tap
-  on a phone), or hold Space on a desktop. Release to send. A phone and a desktop also take a typed question. On a
+- **Talk:** hold either controller's grip on a headset, hold the panel's "Hold to talk" button (a hand's pinch; on a
+  phone, a finger on the bar's button), or hold Space on a desktop. Release to send. A phone and a desktop also take a typed question. On a
   headset the status line names the control in hand: the grip for controllers, Hold to talk for tracked hands, which
   have no grip button. The transcript shows a reply only beside the question it answers.
 - **Avatar:** Settings' first row switches between the CI Companion model and the **Green Orb**, a floating ball of light
@@ -33,14 +35,19 @@ Build for a device with the core builder, for example `tools/build.sh avatar que
   kept in PlayerPrefs (`orb:green` or `model`), Reset puts the model back, and `-companionAvatar orb` chooses the orb
   from the command line. The orb reads the speech's AudioSource, so its voice and the model's lip sync are the same
   signal.
+- **Phones and tablets:** they have their own screen, not the headsets' card: the status line at the top; at the bottom
+  the transcript, the typed question and a bar with Hold to talk, Settings and Recenter, leaving the middle to the
+  avatar. Held sideways, the transcript is a column on the left. The AI notice and Settings are full-screen cards;
+  Settings scrolls, and talking is off while either is open.
 - **Settings:** the Settings button, the left controller's menu button, or F1. It opens by itself while the LLM or
   speech server is not usable. **No server address is built in:** on a first run, type the LLM server (an Ollama) and
   the speech server there. A release build takes only https addresses. What is typed is kept in PlayerPrefs, which wins
   over `COMPANION_LLM_URL` and `COMPANION_SPEECH_URL` in the environment, and Reset removes it.
-- **Companion Account:** the second row of Settings opens core's sign-in page (`AccountPage`; see the core package's
-  README) in the panel, against the Scan server's address (`Companion.Url.ScanServer`, `COMPANION_SCAN_SERVER_URL`, or a
-  build's `-scanServerUrl`); without one, the page says sign-in needs one. The client id is `companion-unity-avatar`. The
-  avatar sends the token nowhere: its LLM and speech servers do not take it and keep their own settings.
+- **Companion Account:** where a Scan server's address is set (`Companion.Url.ScanServer`, `COMPANION_SCAN_SERVER_URL`,
+  or an Android build's `-scanServerUrl`), the second row of Settings opens core's sign-in page (`AccountPage`; see the
+  core package's README) in the panel. Without one there is no row: only the Scan server signs in, and nothing in the
+  app sets its address, so an iPhone has none. The client id is `companion-unity-avatar`. The avatar sends the token
+  nowhere: its LLM and speech servers do not take it and keep their own settings.
 - **First launch:** the AI notice comes first, whatever the server settings are, and Understood closes it for good.
 - Every reply passes the reply check before it is spoken. A withheld reply is replaced by a fixed line, and the
   settings panel's Reply safety check row says why when the check could not run.

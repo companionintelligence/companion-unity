@@ -18,7 +18,8 @@ namespace Companion.Avatar
     /// Companion Avatar's start-up and main screen, on every device: the transport policy, the first-run AI notice, the
     /// avatar placed in front of the user and turned toward them, push-to-talk, and a panel with what the companion is
     /// doing and its last checked reply. The settings panel opens from the panel, the left controller's menu button or F1,
-    /// and by itself while the LLM or speech server is not usable.
+    /// and by itself while the LLM or speech server is not usable. On phones and tablets the controls are on the screen
+    /// (<see cref="AvatarPhoneDock"/>) and the notice and Settings fill it while open; elsewhere they are cards in the world.
     /// <para>Talk: hold either controller's grip (or a hand's pinch on the Hold to talk button), the button on a phone, or
     /// Space on a desktop. A typed question works on phones and desktops.</para>
     /// </summary>
@@ -44,6 +45,8 @@ namespace Companion.Avatar
         [SerializeField] private AvatarSettingsPanel settings;
 
         private WorldPanel _main;
+        // The phone's and tablet's controls on the screen; null elsewhere, where the main panel holds them.
+        private AvatarPhoneDock _dock;
         private Text _status;
         private Text _transcript;
         private InputField _typed;
@@ -71,6 +74,16 @@ namespace Companion.Avatar
         /// <summary>Tests only: the main panel's status line and transcript, as shown.</summary>
         internal string StatusShown => _status != null ? _status.text : null;
         internal string TranscriptShown => _transcript != null ? _transcript.text : null;
+
+        /// <summary>Tests only: the main panel, the phone's dock (null elsewhere), the notice and the settings panel.</summary>
+        internal WorldPanel MainPanel => _main;
+        internal AvatarPhoneDock Dock => _dock;
+        internal WorldPanel NoticePanel => _notice;
+        internal AvatarSettingsPanel SettingsPanel => settings;
+
+        /// <summary>Phones and tablets: a flat touch screen with AR through AR Foundation. Their UI is on the screen.</summary>
+        internal static bool UsesScreenLayout(DeviceTraits traits) =>
+            !traits.IsHeadset && traits.Display == DisplayKind.Screen && traits.UsesArFoundation;
 
         private void Awake()
         {
@@ -244,6 +257,11 @@ namespace Companion.Avatar
         private void BuildMainPanel()
         {
             var traits = Traits;
+            if (UsesScreenLayout(traits))
+            {
+                BuildPhoneScreen(traits);
+                return;
+            }
             bool aura = traits.Display == DisplayKind.OpticalSeeThrough;
             var size = aura ? new Vector2(560f, 440f) : new Vector2(720f, 520f);
             _main = WorldPanel.Create(DeviceCatalog.ProductName(CompanionProduct.Avatar), size, traits.Display, Viewer);
@@ -280,6 +298,29 @@ namespace Companion.Avatar
             recenter.onClick.AddListener(Recenter);
         }
 
+        /// <summary>
+        /// A phone or tablet: the dock on the screen and no card, so the avatar is in view; the notice and Settings are
+        /// full-screen cards of their own while they are open.
+        /// </summary>
+        private void BuildPhoneScreen(DeviceTraits traits)
+        {
+            _main = WorldPanel.CreateOnScreen(DeviceCatalog.ProductName(CompanionProduct.Avatar), traits.Display, Viewer, PanelStyle.Screen);
+            _main.transform.SetParent(transform, false);
+            _main.SetCardVisible(false);
+            _dock = AvatarPhoneDock.Create(_main);
+            _status = _dock.Status;
+            _transcript = _dock.Transcript;
+            _typed = _dock.Typed;
+            _typed.onEndEdit.AddListener(OnTyped);
+            AddHold(_dock.Talk.gameObject);
+            _dock.Settings.onClick.AddListener(ToggleSettings);
+            _dock.Recenter.onClick.AddListener(Recenter);
+            // A finger moves a little while it taps. About 8 dp (Android's touch slop) before a press counts as a drag, so
+            // a tap in Settings' scrolling list still presses its button.
+            EventSystem events = EventSystem.current;
+            if (events != null) events.pixelDragThreshold = Mathf.Max(events.pixelDragThreshold, Mathf.CeilToInt(8f * _main.ScreenArea.PixelsPerDp));
+        }
+
         private void Recenter()
         {
             if (_main != null) _main.PlaceInFront();
@@ -289,6 +330,11 @@ namespace Companion.Avatar
         private void ShowNotice()
         {
             var traits = Traits;
+            if (UsesScreenLayout(traits))
+            {
+                ShowPhoneNotice(traits);
+                return;
+            }
             bool aura = traits.Display == DisplayKind.OpticalSeeThrough;
             var size = aura ? new Vector2(560f, 360f) : new Vector2(760f, 360f);
             _notice = WorldPanel.Create("About the answers", size, traits.Display, Viewer);
@@ -299,6 +345,20 @@ namespace Companion.Avatar
             WorldUi.Stretch(_notice.Body.rectTransform, Vector2.zero, Vector2.one, new Vector2(0, 76), Vector2.zero);
             var ok = WorldUi.AddButton(_notice.Content, "Understood", "Understood", _notice.Theme, 30);
             WorldUi.Stretch((RectTransform)ok.transform, new Vector2(0.6f, 0), new Vector2(1, 0), Vector2.zero, new Vector2(0, 64));
+            ok.onClick.AddListener(AcknowledgeNotice);
+            if (_main != null) _main.gameObject.SetActive(false);
+        }
+
+        /// <summary>The first-run notice over the whole screen, with Understood along its lower edge.</summary>
+        private void ShowPhoneNotice(DeviceTraits traits)
+        {
+            _notice = WorldPanel.CreateOnScreen("About the answers", traits.Display, Viewer, PanelStyle.Screen);
+            _notice.transform.SetParent(transform, false);
+            _notice.Canvas.sortingOrder = WorldUi.ScreenSortingOrder + 2; // above the dock and Settings
+            _notice.Body.text = AiDisclosure.Line;
+            WorldUi.Stretch(_notice.Body.rectTransform, Vector2.zero, Vector2.one, new Vector2(0, 56), Vector2.zero);
+            var ok = WorldUi.AddButton(_notice.Content, "Understood", "Understood", _notice.Theme, 16, UiIcon.Check, ButtonTone.Primary, 20f, 12f);
+            WorldUi.Stretch((RectTransform)ok.transform, Vector2.zero, new Vector2(1, 0), Vector2.zero, new Vector2(0, 48));
             ok.onClick.AddListener(AcknowledgeNotice);
             if (_main != null) _main.gameObject.SetActive(false);
         }
@@ -336,11 +396,14 @@ namespace Companion.Avatar
         {
             if (!_placed && Viewer != null && Time.frameCount > 2) PlaceAvatar();
 
-            // Push to talk with a controller grip or Space; not while a panel takes the input.
-            bool blocked = IsNoticeOpen || (settings != null && settings.IsOpen) || (_typed != null && _typed.isFocused);
+            // Push to talk with a controller grip or Space; not while a panel takes the input. A page opened while the
+            // button is still held (a second finger) ends the recording too: its release may never come.
+            bool pageOpen = IsPageOpen;
+            if (_dock != null) _dock.SetVisible(!pageOpen);
+            bool blocked = pageOpen || (_typed != null && _typed.isFocused);
             bool held = _talk.IsPressed() && !blocked;
             if (held && !_talking) BeginTalking();
-            else if (!held && _talking && !_holdingButton) EndTalking();
+            else if (_talking && (pageOpen || (!held && !_holdingButton))) EndTalking();
 
             if (_toast != null && Time.unscaledTime > _toastUntil)
             {
@@ -355,9 +418,12 @@ namespace Companion.Avatar
 
         private bool _holdingButton;
 
+        /// <summary>The notice or Settings is open, and takes the input.</summary>
+        private bool IsPageOpen => IsNoticeOpen || (settings != null && settings.IsOpen);
+
         private void BeginTalking(bool fromButton = false)
         {
-            if (conversation == null || _talking || IsNoticeOpen) return;
+            if (conversation == null || _talking || IsPageOpen) return;
             _talking = true;
             _holdingButton |= fromButton;
             conversation.BeginTalking();
@@ -395,8 +461,16 @@ namespace Companion.Avatar
             CompanionRig rig = CompanionRig.Instance;
             _heldLeft = rig != null ? rig.Holds(true) : CompanionRig.HeldInput.None;
             _heldRight = rig != null ? rig.Holds(false) : CompanionRig.HeldInput.None;
-            _status.text = _toast ?? StatusLine();
-            if (_transcript != null) _transcript.text = TranscriptText(conversation != null ? conversation.LastQuestion : string.Empty, AiReplies.Last);
+            string status = _toast ?? StatusLine();
+            string transcript = TranscriptText(conversation != null ? conversation.LastQuestion : string.Empty, AiReplies.Last);
+            if (_dock != null)
+            {
+                _dock.SetStatus(status);
+                _dock.SetTranscript(transcript);
+                return;
+            }
+            _status.text = status;
+            if (_transcript != null) _transcript.text = transcript;
         }
 
         /// <summary>
@@ -439,9 +513,9 @@ namespace Companion.Avatar
             if (conversation.IsSpeaking) return "Speaking.";
             var llm = conversation.LanguageModel;
             if (llm != null && llm.WarmUpProblem != null && llm.WarmUpProblem != "not yet") return "The language model is not ready: " + llm.WarmUpProblem;
-            return Traits.IsHeadset ? HeadsetTalkHint(_heldLeft, _heldRight) : Traits.Display == DisplayKind.Screen && !Application.isMobilePlatform
-                ? "Hold Space or the button and talk, or type a question."
-                : "Hold the button and talk, or type a question.";
+            return Traits.IsHeadset ? HeadsetTalkHint(_heldLeft, _heldRight) : UsesScreenLayout(Traits) || Application.isMobilePlatform
+                ? "Hold the button and talk, or type a question."
+                : "Hold Space or the button and talk, or type a question.";
         }
 
         /// <summary>Talks while the button is held: pointer down starts, pointer up sends.</summary>
@@ -457,14 +531,14 @@ namespace Companion.Avatar
         }
 
         /// <summary>A uGUI input field on a panel: a phone opens its keyboard on focus; a desktop types into it.</summary>
-        internal static InputField AddInputField(Transform parent, string name, string placeholder, UiTheme theme)
+        internal static InputField AddInputField(Transform parent, string name, string placeholder, UiTheme theme, int fontSize = 26)
         {
             var background = WorldUi.AddImage(parent, name, theme.Button);
             var field = background.gameObject.AddComponent<InputField>();
-            var text = WorldUi.AddText(background.transform, "Text", string.Empty, 26, theme.ButtonText, TextAnchor.MiddleLeft, FontStyle.Normal);
+            var text = WorldUi.AddText(background.transform, "Text", string.Empty, fontSize, theme.ButtonText, TextAnchor.MiddleLeft, FontStyle.Normal);
             WorldUi.Stretch(text.rectTransform, Vector2.zero, Vector2.one, new Vector2(14, 4), new Vector2(-14, -4));
             text.supportRichText = false;
-            var hint = WorldUi.AddText(background.transform, "Placeholder", placeholder, 26, new Color(theme.ButtonText.r, theme.ButtonText.g, theme.ButtonText.b, 0.55f), TextAnchor.MiddleLeft, FontStyle.Italic);
+            var hint = WorldUi.AddText(background.transform, "Placeholder", placeholder, fontSize, new Color(theme.ButtonText.r, theme.ButtonText.g, theme.ButtonText.b, 0.55f), TextAnchor.MiddleLeft, FontStyle.Italic);
             WorldUi.Stretch(hint.rectTransform, Vector2.zero, Vector2.one, new Vector2(14, 4), new Vector2(-14, -4));
             field.textComponent = text;
             field.placeholder = hint;

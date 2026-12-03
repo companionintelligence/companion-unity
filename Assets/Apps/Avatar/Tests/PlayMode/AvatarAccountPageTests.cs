@@ -17,8 +17,8 @@ using UnityEngine.UI;
 namespace Companion.Avatar.Tests.PlayMode
 {
     /// <summary>
-    /// The avatar's Settings > Companion Account row and its sign-in page (core's AccountPage), on a Quest rig, pressed with a
-    /// controller's ray. The settings panel runs on an AI config with no servers and no language model, so nothing reaches
+    /// The avatar's Settings > Companion Account row (there only when a Scan server address is set) and its sign-in page
+    /// (core's AccountPage), on a Quest rig, pressed with a controller's ray. The settings panel runs on an AI config with no servers and no language model, so nothing reaches
     /// an LLM or speech server; the Scan server's sign-in routes and the settings are in memory, so nothing is sent and the
     /// Editor's PlayerPrefs stay as they are.
     /// </summary>
@@ -74,7 +74,7 @@ namespace Companion.Avatar.Tests.PlayMode
             _panel.Configure(_config, null);
             yield return Until(() => _panel.Account.Server.IsUsable == (scanServer != null), 5f, "the account's Scan server address");
             _panel.Open();
-            yield return Until(() => Find("Account") != null, 5f, "the account row");
+            yield return Until(() => Find(scanServer != null ? "Account" : "Close") != null, 5f, "the settings rows");
             yield return null; // placed in front of the viewer
         }
 
@@ -150,19 +150,15 @@ namespace Companion.Avatar.Tests.PlayMode
         }
 
         [UnityTest]
-        public IEnumerator WithoutAScanServerAddress_ThePageSaysSignInNeedsOne()
+        public IEnumerator WithoutAScanServerAddress_ThereIsNoAccountRow()
         {
+            // Only the Scan server signs in, and the avatar does not use the account yet: with no address there is
+            // nothing to sign in to, and phones have no way to set one.
             yield return OpenSettings(null);
-            var controller = _driver.AddTouchPlusController(right: true);
-            StringAssert.Contains("needs a Scan server address", GameObject.Find("CompanionAccount").GetComponentInChildren<Text>().text);
-            yield return Press(controller, "Account");
-            AccountPage page = _panel.AccountPage;
-            Assert.AreEqual("No Scan server set", page.HeadlineText.text);
-            StringAssert.Contains("Sign-in needs a Scan server address", page.StatusText.text);
-            Assert.IsNull(Find(AccountPage.NewCodeName));
-            Assert.AreEqual(0, _server.Requests.Count, "nothing is sent");
-            yield return Press(controller, AccountPage.CancelName);
+            Assert.IsNull(GameObject.Find("CompanionAccount"), "no account row");
+            Assert.IsNull(Find("Account"), "no button that leads nowhere");
             Assert.AreEqual("Settings", _panel.Panel.Title.text);
+            Assert.AreEqual(0, _server.Requests.Count, "nothing is sent");
         }
     }
 }

@@ -186,26 +186,66 @@ namespace Companion.Geo.History
         }
 
         /// <summary>
-        /// Events with a place matching <paramref name="query"/> (a word's start too: "pala" finds the Palace) within
-        /// <paramref name="radiusM"/> of a point, Memory's best matches first, within a time range and kinds when given.
+        /// Events at a place whose name holds <paramref name="words"/> ("pala" finds the Palace of Fine Arts), newest first,
+        /// within a time range and kinds when given.
+        /// <para>The words go to Memory as <c>places</c>, which matches place names only. They never go as <c>query</c>,
+        /// which also reads descriptions and photos, so Memory refuses it to a CI Portal sign-in (its <c>history</c>
+        /// scope). No box goes with them either: Memory takes an event by its place's name OR inside a box, so a box would
+        /// bring every event in it. The caller keeps the events near enough (<see cref="WithinRadius"/>), which is why a
+        /// whole page is asked for.</para>
         /// </summary>
-        public static string BuildSearchRequest(string query, double latDeg, double lonDeg, double radiusM, DateTime? startUtc = null,
-            DateTime? endUtc = null, IEnumerable<string> eventTypes = null, int first = 20)
+        public static string BuildSearchRequest(string words, DateTime? startUtc = null, DateTime? endUtc = null, IEnumerable<string> eventTypes = null,
+            int first = MaxPageSize)
         {
-            GeoBox box = Geodesy.BoundingBox(latDeg, lonDeg, radiusM);
             var sb = new StringBuilder();
             sb.Append("{\"query\":").Append(JsonText.Quote(SearchQuery));
             sb.Append(",\"variables\":{\"input\":{");
-            sb.Append("\"query\":").Append(JsonText.Quote(query ?? string.Empty));
-            sb.Append(",\"prefix\":true,\"includeTypes\":[\"event\"],\"hasLocation\":true");
-            sb.Append(",\"bbox\":").Append(CiServerMemories.BoxJson(box));
+            sb.Append("\"places\":[").Append(JsonText.Quote(PlaceNamePattern(words))).Append(']');
+            sb.Append(",\"includeTypes\":[\"event\"],\"hasLocation\":true");
             if (startUtc.HasValue) sb.Append(",\"startTime\":").Append(JsonText.Quote(CiServerMemories.IsoUtc(startUtc.Value)));
             if (endUtc.HasValue) sb.Append(",\"endTime\":").Append(JsonText.Quote(CiServerMemories.IsoUtc(endUtc.Value)));
             if (eventTypes != null) sb.Append(",\"eventTypes\":").Append(CiServerMemories.StringList(eventTypes));
-            sb.Append(",\"sortBy\":\"relevance\"");
+            sb.Append(",\"sortBy\":\"time\",\"sortOrder\":\"desc\"");
             sb.Append(",\"first\":").Append(ClampPage(first).ToString(CultureInfo.InvariantCulture));
             sb.Append("}}}");
             return sb.ToString();
+        }
+
+        /// <summary>
+        /// The words as <c>places</c> matches them. Memory looks for a pattern anywhere in a place's name, ignoring case
+        /// (<c>ILIKE '%…%'</c>), where a <c>%</c> or <c>_</c> matches any text: those and the backslash are escaped so that
+        /// they stand for themselves. Runs of spaces become one, as names are written.
+        /// </summary>
+        private static string PlaceNamePattern(string words)
+        {
+            string text = string.Join(" ", (words ?? string.Empty).Split((char[])null, StringSplitOptions.RemoveEmptyEntries));
+            var sb = new StringBuilder(text.Length);
+            foreach (char c in text)
+            {
+                if (c == '\\' || c == '%' || c == '_') sb.Append('\\');
+                sb.Append(c);
+            }
+            return sb.ToString();
+        }
+
+        /// <summary>
+        /// The events of a search's answer within <paramref name="radiusM"/> of a point, at most <paramref name="first"/>,
+        /// in Memory's order. A search by place name sends no box (<see cref="BuildSearchRequest"/>), so its radius is
+        /// applied here. The page it makes is the last one: Memory's cursor would skip what this drops, and its count was of
+        /// the matches anywhere. An answer with no page comes back as it is.
+        /// </summary>
+        public static MemoryAnswer<EventPage> WithinRadius(MemoryAnswer<EventPage> answer, double latDeg, double lonDeg, double radiusM,
+            int first)
+        {
+            if (answer?.Value == null) return answer;
+            int most = ClampPage(first);
+            var kept = new List<MemoryEvent>();
+            foreach (MemoryEvent e in answer.Value.Events)
+            {
+                if (kept.Count == most) break;
+                if (e.HasLocation && Geodesy.HaversineDistanceM(latDeg, lonDeg, e.LatitudeDeg.Value, e.LongitudeDeg.Value) <= radiusM) kept.Add(e);
+            }
+            return new MemoryAnswer<EventPage>(new EventPage(kept, null, false, kept.Count), answer.Error, answer.ErrorCode);
         }
 
         public static string BuildEventTypesRequest() => "{\"query\":" + JsonText.Quote(EventTypesQuery) + "}";

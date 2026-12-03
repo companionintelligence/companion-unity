@@ -13,9 +13,9 @@ namespace Companion.Apps.Compass
 {
     /// <summary>
     /// Search and a place's card. A search matches the names of the places around the user (every source the feed has,
-    /// whatever the filters show) and asks the user's Memory (<c>search(query)</c> with a location, within the filters'
-    /// radius, time range and kinds). Each result says how far the place is and in which direction; picking one selects
-    /// it (its pin is highlighted, the guide arrow turns to it) and opens its card. The card has the place's source,
+    /// whatever the filters show) and asks the user's Memory for events at places of that name (<c>search(places)</c>,
+    /// within the filters' radius, time range and kinds). Each result says how far the place is and in which direction;
+    /// picking one selects it (its pin is highlighted, the guide arrow turns to it) and opens its card. The card has the place's source,
     /// distance, bearing and picture, and Aim here, Photos and Clear.
     /// </summary>
     public sealed class SearchPages

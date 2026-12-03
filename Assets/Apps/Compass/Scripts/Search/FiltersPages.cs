@@ -201,7 +201,10 @@ namespace Companion.Apps.Compass
             MemoryAnswer<List<string>> answer = await _memory.EventTypesAsync();
             _kindsLoading = false;
             if (answer.HasValue) _kinds = answer.Value;
-            else _kindsNote = answer.IsUnauthenticated ? "Your Memory refused the key (Settings > Memory key)." : "Your Memory did not answer: " + answer.Error;
+            else if (answer.IsUnauthenticated) _kindsNote = MemoryWords.Refused(_memory);
+            // A Portal sign-in reads history, not the list of kinds (eventTypes is outside its scope): the time filters still apply.
+            else if (answer.IsForbidden && _memory.UsesPortalSignIn) _kindsNote = MemoryWords.OutsideTheSignIn("The list of kinds");
+            else _kindsNote = "Your Memory did not answer: " + answer.Error;
             if (_onKinds && _ui.ScreenVersion == _shownVersion) ShowKinds();
         }
 

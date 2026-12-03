@@ -43,7 +43,7 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             _settings = new MemorySettingsStore();
             ConfigOverrides.Store = _settings;
             ConfigOverrides.EnvironmentReader = _ => null;
-            CompanionAccount.TransportForTests = new FakeSignInServer();
+            CompassApp.PortalTransportForTests = new FakePortal();
         }
 
         public override void TearDown()
@@ -68,7 +68,7 @@ namespace Companion.Apps.Compass.Tests.PlayMode
                 if (canvas != null && canvas.isRootCanvas) UnityEngine.Object.DestroyImmediate(canvas.gameObject);
             }
             QuestInputDriver.DestroyEventSystems();
-            CompanionAccount.TransportForTests = null;
+            CompassApp.PortalTransportForTests = null;
             ConfigOverrides.ResetToDefaults();
             base.TearDown();
         }

@@ -40,7 +40,7 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             _settings = new MemorySettingsStore();
             ConfigOverrides.Store = _settings;
             ConfigOverrides.EnvironmentReader = _ => null;
-            CompanionAccount.TransportForTests = new FakeSignInServer();
+            CompassApp.PortalTransportForTests = new FakePortal();
             GeoWeb.TransportForTests = new FakeMemoryServer();
         }
 
@@ -58,7 +58,7 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             }
             QuestInputDriver.DestroyEventSystems();
             GeoWeb.TransportForTests = null;
-            CompanionAccount.TransportForTests = null;
+            CompassApp.PortalTransportForTests = null;
             ConfigOverrides.ResetToDefaults();
             base.TearDown();
         }

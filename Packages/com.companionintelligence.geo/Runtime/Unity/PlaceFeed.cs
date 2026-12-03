@@ -11,14 +11,16 @@ namespace Companion.Geo.Unity
     /// <summary>
     /// The places around the user from Wikipedia GeoSearch, Overpass (OpenStreetMap, in Compass's three parts) and the
     /// user's own CI-Server memories. Each source, and each Overpass part, keeps its last good answer when a refresh
-    /// fails, as Compass does, so one busy server never blanks the world. Overpass gets at most two queries in flight and
-    /// Compass's backoff when it is busy.
+    /// fails, as Compass does, so one busy server never blanks the world; so do the memories' places and pins, asked for
+    /// apart (one may be refused while the other is not) and reported as one source, "Memories". Overpass gets at most two
+    /// queries in flight and Compass's backoff when it is busy.
     /// </summary>
     public sealed class PlaceFeed
     {
         private readonly Dictionary<string, List<Place>> _lastGood = new Dictionary<string, List<Place>>();
         private readonly Dictionary<string, string> _status = new Dictionary<string, string>();
         private readonly OverpassBackoff _backoff = new OverpassBackoff();
+        private int _memoryGeneration = -1;
         private Task _refresh;
 
         /// <summary>The radius asked of Overpass, metres (Wikipedia's is capped at 10 km).</summary>
@@ -167,6 +169,12 @@ namespace Companion.Geo.Unity
             var tasks = new List<Task>();
             if (UseWikipedia) tasks.Add(WikipediaAsync(centre, cancel));
             if (UseOverpass && OverpassParts != null && OverpassParts.Count > 0) tasks.Add(OverpassAsync(centre, cancel));
+            if (Memory == null || !Memory.IsConfigured || Memory.Generation != _memoryGeneration)
+            {
+                // No memories to show, or another Memory or sign-in: what the old one read goes.
+                ForgetMemories();
+                _memoryGeneration = Memory?.Generation ?? -1;
+            }
             if (Memory != null && Memory.IsConfigured) tasks.Add(MemoriesAsync(centre, cancel));
             await Task.WhenAll(tasks);
             Changed?.Invoke();
@@ -236,21 +244,71 @@ namespace Companion.Geo.Unity
             }
         }
 
+        /// <summary>The source the user's memories are reported as.</summary>
+        public const string MemoriesSource = "Memories";
+
+        // The memories' places and pins keep their last good answers apart, under names no status line shows.
+        private const string MemoryPlaces = "Memories: places";
+        private const string MemoryPins = "Memories: pins";
+
+        /// <summary>
+        /// Drops the memories shown and their status, as when the user signs out or picks another Memory: what the old
+        /// credentials read is not shown under the new ones. <see cref="Changed"/> is raised.
+        /// </summary>
+        public void ForgetMemories()
+        {
+            bool had = _lastGood.Remove(MemoryPlaces) | _lastGood.Remove(MemoryPins) | _status.Remove(MemoriesSource);
+            if (had) Changed?.Invoke();
+        }
+
         private async Task MemoriesAsync(GeoPoint centre, CancellationToken cancel)
         {
-            MemoriesResult result = await Memory.MemoriesAsync(centre.LatitudeDeg, centre.LongitudeDeg, RadiusM, MemoriesSinceUtc, MemoriesUntilUtc,
+            MemoryConnection memory = Memory;
+            int generation = memory.Generation;
+            Task<MemoriesResult> placesAsked = memory.PlacesNearAsync(centre.LatitudeDeg, centre.LongitudeDeg, RadiusM, cancel);
+            Task<MemoriesResult> pinsAsked = memory.PinsAsync(centre.LatitudeDeg, centre.LongitudeDeg, RadiusM, MemoriesSinceUtc, MemoriesUntilUtc,
                 MemoryEventTypes, cancel);
-            if (!result.Ok && result.Places.Count == 0)
-            {
-                Keep("Memories", result.Error);
-                return;
-            }
-            Store("Memories", result.Places);
-            if (result.Truncated)
-            {
-                _status["Memories"] = result.Places.Count + " (the newest " + CiServerMemories.PinLimit + " of " + result.TotalPins + " pins)";
-            }
+            MemoriesResult places = await placesAsked;
+            MemoriesResult pins = await pinsAsked;
+            // Signed out, or another Memory, while the answers were out: they belong to credentials no longer used.
+            if (memory != Memory || generation != memory.Generation || !memory.IsConfigured) return;
+            _status[MemoriesSource] = DescribeMemories(places, pins);
         }
+
+        /// <summary>Keeps each half that answered and says how the memories stand: "54", "12; pins failed (why)".</summary>
+        private string DescribeMemories(MemoriesResult places, MemoriesResult pins)
+        {
+            bool placesAnswered = KeepHalf(MemoryPlaces, places);
+            bool pinsAnswered = KeepHalf(MemoryPins, pins);
+            int shown = Count(MemoryPlaces) + Count(MemoryPins);
+            string count = shown.ToString(CultureInfo.InvariantCulture);
+            if (placesAnswered && pinsAnswered)
+            {
+                return pins.Truncated
+                    ? count + " (the newest " + pins.Places.Count.ToString(CultureInfo.InvariantCulture) + " of " +
+                      pins.TotalPins.ToString(CultureInfo.InvariantCulture) + " pins)"
+                    : count;
+            }
+            if (!placesAnswered && !pinsAnswered)
+            {
+                string why = places.Error == pins.Error ? places.Error : places.Error + "; " + pins.Error;
+                return "failed (" + why + ")" + (shown > 0 ? "; showing the last " + count : string.Empty);
+            }
+            bool placesFailed = !placesAnswered;
+            int kept = Count(placesFailed ? MemoryPlaces : MemoryPins);
+            return count + "; " + (placesFailed ? "places" : "pins") + " failed (" + (placesFailed ? places.Error : pins.Error) + ")" +
+                   (kept > 0 ? ", showing the last " + kept.ToString(CultureInfo.InvariantCulture) : string.Empty);
+        }
+
+        /// <summary>True, keeping the places, when the half answered (in part, at least); false, keeping its last good answer, when not.</summary>
+        private bool KeepHalf(string half, MemoriesResult result)
+        {
+            if (!result.Ok && result.Places.Count == 0) return false;
+            _lastGood[half] = result.Places;
+            return true;
+        }
+
+        private int Count(string source) => _lastGood.TryGetValue(source, out List<Place> kept) ? kept.Count : 0;
 
         private void Store(string source, List<Place> places)
         {

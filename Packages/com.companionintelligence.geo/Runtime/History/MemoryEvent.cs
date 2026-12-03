@@ -263,6 +263,12 @@ namespace Companion.Geo.History
         /// <summary>The key is wrong or has gone: set another in Settings rather than show an empty history.</summary>
         public bool IsUnauthenticated => ErrorCode == "UNAUTHENTICATED";
 
+        /// <summary>
+        /// Memory refused the question as outside what these credentials may read (FORBIDDEN), such as the kinds of event
+        /// under a read-only CI Portal sign-in's <c>history</c> scope: not a broken key, so not a reason to set another.
+        /// </summary>
+        public bool IsForbidden => ErrorCode == "FORBIDDEN";
+
         public static MemoryAnswer<T> Failed(string error, string code = null) => new MemoryAnswer<T>(default, error ?? "Memory refused the request", code);
     }
 }

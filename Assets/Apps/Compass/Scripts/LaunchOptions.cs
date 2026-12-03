@@ -19,12 +19,16 @@ namespace Companion.Apps.Compass
     /// <see cref="MemoryApiKeyPrefsKey"/> in the shared settings store); an intent extra or a command-line argument still wins
     /// over them, an environment variable does not. The API key
     /// is never logged or shown.
+    /// <para>The CI Portal to sign in to (<see cref="PortalUrlKey"/>, <c>-portalUrl</c>) is read from the intent and the
+    /// command line only: after them, the app resolves it as core does every service address (PlayerPrefs
+    /// <c>Companion.Url.Portal</c>, which Settings writes, then <c>COMPANION_PORTAL_URL</c>, the build's file and the asset).</para>
     /// </summary>
     public sealed class LaunchOptions
     {
         public const string PositionKey = "position";
         public const string MemoryUrlKey = "memoryUrl";
         public const string MemoryApiKeyKey = "memoryKey";
+        public const string PortalUrlKey = "portalUrl";
 
         /// <summary>The settings-store keys the launch options read last, and Settings writes.</summary>
         public const string PositionPrefsKey = "Companion.Compass.Position";
@@ -41,6 +45,9 @@ namespace Companion.Apps.Compass
         public string MemoryUrl { get; private set; }
         public string MemoryApiKey { get; private set; }
 
+        /// <summary>The CI Portal given at launch (an intent extra or <c>-portalUrl</c>), or null.</summary>
+        public string PortalUrl { get; private set; }
+
         /// <summary>Where the address and the key came from (<see cref="FromLaunch"/> and so on), or null when unset.</summary>
         public string MemoryUrlSource { get; private set; }
         public string MemoryApiKeySource { get; private set; }
@@ -56,6 +63,9 @@ namespace Companion.Apps.Compass
             options.MemoryApiKey = First(MemoryApiKeyKey, "-memoryKey", new CompanionSetting(MemoryApiKeyPrefsKey, "COMPANION_MEMORY_API_KEY", ""),
                 out string keySource);
             options.MemoryApiKeySource = keySource;
+            string portal = IntentExtra(PortalUrlKey);
+            if (string.IsNullOrWhiteSpace(portal)) portal = CommandLine(Environment.GetCommandLineArgs(), "-portalUrl");
+            options.PortalUrl = string.IsNullOrWhiteSpace(portal) ? null : portal.Trim();
             return options;
         }
 

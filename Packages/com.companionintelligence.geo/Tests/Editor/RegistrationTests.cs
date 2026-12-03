@@ -155,7 +155,7 @@ namespace Companion.Geo.Tests
         public void ARoughAimDoesNotSilenceTheCompass()
         {
             // "I face north" is good to about 20 degrees: on a headset it is the only north there is, but beside a
-            // compass it must not replace it.
+            // better compass it must not replace it.
             var w = new World { YawDeg = 10, TrackingOriginEnu = Vec3d.Zero };
             var r = new TrackingRegistration();
             r.AddFix(Fix(w, new Vec3d(0, 1.5, 0), 0, 5));
@@ -164,6 +164,22 @@ namespace Companion.Geo.Tests
             RegistrationEstimate e = r.Solve(21);
             Assert.AreEqual(YawSource.Combined, e.YawSource);
             Assert.Less(Angles.Between(e.YawDeg, 10), 1.5, "the compass outweighs a rough aim");
+        }
+
+        [Test]
+        public void ARoughAimSilencesACompassThatIsWorseStill()
+        {
+            // Where the field is nearly vertical a reading can be worse than "I face north" (a magnetometer's sigma
+            // grows as the field's level share shrinks): then the aim is the better north and wins, as any aim does
+            // while it beats a reading.
+            var w = new World { YawDeg = 0, TrackingOriginEnu = Vec3d.Zero };
+            var r = new TrackingRegistration();
+            r.AddFix(Fix(w, new Vec3d(0, 1.5, 0), 0, 5));
+            for (int i = 0; i < 20; i++) r.AddCompassYaw(30, 25, i);
+            r.SetAim(0, 20, 20);
+            RegistrationEstimate e = r.Solve(21);
+            Assert.AreEqual(YawSource.Aim, e.YawSource);
+            Assert.Less(Angles.Between(e.YawDeg, 0), 0.5);
         }
 
         [Test]

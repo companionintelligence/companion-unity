@@ -36,7 +36,7 @@ namespace Companion.Geo.Unity
         [Tooltip("Eye height over the ground, metres, for heights when no fix has a trusted altitude.")]
         public float eyeHeightM = 1.6f;
 
-        [Tooltip("Whether the compass always counts after the user has aimed. Off: an aim at the sun or a place wins while it is better than a compass reading, and \"I face north\" never silences the compass.")]
+        [Tooltip("Whether the compass always counts after the user has aimed. Off: an aim wins only while it is better than one compass reading, so \"I face north\" (about 20 degrees) sits beside the compass unless a reading is worse still.")]
         public bool compassAfterAim;
 
         [Tooltip("Remember a hand-set position between runs (in the settings store: PlayerPrefs on a device).")]

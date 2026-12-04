@@ -107,7 +107,8 @@ jobs:
   android:
     name: Sign and check
     needs: unity
-    if: ${{ inputs.platform == 'Android' }}
+    # Explicit: success() would also count jobs the caller skipped, such as the EditMode tests when they are off.
+    if: ${{ !cancelled() && needs.unity.result == 'success' && inputs.platform == 'Android' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -233,7 +234,8 @@ jobs:
   ios:
     name: Archive on macOS
     needs: unity
-    if: ${{ inputs.platform == 'iOS' }}
+    # Explicit: success() would also count jobs the caller skipped, such as the EditMode tests when they are off.
+    if: ${{ !cancelled() && needs.unity.result == 'success' && inputs.platform == 'iOS' }}
     runs-on: ${{ inputs.runner || 'macos-26' }}
     timeout-minutes: 120
     env:
@@ -308,7 +310,8 @@ jobs:
   macos:
     name: Sign on macOS
     needs: unity
-    if: ${{ inputs.platform == 'StandaloneOSX' }}
+    # Explicit: success() would also count jobs the caller skipped, such as the EditMode tests when they are off.
+    if: ${{ !cancelled() && needs.unity.result == 'success' && inputs.platform == 'StandaloneOSX' }}
     runs-on: ${{ inputs.runner || 'macos-26' }}
     timeout-minutes: 60
     env:

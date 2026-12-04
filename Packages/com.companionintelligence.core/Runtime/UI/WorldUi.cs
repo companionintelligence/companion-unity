@@ -60,31 +60,29 @@ namespace Companion.Core.UI
             return system;
         }
 
-        private static InputActionAsset s_pointerActions;
-
         /// <summary>
         /// Gives the module pointer actions that read a touch or a mouse button alike (<c>&lt;Pointer&gt;/position</c> and
         /// <c>&lt;Pointer&gt;/press</c>). Left on its built-in fallback actions, XR Interaction Toolkit 3.7's module reads a
         /// touchscreen's position but takes "pressed" only from a mouse, so a phone's taps reach no button. The module
         /// picks its mode in OnEnable, so it is switched off and on again around the change; registered rays stay.
+        /// <para>Each module gets actions of its own. An action can stay wired to the devices it was first used with: one
+        /// set kept for every module still pointed at them after the Input System was reset (as play-mode tests do), read
+        /// nothing, and could throw as it was enabled.</para>
         /// </summary>
         public static void UsePointerActions(XRUIInputModule module)
         {
             if (module == null || (module.pointAction != null && module.leftClickAction != null)) return;
-            if (s_pointerActions == null)
-            {
-                s_pointerActions = ScriptableObject.CreateInstance<InputActionAsset>();
-                s_pointerActions.name = "Companion UI pointer";
-                var map = s_pointerActions.AddActionMap("UI");
-                map.AddAction("Point", InputActionType.PassThrough, "<Pointer>/position", expectedControlLayout: "Vector2");
-                map.AddAction("Click", InputActionType.PassThrough, "<Pointer>/press", expectedControlLayout: "Button");
-                map.AddAction("Scroll Wheel", InputActionType.PassThrough, "<Mouse>/scroll", expectedControlLayout: "Vector2");
-            }
+            var actions = ScriptableObject.CreateInstance<InputActionAsset>();
+            actions.name = "Companion UI pointer";
+            var map = actions.AddActionMap("UI");
+            var point = map.AddAction("Point", InputActionType.PassThrough, "<Pointer>/position", expectedControlLayout: "Vector2");
+            var click = map.AddAction("Click", InputActionType.PassThrough, "<Pointer>/press", expectedControlLayout: "Button");
+            var scroll = map.AddAction("Scroll Wheel", InputActionType.PassThrough, "<Mouse>/scroll", expectedControlLayout: "Vector2");
             bool wasEnabled = module.enabled;
             module.enabled = false;
-            module.pointAction = InputActionReference.Create(s_pointerActions.FindAction("UI/Point", true));
-            module.leftClickAction = InputActionReference.Create(s_pointerActions.FindAction("UI/Click", true));
-            module.scrollWheelAction = InputActionReference.Create(s_pointerActions.FindAction("UI/Scroll Wheel", true));
+            module.pointAction = InputActionReference.Create(point);
+            module.leftClickAction = InputActionReference.Create(click);
+            module.scrollWheelAction = InputActionReference.Create(scroll);
             module.enabled = wasEnabled;
         }
 

@@ -4,7 +4,7 @@ One Unity project for the Unity builds of Companion Scan, Companion Avatar and C
 apps share one set of packages and one build pipeline, and build for every device in the owner's kit that
 Unity supports.
 
-Created on 2026-11-25 by the planning session. It is the private GitHub repo `companionintelligence/companion-unity`, and
+Created on 2026-11-25 by the planning session. It is the GitHub repo `companionintelligence/companion-unity`, and
 #1 to #4 merged into `main` on 2026-11-26. The licence and the final app ids are the owner's calls.
 
 ## Unity version
@@ -27,8 +27,9 @@ CI-AR-Common, the owner's own Unity AR base, uses the same set.
 
 Vendor SDKs that clash when installed together go in only for their device's build:
 - **Meta XR SDK 209** (core, MRUK): Quest builds, and only where a feature needs it.
-- **PICO**: PICO's OpenXR SDK (release_1.4.0) does not compile on 6000.6. The options are PICO's Integration
-  SDK 3.4.0 (2026-03-25), or OpenXR with the Khronos loader. The core session decides by building both.
+- **PICO**: neither of PICO's SDKs compiles on 6000.6 (its OpenXR SDK release_1.4.0, or its Integration SDK 3.4.0,
+  2026-03-25), so PICO builds use OpenXR with the Khronos loader, without passthrough or a PICO controller profile.
+  The builder refuses the Integration SDK route on this editor.
 
 ## Layout
 
@@ -69,8 +70,12 @@ One command builds any of them. This is the builder's contract; the core session
 ```
 Unity -batchmode -quit -projectPath . -buildTarget <Android|iOS|StandaloneOSX> \
   -executeMethod Companion.Build.CLI.Build -product <scan|avatar|compass> \
-  -device <quest3|pico4pro|aura|android|ios|macos> -out <dir>
+  -device <quest3|pico4pro|aura|android|ios|macos> -out <dir> [-appBundle] [-buildNumber <n>]
 ```
+
+The manual GitHub workflow (`.github/workflows/unity.yml`) builds any of them, checks them against the stores'
+rules and signs them when asked and its secrets are set; nothing is uploaded to a store. Its inputs, secrets and
+artifacts are in [the builder's README](Assets/Build/README.md#the-github-workflow).
 
 The app ids are provisional: `com.companionintelligence.<product>.unity`, one per product. That lets a Unity build
 sit beside today's apps on the same device.

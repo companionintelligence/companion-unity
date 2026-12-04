@@ -5,7 +5,7 @@
 ```
 Unity -batchmode -quit -projectPath . -buildTarget <Android|iOS|StandaloneOSX> \
   -executeMethod Companion.Build.CLI.Build -product <scan|avatar|compass> \
-  -device <quest3|pico4pro|aura|android|ios|macos> -out <dir> [-development]
+  -device <quest3|pico4pro|aura|android|ios|macos> -out <dir> [-development] [-appBundle] [-buildNumber <n>]
 ```
 
 `tools/build.sh <product> <device> <out>` runs the same command with the right `-buildTarget`, and runs it a second
@@ -15,7 +15,7 @@ time when the first run changed the package set (exit code 3, see below).
 | --- | --- |
 | 0 | Built. |
 | 1 | The build failed. `<out>/companion-<product>-<device>.build.json` says why. |
-| 2 | Bad arguments. |
+| 2 | Bad arguments, or a build that cannot succeed (the record's result is then `Refused`, and nothing is changed). |
 | 3 | This device needs a vendor package the manifest does not hold (or must not hold). The manifest was changed; run again. |
 
 Every run writes `<out>/companion-<product>-<device>.build.json`: the result, the artifact, its size and sha256, the
@@ -30,13 +30,13 @@ SDK levels, graphics API and activity; per product: the app id `com.companionint
 
 | Device | Route | Loader | Notes |
 | --- | --- | --- | --- |
-| quest3 | Meta OpenXR | OpenXR | Meta Quest feature group: session and passthrough only; Touch, Touch Plus, hands. minSdk 32, target 34. |
+| quest3 | Meta OpenXR | OpenXR | Meta Quest feature group: session and passthrough only; Touch, Touch Plus, hands. minSdk 32, target 34 (the Meta Horizon Store's). |
 | pico4pro | Khronos OpenXR (default) | OpenXR | No PICO code. Unity OpenXR's Khronos loader; the builder adds the immersive-HMD category and `pvr.app.type`. |
-| pico4pro | PICO Integration | PXR_Loader | `COMPANION_PICO_ROUTE=integration`: PICO's Integration SDK 3.4.0 is installed for this build only. |
+| pico4pro | PICO Integration | PXR_Loader | `COMPANION_PICO_ROUTE=integration`: PICO's Integration SDK 3.4.0, installed for this build only. Refused on Unity 6000.6 and later, which it does not compile on (`BuildRefusals`). |
 | aura | Android XR | OpenXR | Android XR feature group: support and session; hand interaction, XR Hands joints, Meta hand aim; the project's see-through feature. Resizeable activity, Run Without Focus. minSdk 30. |
-| android | ARCore | ARCore | OpenGL ES 3, classic activity, minSdk 26 (Unity 6.5 and later refuse lower; ARCore alone needs 24). ARCore required, its depth optional. |
+| android | ARCore | ARCore | OpenGL ES 3, classic activity, minSdk 26 (Unity 6.5 and later refuse lower; ARCore alone needs 24), target 36 (Google Play's for phones). ARCore required, its depth optional. |
 | ios | ARKit | ARKit | Unity writes an Xcode project; `COMPANION_IOS_TEAM_ID` sets the signing team. iOS 17.0 and later; ARKit required for Scan, optional for Compass and the avatar (see below). |
-| macos | none | none | Mono desktop test build. |
+| macos | none | none | Mono desktop test build, for Apple silicon. |
 
 **Quest hands.** The Quest profile enables XR Hands' joint subsystem, `com.unity.openxr.feature.input.handtrackingsubsystem`.
 Since OpenXR 1.19 the old id `com.unity.openxr.feature.input.handtracking` is the OpenXR package's Microsoft Hand
@@ -82,6 +82,12 @@ apps that take typing (Scan, Avatar's server addresses in Settings, Compass's ty
   - the highest minSdk its device installs (the Aura's puck runs API 34).
 - A miss fails the build and is listed in `manifestProblems`.
 
+**Store packages.**
+- `-appBundle` makes `companion-<product>-<device>.aab` instead of the APK, for `aura` and `android` (Google Play).
+- `-buildNumber <n>` (else `COMPANION_BUILD_NUMBER`) is also an Android build's version code, a whole number from
+  1 to 2100000000, and a macOS app's `CFBundleVersion`. Without it, each keeps Player Settings' own.
+- A bundle or APK Unity builds is signed with Android's debug key; the workflow signs it again with the store's key.
+
 On Windows, `tools/build.ps1 -Product <p> -Device <d> -Out <dir> [-Development] [-ScanServerUrl <url>]` does what
 `tools/build.sh` does.
 
@@ -102,8 +108,8 @@ On Windows, `tools/build.ps1 -Product <p> -Device <d> -Out <dir> [-Development] 
   gives IL2CPP's compile step `--compiler-flags="-mios-version-min=17.0"` and raises every target of the Xcode project
   (GameAssembly's stays at 15.0 otherwise).
 - **Version and build number** (`IosProject.TryVersionAndNumber`). The version is Player Settings' (`0.1.0`, the three
-  apps alike). The build number is `-buildNumber <n>` on the command line (the Unity workflow passes the commit count
-  it takes on the runner), else `COMPANION_BUILD_NUMBER` from the builder's environment, else the project's commit
+  apps alike). The build number is `-buildNumber <n>` on the command line (the Unity workflow passes the number it was
+  given, else the commit count), else `COMPANION_BUILD_NUMBER` from the builder's environment, else the project's commit
   count (`git rev-list --count HEAD`). There is no count without git, in a shallow clone (its count is its depth, the
   same for every build) or when git refuses the checkout, and git gets 10 seconds before the builder ends it. With no
   number a release iPhone build stops, since App Store Connect takes each number once per version; a development build
@@ -209,8 +215,56 @@ the start scene, `#` starts a comment). Without that file it uses this folder's 
 ## Vendor packages
 
 A vendor SDK that clashes with others, or that its licence keeps out of the repo, is added to `Packages/manifest.json`
-only for its own device's build, and removed again by the run that builds. Today that is PICO's Integration SDK
-(`com.unity.xr.picoxr`, from GitHub at `release_3.4.0`), whose licence forbids reproducing it.
+only for its own device's build, and removed again by the run that builds. Today those are the Meta XR Core SDK, for
+Quest development builds, and PICO's Integration SDK (`com.unity.xr.picoxr`, from GitHub at `release_3.4.0`), whose
+licence forbids reproducing it and which Unity 6000.6 cannot compile. Release builds need no vendor package.
+
+## The GitHub workflow
+
+`.github/workflows/unity.yml`, run by hand (Actions, Unity, Run workflow). Nothing runs on push, and nothing is
+uploaded to a store: download the artifacts and upload them yourself. It plans the builds (`tools/ci/plan.py`), runs
+the EditMode tests, then calls `unity-leg.yml` once per build, two at a time: Unity builds on Linux (GameCI), and
+iPhone and macOS builds are packaged on a macOS runner.
+
+| Input | Values | Default |
+| --- | --- | --- |
+| product | scan, avatar, compass, all | scan |
+| device | quest3, pico4pro, aura, android, ios, macos, all | quest3 |
+| android_format | store (APK for Quest and PICO, app bundle for Aura and phones), apk, aab (Aura and phones only) | store |
+| sign | sign with the store key or Apple certificate, when all of its secrets are set | off |
+| build_number | build number and Android version code, 1 to 2100000000 | the commit count |
+| xcode | Xcode for iOS: 26.6 (`macos-26`), 27.1 or 27.2 (`xcode-27`) | 26.6 |
+| tests | run the EditMode tests first | on |
+
+| Build | What it makes | Checks |
+| --- | --- | --- |
+| Quest, PICO | APK, debug signed or signed with that store's key | 16 KB pages; target API (Quest 34); version code; not debuggable; permissions; signature (v2 or later) |
+| Aura, phones | app bundle (or APK), debug signed or signed with Google Play's upload key | 16 KB pages; target API (Aura 34 or later, phones 36); version code; not debuggable; permissions; signature |
+| iPhone | unsigned `.ipa` (proves it compiles; cannot be installed), or an App Store `.ipa` | permissions and plug-ins (`check-isolation.py`); bundle id, build number, launch screen, SDK and minimum iOS, privacy manifest; UIScene and export compliance warnings |
+| macOS | ad hoc signed `.zip`, or Developer ID signed, notarized and stapled | bundle id, build number, Apple silicon; signature; notary acceptance; warns unless the certificate is from Apple's G2 authority |
+
+16 KB pages: every 64-bit library's loadable segments are aligned to 0x4000, an APK passes
+`zipalign -c -P 16`, and a bundle's config asks for `PAGE_ALIGNMENT_16K`. Google's stricter note about RELRO is only
+reported: some of Unity OpenXR's own libraries do not meet it.
+
+**Secrets.** Unity: `UNITY_LICENSE` (or `UNITY_SERIAL`), `UNITY_EMAIL`, `UNITY_PASSWORD`. A build is signed only with
+`sign` on and every secret of its row; otherwise it gets none of them, is built unsigned or debug signed, and says why.
+
+| Signs | Secrets |
+| --- | --- |
+| Quest | `QUEST_KEYSTORE_BASE64`, `QUEST_KEYSTORE_PASSWORD`, `QUEST_KEY_ALIAS`, `QUEST_KEY_PASSWORD` |
+| PICO | `PICO_KEYSTORE_BASE64`, `PICO_KEYSTORE_PASSWORD`, `PICO_KEY_ALIAS`, `PICO_KEY_PASSWORD` |
+| Aura and phones | `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` (Google Play's upload key) |
+| iPhone | `IOS_DIST_CERT_P12_BASE64`, `IOS_DIST_CERT_PASSWORD`, `APPLE_TEAM_ID`, and per app an App Store profile: `IOS_PROVISIONING_PROFILE_SCAN_BASE64`, `..._AVATAR_BASE64`, `..._COMPASS_BASE64` |
+| macOS | `APPLE_CERTIFICATE` (base64 .p12, Developer ID Application), `APPLE_CERTIFICATE_PASSWORD`, `APPSTORE_ISSUER_ID`, `APPSTORE_KEY_ID`, `APPSTORE_PRIVATE_KEY` (a notary API key) |
+
+A store takes the same Android certificate for every update, so keep each keystore. Optional repository variables
+`QUEST_CERT_SHA256`, `PICO_CERT_SHA256` and `ANDROID_CERT_SHA256` make a signed build fail when its certificate is not
+that one. The repository is public: anyone signed in to GitHub can download a run's artifacts, and a signed app
+carries its certificate and provisioning profile.
+
+The scripts are tested with stand-in tools: `python3 -I -B -m unittest discover -s tools/ci -p 'test_*.py'`, which
+the workflow runs first.
 
 ## Set-up
 

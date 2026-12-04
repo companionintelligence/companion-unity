@@ -29,11 +29,13 @@ namespace Companion.Apps.Scan.Tests.PlayMode
         private const string DirectoryVariable = "SCAN_SCREENSHOT_DIR";
 
         /// <summary>
-        /// The tablet's screen: a Galaxy Tab S9 Ultra's 2960 x 1848 pixels, held sideways. Its density is assumed (2 pixels
-        /// per dp, 1480 x 924 dp), not read from the device: the layout follows dp, so another density scales the panel.
+        /// The tablet's screen: a Galaxy Tab S9 Ultra's 2960 x 1848 pixels, held sideways, at the 280 dpi it reports. Scan's
+        /// pixels per dp are its density over 160 (<see cref="ScreenArea.PixelsPerDpFor"/>), so 1.75 pixels per dp, about
+        /// 1691 x 1056 dp. The density is fixed here rather than read from the device, so the test is the same on any machine.
         /// </summary>
         private const int TabletLongSide = 2960, TabletShortSide = 1848;
-        private const float TabletPixelsPerDp = 2f;
+        private const float TabletDpi = 280f;
+        private const float TabletPixelsPerDp = TabletDpi / ScreenArea.DpPerInch;
 
         private ScreenTestSurface _surface;
         private readonly List<string> _written = new List<string>();

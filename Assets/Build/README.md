@@ -84,6 +84,7 @@ apps that take typing (Scan, Avatar's server addresses in Settings, Compass's ty
 
 **Store packages.**
 - `-appBundle` makes `companion-<product>-<device>.aab` instead of the APK, for `aura` and `android` (Google Play).
+  Both carry the app's one package name, so one Google Play app needs a different version code for each.
 - `-buildNumber <n>` (else `COMPANION_BUILD_NUMBER`) is also an Android build's version code, a whole number from
   1 to 2100000000, and a macOS app's `CFBundleVersion`. Without it, each keeps Player Settings' own.
 - A bundle or APK Unity builds is signed with Android's debug key; the workflow signs it again with the store's key.

@@ -152,6 +152,10 @@ def describe(legs, refused, number):
     if refused:
         lines += ["", "Not built:"] + ["- %s: %s" % r for r in refused]
     notes = ["Nothing is uploaded to a store: download the artifacts and upload them yourself."]
+    play = [l["product"] for l in legs if l["device"] in BUNDLE_DEVICES]
+    if len(play) != len(set(play)):
+        notes.append("An app's Aura and phone packages share its package name and this build number, and one Google Play "
+                     "app takes each version code once: before uploading both, build one again with its own build_number.")
     if any(l["device"] == "pico4pro" for l in legs):
         notes.append("PICO 4 Pro builds use Unity OpenXR's Khronos loader, without passthrough or a PICO controller "
                      "profile; neither of PICO's SDKs compiles on this Unity version.")

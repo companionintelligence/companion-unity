@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.IO;
 using Companion.Core.Devices;
 using UnityEditor;
@@ -49,6 +50,12 @@ namespace Companion.Build
         /// <summary>The Apple team that signs iOS builds, from the environment. Without it Xcode asks for one.</summary>
         public const string AppleTeamVariable = "COMPANION_IOS_TEAM_ID";
 
+        /// <summary>Google Play asks phone apps and their updates for target API 36 (Android 16).</summary>
+        public const int PhoneTargetSdk = 36;
+
+        /// <summary>The highest version code Google Play takes.</summary>
+        public const int MaxVersionCode = 2100000000;
+
         public static void Apply(BuildProfile profile, bool development)
         {
             PlayerSettings.companyName = "Companion Intelligence";
@@ -78,6 +85,8 @@ namespace Companion.Build
             PlayerSettings.Android.targetArchitectures = AndroidArchitecture.ARM64;
             PlayerSettings.Android.forceInternetPermission = true;
             PlayerSettings.SetUseDefaultGraphicsAPIs(BuildTarget.Android, false);
+            int? versionCode = VersionCode(Environment.GetEnvironmentVariable(IosProject.BuildNumberVariable));
+            if (versionCode.HasValue) PlayerSettings.Android.bundleVersionCode = versionCode.Value;
 
             switch (profile.Device)
             {
@@ -104,7 +113,7 @@ namespace Companion.Build
                 default:
                     // ARCore itself needs API 24, but Unity 6.5 and later build for API 26 and up and raise a lower value
                     // ("Minimum supported Android API level is 26", seen in a 6000.6.10f1 build on 2026-11-30).
-                    SetSdk(26, 0);
+                    SetSdk(26, PhoneTargetSdk);
                     break;
             }
 
@@ -122,6 +131,20 @@ namespace Companion.Build
                 PlayerSettings.Android.applicationEntry = AndroidApplicationEntry.Activity;
                 AllowAllOrientations();
             }
+        }
+
+        /// <summary>
+        /// An Android build's version code from <see cref="IosProject.BuildNumberVariable"/> (<c>-buildNumber</c>), or null
+        /// without one, when Player Settings' own stays. Throws, failing the build, on anything but a whole number from 1 to
+        /// <see cref="MaxVersionCode"/>: a store takes each code once, so a number dropped in silence would repeat one.
+        /// </summary>
+        internal static int? VersionCode(string value)
+        {
+            if (string.IsNullOrWhiteSpace(value)) return null;
+            if (int.TryParse(value.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out int code) && code >= 1 && code <= MaxVersionCode)
+                return code;
+            throw new InvalidOperationException(IosProject.BuildNumberVariable + " (" + CLI.BuildNumberArgument + ") must be a whole " +
+                                                "number from 1 to " + MaxVersionCode + " for an Android build, not '" + value.Trim() + "'.");
         }
 
         static void SetSdk(int min, int target)
@@ -183,6 +206,15 @@ namespace Companion.Build
         {
             // The Mac IL2CPP module is not installed here; Mono builds the desktop test app.
             PlayerSettings.SetScriptingBackend(NamedBuildTarget.Standalone, ScriptingImplementation.Mono2x);
+            // CFBundleVersion: the given build number, else Player Settings' own (0 in this project).
+            string number = Environment.GetEnvironmentVariable(IosProject.BuildNumberVariable);
+            if (!string.IsNullOrWhiteSpace(number))
+            {
+                if (!IosProject.IsVersion(number))
+                    throw new InvalidOperationException(IosProject.BuildNumberVariable + " must be one to three numbers that are not all " +
+                                                        "zero for a macOS build, not '" + number.Trim() + "'.");
+                PlayerSettings.macOS.buildNumber = number.Trim();
+            }
             // Player code that touches the camera or the microphone needs the texts, or the macOS build stops. Only the
             // avatar's player has microphone code.
             SetMacUsage("cameraUsageDescription", UsageText.Camera(profile.Product));

@@ -163,6 +163,9 @@ namespace Companion.Build
 
         public string IconPath => "Assets/Build/Icons/" + ProductId + ".png";
 
+        /// <summary>The app bundle of an aura or android build with <c>-appBundle</c>: companion-scan-aura.aab.</summary>
+        public string AppBundleName => "companion-" + ProductId + "-" + DeviceId + ".aab";
+
         /// <summary>companion-scan-quest3.apk, companion-avatar-ios (an Xcode project), companion-compass-macos.app.</summary>
         public string ArtifactName
         {

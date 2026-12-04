@@ -1,6 +1,8 @@
 using System;
 using System.Linq;
 using System.Reflection;
+using UnityEditor;
+using UnityEngine;
 
 namespace Companion.Build
 {
@@ -21,5 +23,40 @@ namespace Companion.Build
         /// <summary>The Android SDK Unity builds with; null without the Android module.</summary>
         public static string AndroidSdkRoot() =>
             StaticProperty("UnityEditor.Android.AndroidExternalToolsSettings", "sdkRootPath")?.GetValue(null) as string;
+    }
+
+    /// <summary>
+    /// The editor's own choices for a build (user settings, which <see cref="SettingsSnapshot"/> does not hold): an app
+    /// bundle or an APK, and the macOS app's CPU. A build sets them for itself and puts them back.
+    /// </summary>
+    internal sealed class UserBuildChoices
+    {
+        /// <summary>The macOS app's CPU on every host: Apple silicon, as the apps have been built and tried so far.</summary>
+        public const string MacArchitecture = "ARM64";
+
+        readonly bool _appBundle = EditorUserBuildSettings.buildAppBundle;
+        PropertyInfo _mac;
+        object _macBefore;
+
+        public void Apply(BuildProfile profile, bool appBundle)
+        {
+            if (profile.Target == BuildTarget.Android) EditorUserBuildSettings.buildAppBundle = appBundle;
+            if (profile.Target != BuildTarget.StandaloneOSX) return;
+            var mac = EditorModules.StaticProperty("UnityEditor.OSXStandalone.UserBuildSettings", "architecture");
+            if (mac == null || !mac.CanWrite)
+            {
+                Debug.LogWarning("[Companion.Build] This editor has no macOS architecture setting; the app gets the editor's choice.");
+                return;
+            }
+            _macBefore = mac.GetValue(null);
+            mac.SetValue(null, Enum.Parse(mac.PropertyType, MacArchitecture));
+            _mac = mac;
+        }
+
+        public void Restore()
+        {
+            EditorUserBuildSettings.buildAppBundle = _appBundle;
+            _mac?.SetValue(null, _macBefore);
+        }
     }
 }

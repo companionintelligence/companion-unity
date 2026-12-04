@@ -17,11 +17,12 @@ namespace Companion.Build
     /// <code>
     /// Unity -batchmode -quit -projectPath . -buildTarget &lt;Android|iOS|StandaloneOSX&gt; \
     ///   -executeMethod Companion.Build.CLI.Build -product &lt;scan|avatar|compass&gt; \
-    ///   -device &lt;quest3|pico4pro|aura|android|ios|macos&gt; -out &lt;dir&gt; [-development]
+    ///   -device &lt;quest3|pico4pro|aura|android|ios|macos&gt; -out &lt;dir&gt; [-development] [-appBundle] [-buildNumber &lt;n&gt;]
     /// </code>
-    /// Exit codes: 0 built; 1 the build failed; 2 bad arguments; 3 the package set was changed for this device's
-    /// vendor SDK, so run the same command again (<c>tools/build.sh</c> does). Each run writes
-    /// <c>&lt;out&gt;/&lt;artifact&gt;.build.json</c>: the result, the artifact, its size and sha256, and what is missing.
+    /// Exit codes: 0 built; 1 the build failed; 2 bad arguments, or a build that cannot succeed (<see cref="BuildRefusals"/>);
+    /// 3 the package set was changed for this device's vendor SDK, so run the same command again (<c>tools/build.sh</c>
+    /// does). Each run writes <c>&lt;out&gt;/companion-&lt;product&gt;-&lt;device&gt;.build.json</c>: the result, the artifact,
+    /// its size and sha256, and what is missing.
     /// </summary>
     public static class CLI
     {
@@ -40,10 +41,14 @@ namespace Companion.Build
         public const string ScanServerUrlVariable = "COMPANION_BUILD_SCAN_SERVER_URL";
 
         /// <summary>
-        /// An iPhone build's number, <c>-buildNumber 412</c>: it stands for <see cref="IosProject.BuildNumberVariable"/> in
-        /// this run, for a builder that passes arguments only (the CI workflow passes its commit count so).
+        /// The build number, <c>-buildNumber 412</c>: an iPhone or macOS build's, and an Android build's version code. It
+        /// stands for <see cref="IosProject.BuildNumberVariable"/> in this run, for a builder that passes arguments only
+        /// (the CI workflow passes its commit count so).
         /// </summary>
         public const string BuildNumberArgument = "-buildNumber";
+
+        /// <summary>An app bundle (.aab) instead of an APK, for aura and android: what Google Play takes.</summary>
+        public const string AppBundleArgument = "-appBundle";
 
         /// <summary>Entry point for <c>-executeMethod Companion.Build.CLI.Build</c>.</summary>
         public static void Build() => Exit(Run(Environment.GetCommandLineArgs()));
@@ -100,10 +105,24 @@ namespace Companion.Build
             }
 
             var profile = BuildMatrix.Get(product, device, development);
-            Debug.Log("[Companion.Build] Building " + profile + " into " + outDir + (development ? " (development)" : ""));
+            if (!TryParseAppBundle(args, profile, out bool appBundle, out var bundleError))
+            {
+                Debug.LogError("[Companion.Build] " + bundleError);
+                return ExitUsage;
+            }
+            Debug.Log("[Companion.Build] Building " + profile + " into " + outDir + (development ? " (development)" : "") +
+                      (appBundle ? " (app bundle)" : ""));
             foreach (var pair in overrides)
                 Debug.Log("[Companion.Build] This build's " + pair.Key + ": " + Companion.Core.Settings.BuildOverrides.DescribeWithoutHost(pair.Value) +
                           " (written into the player's streaming assets)");
+
+            string refusal = BuildRefusals.For(profile, Application.unityVersion);
+            if (refusal != null)
+            {
+                Debug.LogError("[Companion.Build] " + refusal);
+                new BuildRecord(profile, development) { result = "Refused", errors = new[] { refusal } }.Write(outDir);
+                return ExitUsage;
+            }
 
             if (!VendorPackages.IsReady(profile, out var add, out var remove))
             {
@@ -141,6 +160,7 @@ namespace Companion.Build
             // -buildNumber, and PlayerConfigurator for the avatar's own build step, set the iOS build number's variable for
             // this run: put back afterwards.
             var buildNumberBefore = new VariableSnapshot(IosProject.BuildNumberVariable);
+            var userChoices = new UserBuildChoices();
             var clock = Stopwatch.StartNew();
             try
             {
@@ -151,6 +171,7 @@ namespace Companion.Build
                 string preflight = IosProject.PreflightProblem(profile.Target, IosProject.ArkitStepsCompiled);
                 if (preflight != null) throw new InvalidOperationException(preflight);
                 ApplyBuildNumberArgument(args, Environment.SetEnvironmentVariable);
+                userChoices.Apply(profile, appBundle);
                 PlayerConfigurator.Apply(profile, development);
                 record.xrSetup = XrConfigurator.Apply(profile);
                 record.render = RenderConfigurator.Apply(profile);
@@ -170,7 +191,7 @@ namespace Companion.Build
                 if (absent.Length > 0) throw new InvalidOperationException("Scenes not found: " + string.Join(", ", absent));
 
                 Directory.CreateDirectory(outDir);
-                var location = Path.Combine(outDir, profile.ArtifactName);
+                var location = Path.Combine(outDir, appBundle ? profile.AppBundleName : profile.ArtifactName);
                 DeleteArtifact(location);
                 var options = new BuildPlayerOptions
                 {
@@ -206,6 +227,7 @@ namespace Companion.Build
                 BuildContext.Overrides = new Dictionary<string, string>();
                 BuildContext.PostBuildProblems.Clear();
                 buildNumberBefore.Restore();
+                userChoices.Restore();
                 try { snapshot.Restore(); }
                 catch (Exception e) { Debug.LogWarning("[Companion.Build] Restoring the settings failed: " + e.Message); }
                 VendorPackages.RestoreIfChanged();
@@ -227,7 +249,7 @@ namespace Companion.Build
             outDir = null;
             development = args.Any(a => string.Equals(a, "-development", StringComparison.OrdinalIgnoreCase));
             usage = "Usage: -executeMethod Companion.Build.CLI.Build -product <scan|avatar|compass> " +
-                    "-device <quest3|pico4pro|aura|android|ios|macos> -out <dir> [-development]";
+                    "-device <quest3|pico4pro|aura|android|ios|macos> -out <dir> [-development] [-appBundle] [-buildNumber <n>]";
 
             string productArg = Value(args, "-product"), deviceArg = Value(args, "-device");
             outDir = Value(args, "-out");
@@ -264,6 +286,20 @@ namespace Companion.Build
             }
             overrides["ScanServer"] = url;
             return true;
+        }
+
+        /// <summary>
+        /// Whether the run asks for an app bundle (<see cref="AppBundleArgument"/>). False, with the reason, for a device
+        /// whose store takes no bundle: Google Play takes them, for aura and android only here.
+        /// </summary>
+        internal static bool TryParseAppBundle(string[] args, BuildProfile profile, out bool appBundle, out string error)
+        {
+            appBundle = (args ?? new string[0]).Any(a => string.Equals(a, AppBundleArgument, StringComparison.OrdinalIgnoreCase));
+            error = null;
+            if (!appBundle || profile.Device == CompanionDevice.XrealAura || profile.Device == CompanionDevice.AndroidPhone) return true;
+            error = AppBundleArgument + " is for aura and android (Google Play); " +
+                    (profile.Target == BuildTarget.Android ? profile.DeviceId + " builds an APK." : profile.DeviceId + " is not an Android build.");
+            return false;
         }
 
         /// <summary>
@@ -330,7 +366,7 @@ namespace Companion.Build
             public string[] missing = new string[0];
             /// <summary>Android builds: "bundled" or "absent", for Meta XR Operator's OpenXR API layer.</summary>
             public string xrOperator = string.Empty;
-            /// <summary>Android builds: the permissions the APK asks for (aapt2 dump permissions).</summary>
+            /// <summary>Android builds: the permissions the APK or app bundle asks for (aapt2 dump permissions).</summary>
             public string[] permissions = new string[0];
             /// <summary>iOS builds: the product-only native plug-ins (<see cref="ProductPlugins"/>) the Xcode project names.</summary>
             public string[] productPlugins = new string[0];
@@ -584,13 +620,13 @@ namespace Companion.Build
         }
     }
 
-    /// <summary>Reads an APK (a zip) without unpacking it.</summary>
+    /// <summary>Reads an APK or app bundle (zips) without unpacking it.</summary>
     public static class ApkContents
     {
-        /// <summary>The APK's permissions, from the Android SDK's aapt2; empty when aapt2 is not found.</summary>
-        public static IEnumerable<string> Permissions(string apkPath)
+        /// <summary>The package's permissions, from the Android SDK's aapt2; empty when aapt2 is not found.</summary>
+        public static IEnumerable<string> Permissions(string packagePath)
         {
-            string output = RunAapt2("dump permissions \"" + apkPath + "\"", "permissions");
+            string output = Dump("permissions", packagePath, "permissions");
             if (output == null) return Enumerable.Empty<string>();
             return output.Split('\n')
                 .Select(l => l.Trim())
@@ -599,9 +635,56 @@ namespace Companion.Build
                 .ToArray();
         }
 
-        /// <summary>The APK's manifest as <c>aapt2 dump badging</c> gives it; an unread one when aapt2 is not found.</summary>
-        public static ApkManifest Manifest(string apkPath) =>
-            ApkManifest.ParseBadging(RunAapt2("dump badging \"" + apkPath + "\"", "manifest") ?? string.Empty);
+        /// <summary>The package's manifest as <c>aapt2 dump badging</c> gives it; an unread one when aapt2 is not found.</summary>
+        public static ApkManifest Manifest(string packagePath) =>
+            ApkManifest.ParseBadging(Dump("badging", packagePath, "manifest") ?? string.Empty);
+
+        /// <summary>
+        /// <c>aapt2 dump</c> of an APK, or of an app bundle's base module written as a proto-format APK, which aapt2 reads
+        /// too.
+        /// </summary>
+        static string Dump(string verb, string packagePath, string what)
+        {
+            if (!packagePath.EndsWith(".aab", StringComparison.OrdinalIgnoreCase))
+                return RunAapt2("dump " + verb + " \"" + packagePath + "\"", what);
+            string proto = Path.Combine(Path.GetTempPath(), "companion-bundle-" + Guid.NewGuid().ToString("N") + ".apk");
+            try
+            {
+                WriteBaseAsProtoApk(packagePath, proto);
+                return RunAapt2("dump " + verb + " \"" + proto + "\"", what);
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning("[Companion.Build] Could not read the app bundle's " + what + ": " + e.Message);
+                return null;
+            }
+            finally
+            {
+                if (File.Exists(proto)) File.Delete(proto);
+            }
+        }
+
+        /// <summary>
+        /// Writes an app bundle's base manifest and resource table, both in aapt2's proto format, into a new zip at
+        /// <paramref name="apk"/> under the names an APK gives them.
+        /// </summary>
+        internal static void WriteBaseAsProtoApk(string bundle, string apk)
+        {
+            using (var source = File.OpenRead(bundle))
+            using (var from = new System.IO.Compression.ZipArchive(source, System.IO.Compression.ZipArchiveMode.Read))
+            using (var target = File.Create(apk))
+            using (var to = new System.IO.Compression.ZipArchive(target, System.IO.Compression.ZipArchiveMode.Create))
+            {
+                foreach (var (name, newName) in new[] { ("base/manifest/AndroidManifest.xml", "AndroidManifest.xml"), ("base/resources.pb", "resources.pb") })
+                {
+                    var entry = from.GetEntry(name);
+                    if (entry == null) throw new InvalidDataException("the app bundle has no " + name);
+                    using (var input = entry.Open())
+                    using (var output = to.CreateEntry(newName).Open())
+                        input.CopyTo(output);
+                }
+            }
+        }
 
         static string RunAapt2(string arguments, string what)
         {

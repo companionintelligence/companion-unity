@@ -156,6 +156,12 @@ class Main(unittest.TestCase):
         code, _, _ = self.run_main(self.values(HAS_UNITY_LICENSE="false", HAS_UNITY_SERIAL="true"))
         self.assertEqual(0, code)
 
+    def test_notes_shared_version_codes(self):
+        _, _, one = self.run_main(self.values())
+        self.assertNotIn("version code once", one)
+        _, _, both = self.run_main(self.values(INPUT_DEVICE="all"))
+        self.assertIn("version code once", both)
+
     def test_notes_pico(self):
         _, _, summary = self.run_main(self.values(INPUT_DEVICE="pico4pro"))
         self.assertIn("Khronos loader", summary)

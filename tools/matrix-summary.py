@@ -18,9 +18,12 @@ def sha256(path):
 
 
 def packaged(out, record):
-    """The installable file: the APK itself, the .ipa xcodebuild made, or the zipped .app."""
+    """The installable file: the APK or app bundle the build made, the .ipa xcodebuild made, or the zipped .app."""
     stem = "companion-%s-%s" % (record["product"], record["device"])
-    for name in (stem + ".apk", stem + ".ipa", stem + ".app.zip"):
+    built = os.path.basename(record.get("artifact") or "")
+    # An Android build's own file first: an older APK may sit beside a newer app bundle.
+    names = [built] if built.endswith((".apk", ".aab")) else [stem + ".apk", stem + ".ipa", stem + ".app.zip"]
+    for name in names:
         path = os.path.join(out, name)
         if os.path.isfile(path):
             return path

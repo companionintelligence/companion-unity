@@ -1,0 +1,379 @@
+# One product on one device, called by unity.yml for each build its plan lists: Unity builds on Linux (GameCI), then the
+# package is signed (when the plan says so) and checked, and for iPhone and macOS archived, signed and notarized on a
+# macOS runner. Nothing is uploaded to a store.
+name: Unity build
+
+on:
+  workflow_call:
+    inputs:
+      product: { type: string, required: true }
+      device: { type: string, required: true }
+      platform: { type: string, required: true }
+      format: { type: string, required: true }
+      sign: { type: boolean, required: true }
+      signing: { type: string, required: true }
+      reason: { type: string, required: false, default: "" }
+      runner: { type: string, required: false, default: "" }
+      xcode: { type: string, required: false, default: "" }
+      build_number: { type: string, required: true }
+    secrets:
+      UNITY_LICENSE: { required: false }
+      UNITY_SERIAL: { required: false }
+      UNITY_EMAIL: { required: false }
+      UNITY_PASSWORD: { required: false }
+      KEYSTORE_BASE64: { required: false }
+      KEYSTORE_PASSWORD: { required: false }
+      KEY_ALIAS: { required: false }
+      KEY_PASSWORD: { required: false }
+      IOS_DIST_CERT_P12_BASE64: { required: false }
+      IOS_DIST_CERT_PASSWORD: { required: false }
+      APPLE_TEAM_ID: { required: false }
+      IOS_PROVISIONING_PROFILE_BASE64: { required: false }
+      APPLE_CERTIFICATE: { required: false }
+      APPLE_CERTIFICATE_PASSWORD: { required: false }
+      APPSTORE_ISSUER_ID: { required: false }
+      APPSTORE_KEY_ID: { required: false }
+      APPSTORE_PRIVATE_KEY: { required: false }
+
+permissions:
+  contents: read
+
+jobs:
+  unity:
+    name: Unity
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    outputs:
+      artifact: ${{ steps.pack.outputs.artifact }}
+      sha256: ${{ steps.pack.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/cache@v6
+        with:
+          path: Library
+          key: library-${{ inputs.platform }}-${{ hashFiles('Packages/packages-lock.json', 'ProjectSettings/ProjectVersion.txt') }}
+      - name: Free disk space for the editor image and IL2CPP
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/share/boost || true
+      - uses: game-ci/unity-builder@v5
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        with:
+          unityVersion: auto
+          # GameCI publishes this editor version's images as version 4 only; the action's default is 3.
+          containerRegistryImageVersion: "4"
+          targetPlatform: ${{ inputs.platform }}
+          buildMethod: Companion.Build.CLI.Build
+          # The build number is the plan's, so the editor in the builder's container need not run git.
+          customParameters: -product ${{ inputs.product }} -device ${{ inputs.device }} -out build/companion -buildNumber ${{ inputs.build_number }} ${{ inputs.format == 'aab' && '-appBundle' || '' }}
+          # The builder's own version numbers are not used.
+          versioning: None
+          allowDirtyBuild: true
+      - name: Check the build record and pack the output
+        id: pack
+        env:
+          RECORD: build/companion/companion-${{ inputs.product }}-${{ inputs.device }}.build.json
+          NAME: unity-${{ inputs.product }}-${{ inputs.device }}-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          sudo chown -R "$(id -u):$(id -g)" build
+          python3 -I -B -c 'import json, os, sys
+          record = json.load(open(os.environ["RECORD"]))
+          print(record.get("result"), "; ".join(record.get("errors") or []))
+          sys.exit(0 if record.get("result") == "Succeeded" else 1)'
+          tar -cf "$RUNNER_TEMP/unity-out.tar" -C build/companion .
+          sum=$(sha256sum "$RUNNER_TEMP/unity-out.tar" | cut -d' ' -f1)
+          {
+            echo "artifact=$NAME"
+            echo "sha256=$sum"
+          } >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.pack.outputs.artifact }}
+          path: ${{ runner.temp }}/unity-out.tar
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        if: ${{ failure() }}
+        with:
+          name: unity-failure-${{ inputs.product }}-${{ inputs.device }}-${{ github.run_attempt }}
+          path: |
+            build/companion/*.build.json
+            build/companion/*.log
+          if-no-files-found: ignore
+
+  android:
+    name: Sign and check
+    needs: unity
+    if: ${{ inputs.platform == 'Android' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      PRODUCT: ${{ inputs.product }}
+      DEVICE: ${{ inputs.device }}
+      FORMAT: ${{ inputs.format }}
+      SIGN: ${{ inputs.sign }}
+      BUILD_NUMBER: ${{ inputs.build_number }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: ${{ needs.unity.outputs.artifact }}
+          path: ${{ runner.temp }}/unity
+      - name: Unpack the Unity output
+        env:
+          SHA256: ${{ needs.unity.outputs.sha256 }}
+        run: |
+          cd "$RUNNER_TEMP/unity" || exit 1
+          echo "$SHA256  unity-out.tar" | sha256sum -c -
+          mkdir out
+          tar -xf unity-out.tar -C out
+          rm unity-out.tar
+      - name: Find the Android tools
+        env:
+          BUNDLETOOL_URL: https://github.com/google/bundletool/releases/download/1.18.3/bundletool-all-1.18.3.jar
+          BUNDLETOOL_SHA256: a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29
+        run: |
+          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
+          # zipalign -P 16 came with build-tools 35.
+          [ "$(basename "$tools" | cut -d. -f1)" -ge 35 ] || { echo "::error::build-tools 35 or later is needed"; exit 1; }
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/bundletool.jar" "$BUNDLETOOL_URL"
+          echo "$BUNDLETOOL_SHA256  $RUNNER_TEMP/bundletool.jar" | sha256sum -c -
+          {
+            echo "AAPT2=$tools/aapt2"
+            echo "ZIPALIGN=$tools/zipalign"
+            echo "APKSIGNER=$tools/apksigner"
+            echo "BUNDLETOOL=$RUNNER_TEMP/bundletool.jar"
+            echo "JAVA_HOME=$JAVA_HOME_21_X64"
+            echo "JAVA=$JAVA_HOME_21_X64/bin/java"
+            echo "KEYTOOL=$JAVA_HOME_21_X64/bin/keytool"
+            echo "JARSIGNER=$JAVA_HOME_21_X64/bin/jarsigner"
+          } >> "$GITHUB_ENV"
+      - name: Keep Unity's debug-signed package
+        id: package
+        run: |
+          stem="companion-$PRODUCT-$DEVICE"
+          mkdir -p "$RUNNER_TEMP/package"
+          cp "$RUNNER_TEMP/unity/out/$stem.$FORMAT" "$RUNNER_TEMP/package/$stem-debug-signed.$FORMAT"
+          cp "$RUNNER_TEMP/unity/out/$stem.build.json" "$RUNNER_TEMP/package/"
+      - name: Sign with the store key
+        id: sign
+        if: ${{ inputs.sign }}
+        env:
+          KEYSTORE_BASE64: ${{ inputs.sign && secrets.KEYSTORE_BASE64 || '' }}
+          KEYSTORE_PASSWORD: ${{ inputs.sign && secrets.KEYSTORE_PASSWORD || '' }}
+          KEY_ALIAS: ${{ inputs.sign && secrets.KEY_ALIAS || '' }}
+          KEY_PASSWORD: ${{ inputs.sign && secrets.KEY_PASSWORD || '' }}
+        run: |
+          stem="companion-$PRODUCT-$DEVICE"
+          python3 -I -B tools/ci/android_sign.py "$RUNNER_TEMP/unity/out/$stem.$FORMAT" "$RUNNER_TEMP/package/$stem-signed.$FORMAT"
+          rm "$RUNNER_TEMP/package/$stem-debug-signed.$FORMAT"
+      - name: Check 16 KB pages, store rules and the signature
+        id: check
+        env:
+          # Optional repository variables: the SHA-256 of each store key's certificate, so a wrong keystore fails.
+          QUEST_CERT_SHA256: ${{ vars.QUEST_CERT_SHA256 }}
+          PICO_CERT_SHA256: ${{ vars.PICO_CERT_SHA256 }}
+          ANDROID_CERT_SHA256: ${{ vars.ANDROID_CERT_SHA256 }}
+        run: |
+          stem="companion-$PRODUCT-$DEVICE"
+          case "$DEVICE" in
+            quest3) signer=$QUEST_CERT_SHA256 ;;
+            pico4pro) signer=$PICO_CERT_SHA256 ;;
+            *) signer=$ANDROID_CERT_SHA256 ;;
+          esac
+          if [ "$SIGN" = true ]; then
+            set -- "$RUNNER_TEMP/package/$stem-signed.$FORMAT" --release
+            if [ -n "$signer" ]; then set -- "$@" --signer "$signer"; fi
+          else
+            set -- "$RUNNER_TEMP/package/$stem-debug-signed.$FORMAT"
+          fi
+          python3 -I -B tools/ci/android_check.py "$@" --product "$PRODUCT" --device "$DEVICE" --build-number "$BUILD_NUMBER"
+      - name: Label the package
+        id: label
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
+        env:
+          SIGN_OUTCOME: ${{ steps.sign.outcome }}
+          CHECK_OUTCOME: ${{ steps.check.outcome }}
+        run: |
+          if [ "$SIGN" != true ]; then label=debug-signed
+          elif [ "$SIGN_OUTCOME" = success ]; then label=signed
+          else label=debug-signed-signing-failed
+          fi
+          if [ "$CHECK_OUTCOME" = failure ]; then label=$label-failed-checks; fi
+          echo "label=$label" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() && steps.label.outputs.label != '' }}
+        with:
+          name: companion-${{ inputs.product }}-${{ inputs.device }}-${{ inputs.format }}-${{ steps.label.outputs.label }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/package
+          if-no-files-found: error
+      - name: Summary
+        if: ${{ always() }}
+        env:
+          SIGNING: ${{ inputs.signing }}
+          REASON: ${{ inputs.reason }}
+          SIGN_OUTCOME: ${{ steps.sign.outcome }}
+          CHECK_OUTCOME: ${{ steps.check.outcome }}
+          LABEL: ${{ steps.label.outputs.label }}
+        run: |
+          {
+            echo "### companion-$PRODUCT-$DEVICE ($FORMAT), build $BUILD_NUMBER"
+            echo "- planned: $SIGNING"
+            if [ -n "$REASON" ]; then echo "- not signed because $REASON"; fi
+            echo "- signing step: ${SIGN_OUTCOME:-not run}; checks: ${CHECK_OUTCOME:-not run}"
+            echo "- artifact label: ${LABEL:-none}"
+            echo "- not uploaded to any store"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  ios:
+    name: Archive on macOS
+    needs: unity
+    if: ${{ inputs.platform == 'iOS' }}
+    runs-on: ${{ inputs.runner || 'macos-26' }}
+    timeout-minutes: 120
+    env:
+      PRODUCT: ${{ inputs.product }}
+      SIGN: ${{ inputs.sign }}
+      BUILD_NUMBER: ${{ inputs.build_number }}
+      DEVELOPER_DIR: ${{ inputs.xcode }}/Contents/Developer
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: ${{ needs.unity.outputs.artifact }}
+          path: ${{ runner.temp }}/unity
+      - name: Unpack the Unity output
+        env:
+          SHA256: ${{ needs.unity.outputs.sha256 }}
+        run: |
+          cd "$RUNNER_TEMP/unity" || exit 1
+          echo "$SHA256  unity-out.tar" | shasum -a 256 -c -
+          mkdir out
+          tar -xf unity-out.tar -C out
+          rm unity-out.tar
+          if [ ! -d "$DEVELOPER_DIR" ]; then echo "::error::no Xcode at $DEVELOPER_DIR"; ls -d /Applications/Xcode*; exit 1; fi
+          xcodebuild -version
+      - name: Check the product's isolation
+        run: python3 -I -B tools/check-isolation.py "$RUNNER_TEMP/unity/out" "companion-$PRODUCT-ios"
+      - name: Archive and package the .ipa
+        id: package
+        env:
+          IOS_DIST_CERT_P12_BASE64: ${{ inputs.sign && secrets.IOS_DIST_CERT_P12_BASE64 || '' }}
+          IOS_DIST_CERT_PASSWORD: ${{ inputs.sign && secrets.IOS_DIST_CERT_PASSWORD || '' }}
+          APPLE_TEAM_ID: ${{ inputs.sign && secrets.APPLE_TEAM_ID || '' }}
+          IOS_PROVISIONING_PROFILE_BASE64: ${{ inputs.sign && secrets.IOS_PROVISIONING_PROFILE_BASE64 || '' }}
+        run: |
+          set -- --project "$RUNNER_TEMP/unity/out/companion-$PRODUCT-ios" --out "$RUNNER_TEMP/package" \
+            --product "$PRODUCT" --build-number "$BUILD_NUMBER"
+          if [ "$SIGN" = true ]; then set -- "$@" --sign; fi
+          python3 -I -B tools/ci/ios_package.py "$@"
+      - name: Label the package
+        id: label
+        if: ${{ !cancelled() && steps.package.outcome != 'skipped' }}
+        env:
+          OUTCOME: ${{ steps.package.outcome }}
+        run: |
+          if [ "$SIGN" = true ]; then label=signed; else label=unsigned; fi
+          if [ "$OUTCOME" != success ]; then label=$label-failed; fi
+          echo "label=$label" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() && steps.label.outputs.label != '' }}
+        with:
+          name: companion-${{ inputs.product }}-ios-${{ steps.label.outputs.label }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/package
+          if-no-files-found: warn
+      - name: Summary
+        if: ${{ always() }}
+        env:
+          SIGNING: ${{ inputs.signing }}
+          REASON: ${{ inputs.reason }}
+          OUTCOME: ${{ steps.package.outcome }}
+          LABEL: ${{ steps.label.outputs.label }}
+        run: |
+          {
+            echo "### companion-$PRODUCT-ios, build $BUILD_NUMBER"
+            echo "- planned: $SIGNING"
+            if [ -n "$REASON" ]; then echo "- not signed because $REASON"; fi
+            echo "- archive and package: ${OUTCOME:-not run}; artifact label: ${LABEL:-none}"
+            echo "- not uploaded to App Store Connect"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  macos:
+    name: Sign on macOS
+    needs: unity
+    if: ${{ inputs.platform == 'StandaloneOSX' }}
+    runs-on: ${{ inputs.runner || 'macos-26' }}
+    timeout-minutes: 60
+    env:
+      PRODUCT: ${{ inputs.product }}
+      SIGN: ${{ inputs.sign }}
+      BUILD_NUMBER: ${{ inputs.build_number }}
+      DEVELOPER_DIR: ${{ inputs.xcode }}/Contents/Developer
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: ${{ needs.unity.outputs.artifact }}
+          path: ${{ runner.temp }}/unity
+      - name: Unpack the Unity output
+        env:
+          SHA256: ${{ needs.unity.outputs.sha256 }}
+        run: |
+          cd "$RUNNER_TEMP/unity" || exit 1
+          echo "$SHA256  unity-out.tar" | shasum -a 256 -c -
+          mkdir out
+          tar -xf unity-out.tar -C out
+          rm unity-out.tar
+          if [ ! -d "$DEVELOPER_DIR" ]; then echo "::error::no Xcode at $DEVELOPER_DIR"; ls -d /Applications/Xcode*; exit 1; fi
+      - name: Sign and package the app
+        id: package
+        env:
+          APPLE_CERTIFICATE: ${{ inputs.sign && secrets.APPLE_CERTIFICATE || '' }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ inputs.sign && secrets.APPLE_CERTIFICATE_PASSWORD || '' }}
+          APPSTORE_ISSUER_ID: ${{ inputs.sign && secrets.APPSTORE_ISSUER_ID || '' }}
+          APPSTORE_KEY_ID: ${{ inputs.sign && secrets.APPSTORE_KEY_ID || '' }}
+          APPSTORE_PRIVATE_KEY: ${{ inputs.sign && secrets.APPSTORE_PRIVATE_KEY || '' }}
+        run: |
+          set -- --app "$RUNNER_TEMP/unity/out/companion-$PRODUCT-macos.app" --out "$RUNNER_TEMP/package" \
+            --product "$PRODUCT" --build-number "$BUILD_NUMBER"
+          if [ "$SIGN" = true ]; then set -- "$@" --sign; fi
+          python3 -I -B tools/ci/mac_package.py "$@"
+      - name: Label the package
+        id: label
+        if: ${{ !cancelled() && steps.package.outcome != 'skipped' }}
+        env:
+          OUTCOME: ${{ steps.package.outcome }}
+        run: |
+          if [ "$SIGN" = true ]; then label=notarized; else label=adhoc; fi
+          if [ "$OUTCOME" != success ]; then label=$label-failed; fi
+          echo "label=$label" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() && steps.label.outputs.label != '' }}
+        with:
+          name: companion-${{ inputs.product }}-macos-${{ steps.label.outputs.label }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/package
+          if-no-files-found: warn
+      - name: Summary
+        if: ${{ always() }}
+        env:
+          SIGNING: ${{ inputs.signing }}
+          REASON: ${{ inputs.reason }}
+          OUTCOME: ${{ steps.package.outcome }}
+          LABEL: ${{ steps.label.outputs.label }}
+        run: |
+          {
+            echo "### companion-$PRODUCT-macos, build $BUILD_NUMBER"
+            echo "- planned: $SIGNING"
+            if [ -n "$REASON" ]; then echo "- not signed because $REASON"; fi
+            echo "- sign and package: ${OUTCOME:-not run}; artifact label: ${LABEL:-none}"
+            echo "- Developer ID builds are downloaded, not uploaded to a store"
+          } >> "$GITHUB_STEP_SUMMARY"

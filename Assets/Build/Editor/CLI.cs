@@ -632,7 +632,7 @@ namespace Companion.Build
 
         static string FindAapt2()
         {
-            var sdk = UnityEditor.Android.AndroidExternalToolsSettings.sdkRootPath;
+            var sdk = EditorModules.AndroidSdkRoot();
             if (string.IsNullOrEmpty(sdk)) return null;
             var tools = Path.Combine(sdk, "build-tools");
             if (!Directory.Exists(tools)) return null;

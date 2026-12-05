@@ -177,6 +177,8 @@ jobs:
         run: |
           stem="companion-$PRODUCT-$DEVICE"
           python3 -I -B tools/ci/android_sign.py "$RUNNER_TEMP/unity/out/$stem.$FORMAT" "$RUNNER_TEMP/package/$stem-signed.$FORMAT"
+          # The script took them out of its own environment; nothing this shell starts next needs them.
+          unset KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD
           rm "$RUNNER_TEMP/package/$stem-debug-signed.$FORMAT"
       - name: Check 16 KB pages, store rules and the signature
         id: check

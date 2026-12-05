@@ -23,10 +23,11 @@ DIGEST = hashlib.sha256(CERTIFICATE).hexdigest()
 SIGNATURE = "META-INF/STUB.SF"
 
 
-def install(folder, config):
-    """Writes launchers for every tool into FOLDER and returns the environment that puts them first."""
+def install(folder, config, extra=()):
+    """Writes launchers for every tool, and the EXTRA ones, into FOLDER and returns the environment that puts them
+    first."""
     os.makedirs(folder, exist_ok=True)
-    for name in TOOLS:
+    for name in TOOLS + tuple(extra):
         path = os.path.join(folder, name)
         with open(path, "w", encoding="utf-8") as f:
             f.write('#!/bin/sh\nexec "%s" -I -B "%s" %s "$@"\n' % (sys.executable, os.path.abspath(__file__), name))
@@ -258,6 +259,14 @@ def tool_gh(args, config):
         result = subprocess.run([config["jq"], "-r", after(args, "--jq")], input=body, stdout=subprocess.PIPE, check=True)
         sys.stdout.buffer.write(result.stdout)
         sys.stdout.flush()
+
+
+def tool_python3(args, config):
+    """For a workflow step run by itself: the call is all that matters."""
+
+
+def tool_rm(args, config):
+    """As tool_python3."""
 
 
 def main(argv):

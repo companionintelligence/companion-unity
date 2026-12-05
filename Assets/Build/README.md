@@ -260,6 +260,8 @@ GitHub's standard Apple silicon runner has 7 GB of memory, under the 8 GB Unity 
 
 **Secrets.** Unity: `UNITY_LICENSE` (or `UNITY_SERIAL`), `UNITY_EMAIL`, `UNITY_PASSWORD`. A build is signed only with
 `sign` on and every secret of its row; otherwise it gets none of them, is built unsigned or debug signed, and says why.
+With `sign` off no runner is sent a signing secret: only the `signing_secrets` job, skipped then, looks which are set,
+and it passes the plan only true or false.
 
 | Signs | Secrets |
 | --- | --- |

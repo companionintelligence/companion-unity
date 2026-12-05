@@ -18,15 +18,32 @@ def indent(line):
     return len(line) - len(line.lstrip())
 
 
+def read_workflow(workflow):
+    with open(os.path.join(WORKFLOWS, workflow), encoding="utf-8") as f:
+        return f.read().splitlines()
+
+
+def job_names(workflow):
+    lines = read_workflow(workflow)
+    under_jobs = lines[lines.index("jobs:") + 1:]
+    return [l.strip()[:-1] for l in under_jobs if indent(l) == 2 and l.endswith(":") and not l.lstrip().startswith("#")]
+
+
 def job(workflow, name):
     """The lines of job NAME of WORKFLOW."""
-    with open(os.path.join(WORKFLOWS, workflow), encoding="utf-8") as f:
-        lines = f.read().splitlines()
+    lines = read_workflow(workflow)
+    if "  %s:" % name not in lines:
+        raise AssertionError("%s has no job %s" % (workflow, name))
     start = lines.index("  %s:" % name)
     end = start + 1
     while end < len(lines) and (not lines[end].strip() or indent(lines[end]) >= 4):
         end += 1
     return lines[start:end]
+
+
+def condition(workflow, name):
+    """A job's own `if:`; empty when it has none, and GitHub's success() decides."""
+    return next((l.strip()[4:] for l in job(workflow, name) if indent(l) == 4 and l.strip().startswith("if: ")), "")
 
 
 def steps(job_lines):
@@ -97,6 +114,24 @@ class Shell(unittest.TestCase):
         result = subprocess.run([BASH, "-e", file], env=environ, cwd=self.dir, stdout=subprocess.PIPE,
                                 stderr=subprocess.STDOUT)
         return result.returncode, result.stdout.decode("utf-8", "replace")
+
+
+class Conditions(unittest.TestCase):
+    """signing_secrets is skipped when sign is off, and editmode when the tests are off. GitHub's default success() would
+    then skip the jobs after them, the legs' jobs too, so each says itself when it runs."""
+
+    def test_jobs_after_a_skipped_one_say_when_they_run(self):
+        self.assertEqual(["signing_secrets", "plan", "editmode", "build"], job_names("unity.yml")[:4])
+        later = [("unity.yml", n) for n in job_names("unity.yml") if n != "signing_secrets"]
+        later += [("unity-leg.yml", n) for n in job_names("unity-leg.yml")]
+        for workflow, name in later:
+            self.assertRegex(condition(workflow, name), r"(!cancelled|always)\(\)", "%s %s" % (workflow, name))
+
+    def test_what_each_waits_for(self):
+        self.assertEqual("${{ !cancelled() && (needs.signing_secrets.result == 'success' || "
+                         "needs.signing_secrets.result == 'skipped') }}", condition("unity.yml", "plan"))
+        self.assertEqual("${{ !cancelled() && needs.plan.result == 'success' && inputs.tests }}",
+                         condition("unity.yml", "editmode"))
 
 
 class Burst(Shell):

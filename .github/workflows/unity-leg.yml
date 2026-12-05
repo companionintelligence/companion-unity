@@ -41,6 +41,8 @@ permissions:
 jobs:
   unity:
     name: Unity
+    # Explicit, as on the jobs below: success() would count jobs the caller skipped, such as signing_secrets.
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     outputs:

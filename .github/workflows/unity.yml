@@ -3,7 +3,8 @@
 # and nothing is uploaded to a store. Inputs, secrets and artifacts: Assets/Build/README.md, "The GitHub workflow".
 #
 # Secrets: UNITY_LICENSE (the .ulf contents) or UNITY_SERIAL, plus UNITY_EMAIL and UNITY_PASSWORD (GameCI's
-# activation). Signing secrets reach a build only when the plan signs it, which takes the sign input and the complete set.
+# activation). Signing secrets reach a build only when the plan signs it, which takes the sign input and the complete set;
+# with sign off, no runner is sent one.
 name: Unity
 
 on:
@@ -50,8 +51,46 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # GitHub sends a job's runner every secret the job names, so only this job, which a run with sign off skips, looks at
+  # the signing secrets. It runs nothing from the repository and hands the plan only whether each one is set.
+  signing_secrets:
+    name: Signing secrets
+    if: ${{ inputs.sign }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    outputs:
+      QUEST_KEYSTORE_BASE64: ${{ secrets.QUEST_KEYSTORE_BASE64 != '' }}
+      QUEST_KEYSTORE_PASSWORD: ${{ secrets.QUEST_KEYSTORE_PASSWORD != '' }}
+      QUEST_KEY_ALIAS: ${{ secrets.QUEST_KEY_ALIAS != '' }}
+      QUEST_KEY_PASSWORD: ${{ secrets.QUEST_KEY_PASSWORD != '' }}
+      PICO_KEYSTORE_BASE64: ${{ secrets.PICO_KEYSTORE_BASE64 != '' }}
+      PICO_KEYSTORE_PASSWORD: ${{ secrets.PICO_KEYSTORE_PASSWORD != '' }}
+      PICO_KEY_ALIAS: ${{ secrets.PICO_KEY_ALIAS != '' }}
+      PICO_KEY_PASSWORD: ${{ secrets.PICO_KEY_PASSWORD != '' }}
+      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD != '' }}
+      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS != '' }}
+      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD != '' }}
+      IOS_DIST_CERT_P12_BASE64: ${{ secrets.IOS_DIST_CERT_P12_BASE64 != '' }}
+      IOS_DIST_CERT_PASSWORD: ${{ secrets.IOS_DIST_CERT_PASSWORD != '' }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID != '' }}
+      IOS_PROVISIONING_PROFILE_SCAN_BASE64: ${{ secrets.IOS_PROVISIONING_PROFILE_SCAN_BASE64 != '' }}
+      IOS_PROVISIONING_PROFILE_AVATAR_BASE64: ${{ secrets.IOS_PROVISIONING_PROFILE_AVATAR_BASE64 != '' }}
+      IOS_PROVISIONING_PROFILE_COMPASS_BASE64: ${{ secrets.IOS_PROVISIONING_PROFILE_COMPASS_BASE64 != '' }}
+      APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE != '' }}
+      APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD != '' }}
+      APPSTORE_ISSUER_ID: ${{ secrets.APPSTORE_ISSUER_ID != '' }}
+      APPSTORE_KEY_ID: ${{ secrets.APPSTORE_KEY_ID != '' }}
+      APPSTORE_PRIVATE_KEY: ${{ secrets.APPSTORE_PRIVATE_KEY != '' }}
+    steps:
+      - run: echo "The outputs of this job say which signing secrets are set, never their values."
+
   plan:
     name: Plan
+    needs: signing_secrets
+    # Explicit: success() would skip the plan along with signing_secrets, which only a run that will sign has.
+    if: ${{ !cancelled() && (needs.signing_secrets.result == 'success' || needs.signing_secrets.result == 'skipped') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     outputs:
@@ -81,35 +120,37 @@ jobs:
           HAS_UNITY_SERIAL: ${{ secrets.UNITY_SERIAL != '' }}
           HAS_UNITY_EMAIL: ${{ secrets.UNITY_EMAIL != '' }}
           HAS_UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD != '' }}
-          HAS_QUEST_KEYSTORE_BASE64: ${{ secrets.QUEST_KEYSTORE_BASE64 != '' }}
-          HAS_QUEST_KEYSTORE_PASSWORD: ${{ secrets.QUEST_KEYSTORE_PASSWORD != '' }}
-          HAS_QUEST_KEY_ALIAS: ${{ secrets.QUEST_KEY_ALIAS != '' }}
-          HAS_QUEST_KEY_PASSWORD: ${{ secrets.QUEST_KEY_PASSWORD != '' }}
-          HAS_PICO_KEYSTORE_BASE64: ${{ secrets.PICO_KEYSTORE_BASE64 != '' }}
-          HAS_PICO_KEYSTORE_PASSWORD: ${{ secrets.PICO_KEYSTORE_PASSWORD != '' }}
-          HAS_PICO_KEY_ALIAS: ${{ secrets.PICO_KEY_ALIAS != '' }}
-          HAS_PICO_KEY_PASSWORD: ${{ secrets.PICO_KEY_PASSWORD != '' }}
-          HAS_ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
-          HAS_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD != '' }}
-          HAS_ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS != '' }}
-          HAS_ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD != '' }}
-          HAS_IOS_DIST_CERT_P12_BASE64: ${{ secrets.IOS_DIST_CERT_P12_BASE64 != '' }}
-          HAS_IOS_DIST_CERT_PASSWORD: ${{ secrets.IOS_DIST_CERT_PASSWORD != '' }}
-          HAS_APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID != '' }}
-          HAS_IOS_PROVISIONING_PROFILE_SCAN_BASE64: ${{ secrets.IOS_PROVISIONING_PROFILE_SCAN_BASE64 != '' }}
-          HAS_IOS_PROVISIONING_PROFILE_AVATAR_BASE64: ${{ secrets.IOS_PROVISIONING_PROFILE_AVATAR_BASE64 != '' }}
-          HAS_IOS_PROVISIONING_PROFILE_COMPASS_BASE64: ${{ secrets.IOS_PROVISIONING_PROFILE_COMPASS_BASE64 != '' }}
-          HAS_APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE != '' }}
-          HAS_APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD != '' }}
-          HAS_APPSTORE_ISSUER_ID: ${{ secrets.APPSTORE_ISSUER_ID != '' }}
-          HAS_APPSTORE_KEY_ID: ${{ secrets.APPSTORE_KEY_ID != '' }}
-          HAS_APPSTORE_PRIVATE_KEY: ${{ secrets.APPSTORE_PRIVATE_KEY != '' }}
+          # From signing_secrets: empty when sign is off, which the plan reads as not set.
+          HAS_QUEST_KEYSTORE_BASE64: ${{ needs.signing_secrets.outputs.QUEST_KEYSTORE_BASE64 }}
+          HAS_QUEST_KEYSTORE_PASSWORD: ${{ needs.signing_secrets.outputs.QUEST_KEYSTORE_PASSWORD }}
+          HAS_QUEST_KEY_ALIAS: ${{ needs.signing_secrets.outputs.QUEST_KEY_ALIAS }}
+          HAS_QUEST_KEY_PASSWORD: ${{ needs.signing_secrets.outputs.QUEST_KEY_PASSWORD }}
+          HAS_PICO_KEYSTORE_BASE64: ${{ needs.signing_secrets.outputs.PICO_KEYSTORE_BASE64 }}
+          HAS_PICO_KEYSTORE_PASSWORD: ${{ needs.signing_secrets.outputs.PICO_KEYSTORE_PASSWORD }}
+          HAS_PICO_KEY_ALIAS: ${{ needs.signing_secrets.outputs.PICO_KEY_ALIAS }}
+          HAS_PICO_KEY_PASSWORD: ${{ needs.signing_secrets.outputs.PICO_KEY_PASSWORD }}
+          HAS_ANDROID_KEYSTORE_BASE64: ${{ needs.signing_secrets.outputs.ANDROID_KEYSTORE_BASE64 }}
+          HAS_ANDROID_KEYSTORE_PASSWORD: ${{ needs.signing_secrets.outputs.ANDROID_KEYSTORE_PASSWORD }}
+          HAS_ANDROID_KEY_ALIAS: ${{ needs.signing_secrets.outputs.ANDROID_KEY_ALIAS }}
+          HAS_ANDROID_KEY_PASSWORD: ${{ needs.signing_secrets.outputs.ANDROID_KEY_PASSWORD }}
+          HAS_IOS_DIST_CERT_P12_BASE64: ${{ needs.signing_secrets.outputs.IOS_DIST_CERT_P12_BASE64 }}
+          HAS_IOS_DIST_CERT_PASSWORD: ${{ needs.signing_secrets.outputs.IOS_DIST_CERT_PASSWORD }}
+          HAS_APPLE_TEAM_ID: ${{ needs.signing_secrets.outputs.APPLE_TEAM_ID }}
+          HAS_IOS_PROVISIONING_PROFILE_SCAN_BASE64: ${{ needs.signing_secrets.outputs.IOS_PROVISIONING_PROFILE_SCAN_BASE64 }}
+          HAS_IOS_PROVISIONING_PROFILE_AVATAR_BASE64: ${{ needs.signing_secrets.outputs.IOS_PROVISIONING_PROFILE_AVATAR_BASE64 }}
+          HAS_IOS_PROVISIONING_PROFILE_COMPASS_BASE64: ${{ needs.signing_secrets.outputs.IOS_PROVISIONING_PROFILE_COMPASS_BASE64 }}
+          HAS_APPLE_CERTIFICATE: ${{ needs.signing_secrets.outputs.APPLE_CERTIFICATE }}
+          HAS_APPLE_CERTIFICATE_PASSWORD: ${{ needs.signing_secrets.outputs.APPLE_CERTIFICATE_PASSWORD }}
+          HAS_APPSTORE_ISSUER_ID: ${{ needs.signing_secrets.outputs.APPSTORE_ISSUER_ID }}
+          HAS_APPSTORE_KEY_ID: ${{ needs.signing_secrets.outputs.APPSTORE_KEY_ID }}
+          HAS_APPSTORE_PRIVATE_KEY: ${{ needs.signing_secrets.outputs.APPSTORE_PRIVATE_KEY }}
         run: python3 -I -B tools/ci/plan.py
 
   editmode:
     name: EditMode tests
     needs: plan
-    if: ${{ inputs.tests }}
+    # Explicit: success() would count signing_secrets, skipped when sign is off.
+    if: ${{ !cancelled() && needs.plan.result == 'success' && inputs.tests }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:

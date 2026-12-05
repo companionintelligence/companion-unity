@@ -178,6 +178,8 @@ jobs:
           unityVersion: auto
           # GameCI publishes this editor version's images as version 4 only; the action's default is 3.
           containerRegistryImageVersion: "4"
+          # The action downloads the game-ci CLI and runs it, by default whatever was released last. Raise on purpose.
+          cliVersion: v0.1.77
           testMode: editmode
           artifactsPath: test-results
           githubToken: ${{ secrets.GITHUB_TOKEN }}

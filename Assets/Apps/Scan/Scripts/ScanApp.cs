@@ -1477,14 +1477,16 @@ namespace Companion.Apps.Scan
                 SendTagChanges();
             }
             Observe();
+            // The badge is in the title band on every page, so every page refreshes it. Refreshed by some pages only, it
+            // froze on the others: on Settings at "REC 00:41", and on a tag's pages, whose clock stood still while the scan
+            // recorded and which still read "● REC 00:00" after Stop (the UI audit's screenshots, 2026-12-05).
+            RefreshBadge(Phase, PosesOnly);
             switch (_mode)
             {
                 case Mode.Consent:
                     RefreshConsent();
                     break;
                 case Mode.Settings:
-                    // The badge is in the title band on every page: without this it froze on Settings ("REC 00:41").
-                    RefreshBadge(Phase, PosesOnly);
                     RefreshSettings();
                     break;
                 case Mode.Tag:
@@ -1596,7 +1598,7 @@ namespace Companion.Apps.Scan
 
             _panel.Title.text = "Companion Scan";
             _panel.Body.text = "";
-            RefreshBadge(phase, posesOnly);
+            // The badge: Refresh, for every page, before this (the dock's chip shows it).
             RefreshServerRow(posesOnly, recording);
             RefreshFramesRow(posesOnly, phase);
             RefreshTaggingRow(posesOnly, recording);

@@ -239,8 +239,8 @@ iPhone and macOS builds are packaged on a macOS runner.
 
 | Build | What it makes | Checks |
 | --- | --- | --- |
-| Quest, PICO | APK, debug signed or signed with that store's key | 16 KB pages; Burst's library (below); target API (Quest 34); version code; not debuggable; permissions; signature (v2 or later) |
-| Aura, phones | app bundle (or APK), debug signed or signed with Google Play's upload key | 16 KB pages; Burst's library (below); target API (Aura 34 or later, phones 36); version code; not debuggable; permissions; signature |
+| Quest, PICO | APK, debug signed or signed with that store's key | 16 KB pages; Burst's library (below); target API (Quest 34); version code; not debuggable; permissions; signature (APK scheme v2 or later: Quest always, PICO once signed) |
+| Aura, phones | app bundle (or APK), debug signed or signed with Google Play's upload key | 16 KB pages; Burst's library (below); target API (Aura 34 or later, phones 36); version code; not debuggable; permissions; signature (a signed APK: scheme v2 or later) |
 | iPhone | unsigned `.ipa` (proves it compiles; cannot be installed), or an App Store `.ipa` | permissions and plug-ins (`check-isolation.py`); bundle id, build number, launch screen, SDK and minimum iOS, privacy manifest; UIScene and export compliance warnings |
 | macOS | ad hoc signed `.zip`, or Developer ID signed, notarized and stapled | bundle id, build number, Apple silicon; signature; notary acceptance; warns unless the certificate is from Apple's G2 authority |
 
@@ -250,7 +250,8 @@ artifact, size and sha256 are those of the package Unity wrote, debug signed, wh
 and `...-signed.json` records that file: its name, size and sha256, the certificate's SHA-256, and the Unity package it
 was signed from. When signing fails, the artifact holds the debug-signed package and its label says `signing-failed`.
 The checks run on whichever package the artifact holds. Only a signed one must carry Burst's library, a key other than
-Android's debug key and, when its repository variable (below) is set, the expected certificate.
+Android's debug key and, when its repository variable (below) is set, the expected certificate. APK signature scheme v2
+or later is likewise asked only of a signed APK, except on Quest, where a debug-signed APK must have it too.
 
 16 KB pages: every 64-bit library's loadable segments are aligned to 0x4000, an APK passes
 `zipalign -c -P 16`, and a bundle's config asks for `PAGE_ALIGNMENT_16K`. Google's stricter note about RELRO is only

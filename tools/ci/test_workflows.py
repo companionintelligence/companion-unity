@@ -284,6 +284,33 @@ class Records(Shell):
                          sorted(os.listdir(self.path("package"))))
 
 
+class KeyMaterial(Shell):
+    """The steps that hold signing secrets unset them before starting a tool that does not need them."""
+
+    def test_only_the_signing_scripts_see_the_secrets(self):
+        holding = []
+        for job_name in job_names("unity-leg.yml"):
+            for lines in steps(job("unity-leg.yml", job_name)):
+                secrets = [n for n in stubs.WATCHED if any(l.startswith("          %s: " % n) for l in lines)]
+                if secrets:
+                    holding.append((job_name, lines, secrets))
+        self.assertEqual(["android", "ios", "macos"], [h[0] for h in holding])
+        for job_name, lines, secrets in holding:
+            env = stubs.install(self.path(job_name), {}, extra=("python3", "rm"))
+            # Nothing but the stubs on PATH, so every program the step starts is recorded.
+            env.update({name: "value of " + name for name in secrets}, PATH=self.path(job_name), PRODUCT="scan",
+                       DEVICE="quest3", FORMAT="apk", SIGN="true", BUILD_NUMBER="7")
+            code, out = self.run_script(script(lines), env)
+            self.assertEqual(0, code, out)
+            calls = stubs.calls(env)
+            signing = [c for c in calls if c["tool"] == "python3"]
+            self.assertEqual(1, len(signing), calls)
+            self.assertEqual(sorted(secrets), sorted(signing[0]["env"]), job_name)
+            for call in calls:
+                if call is not signing[0]:
+                    self.assertEqual([], call["env"], "%s starts %s with them" % (job_name, call["tool"]))
+
+
 class Burst(Shell):
     """An Android package built without Burst is named so, and its signing refusal is told."""
 

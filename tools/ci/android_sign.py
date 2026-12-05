@@ -7,12 +7,15 @@ KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS and KEY_PASSWORD are read and remo
 signing tool gets the passwords. An APK is aligned for 16 KB pages and signed with apksigner (scheme v2 and later). A
 bundle's debug signature is removed and it is signed with jarsigner, with the upload key for Google Play. The result's
 signer must be the keystore's certificate. Tools: ZIPALIGN, APKSIGNER, KEYTOOL, JARSIGNER, ZIP (paths). The key's
-alias is masked, and no certificate holder's name is printed.
+alias is masked, and no certificate holder's name is printed. A record beside the signed package (its name with .json
+for the extension) holds its name, size and sha256, the certificate's SHA-256 and the package it was signed from:
+Unity's build record describes only that one. The job summary has the size and sha256 too.
 
 A package built without Burst (no lib/arm64-v8a/lib_burst_generated.so) is not signed: a signed package is meant for a
 store. burst=false then goes to GITHUB_OUTPUT.
 """
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -91,6 +94,30 @@ def sign_bundle(source, target, keystore, alias, env):
         raise ci_support.Failure("jarsigner does not verify the signed app bundle")
 
 
+def record_path(target):
+    return os.path.splitext(target)[0] + ".json"
+
+
+def describe(path):
+    """The name, size and sha256 of the file PATH."""
+    digest, size = hashlib.sha256(), 0
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            digest.update(block)
+            size += len(block)
+    return {"artifact": os.path.basename(path), "sizeBytes": size, "sha256": digest.hexdigest()}
+
+
+def write_record(source, target, certificate):
+    unity = describe(source)
+    record = dict(describe(target), certificateSha256=certificate,
+                  signedFrom={"artifact": unity["artifact"], "sha256": unity["sha256"]})
+    with open(record_path(target), "w", encoding="utf-8") as f:
+        json.dump(record, f, indent=2)
+        f.write("\n")
+    return record
+
+
 def sign(source, target, secrets):
     if not (source.endswith(".apk") or source.endswith(".aab")) or os.path.splitext(source)[1] != os.path.splitext(target)[1]:
         raise ci_support.Failure("expected an .apk or .aab and the same kind to write")
@@ -114,11 +141,12 @@ def sign(source, target, secrets):
             sign_bundle(source, target, keystore, alias, key_env)
         if expected not in signer_digests(target):
             raise ci_support.Failure("the signed package's signer is not the keystore's certificate")
-        return expected
+        return write_record(source, target, expected)
     except BaseException:
         # A half-signed package must not pass for a signed one.
-        if os.path.exists(target):
-            os.remove(target)
+        for path in (target, record_path(target)):
+            if os.path.isfile(path):
+                os.remove(path)
         raise
     finally:
         shutil.rmtree(work, ignore_errors=True)
@@ -130,12 +158,13 @@ def main(argv):
         print("usage: tools/ci/android_sign.py <unity package> <signed package>", file=sys.stderr)
         return 2
     try:
-        digest = sign(argv[1], argv[2], secrets)
+        record = sign(argv[1], argv[2], secrets)
     except (ci_support.Failure, OSError, zipfile.BadZipFile) as e:
         ci_support.error("Signing failed: %s" % e)
         return 1
-    ci_support.output("cert_sha256", digest)
-    ci_support.summary("Signed %s with the key whose certificate SHA-256 is %s." % (os.path.basename(argv[2]), colons(digest)))
+    ci_support.output("cert_sha256", record["certificateSha256"])
+    ci_support.summary("Signed %s (%d bytes, sha256 %s) with the key whose certificate SHA-256 is %s." % (
+        record["artifact"], record["sizeBytes"], record["sha256"], colons(record["certificateSha256"])))
     return 0
 
 

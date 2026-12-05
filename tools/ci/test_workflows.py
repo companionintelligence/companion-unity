@@ -271,6 +271,19 @@ class Cleanup(Shell):
         self.assertEqual(names[::2], deleted, out)
 
 
+class Records(Shell):
+    """An Android artifact says which package each record in it describes."""
+
+    def test_unity_record_is_named_as_unitys(self):
+        self.write("unity/out/companion-scan-quest3.apk", "debug signed")
+        self.write("unity/out/companion-scan-quest3.build.json", "{}")
+        code, out = self.run_script(script(step("unity-leg.yml", "android", "Keep Unity's debug-signed package")),
+                                    {"PRODUCT": "scan", "DEVICE": "quest3", "FORMAT": "apk"})
+        self.assertEqual(0, code, out)
+        self.assertEqual(["companion-scan-quest3-debug-signed.apk", "companion-scan-quest3.unity.build.json"],
+                         sorted(os.listdir(self.path("package"))))
+
+
 class Burst(Shell):
     """An Android package built without Burst is named so, and its signing refusal is told."""
 

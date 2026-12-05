@@ -2,7 +2,9 @@
 """python3 -I -B -m unittest discover -s tools/ci -p 'test_*.py'"""
 import base64
 import contextlib
+import hashlib
 import io
+import json
 import os
 import struct
 import sys
@@ -59,6 +61,16 @@ def read(path):
         return ""
     with open(path, encoding="utf-8") as f:
         return f.read()
+
+
+def sha256(path):
+    with open(path, "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest()
+
+
+def record_of(target):
+    """Where the signing script records the package it wrote."""
+    return os.path.splitext(target)[0] + ".json"
 
 
 def package(folder, name, libraries):
@@ -250,16 +262,36 @@ class Signing(Tools):
         self.assertNotIn("META-INF/MANIFEST.MF", names)
         self.assertIn("META-INF/services/keep", names)
 
+    def test_records_the_signed_package(self):
+        for name in ("p.apk", "p.aab"):
+            code, out, target = self.signed(name)
+            self.assertEqual(0, code, out)
+            record = json.loads(read(record_of(target)) or "null")
+            self.assertEqual({"artifact": os.path.basename(target), "sizeBytes": os.path.getsize(target),
+                              "sha256": sha256(target), "certificateSha256": stubs.DIGEST,
+                              "signedFrom": {"artifact": name, "sha256": sha256(os.path.join(self.dir, name))}}, record)
+            summary = read(os.path.join(self.dir, "summary"))
+            self.assertIn(sha256(target), summary)
+            self.assertIn("%d bytes" % os.path.getsize(target), summary)
+
+    def test_no_signed_package_without_its_record(self):
+        os.makedirs(os.path.join(self.dir, "signed.json"))
+        code, out, target = self.signed()
+        self.assertEqual(1, code, out)
+        self.assertFalse(os.path.exists(target))
+
     def test_wrong_password_leaves_nothing(self):
         code, out, target = self.signed(secrets=dict(SECRETS, KEYSTORE_PASSWORD="wrong"))
         self.assertEqual(1, code)
         self.assertFalse(os.path.exists(target))
+        self.assertFalse(os.path.exists(record_of(target)))
         self.assertIn("Signing failed", out)
 
     def test_other_signer_leaves_nothing(self):
         code, _, target = self.signed(config={"signed_with": "ab" * 32})
         self.assertEqual(1, code)
         self.assertFalse(os.path.exists(target))
+        self.assertFalse(os.path.exists(record_of(target)))
 
     def test_missing_secret(self):
         code, out, target = self.signed(secrets=dict(SECRETS, KEY_PASSWORD=""))

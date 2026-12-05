@@ -134,6 +134,18 @@ class Conditions(unittest.TestCase):
                          condition("unity.yml", "editmode"))
 
 
+class Pins(unittest.TestCase):
+    def test_the_test_runner_runs_a_pinned_cli(self):
+        # game-ci/unity-test-runner downloads the game-ci CLI and runs it with the Unity credentials; its cliVersion
+        # input defaults to the newest release.
+        found = [s for w in ("unity.yml", "unity-leg.yml") for n in job_names(w) for s in steps(job(w, n))
+                 if "game-ci/unity-test-runner@" in s[0]]
+        self.assertEqual(1, len(found))
+        pins = [l.strip() for l in found[0] if l.strip().startswith("cliVersion:")]
+        self.assertEqual(1, len(pins), "the test runner has no cliVersion")
+        self.assertRegex(pins[0], r"^cliVersion: v[0-9]+\.[0-9]+\.[0-9]+$")
+
+
 class Burst(Shell):
     """An Android package built without Burst is named so, and its signing refusal is told."""
 

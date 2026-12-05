@@ -58,7 +58,9 @@ jobs:
           key: library-${{ inputs.platform }}-${{ hashFiles('Packages/packages-lock.json', 'ProjectSettings/ProjectVersion.txt') }}
       - name: Free disk space for the editor image and IL2CPP
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/share/boost || true
-      - uses: game-ci/unity-builder@v5
+      # Pinned to a release's commit, with that release after it; raise it on purpose. The editor image the action runs
+      # is named by tag.
+      - uses: game-ci/unity-builder@adaf7cd8f42fd48fbbf2d4f5f67ca30d87f819f1 # v5.0.1
         env:
           UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
           UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}

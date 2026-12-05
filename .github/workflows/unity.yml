@@ -167,7 +167,9 @@ jobs:
           key: library-editmode-${{ hashFiles('Packages/packages-lock.json', 'ProjectSettings/ProjectVersion.txt') }}
       - name: Free disk space
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/share/boost || true
-      - uses: game-ci/unity-test-runner@v4
+      # Pinned to a release's commit, with that release after it; raise it on purpose. The editor image and the CLI the
+      # action fetches are named by tag.
+      - uses: game-ci/unity-test-runner@32e57712352b500e17974b245a6dce9e11a73213 # v4.4.0
         id: tests
         env:
           UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
@@ -178,7 +180,8 @@ jobs:
           unityVersion: auto
           # GameCI publishes this editor version's images as version 4 only; the action's default is 3.
           containerRegistryImageVersion: "4"
-          # The action downloads the game-ci CLI and runs it, by default whatever was released last. Raise on purpose.
+          # The action downloads the game-ci CLI and runs it, by default whatever was released last. This names a
+          # release by its tag, and the download is not checked against a hash. Raise on purpose.
           cliVersion: v0.1.77
           testMode: editmode
           artifactsPath: test-results

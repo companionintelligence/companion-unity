@@ -159,6 +159,19 @@ class Conditions(unittest.TestCase):
 
 
 class Pins(unittest.TestCase):
+    def test_other_publishers_actions_run_at_a_commit(self):
+        # A tag can be moved to other code. GitHub's own actions (actions/) are used by version tag.
+        used = []
+        for workflow in sorted(os.listdir(WORKFLOWS)):
+            for line in read_workflow(workflow):
+                found = re.match(r" *(?:- )?uses: *([^@ ]+)@(.*)$", line)
+                if found and not found.group(1).startswith("actions/"):
+                    used.append(found.groups())
+        self.assertEqual(["game-ci/unity-builder", "game-ci/unity-test-runner"], sorted(name for name, _ in used))
+        for name, ref in used:
+            # The commit, then the release it was taken from.
+            self.assertRegex(ref, r"^[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+$", name)
+
     def test_the_test_runner_runs_a_pinned_cli(self):
         # game-ci/unity-test-runner downloads the game-ci CLI and runs it with the Unity credentials; its cliVersion
         # input defaults to the newest release.

@@ -91,6 +91,10 @@ namespace Companion.Capture
         /// frames does not start when it is refused. A phone with the camera refused recorded a scan that sent nothing,
         /// under "walk slowly, look around" (phone emulator, 2026-12-01).
         public string CameraPermission { get; private set; }
+        /// Where a system permission prompt may show out of the wearer's sight, as the app's messages put it; null where it
+        /// shows where they look. XREAL Aura: the camera's prompt, asked for from the immersive view, was drawn on the
+        /// puck's built-in screen and not in the glasses (Companion Scan on an Aura, 2026-12-03).
+        public string PromptElsewhere { get; private set; }
         /// True when frames go to the Scan server's session routes. False where there are no frames: the server's
         /// keyframe route needs an image, so poses and scene data are kept on the device.
         public bool UploadsKeyframes { get; }
@@ -177,6 +181,7 @@ namespace Companion.Capture
                         EnvironmentDepth = true,
                         ThermalState = true,
                         CameraPermission = AndroidCamera,
+                        PromptElsewhere = "the prompt may be on the puck's own screen, not in the glasses",
                     };
                 case "android":
                     return new CaptureProfile("android", FrameSourceKind.ArCpuImage, PoseSourceKind.ArCamera, false,

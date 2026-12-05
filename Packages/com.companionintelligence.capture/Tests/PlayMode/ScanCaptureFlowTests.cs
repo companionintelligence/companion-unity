@@ -49,6 +49,31 @@ namespace Companion.Capture.Tests.PlayMode
             UnityEngine.Object.Destroy(_camera.gameObject);
             _server.Dispose();
             ConfigOverrides.ResetToDefaults();
+            RuntimePermissions.AskerForTests = null;
+        }
+
+        /// Permissions whose prompts the test answers, on a clock the test moves.
+        private sealed class ScriptedPermissions : IPermissionSystem
+        {
+            public readonly HashSet<string> Granted = new HashSet<string>();
+            public readonly List<PermissionPrompt> Prompts = new List<PermissionPrompt>();
+            public double Now;
+
+            public bool IsGranted(string permission) => Granted.Contains(permission);
+
+            public IPermissionPrompt Ask(string permission)
+            {
+                var prompt = new PermissionPrompt();
+                Prompts.Add(prompt);
+                return prompt;
+            }
+
+            public static ScriptedPermissions InPlaceOfTheDevices()
+            {
+                var permissions = new ScriptedPermissions();
+                RuntimePermissions.AskerForTests = new PermissionAsker(permissions, () => permissions.Now);
+                return permissions;
+            }
         }
 
         private static IEnumerator Until(Func<bool> condition, float seconds, string what)
@@ -442,6 +467,97 @@ namespace Companion.Capture.Tests.PlayMode
             Assert.AreEqual(1, _server.Sessions.Length);
         }
 
+        [UnityTest]
+        public IEnumerator ACameraPromptTheSystemCloses_IsNotARefusal_AndStartAsksAgain()
+        {
+            // On an XREAL Aura the system's thermal emergency closed the open camera prompt, and Scan said the camera was
+            // refused although nobody had answered (2026-12-03).
+            ScriptedPermissions permissions = ScriptedPermissions.InPlaceOfTheDevices();
+            _capture.Configure(CaptureProfile.ForDeviceId("android"), ClientFor(_server), _camera, null);
+
+            _capture.StartScan();
+            yield return Until(() => _capture.AwaitingPermission == CaptureProfile.AndroidCamera, 10f, "the wait for the prompt");
+            Assert.AreEqual(ScanCapture.Phase.Preparing, _capture.CurrentPhase);
+            Assert.AreEqual(ScanCapture.CameraWaitingStatus, _capture.Status, "a phone's prompt is on its screen");
+
+            permissions.Prompts[0].Settle(PromptAnswer.Closed);
+            yield return Until(() => _capture.CurrentPhase == ScanCapture.Phase.Idle, 10f, "the start to end");
+            yield return null;
+            Assert.AreEqual(ScanCapture.CameraUnansweredStatus, _capture.Status);
+            Assert.IsNull(_capture.AwaitingPermission);
+            Assert.IsEmpty(_server.Sessions, "no session is opened");
+
+            _capture.StartScan();
+            yield return Until(() => permissions.Prompts.Count == 2, 10f, "the prompt asked again");
+            permissions.Granted.Add(CaptureProfile.AndroidCamera);
+            permissions.Prompts[1].Settle(PromptAnswer.Allowed);
+            yield return Until(() => _capture.CurrentPhase == ScanCapture.Phase.Recording, 10f, "the session to open");
+            Assert.AreEqual(1, _server.Sessions.Length);
+        }
+
+        [UnityTest]
+        public IEnumerator OnAnAura_TheWaitSaysWhereThePromptMayBe_AndAPromptThatTimedOutIsWaitedForAgain()
+        {
+            // The immersive app's camera prompt was drawn on the puck's built-in screen: in the glasses, "Connecting…"
+            // seemed frozen, and after 60 s the camera was reported refused (2026-12-03).
+            ScriptedPermissions permissions = ScriptedPermissions.InPlaceOfTheDevices();
+            CaptureProfile aura = CaptureProfile.ForDeviceId("aura");
+            _capture.Configure(aura, ClientFor(_server), _camera, null);
+
+            _capture.StartScan();
+            yield return Until(() => _capture.AwaitingPermission == CaptureProfile.AndroidCamera, 10f, "the wait for the prompt");
+            StringAssert.StartsWith(ScanCapture.CameraWaitingStatus, _capture.Status);
+            StringAssert.Contains("on the puck's own screen, not in the glasses", _capture.Status);
+
+            permissions.Now += PermissionAsker.WaitSeconds;
+            yield return Until(() => _capture.CurrentPhase == ScanCapture.Phase.Idle, 10f, "the wait to run out");
+            yield return null;
+            Assert.AreEqual(ScanCapture.CameraUnansweredStatusFor(aura), _capture.Status);
+            StringAssert.Contains("on the puck's own screen", _capture.Status);
+
+            // The prompt may still be open: the next Start waits for it again rather than queueing a second behind it.
+            _capture.StartScan();
+            yield return Until(() => _capture.AwaitingPermission != null, 10f, "the wait");
+            Assert.AreEqual(1, permissions.Prompts.Count);
+
+            permissions.Prompts[0].Settle(PromptAnswer.Refused);
+            yield return Until(() => _capture.CurrentPhase == ScanCapture.Phase.Idle, 10f, "the refusal");
+            Assert.AreEqual(ScanCapture.CameraRefusedStatus, _capture.Status);
+            Assert.IsEmpty(_server.Sessions);
+        }
+
+        [UnityTest]
+        public IEnumerator WhatStartAlsoAsks_ComesAfterTheCamera_AndTheScanStartsWhateverItComesTo()
+        {
+            // The Scan app asks again for the room's permissions nobody answered at launch, before the scan records.
+            ScriptedPermissions permissions = ScriptedPermissions.InPlaceOfTheDevices();
+            CaptureProfile aura = CaptureProfile.ForDeviceId("aura");
+            _capture.Configure(aura, ClientFor(_server), _camera, null);
+            _capture.AlsoAsk = () => new[] { CaptureProfile.AndroidXrHandTracking };
+            PermissionOutcome answered = null;
+            _capture.PermissionsAnswered += outcome => answered = outcome;
+
+            _capture.StartScan();
+            yield return Until(() => _capture.AwaitingPermission == CaptureProfile.AndroidCamera, 10f, "the camera's wait");
+            permissions.Prompts[0].Settle(PromptAnswer.Closed);
+            yield return Until(() => _capture.CurrentPhase == ScanCapture.Phase.Idle, 10f, "the start to end");
+            yield return null;
+            Assert.AreEqual(1, permissions.Prompts.Count, "nothing else is asked for without the camera");
+
+            _capture.StartScan();
+            yield return Until(() => permissions.Prompts.Count == 2, 10f, "the camera asked again");
+            permissions.Granted.Add(CaptureProfile.AndroidCamera);
+            permissions.Prompts[1].Settle(PromptAnswer.Allowed);
+            yield return Until(() => _capture.AwaitingPermission == CaptureProfile.AndroidXrHandTracking, 10f, "the other wait");
+            Assert.AreEqual(ScanCapture.WithPromptPlace(ScanCapture.PermissionWaitingStatus, aura), _capture.Status);
+            Assert.IsEmpty(_server.Sessions, "no session while a prompt is waited for");
+
+            permissions.Prompts[2].Settle(PromptAnswer.Closed);
+            yield return Until(() => _capture.CurrentPhase == ScanCapture.Phase.Recording, 10f, "the session to open");
+            CollectionAssert.AreEqual(new[] { CaptureProfile.AndroidCamera }, answered.Granted);
+            CollectionAssert.AreEqual(new[] { CaptureProfile.AndroidXrHandTracking }, answered.Unanswered);
+        }
+
         [Test]
         public void TheCameraEachDeviceNeeds_IsNamed()
         {
@@ -450,7 +566,7 @@ namespace Companion.Capture.Tests.PlayMode
             Assert.AreEqual(CaptureProfile.AndroidCamera, CaptureProfile.ForDeviceId("aura").CameraPermission);
             Assert.AreEqual(CaptureProfile.IosCamera, CaptureProfile.ForDeviceId("ios").CameraPermission);
             Assert.IsNull(CaptureProfile.ForDeviceId("editor").CameraPermission, "generated frames need no camera");
-            Assert.IsFalse(ScanCapture.CameraRefused(CaptureProfile.ForDeviceId("quest3"), new[] { CaptureProfile.AndroidCamera }),
+            Assert.IsFalse(ScanCapture.CameraAmong(CaptureProfile.ForDeviceId("quest3"), new[] { CaptureProfile.AndroidCamera }),
                            "the Quest's frames come with its headset camera permission");
         }
 

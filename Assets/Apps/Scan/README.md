@@ -7,7 +7,7 @@ its addresses and its UI. The capture and the detection are in `com.companionint
 | Path | What |
 | --- | --- |
 | `Scripts/ScanApp.cs` | The app: reads the build's server address, asks for the room's scene permission, then adds the scene managers to the rig (planes and raycasts; on Quest also Space Setup's bounding boxes and room mesh; on an iPhone or iPad with LiDAR, ARKit's room mesh, built only while a scan records), the capture (`ScanCapture`), tagging and pins (`DetectionPinner`), the scene recorder, the Companion Account (core's `CompanionAccount`, whose token goes with each Scan-server request), and a panel (Start scan or Stop scan, Add tag, Detect, Space Setup, Settings, Withdraw), every button with an icon: above a hand on headsets, in front on the desktop, and docked to the screen on phones and tablets (`ScanPhoneDock`: Start or Stop, Add tag, Detect and Settings in a bar along the lower edge, the scan's state in a chip at the top that opens the Status page, the other pages full screen while open; Withdraw is on Settings, and there is no Space Setup) |
-| `Scripts/ScanStatusView.cs` | The panel's main page: a state badge (READY, CONNECTING, REC 01:23, SAVING, SAVED, NOT FINALIZED, OFFLINE) and a row for the server, keyframes, tagging, the room and the scan's upload, each with its icon in the colour of its state |
+| `Scripts/ScanStatusView.cs` | The panel's main page: a state badge (READY, CONNECTING, WAITING, REC 01:23, SAVING, SAVED, NOT FINALIZED, OFFLINE) and a row for the server, keyframes, tagging, the room and the scan's upload, each with its icon in the colour of its state |
 | `Scripts/ScanFeedback.cs` | The scan's cues (`ScanCues`: started, stopped, keyframe sent or failed, objects found, uploaded, finalize failed, server lost or back) as sounds and controller pulses |
 | `Scripts/ScanConsent.cs` | The yes to sending camera frames and the room's layout, asked before the first scan and kept per server as the web client keeps it (`src/capture/keyframe-consent.ts`). Version 4 of the words is each device's own: a phone is asked about where the phone was, the flat surfaces it finds, no depth images and its device details (battery and temperature); an iPhone or iPad with LiDAR also about the depth images that go with its photos and the room mesh its LiDAR scanner builds, decided from what ARKit says it measures (`ArSensing`); a Quest 3 about Space Setup, its room mesh and the depth images that go with each keyframe; an Aura about the flat surfaces it finds and its depth images. `Tests/Editor/ScanConsentTests.cs` holds each device's words to the `CaptureProfile` flags the capture, the app and `DeviceStatus` act on (`UploadsKeyframes`, `Pose`, `ScenePermissions`, `RoomMesh`, `EnvironmentDepth`, `SendsArDepth`, `ThermalState`). On `/detect` the words also say that photos go to the detection service, and a scan's extras record the version as `4+detect`. A yes to an older version is asked again (version 3 did not name an iPhone's temperature) |
 | `Scripts/SessionViewer.cs` | The macOS build: the Scan server's sessions and four keyframes of the selected one |
@@ -230,7 +230,8 @@ the URP asset for the build only): before this the URP mobile asset's 0.8 and no
 1. At start the app asks for `com.oculus.permission.USE_SCENE`, then starts the plane, raycast, bounding box and mesh
    managers, so Meta's providers start with the permission (they check it once). Space Setup's planes, volumes and
    room mesh arrive; each volume (a table, a couch) is listed at once as an object with its measured size. Refused,
-   the room stays empty; allowed later in the headset's settings, the managers restart when the app comes back.
+   the room stays empty; allowed later in the headset's settings, the managers restart when the app comes back. A
+   prompt nobody answers is no refusal: Start asks for it again (below).
 2. Start scan asks for consent (version 4), then for the headset camera; the camera manager is restarted after a new
    grant, so frames arrive on the first run.
 3. Keyframes go up as before, each with its camera, image and frame timestamps, head pose, lens, tracking state,
@@ -273,6 +274,14 @@ the URP asset for the build only): before this the URP mobile asset's 0.8 and no
 | Android phone or tablet | keyframes: ARCore's image with the camera pose and intrinsics, and the battery and temperature (no depth: ARCore's depth image only places tags on the device, and is not saved or sent); the scan's GLB and sidecar, `android-scan-<time>.glb` (objects with facts, ARCore's planes, the camera path) | `extras.json` (frames, objects, planes, consent, edits), a copy of the GLB and sidecar | yes |
 | iPhone | keyframes: ARKit's image with the camera pose and intrinsics, the battery and the temperature (iOS's thermal state); with LiDAR, ARKit's scene depth with each keyframe; the scan's GLB and sidecar, `ios-scan-<time>.glb` (objects with facts, ARKit's planes, the camera path, and with LiDAR ARKit's room mesh) | `extras.json` (frames, objects, planes, consent, edits), a copy of the GLB and sidecar | yes |
 | macOS | nothing: the session viewer | nothing | no |
+
+While Start waits for a system permission prompt, the badge says WAITING, Start says "Waiting…", and the message says
+what is waited for; on an XREAL Aura it adds that the prompt may be on the puck's own screen (the camera's prompt,
+asked for from the immersive view, was drawn there and not in the glasses, 2026-12-03). A prompt nobody answers within
+60 s, or that the system closes (the puck's thermal emergency closed one), is not reported as a refusal: without the
+camera no scan starts, and the next Start waits for the open prompt or asks again. The room's permissions asked at
+launch are treated the same, and asked again at Start after the camera's, so that they are answered before the scan
+records. Tests: `ScanPermissionTests`.
 
 On every device that sends keyframes, one whose upload failed waits in the app's persistent data folder, under
 `scan-queue/`, until the server takes it; the scan is finalized once the server has them all.

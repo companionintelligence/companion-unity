@@ -157,6 +157,16 @@ a device that sends none is told that nothing is sent.
   From the Aura scaffold's `AuraScanController`.
   - A headset camera permission granted at Start restarts the camera manager: Meta's provider checks it once, when it
     starts, and the rig started it before anyone asked (on Quest the restart drops passthrough for a frame).
+  - While Start waits for a permission's prompt, `AwaitingPermission` names it and the status line says so, with where
+    the prompt may be when that is out of the wearer's sight (`CaptureProfile.PromptElsewhere`: an XREAL Aura drew the
+    camera's prompt, asked for from the immersive view, on the puck's built-in screen, 2026-12-03). A prompt nobody
+    answers within 60 s, or that the system closes, is unanswered rather than refused (`PermissionAsker`): no session
+    opens, the status says it was not answered, and the next Start waits for the prompt still open, or asks again.
+    `AlsoAsk` adds permissions asked after the camera's (the Scan app's room permissions nobody has answered), and
+    `PermissionsAnswered` says what came of them. Tests: `PermissionAskerTests` (EditMode, also in `Tests~/DotNet`),
+    and in `ScanCaptureFlowTests` `ACameraPromptTheSystemCloses_IsNotARefusal_AndStartAsksAgain`,
+    `OnAnAura_TheWaitSaysWhereThePromptMayBe_AndAPromptThatTimedOutIsWaitedForAgain` and
+    `WhatStartAlsoAsks_ComesAfterTheCamera_AndTheScanStartsWhateverItComesTo`.
   - It samples the camera path (every 0.25 s while tracked, and at each keyframe) for the scan's GLB.
   - A recentre (`XRInputSubsystem.trackingOriginUpdated`) starts a new epoch (`KeyframeGate.OriginChanged`). A phone's
     screen turning does not (`KeyframeGate.DisplayTurned`): AR Foundation gives the AR camera's pose for the screen's
@@ -283,8 +293,8 @@ a device that sends none is told that nothing is sent.
   - Aura: `android.permission.SCENE_UNDERSTANDING_COARSE` and `_FINE`, and `HAND_TRACKING`, whose subsystem starts with
     OpenXR.
 
-  The app asks for them before it starts the scene managers. The Aura asks for `CAMERA` at Start scan, as the other
-  devices do.
+  The app asks for them before it starts the scene managers, and again at Start, after the camera, for any nobody
+  answered. The Aura asks for `CAMERA` at Start scan, as the other devices do.
 - **Frame sources** (`IFrameSource`):
   - `ArCpuImageFrameSource`: AR Foundation's CPU image. The runtime converts it whole to RGBA off the main thread
     (`XRCpuImage.ConvertAsync`), and a worker averages it down to a 1280 px long edge (`FrameResampler`: the runtime's
@@ -363,6 +373,9 @@ None of this has run on a device. Each check answers what the code cannot.
     app away while the scan is being saved: the next launch finalizes the session ("finalized now: session ...").
 14. **Quest 3, headset off.** Take the headset off for 10 s during a scan and put it back on: the scan goes on in the
     same session (`[scan] back after N s` in the log). Off for 90 s: the scan ends when it is back on, and is saved.
+15. **Aura, first run.** With the camera not yet allowed, Start scan says in the glasses that it waits for the camera
+    permission and that the prompt may be on the puck's own screen; allowed there, the scan starts. Left unanswered for
+    60 s, it says the permission was not answered (not refused), and the next Start waits for it again.
     Both assume that taking the headset off pauses the app (`OnApplicationPause`); with no "back after" line, it only
     lost focus, and the walk was not paused.
 15. **Android phone, Home.** The Home gesture for 3 s during a scan: the same session goes on ("back after 3 s"), and

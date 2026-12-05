@@ -244,6 +244,12 @@ iPhone and macOS builds are packaged on a macOS runner.
 | iPhone | unsigned `.ipa` (proves it compiles; cannot be installed), or an App Store `.ipa` | permissions and plug-ins (`check-isolation.py`); bundle id, build number, launch screen, SDK and minimum iOS, privacy manifest; UIScene and export compliance warnings |
 | macOS | ad hoc signed `.zip`, or Developer ID signed, notarized and stapled | bundle id, build number, Apple silicon; signature; notary acceptance; warns unless the certificate is from Apple's G2 authority |
 
+**An Android artifact's records.** `companion-<product>-<device>.unity.build.json` is Unity's build record: its
+artifact, size and sha256 are those of the package Unity wrote, debug signed, which an unsigned artifact holds as
+`...-debug-signed.<apk|aab>` (or `...-debug-signed-no-burst`). A signed artifact holds `...-signed.<apk|aab>` instead,
+and `...-signed.json` records that file: its name, size and sha256, the certificate's SHA-256, and the Unity package it
+was signed from.
+
 16 KB pages: every 64-bit library's loadable segments are aligned to 0x4000, an APK passes
 `zipalign -c -P 16`, and a bundle's config asks for `PAGE_ALIGNMENT_16K`. Google's stricter note about RELRO is only
 reported: some of Unity OpenXR's own libraries do not meet it.

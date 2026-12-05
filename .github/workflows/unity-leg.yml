@@ -164,7 +164,8 @@ jobs:
           stem="companion-$PRODUCT-$DEVICE"
           mkdir -p "$RUNNER_TEMP/package"
           cp "$RUNNER_TEMP/unity/out/$stem.$FORMAT" "$RUNNER_TEMP/package/$stem-debug-signed.$FORMAT"
-          cp "$RUNNER_TEMP/unity/out/$stem.build.json" "$RUNNER_TEMP/package/"
+          # Unity's record: its artifact, size and sha256 are the debug-signed package's. Signing records its own.
+          cp "$RUNNER_TEMP/unity/out/$stem.build.json" "$RUNNER_TEMP/package/$stem.unity.build.json"
       - name: Sign with the store key
         id: sign
         if: ${{ inputs.sign }}

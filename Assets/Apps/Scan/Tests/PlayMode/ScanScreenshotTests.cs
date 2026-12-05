@@ -16,13 +16,14 @@ using UnityEngine.UI;
 namespace Companion.Apps.Scan.Tests.PlayMode
 {
     /// <summary>
-    /// Pictures of every page of Scan's panel, for a development contact sheet (tools/contact-sheet.ps1): on a phone held
-    /// upright and sideways and on a tablet, through core's screen test surface (<see cref="WorldUi.ScreenForTests"/>), and
-    /// on a Quest 3 and an XREAL Aura, seen from the viewer's eye (<see cref="PanelPictures"/>). The scan's states are shown
-    /// with <see cref="ScanApp.SetPhaseForTests"/>, so no scan starts and nothing is sent; the sign-in is the in-memory
-    /// FakeSignInServer, and the tag is one placed by hand. They are written as PNGs under <c>SCAN_SCREENSHOT_DIR</c>
-    /// (a folder per device) when it is set; either way each picture must show the page (it is not one colour). Like the
-    /// other scene tests it runs on the input test fixture's own devices, so the Editor's input state is left as it was.
+    /// Pictures of every page of Scan's panel, for a development contact sheet (tools/contact-sheet.ps1): on an Android
+    /// phone and an iPhone, each held upright and sideways, and on a tablet, through core's screen test surface
+    /// (<see cref="WorldUi.ScreenForTests"/>), and on a Quest 3 and an XREAL Aura, seen from the viewer's eye
+    /// (<see cref="PanelPictures"/>). The scan's states are shown with <see cref="ScanApp.SetPhaseForTests"/>, so no
+    /// scan starts and nothing is sent; the sign-in is the in-memory FakeSignInServer, and the tag is one placed by
+    /// hand. They are written as PNGs under <c>SCAN_SCREENSHOT_DIR</c> (a folder per device) when it is set; either way
+    /// each picture must show the page (it is not one colour). Like the other scene tests it runs on the input test
+    /// fixture's own devices, so the Editor's input state is left as it was.
     /// </summary>
     public class ScanScreenshotTests : InputTestFixture
     {
@@ -37,6 +38,17 @@ namespace Companion.Apps.Scan.Tests.PlayMode
         private const float TabletDpi = 280f;
         private const float TabletPixelsPerDp = TabletDpi / ScreenArea.DpPerInch;
 
+        /// <summary>
+        /// The iPhone's screen: 1179 x 2556 pixels at 460 ppi, with UIKit's safe area for the Dynamic Island and the home
+        /// indicator (pixels from the lower left), as <see cref="ScanPanelPhoneTouchTests"/> draws an iPhone 15. With LiDAR
+        /// (<see cref="ScanApp.LidarForTests"/>) it is an iPhone 15 Pro's, so the status and consent pages show what a LiDAR
+        /// iPhone sends: its depth with each keyframe.
+        /// </summary>
+        private const int IPhoneShortSide = 1179, IPhoneLongSide = 2556;
+        private const float IPhonePixelsPerDp = 460f / ScreenArea.DpPerInch;
+        private static readonly Rect IPhoneSafeUpright = new Rect(0f, 102f, IPhoneShortSide, IPhoneLongSide - 177f - 102f);
+        private static readonly Rect IPhoneSafeSideways = new Rect(177f, 63f, IPhoneLongSide - 2f * 177f, IPhoneShortSide - 63f);
+
         private ScreenTestSurface _surface;
         private readonly List<string> _written = new List<string>();
 
@@ -44,6 +56,7 @@ namespace Companion.Apps.Scan.Tests.PlayMode
         {
             ScanTestScene.Unload();
             WorldUi.ScreenForTests = null;
+            ScanApp.LidarForTests = null;
             _surface?.Release();
             _surface = null;
             if (_written.Count > 0) Debug.Log("[ScanScreenshots] wrote " + _written.Count + " pictures:\n" + string.Join("\n", _written));
@@ -70,6 +83,22 @@ namespace Companion.Apps.Scan.Tests.PlayMode
         {
             yield return Start(CompanionDevice.AndroidPhone, new ScreenTestSurface(TabletLongSide, TabletShortSide, TabletPixelsPerDp));
             yield return Walk("tablet", headset: false);
+        }
+
+        [UnityTest]
+        public IEnumerator EveryPage_OnAnIPhone_HeldUpright()
+        {
+            ScanApp.LidarForTests = true;
+            yield return Start(CompanionDevice.IPhone, new ScreenTestSurface(IPhoneShortSide, IPhoneLongSide, IPhonePixelsPerDp, IPhoneSafeUpright));
+            yield return Walk("iphone", headset: false);
+        }
+
+        [UnityTest]
+        public IEnumerator EveryPage_OnAnIPhone_HeldSideways()
+        {
+            ScanApp.LidarForTests = true;
+            yield return Start(CompanionDevice.IPhone, new ScreenTestSurface(IPhoneLongSide, IPhoneShortSide, IPhonePixelsPerDp, IPhoneSafeSideways));
+            yield return Walk("iphone-sideways", headset: false);
         }
 
         [UnityTest]

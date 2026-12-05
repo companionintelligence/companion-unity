@@ -1,0 +1,67 @@
+#:schema https://raw.githubusercontent.com/companionintelligence/CI-Agent-Sync/main/integrations/verification/specs.schema.json
+# Spec registry: the formal and executable specifications this repo keeps.
+# The format is CI-Agent-Sync's (docs/verification.md there). Check it with `agentctl spec validate --repo .`.
+version = 1
+repo = "companion-unity"
+
+[[spec]]
+id = "scan"
+title = "Scan consent: a scan runs only with a yes for its server and the current words, and Withdraw ends the yes"
+kind = "state-machine"
+tool = "quint"
+status = "draft"
+gate = "advisory"
+artefacts = ["spec/scan/index.md"]
+covers = [
+  "Assets/Apps/Scan/Scripts/ScanConsent.cs",
+  "Assets/Apps/Scan/Scripts/ScanApp.cs",
+  "Packages/com.companionintelligence.capture/Runtime/Unity/ScanCapture.cs",
+  "Packages/com.companionintelligence.perception/Runtime/Unity/DetectionPinner.cs",
+]
+docs = ["Assets/Apps/Scan/README.md"]
+requires = ["node", "quint"]
+check = ["agentctl", "spec", "verify", "--only", "scan"]
+properties = [
+  "alwaysRunsWithYes",
+  "alwaysRunsWithServer",
+  "alwaysDetectAllowedAtStart",
+  "alwaysWithdrawingHoldsNoYes",
+  "sometimesRecording",
+  "sometimesAskedForNewWords",
+  "sometimesAskedForAnotherServer",
+  "sometimesRecordingOnDetect",
+  "sometimesAskedAfterWithdrawal",
+]
+notes = "Literate Quint model in spec/scan/index.md, for a device that sends camera frames. agentctl spec check typechecks it and runs its always and sometimes rules; agentctl spec verify, this entry's check, parses a literate spec only. Draft until the owner signs it off in spec/lock.json."
+
+[[spec]]
+id = "compass"
+title = "Compass location in builds: only Compass's builds carry the geo plug-in, CoreLocation, location permissions or a location purpose string"
+kind = "invariant"
+tool = "quint"
+status = "draft"
+gate = "advisory"
+artefacts = ["spec/compass/index.md"]
+covers = [
+  "Assets/Build/Editor/ProductPlugins.cs",
+  "Assets/Build/Editor/BuildProfile.cs",
+  "Packages/com.companionintelligence.core/Runtime/Shared/Devices/DeviceCatalog.cs",
+  "Assets/Build/Editor/CLI.cs",
+  "Assets/Build/Editor/PlayerConfigurator.cs",
+  "Assets/Apps/Compass/Editor/CompassBuildHooks.cs",
+  "Packages/com.companionintelligence.geo/Plugins/iOS/CompanionGeoLocation.mm.meta",
+  "Packages/com.companionintelligence.geo/Runtime/Unity/Companion.Geo.Unity.asmdef",
+  "tools/check-isolation.py",
+]
+docs = ["Assets/Build/README.md", "Assets/Apps/Compass/README.md"]
+requires = ["node", "quint"]
+check = ["agentctl", "spec", "verify", "--only", "compass"]
+properties = [
+  "alwaysGeoPluginOnlyInCompass",
+  "alwaysLocationAddedOnlyToCompass",
+  "alwaysCompassCarriesLocation",
+  "sometimesOtherAppOnIphone",
+  "sometimesCompassOnIphone",
+  "sometimesBuildStopped",
+]
+notes = "Literate Quint model in spec/compass/index.md. agentctl spec check typechecks it and runs its always and sometimes rules; agentctl spec verify, this entry's check, parses a literate spec only. tools/check-isolation.py checks built iOS and Android artifacts for the same plug-in, CoreLocation, purpose string and permission rules. Draft until the owner signs it off in spec/lock.json."

@@ -258,6 +258,12 @@ packages as ready for a store until a Linux-built one is shown to carry the libr
 runner: GameCI's builder has a macOS path for it, but GameCI tests and documents only macOS and iOS players there, and
 GitHub's standard Apple silicon runner has 7 GB of memory, under the 8 GB Unity recommends.
 
+**Unity's outputs.** A leg's Unity job hands its output to the packaging job as the run artifact
+`unity-<product>-<device>-<run id>-<attempt>`; for iPhone it is the whole Xcode export, Unity's engine files included.
+It is kept for one day, and the run's last job, the only one with `actions: write`, deletes it once the leg has a
+package whose label says nothing failed. Running a packaging job again after it is deleted or has expired fails at the
+download: run the whole leg again.
+
 **Secrets.** Unity: `UNITY_LICENSE` (or `UNITY_SERIAL`), `UNITY_EMAIL`, `UNITY_PASSWORD`. A build is signed only with
 `sign` on and every secret of its row; otherwise it gets none of them, is built unsigned or debug signed, and says why.
 With `sign` off no runner is sent a signing secret: only the `signing_secrets` job, skipped then, looks which are set,

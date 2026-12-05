@@ -230,3 +230,50 @@ jobs:
       APPSTORE_ISSUER_ID: ${{ matrix.sign && matrix.device == 'macos' && secrets.APPSTORE_ISSUER_ID || '' }}
       APPSTORE_KEY_ID: ${{ matrix.sign && matrix.device == 'macos' && secrets.APPSTORE_KEY_ID || '' }}
       APPSTORE_PRIVATE_KEY: ${{ matrix.sign && matrix.device == 'macos' && secrets.APPSTORE_PRIVATE_KEY || '' }}
+
+  cleanup:
+    name: Remove Unity's outputs
+    needs: build
+    # always(): when a leg fails or the run is cancelled, the other legs' outputs can still go.
+    if: ${{ always() && needs.build.result != 'skipped' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # Only to delete this run's artifacts.
+    permissions:
+      actions: write
+    steps:
+      # Each leg hands Unity's output to its packaging job as a run artifact; for iPhone that is the whole Xcode export,
+      # engine files included. Once the leg has a package it is deleted. Otherwise it stays, so that the packaging job
+      # can be run again, until it expires after a day.
+      - name: Delete the consumed Unity outputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          list=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" \
+            --jq '.artifacts[] | select(.expired | not) | "\(.id) \(.name)"')
+          failed=0
+          while read -r id name; do
+            # Unity's output is unity-<product>-<device>-<run id>-<attempt>.
+            case "$name" in unity-*-"$GITHUB_RUN_ID"-*) ;; *) continue ;; esac
+            leg=${name#unity-}
+            leg=${leg%-"$GITHUB_RUN_ID"-*}
+            attempt=${name##*-}
+            # Consumed: the leg has a package, from the same attempt or a later one, whose label says nothing failed.
+            consumed=false
+            while read -r _ package; do
+              case "$package" in
+                companion-"$leg"-*failed*) ;;
+                companion-"$leg"-*) if [ "${package##*-}" -ge "$attempt" ]; then consumed=true; fi ;;
+              esac
+            done <<< "$list"
+            if [ "$consumed" != true ]; then
+              echo "kept $name: no good package of $leg from it yet; it expires after a day"
+            elif gh api --method DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id" </dev/null; then
+              echo "deleted $name"
+            else
+              echo "::warning::could not delete $name; it expires after a day"
+              failed=1
+            fi
+          done <<< "$list"
+          exit "$failed"

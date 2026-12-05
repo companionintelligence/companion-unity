@@ -81,6 +81,8 @@ namespace Companion.Capture
         /// Bumped by Start and by Withdraw, so a coroutine that has been overtaken knows to stop.
         private int _run;
         private bool _setupInFlight;
+        /// The permission Start's request waits on (AwaitingPermission).
+        private string _awaiting;
         private bool _captureInFlight;
         private bool _uploadInFlight;
         /// True while a changed scan is being sent again (ResaveScan).
@@ -154,7 +156,18 @@ namespace Companion.Capture
         /// Builds and uploads the scan before finalize (the perception package's DetectionPinner). Null: finalize sends `{}`.
         public IScanFinisher Finisher { get; set; }
 
+        /// Permissions Start asks for after the profile's own, such as ones nobody answered before (the Scan app's room
+        /// layout, asked for at launch), unless the camera's stopped it. The scan starts whatever they come to. Null, or
+        /// null from it: none.
+        public Func<IEnumerable<string>> AlsoAsk { get; set; }
+
+        /// What Start's requests came to, for the profile's permissions and AlsoAsk's, before a session opens.
+        public event Action<PermissionOutcome> PermissionsAnswered;
+
         public Phase CurrentPhase => _phase;
+        /// The permission whose system prompt Start is waiting for (the camera's, or one of AlsoAsk's), the phase then
+        /// Preparing; null otherwise.
+        public string AwaitingPermission => _phase == Phase.Preparing ? _awaiting : null;
         public CaptureProfile Profile => _profile;
         public KeyframeGate Gate => _gate;
         public IFrameSource Frames => _frames;
@@ -418,35 +431,59 @@ namespace Companion.Capture
             "the camera permission was refused, so there are no camera frames to send: allow the camera for this app in " +
             "the system settings, then start again";
 
-        /// Whether the permission the profile's camera needs is among the refused ones.
-        public static bool CameraRefused(CaptureProfile profile, ICollection<string> refused) =>
-            profile != null && !string.IsNullOrEmpty(profile.CameraPermission) && refused != null && refused.Contains(profile.CameraPermission);
+        /// What the capture says while Start waits for the camera's prompt (CameraWaitingStatusFor adds where it may be).
+        public const string CameraWaitingStatus = "waiting for the camera permission: allow the camera in the system's prompt";
+
+        /// What the capture says when nobody answered the camera's prompt (CameraUnansweredStatusFor adds where it may be):
+        /// not a refusal, so the next Start asks again.
+        public const string CameraUnansweredStatus =
+            "the camera permission was not answered (the prompt timed out or the system closed it), so the scan did not " +
+            "start: press Start scan to be asked again";
+
+        public static string CameraWaitingStatusFor(CaptureProfile profile) => WithPromptPlace(CameraWaitingStatus, profile);
+
+        public static string CameraUnansweredStatusFor(CaptureProfile profile) => WithPromptPlace(CameraUnansweredStatus, profile);
+
+        /// What the capture says while Start waits for a prompt of AlsoAsk's (with where it may be, as above).
+        public const string PermissionWaitingStatus = "waiting for a permission: answer the system's prompt";
+
+        /// <paramref name="text"/>, and on a device whose prompts may be out of sight, where they may be.
+        public static string WithPromptPlace(string text, CaptureProfile profile) =>
+            profile == null || string.IsNullOrEmpty(profile.PromptElsewhere) ? text : text + "; " + profile.PromptElsewhere;
+
+        /// Whether the permission the profile's camera needs is among <paramref name="missing"/>.
+        public static bool CameraAmong(CaptureProfile profile, ICollection<string> missing) =>
+            profile != null && !string.IsNullOrEmpty(profile.CameraPermission) && missing != null && missing.Contains(profile.CameraPermission);
 
         private IEnumerator Setup(int run)
         {
             SetStatus("asking for permissions");
             bool cameraBefore = RuntimePermissions.IsGranted(CaptureProfile.HorizonHeadsetCamera);
-            List<string> refused = null;
-            yield return RuntimePermissions.Request(_profile.Permissions, r => refused = r);
-            if (run != _run) yield break;
-            if (refused != null && refused.Count > 0)
-            {
-                Debug.LogWarning("[scan] refused: " + string.Join(", ", refused));
-            }
+            PermissionOutcome asked = null;
+            yield return RuntimePermissions.Request(_profile.Permissions, o => asked = o, permission => AwaitPrompt(run, permission));
             bool uploads = _profile.UploadsKeyframes || placeholderFrames;
-            if (uploads && CameraRefused(_profile, refused))
+            bool noCamera = uploads && CameraAmong(_profile, asked.NotGranted);
+            // The others only for a scan that goes on: without the camera none starts.
+            IEnumerable<string> also = noCamera || run != _run ? null : AlsoAsk?.Invoke();
+            if (also != null) yield return RuntimePermissions.Request(also, asked.Add, permission => AwaitPrompt(run, permission));
+            _awaiting = null;
+            PermissionsAnswered?.Invoke(asked);
+            if (run != _run) yield break;
+            if (asked.Refused.Count > 0) Debug.LogWarning("[scan] refused: " + string.Join(", ", asked.Refused));
+            if (asked.Unanswered.Count > 0) Debug.LogWarning("[scan] not answered: " + string.Join(", ", asked.Unanswered));
+            if (noCamera)
             {
                 // No frames can come, so no session is opened: the person learns why rather than recording a scan that
                 // sends nothing.
                 _phase = Phase.Idle;
-                SetStatus(CameraRefusedStatus);
+                SetStatus(CameraAmong(_profile, asked.Refused) ? CameraRefusedStatus : CameraUnansweredStatusFor(_profile));
                 yield break;
             }
             // Meta's camera provider checks the headset camera permission once, when it starts, and the rig started it
             // before anyone asked. Granted just now, it gives no frames until it starts again.
             if (!cameraBefore && RuntimePermissions.IsGranted(CaptureProfile.HorizonHeadsetCamera)) RestartCamera();
 
-            bool started = PrepareFrames(refused ?? new List<string>());
+            bool started = PrepareFrames(asked.NotGranted);
             if (uploads && (_frames == null || !started))
             {
                 string why = _frames != null ? _frames.Status : "this device gives no camera frames";
@@ -511,6 +548,16 @@ namespace Companion.Capture
             }
         }
 
+        /// Start waits for <paramref name="permission"/>'s prompt. AwaitingPermission and the status line say so, with where
+        /// the prompt may be: an unseen one read as a frozen "Connecting…" on an XREAL Aura.
+        private void AwaitPrompt(int run, string permission)
+        {
+            if (run != _run) return;
+            _awaiting = permission;
+            bool camera = Array.IndexOf(_profile.Permissions, permission) >= 0;
+            SetStatus(camera ? CameraWaitingStatusFor(_profile) : WithPromptPlace(PermissionWaitingStatus, _profile));
+        }
+
         /// Stops and starts the AR camera manager so its provider checks its permission again. On Quest this takes the
         /// passthrough layer down and up again, a flicker of a frame.
         private void RestartCamera()
@@ -566,7 +613,7 @@ namespace Companion.Capture
         /// The frame source and the pose reader for this device. The lens pose comes from Camera2 where it is reported
         /// (the Quest's left passthrough camera); elsewhere the pose is the head's or the AR camera's. Starts the source
         /// once, and says whether it started.
-        private bool PrepareFrames(List<string> refused)
+        private bool PrepareFrames(List<string> missing)
         {
             bool started = false;
             ReleaseFrames();
@@ -597,10 +644,10 @@ namespace Companion.Capture
                     }
                     break;
                 case FrameSourceKind.WebCam:
-                    if (refused.Contains(CaptureProfile.AndroidCamera))
+                    if (missing.Contains(CaptureProfile.AndroidCamera))
                     {
                         _frames = null;
-                        SetStatus("the camera permission was refused");
+                        SetStatus("the camera permission was not granted");
                         break;
                     }
                     var webcam = new WebCamFrameSource(1920, 1080, 30, jpegQuality, maxLongEdgePx, assumedFovYDegrees);

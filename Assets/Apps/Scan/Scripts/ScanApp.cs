@@ -213,8 +213,12 @@ namespace Companion.Apps.Scan
         private TouchScreenKeyboard _keyboard;
         private Action<string> _keyboardDone;
         private bool _keyboardAllowsEmpty;
-        private bool _sceneRequested;
-        private bool _sceneGranted = true;
+        // The room's permissions (CaptureProfile.ScenePermissions) not granted: those refused, and those whose prompt
+        // nobody answered, which Start asks for again. _askingForRoom while the launch's request waits.
+        private readonly HashSet<string> _roomRefused = new HashSet<string>();
+        private readonly HashSet<string> _roomUnanswered = new HashSet<string>();
+        private bool _askingForRoom;
+        private bool _sceneManagersStarted;
         private bool _sceneCaptureRequested;
         private float _nextRefresh;
 
@@ -298,6 +302,8 @@ namespace Companion.Apps.Scan
             _capture.placeholderFrames = Application.isEditor && placeholderFramesInEditor;
             ScanServerClient client = NewScanClient();
             _capture.Configure(_profile, client, _rig.Camera != null ? _rig.Camera.transform : null, _rig.CameraManager);
+            _capture.AlsoAsk = RoomToAskAtStart;
+            _capture.PermissionsAnswered += OnStartPermissions;
             // From here a sign-in finalizes what earlier runs left waiting for one (OnAccountChanged).
             DeviceSignIn signIn = _account.SignIn;
             _signInWatch = new SignInWatch(signIn, signIn != null ? signIn.State : DeviceSignInState.Idle, signIn != null && signIn.HasToken);
@@ -326,14 +332,17 @@ namespace Companion.Apps.Scan
             // The room's scene model needs its permission before its managers start: Meta's providers check it once.
             if (_profile.ScenePermissions.Length > 0)
             {
-                _sceneRequested = true;
-                _notice = "asking for access to the room's layout (Space Setup)";
+                string asking = ScanCapture.WithPromptPlace(
+                    "asking for access to the room's layout" + (_traits.Device == CompanionDevice.Quest3 ? " (Space Setup)" : ""), _profile);
+                _notice = asking;
+                _askingForRoom = true;
                 Refresh();
-                List<string> refused = null;
-                yield return RuntimePermissions.Request(_profile.ScenePermissions, r => refused = r);
-                _sceneGranted = refused == null || refused.Count == 0;
-                _notice = _sceneGranted ? "" : "no access to the room's layout: walls, furniture and the room mesh stay empty " +
-                                               "(allow spatial data for Companion Scan in the headset's settings, then come back)";
+                PermissionOutcome asked = null;
+                yield return RuntimePermissions.Request(_profile.ScenePermissions, o => asked = o);
+                _askingForRoom = false;
+                TakeRoomAnswers(asked);
+                // Not over what a Start pressed meanwhile said.
+                if (_notice == asking) _notice = RoomNotice();
             }
             StartSceneManagers();
             _pinner.RoomSetupOffered = XrPlatform.Extras != null && XrPlatform.Extras.CanRequestSceneCapture;
@@ -403,6 +412,60 @@ namespace Companion.Apps.Scan
             }
             _scene.Attach(_planes, _boxes, _meshes);
             _pinner.SetProbe(new SceneProbe(_raycasts, _planes, originTransform, _traits.IsHeadset), _planes);
+            _sceneManagersStarted = true;
+        }
+
+        // ── The room's permissions ───────────────────────────────────────────────────────────────────────────────────
+
+        /// What the panel says when the room's permissions were refused, and when nobody answered their prompts (with where
+        /// a prompt may be, ScanCapture.WithPromptPlace).
+        internal const string RoomRefusedNotice =
+            "no access to the room's layout: walls, furniture and the room mesh stay empty " +
+            "(allow spatial data for Companion Scan in the headset's settings, then come back)";
+        internal const string RoomUnansweredNotice =
+            "the room layout permission was not answered, so walls and furniture stay empty for now: Start scan asks again";
+
+        /// The room's permissions Start asks for after the camera's: all not refused. A prompt nobody answered at launch,
+        /// or one the launch's request still waits for, is so answered before the scan records rather than during it.
+        private IEnumerable<string> RoomToAskAtStart() => _profile.ScenePermissions.Where(p => !_roomRefused.Contains(p));
+
+        private void OnStartPermissions(PermissionOutcome asked)
+        {
+            // A Start the camera's permission stopped: the capture's status says why, over anything Start had to say.
+            if (ScanCapture.CameraAmong(_profile, asked.NotGranted)) _notice = "";
+            // Granted now: the scene managers that started without it take it.
+            if (TakeRoomAnswers(asked) && _sceneManagersStarted) RestartSceneManagers(true);
+            Refresh();
+        }
+
+        /// Records what a request came to for the room's permissions; true when one that was missing is granted now.
+        private bool TakeRoomAnswers(PermissionOutcome asked)
+        {
+            bool newlyGranted = false;
+            foreach (string permission in _profile.ScenePermissions)
+            {
+                if (asked.Granted.Contains(permission))
+                {
+                    newlyGranted |= _roomRefused.Remove(permission) | _roomUnanswered.Remove(permission);
+                }
+                else if (asked.Refused.Contains(permission))
+                {
+                    _roomUnanswered.Remove(permission);
+                    _roomRefused.Add(permission);
+                }
+                else if (asked.Unanswered.Contains(permission) && !_roomRefused.Contains(permission))
+                {
+                    _roomUnanswered.Add(permission);
+                }
+            }
+            return newlyGranted;
+        }
+
+        /// What the panel says once the room's permissions were asked for: nothing when all are granted.
+        private string RoomNotice()
+        {
+            if (_roomRefused.Count > 0) return RoomRefusedNotice;
+            return _roomUnanswered.Count > 0 ? ScanCapture.WithPromptPlace(RoomUnansweredNotice, _profile) : "";
         }
 
         /// Starts the scene managers again, so their providers read Space Setup afresh (after the person ran it), or, with
@@ -873,17 +936,19 @@ namespace Companion.Apps.Scan
             Refresh();
         }
 
-        /// Back in the app: after Space Setup, or after the person allowed the room's layout in the headset's settings
-        /// (refused at start), the scene managers start again.
+        /// Back in the app: after Space Setup, or after the person allowed the room's layout in the headset's settings (or
+        /// answered a prompt left open), the scene managers start again.
         private void OnApplicationPause(bool paused)
         {
             if (paused || _profile == null) return;
             _checkHealthNow = true;
-            bool granted = _sceneRequested && !_sceneGranted && _profile.ScenePermissions.All(RuntimePermissions.IsGranted);
+            bool granted = (_roomRefused.Count > 0 || _roomUnanswered.Count > 0) &&
+                           _profile.ScenePermissions.All(RuntimePermissions.IsGranted);
             if (!granted && !_sceneCaptureRequested) return;
             if (granted)
             {
-                _sceneGranted = true;
+                _roomRefused.Clear();
+                _roomUnanswered.Clear();
                 _notice = "";
             }
             _sceneCaptureRequested = false;
@@ -1588,12 +1653,12 @@ namespace Companion.Apps.Scan
         /// The chip's line while the step at the start of a scan asks for movement (ScanCapture.DepthStep is Moving).
         internal const string DepthStepLine = "Move slowly side to side to measure depth";
 
-        private static string StartLabel(ScanCapture.Phase phase)
+        private string StartLabel(ScanCapture.Phase phase)
         {
             switch (phase)
             {
                 case ScanCapture.Phase.Preparing:
-                case ScanCapture.Phase.Opening: return "Connecting…";
+                case ScanCapture.Phase.Opening: return _capture.AwaitingPermission != null ? "Waiting…" : "Connecting…";
                 case ScanCapture.Phase.Finalizing: return "Saving…";
                 case ScanCapture.Phase.Withdrawing: return "Withdrawing…";
                 default: return "Start scan";
@@ -1606,7 +1671,7 @@ namespace Companion.Apps.Scan
             {
                 case ScanCapture.Phase.Preparing:
                 case ScanCapture.Phase.Opening:
-                    _status.SetBadge("CONNECTING", StatusTone.Busy);
+                    _status.SetBadge(_capture.AwaitingPermission != null ? "WAITING" : "CONNECTING", StatusTone.Busy);
                     return;
                 case ScanCapture.Phase.Recording:
                     _status.SetBadge("● REC " + Clock(Time.unscaledTime - _recordingSince), StatusTone.Live);
@@ -1716,7 +1781,11 @@ namespace Companion.Apps.Scan
                     break;
                 case ScanCapture.Phase.Preparing:
                 case ScanCapture.Phase.Opening:
-                    _status.SetRow(ScanStatusView.Frames, "opening a session…", StatusTone.Busy);
+                    string awaiting = _capture.AwaitingPermission;
+                    _status.SetRow(ScanStatusView.Frames,
+                                   awaiting == null ? "opening a session…"
+                                   : _profile.Permissions.Contains(awaiting) ? "waiting for the camera permission" : "waiting for a permission",
+                                   StatusTone.Busy);
                     break;
                 default:
                     _status.SetRow(ScanStatusView.Frames, gate != null && (sent > 0 || failed > 0) ? counts + " in the last scan" : "none yet",
@@ -1758,9 +1827,19 @@ namespace Companion.Apps.Scan
 
         private void RefreshRoomRow()
         {
-            if (_sceneRequested && !_sceneGranted)
+            if (_roomRefused.Count > 0)
             {
                 _status.SetRow(ScanStatusView.Room, "not allowed: allow spatial data for Companion Scan in the headset's settings", StatusTone.Bad);
+                return;
+            }
+            if (_askingForRoom || (_capture.AwaitingPermission != null && _profile.ScenePermissions.Contains(_capture.AwaitingPermission)))
+            {
+                _status.SetRow(ScanStatusView.Room, "waiting for the permission", StatusTone.Busy);
+                return;
+            }
+            if (_roomUnanswered.Count > 0)
+            {
+                _status.SetRow(ScanStatusView.Room, "permission not answered yet: Start scan asks again", StatusTone.Bad);
                 return;
             }
             bool any = _scene != null && (_scene.PlaneCount > 0 || _scene.VolumeCount > 0 || _scene.MeshCount > 0);
@@ -1804,11 +1883,13 @@ namespace Companion.Apps.Scan
             _status.SetRow(ScanStatusView.Upload, phase == ScanCapture.Phase.Recording ? "built and uploaded when you stop" : "nothing sent yet", StatusTone.Idle);
         }
 
-        /// The latest message: the app's own notice, else the capture's. On a phone's 3DoF fallback the capture's first
+        /// The latest message: the app's own notice, else the capture's; while Start waits for a permission's prompt, the
+        /// capture's wait, which says where the prompt may be, comes first. On a phone's 3DoF fallback the capture's first
         /// line names the AR path it would use, which is not running (the Status page said "ARCore's CPU image and camera
         /// pose through AR Foundation" with ARCore failed, phone emulator 2026-12-01): the fallback's line stands in for it.
         private string LatestMessage()
         {
+            if (_capture.AwaitingPermission != null) return _capture.Status;
             if (!string.IsNullOrEmpty(_notice)) return _notice;
             string fallback = TrackingFallbackLine();
             if (fallback != null && (string.IsNullOrEmpty(_capture.Status) || (_profile != null && _capture.Status == _profile.Summary))) return fallback;

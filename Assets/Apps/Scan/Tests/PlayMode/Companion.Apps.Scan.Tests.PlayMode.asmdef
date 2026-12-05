@@ -3,6 +3,8 @@
     "rootNamespace": "Companion.Apps.Scan.Tests.PlayMode",
     "references": [
         "Companion.Apps.Scan",
+        "Companion.Capture",
+        "Companion.Capture.Runtime",
         "Companion.Perception",
         "Companion.Perception.Runtime",
         "Companion.Core",

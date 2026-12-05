@@ -19,7 +19,7 @@ namespace Companion.Apps.Scan
         Live,
     }
 
-    /// The scan panel's state at a glance: a coloured badge in the title band (READY, CONNECTING, REC 01:23, SAVING,
+    /// The scan panel's state at a glance: a coloured badge in the title band (READY, CONNECTING, WAITING, REC 01:23, SAVING,
     /// SAVED, OFFLINE), one row per part of the scan, each with its icon in the colour of its state (the light), a name
     /// and what it is doing (the server, keyframes, tagging, the room's layout, the scan's upload), and a notice line for
     /// the latest message. The state is never told by colour alone: the value says it in words. Sizes follow the panel's

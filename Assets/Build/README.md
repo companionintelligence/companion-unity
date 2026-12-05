@@ -248,7 +248,9 @@ iPhone and macOS builds are packaged on a macOS runner.
 artifact, size and sha256 are those of the package Unity wrote, debug signed, which an unsigned artifact holds as
 `...-debug-signed.<apk|aab>` (or `...-debug-signed-no-burst`). A signed artifact holds `...-signed.<apk|aab>` instead,
 and `...-signed.json` records that file: its name, size and sha256, the certificate's SHA-256, and the Unity package it
-was signed from.
+was signed from. When signing fails, the artifact holds the debug-signed package and its label says `signing-failed`.
+The checks run on whichever package the artifact holds. Only a signed one must carry Burst's library, a key other than
+Android's debug key and, when its repository variable (below) is set, the expected certificate.
 
 16 KB pages: every 64-bit library's loadable segments are aligned to 0x4000, an APK passes
 `zipalign -c -P 16`, and a bundle's config asks for `PAGE_ALIGNMENT_16K`. Google's stricter note about RELRO is only

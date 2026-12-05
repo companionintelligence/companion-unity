@@ -182,7 +182,10 @@ jobs:
           rm "$RUNNER_TEMP/package/$stem-debug-signed.$FORMAT"
       - name: Check 16 KB pages, store rules and the signature
         id: check
+        # Also after signing failed: the artifact then holds the debug-signed package.
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
         env:
+          SIGN_OUTCOME: ${{ steps.sign.outcome }}
           # Optional repository variables: the SHA-256 of each store key's certificate, so a wrong keystore fails.
           QUEST_CERT_SHA256: ${{ vars.QUEST_CERT_SHA256 }}
           PICO_CERT_SHA256: ${{ vars.PICO_CERT_SHA256 }}
@@ -194,7 +197,8 @@ jobs:
             pico4pro) signer=$PICO_CERT_SHA256 ;;
             *) signer=$ANDROID_CERT_SHA256 ;;
           esac
-          if [ "$SIGN" = true ]; then
+          # The release rules and the store certificate are for a signed package only.
+          if [ "$SIGN_OUTCOME" = success ]; then
             set -- "$RUNNER_TEMP/package/$stem-signed.$FORMAT" --release
             if [ -n "$signer" ]; then set -- "$@" --signer "$signer"; fi
           else

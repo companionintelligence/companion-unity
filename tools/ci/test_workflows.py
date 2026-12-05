@@ -13,11 +13,13 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import stubs  # noqa: E402
+from test_android import BADGING, SECRETS, elf, package, player  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 WORKFLOWS = os.path.join(ROOT, ".github", "workflows")
 # macOS runners and Macs run the steps with bash 3.2.
 BASH = "/bin/bash"
+CHECK = "Check 16 KB pages, store rules and the signature"
 
 
 def indent(line):
@@ -333,7 +335,7 @@ class Burst(Shell):
                          self.label("false", "skipped", "success", "false"))
 
     def test_signing_refused_without_burst(self):
-        label, files = self.label("true", "failure", "skipped", "false")
+        label, files = self.label("true", "failure", "success", "false")
         self.assertEqual("debug-signed-signing-failed-no-burst", label)
         self.assertEqual(["companion-scan-quest3-debug-signed-no-burst.apk"], files)
 
@@ -349,6 +351,90 @@ class Burst(Shell):
             "BURST": "false"})
         self.assertEqual(0, code, out)
         self.assertIn("built without Burst", self.read("summary"))
+
+
+class Checks(Shell):
+    """The Android checks run whenever there is a package: on the signed one with the release rules and the expected
+    certificate, and otherwise, with neither, on the debug-signed one."""
+
+    def test_runs_after_signing_failed_too(self):
+        lines = step("unity-leg.yml", "android", CHECK)
+        self.assertIn("        if: ${{ !cancelled() && steps.package.outcome == 'success' }}", lines)
+        self.assertIn("          SIGN_OUTCOME: ${{ steps.sign.outcome }}", lines)
+
+    def arguments(self, sign, sign_outcome):
+        """What the step gives android_check.py besides the product, device and build number."""
+        env = stubs.install(self.path(sign_outcome), {}, extra=("python3",))
+        env.update(PATH=self.path(sign_outcome), PRODUCT="scan", DEVICE="quest3", FORMAT="apk", BUILD_NUMBER="7",
+                   SIGN=sign, SIGN_OUTCOME=sign_outcome, QUEST_CERT_SHA256="ab" * 32)
+        code, out = self.run_script(script(step("unity-leg.yml", "android", CHECK)), env)
+        self.assertEqual(0, code, out)
+        calls = stubs.calls(env)
+        self.assertEqual(1, len(calls), calls)
+        args = calls[0]["args"]
+        self.assertEqual(["-I", "-B", "tools/ci/android_check.py"], args[:3])
+        self.assertEqual(["--product", "scan", "--device", "quest3", "--build-number", "7"], args[-6:])
+        return args[3:-6]
+
+    def test_signed(self):
+        self.assertEqual([self.path("package", "companion-scan-quest3-signed.apk"), "--release", "--signer", "ab" * 32],
+                         self.arguments("true", "success"))
+
+    def test_not_signed(self):
+        for sign, sign_outcome in (("false", "skipped"), ("true", "failure")):
+            self.assertEqual([self.path("package", "companion-scan-quest3-debug-signed.apk")],
+                             self.arguments(sign, sign_outcome), sign_outcome)
+
+
+class SigningFails(Shell):
+    """The android job's steps from Unity's package to the label, in turn, with the repository's scripts and stand-in
+    tools, in a run with sign on whose signing fails."""
+
+    def leg(self, check_outcome, libraries, secrets=SECRETS, **config):
+        """The label and the package folder's files; CHECK_OUTCOME is what the checks must come to."""
+        env = stubs.install(self.path("bin"), dict(config, badging=BADGING, dn="CN=Android Debug"))
+        os.chmod(self.write("bin/python3", '#!/bin/sh\nexec "%s" "$@"\n' % sys.executable), 0o755)
+        os.symlink(os.path.join(ROOT, "tools"), self.path("tools"))
+        os.makedirs(self.path("unity", "out"))
+        unity = package(self.path("unity", "out"), "companion-scan-quest3.apk", libraries)
+        stubs.add_entry(unity, stubs.SIGNATURE, stubs.DIGEST)
+        self.write("unity/out/companion-scan-quest3.build.json", "{}")
+        env.update(PATH=self.path("bin") + ":/usr/bin:/bin", PRODUCT="scan", DEVICE="quest3", FORMAT="apk", SIGN="true",
+                   BUILD_NUMBER="7")
+
+        def run(name, expected, **more):
+            """The outputs of step NAME, which must come to EXPECTED."""
+            output = self.path(name.split()[0] + "-output")
+            code, out = self.run_script(script(step("unity-leg.yml", "android", name)),
+                                        dict(env, GITHUB_OUTPUT=output, **more))
+            self.assertEqual(expected, "success" if code == 0 else "failure", out)
+            return dict(line.split("=", 1) for line in self.read(output).splitlines())
+
+        run("Keep Unity's debug-signed package", "success")
+        signing = run("Sign with the store key", "failure", **secrets)
+        checks = run(CHECK, check_outcome, SIGN_OUTCOME="failure")
+        label = run("Label the package", "success", SIGN_OUTCOME="failure", CHECK_OUTCOME=check_outcome,
+                    BURST=signing.get("burst") or checks.get("burst", ""))
+        return label["label"], sorted(os.listdir(self.path("package")))
+
+    def kept(self, package_name):
+        return [package_name, "companion-scan-quest3.unity.build.json"]
+
+    def test_refused_without_burst(self):
+        self.assertEqual(("debug-signed-signing-failed-no-burst",
+                          self.kept("companion-scan-quest3-debug-signed-no-burst.apk")),
+                         self.leg("success", {"lib/arm64-v8a/libil2cpp.so": elf()}))
+
+    def test_wrong_password(self):
+        self.assertEqual(("debug-signed-signing-failed", self.kept("companion-scan-quest3-debug-signed.apk")),
+                         self.leg("success", player("p.apk"), dict(SECRETS, KEYSTORE_PASSWORD="wrong")))
+
+    def test_failed_checks_are_told_too(self):
+        label, _ = self.leg("failure", player("p.apk"), dict(SECRETS, KEYSTORE_PASSWORD="wrong"), misaligned=True)
+        self.assertEqual("debug-signed-signing-failed-failed-checks", label)
+        summary = self.read("summary")
+        self.assertIn("### companion-scan-quest3-debug-signed.apk", summary)
+        self.assertIn("FAILED: zipalign -c -P 16 -v 4 fails", summary)
 
 
 if __name__ == "__main__":

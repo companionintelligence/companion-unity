@@ -6,6 +6,7 @@ import hashlib
 import io
 import json
 import os
+import shutil
 import struct
 import sys
 import tempfile
@@ -261,6 +262,17 @@ class Signing(Tools):
         self.assertNotIn("META-INF/OLD.SF", names)
         self.assertNotIn("META-INF/MANIFEST.MF", names)
         self.assertIn("META-INF/services/keep", names)
+
+    def test_bundle_with_the_real_zip(self):
+        # Info-ZIP reads options from the variable ZIP, which here names the tool to run.
+        real = shutil.which("zip", path="/usr/bin:/bin")
+        if not real:
+            self.skipTest("no zip")
+        with mock.patch.dict(os.environ, {"ZIP": real}):
+            code, out, target = self.signed("p.aab")
+        self.assertEqual(0, code, out)
+        with zipfile.ZipFile(target) as z:
+            self.assertNotIn("META-INF/OLD.SF", z.namelist())
 
     def test_records_the_signed_package(self):
         for name in ("p.apk", "p.aab"):

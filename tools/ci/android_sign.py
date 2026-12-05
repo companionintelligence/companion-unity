@@ -8,6 +8,9 @@ signing tool gets the passwords. An APK is aligned for 16 KB pages and signed wi
 bundle's debug signature is removed and it is signed with jarsigner, with the upload key for Google Play. The result's
 signer must be the keystore's certificate. Tools: ZIPALIGN, APKSIGNER, KEYTOOL, JARSIGNER, ZIP (paths). The key's
 alias is masked, and no certificate holder's name is printed.
+
+A package built without Burst (no lib/arm64-v8a/lib_burst_generated.so) is not signed: a signed package is meant for a
+store. burst=false then goes to GITHUB_OUTPUT.
 """
 import hashlib
 import os
@@ -25,6 +28,16 @@ SECRETS = ("KEYSTORE_BASE64", "KEYSTORE_PASSWORD", "KEY_ALIAS", "KEY_PASSWORD")
 SIGNATURE_ENTRY = re.compile(r"^META-INF/(MANIFEST\.MF|[^/]+\.(SF|RSA|DSA|EC))$", re.IGNORECASE)
 APK_DIGEST = re.compile(r"certificate SHA-256 digest:\s*([0-9a-fA-F]{64})")
 JAR_DIGEST = re.compile(r"SHA256:\s*((?:[0-9A-Fa-f]{2}:){31}[0-9A-Fa-f]{2})")
+# The player's jobs as Burst compiled them: under lib/ in an APK, under base/lib/ in an app bundle.
+BURST_LIBRARY = re.compile(r"(^|/)lib/arm64-v8a/lib_burst_generated\.so$")
+NO_BURST = ("built without Burst: no lib/arm64-v8a/lib_burst_generated.so (Unity's Burst compiler does not support "
+            "Android from a Linux editor)")
+
+
+def has_burst(package):
+    """Whether the APK or app bundle PACKAGE carries Burst's library."""
+    with zipfile.ZipFile(package) as z:
+        return any(BURST_LIBRARY.search(n) for n in z.namelist())
 
 
 def tool(name):
@@ -83,6 +96,10 @@ def sign(source, target, secrets):
         raise ci_support.Failure("expected an .apk or .aab and the same kind to write")
     ci_support.require(secrets)
     ci_support.mask(secrets["KEY_ALIAS"])
+    # Refused before the store key is written anywhere.
+    if not has_burst(source):
+        ci_support.output("burst", "false")
+        raise ci_support.Failure("%s is not signed: it was %s" % (os.path.basename(source), NO_BURST))
     work = tempfile.mkdtemp(prefix="sign-", dir=os.environ.get("RUNNER_TEMP"))
     try:
         keystore = os.path.join(work, "keystore")
@@ -114,7 +131,7 @@ def main(argv):
         return 2
     try:
         digest = sign(argv[1], argv[2], secrets)
-    except ci_support.Failure as e:
+    except (ci_support.Failure, OSError, zipfile.BadZipFile) as e:
         ci_support.error("Signing failed: %s" % e)
         return 1
     ci_support.output("cert_sha256", digest)

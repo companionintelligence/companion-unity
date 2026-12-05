@@ -31,6 +31,7 @@ MANIFEST = """<manifest xmlns:android="http://schemas.android.com/apk/res/androi
 CONFIG = {"optimizations": {"uncompressNativeLibraries": {"alignment": "PAGE_ALIGNMENT_16K"}}}
 SECRETS = {"KEYSTORE_BASE64": base64.b64encode(b"keystore").decode(), "KEYSTORE_PASSWORD": "store-pass",
            "KEY_ALIAS": "janes-upload-key", "KEY_PASSWORD": "key-pass"}
+BURST = "lib/arm64-v8a/lib_burst_generated.so"
 
 
 def elf(align=0x4000, relro=None, sections=()):
@@ -45,6 +46,19 @@ def elf(align=0x4000, relro=None, sections=()):
                                                               len(segments), 64, len(sections), 0)
     table = b"".join(struct.pack("<IIQQQQIIQQ", 0, 1, 2, addr, 0, size, 0, 0, 1, 0) for addr, size in sections)
     return header + b"".join(segments) + table
+
+
+def player(name):
+    """The libraries of a Unity player in an APK, or in an app bundle's base module."""
+    base = "base/" if name.endswith(".aab") else ""
+    return {base + "lib/arm64-v8a/libil2cpp.so": elf(), base + BURST: elf()}
+
+
+def read(path):
+    if not os.path.exists(path):
+        return ""
+    with open(path, encoding="utf-8") as f:
+        return f.read()
 
 
 def package(folder, name, libraries):
@@ -122,6 +136,40 @@ class Libraries(Tools):
         self.assertEqual(1, self.check({"classes.dex": b""}).failures)
 
 
+class Burst(Tools):
+    """Unity's Burst compiler does not support Android from a Linux editor, and such a build goes ahead without it."""
+
+    def check(self, libraries, release, name="p.apk"):
+        report = android_check.Report()
+        output = os.path.join(self.dir, "output")
+        if os.path.exists(output):
+            os.remove(output)
+        path = package(self.dir, name, libraries)
+        _, said = self.quiet(android_check.check_burst, path, release, report)
+        return report, said, read(output)
+
+    def test_with_burst(self):
+        for name in ("p.apk", "p.aab"):
+            report, _, output = self.check(player(name), release=True, name=name)
+            self.assertEqual((0, "burst=true\n"), (report.failures, output), report.lines)
+
+    def test_unsigned_without_burst_is_marked(self):
+        report, said, output = self.check({"lib/arm64-v8a/libil2cpp.so": elf()}, release=False)
+        self.assertEqual((0, "burst=false\n"), (report.failures, output), report.lines)
+        self.assertIn("built without Burst", "\n".join(report.lines))
+        self.assertIn("::warning::", said)
+
+    def test_signed_without_burst_fails(self):
+        report, said, output = self.check({"base/lib/arm64-v8a/libil2cpp.so": elf()}, release=True, name="p.aab")
+        self.assertEqual((1, "burst=false\n"), (report.failures, output), report.lines)
+        self.assertIn("built without Burst", said)
+
+    def test_only_the_arm64_library_counts(self):
+        libraries = {"lib/arm64-v8a/libil2cpp.so": elf(), "lib/armeabi-v7a/lib_burst_generated.so": elf(),
+                     "assets/lib_burst_generated.so": elf()}
+        self.assertEqual(1, self.check(libraries, release=True)[0].failures)
+
+
 class Manifest(Tools):
     config = {"badging": BADGING, "bundle_manifest": MANIFEST, "bundle_config": CONFIG}
 
@@ -170,10 +218,10 @@ class Manifest(Tools):
 
 
 class Signing(Tools):
-    def signed(self, name="p.apk", config=None, secrets=None):
+    def signed(self, name="p.apk", config=None, secrets=None, libraries=None):
         if config is not None:
             self.stub(config)
-        source = package(self.dir, name, {"lib/arm64-v8a/libil2cpp.so": elf()})
+        source = package(self.dir, name, player(name) if libraries is None else libraries)
         target = os.path.join(self.dir, "signed" + os.path.splitext(name)[1])
         with mock.patch.dict(os.environ, SECRETS if secrets is None else secrets):
             code, out = self.quiet(android_sign.main, ["android_sign.py", source, target])
@@ -219,6 +267,17 @@ class Signing(Tools):
         self.assertIn("KEY_PASSWORD", out)
         self.assertEqual([], stubs.calls(self.env))
 
+    def test_refuses_a_package_without_burst(self):
+        for name in ("p.apk", "p.aab"):
+            base = "base/" if name.endswith(".aab") else ""
+            code, out, target = self.signed(name, libraries={base + "lib/arm64-v8a/libil2cpp.so": elf()})
+            self.assertEqual(1, code, out)
+            self.assertIn("built without Burst", out)
+            self.assertFalse(os.path.exists(target))
+            self.assertIn("burst=false", read(os.path.join(self.dir, "output")))
+            # No tool is started, so the store key is written nowhere.
+            self.assertEqual([], stubs.calls(self.env))
+
 
 class Signature(Tools):
     def packaged(self, name, digest=stubs.DIGEST):
@@ -257,8 +316,8 @@ class Signature(Tools):
 class WholeCheck(Tools):
     config = {"badging": BADGING, "bundle_manifest": MANIFEST, "bundle_config": CONFIG}
 
-    def run_main(self, name, device, extra=()):
-        path = package(self.dir, name, {("base/" if name.endswith(".aab") else "") + "lib/arm64-v8a/libil2cpp.so": elf()})
+    def run_main(self, name, device, extra=(), libraries=None):
+        path = package(self.dir, name, player(name) if libraries is None else libraries)
         stubs.add_entry(path, stubs.SIGNATURE, stubs.DIGEST)
         summary = os.path.join(self.dir, "summary")
         with mock.patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": summary}):
@@ -281,6 +340,15 @@ class WholeCheck(Tools):
         code, out = self.run_main("p.aab", "android")
         self.assertEqual(0, code, out)
         self.assertIn("PAGE_ALIGNMENT_16K", out)
+
+    def test_without_burst(self):
+        bare = {"lib/arm64-v8a/libil2cpp.so": elf()}
+        code, out = self.run_main("p.apk", "quest3", libraries=bare)
+        self.assertEqual(0, code, out)
+        self.assertIn("built without Burst", out)
+        code, out = self.run_main("p.apk", "quest3", ["--release"], libraries=bare)
+        self.assertEqual(1, code, out)
+        self.assertIn("FAILED: built without Burst", out)
 
     def test_without_bundletool(self):
         with mock.patch.dict(os.environ, {"BUNDLETOOL": ""}):

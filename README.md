@@ -65,6 +65,10 @@ When a second app needs something, move it into a package.
 | iPhone | AR Foundation, ARKit | yes | yes | yes |
 | macOS | none: editor and desktop test builds | viewer only | yes | map only |
 
+The GitHub workflow builds the Android rows (Quest 3, PICO 4 Pro, Aura, phones) on Linux, where Unity's Burst compiler
+does not support Android: its Android packages are not ready for a store until a Linux-built one is shown to carry
+Burst's library ([builder's README](Assets/Build/README.md#the-github-workflow)).
+
 One command builds any of them. This is the builder's contract; the core session writes it:
 
 ```

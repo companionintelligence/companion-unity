@@ -200,10 +200,20 @@ jobs:
         env:
           SIGN_OUTCOME: ${{ steps.sign.outcome }}
           CHECK_OUTCOME: ${{ steps.check.outcome }}
+          # false when the package was built without Burst: signing refused it, or the checks said so.
+          BURST: ${{ steps.sign.outputs.burst || steps.check.outputs.burst }}
         run: |
           if [ "$SIGN" != true ]; then label=debug-signed
           elif [ "$SIGN_OUTCOME" = success ]; then label=signed
           else label=debug-signed-signing-failed
+          fi
+          if [ "$BURST" = false ]; then
+            label=$label-no-burst
+            # The file's name keeps saying so once it is downloaded.
+            stem="companion-$PRODUCT-$DEVICE"
+            if [ -f "$RUNNER_TEMP/package/$stem-debug-signed.$FORMAT" ]; then
+              mv "$RUNNER_TEMP/package/$stem-debug-signed.$FORMAT" "$RUNNER_TEMP/package/$stem-debug-signed-no-burst.$FORMAT"
+            fi
           fi
           if [ "$CHECK_OUTCOME" = failure ]; then label=$label-failed-checks; fi
           echo "label=$label" >> "$GITHUB_OUTPUT"
@@ -221,6 +231,7 @@ jobs:
           SIGN_OUTCOME: ${{ steps.sign.outcome }}
           CHECK_OUTCOME: ${{ steps.check.outcome }}
           LABEL: ${{ steps.label.outputs.label }}
+          BURST: ${{ steps.sign.outputs.burst || steps.check.outputs.burst }}
         run: |
           {
             echo "### companion-$PRODUCT-$DEVICE ($FORMAT), build $BUILD_NUMBER"
@@ -228,6 +239,9 @@ jobs:
             if [ -n "$REASON" ]; then echo "- not signed because $REASON"; fi
             echo "- signing step: ${SIGN_OUTCOME:-not run}; checks: ${CHECK_OUTCOME:-not run}"
             echo "- artifact label: ${LABEL:-none}"
+            if [ "$BURST" = false ]; then
+              echo "- built without Burst: no lib_burst_generated.so, so it is not signed and not ready for a store"
+            fi
             echo "- not uploaded to any store"
           } >> "$GITHUB_STEP_SUMMARY"
 

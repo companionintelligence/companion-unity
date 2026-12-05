@@ -63,7 +63,8 @@ def refusal(device, android_format):
 
 def signing_label(device, signed):
     if signed:
-        return {"ios": "App Store signed", "macos": "Developer ID signed and notarized"}.get(device, "release signed")
+        return {"ios": "App Store signed", "macos": "Developer ID signed and notarized"}.get(
+            device, "release signed (refused if built without Burst)")
     return {"ios": "unsigned (cannot be installed)",
             "macos": "ad hoc signed (Gatekeeper refuses a download)"}.get(device, "debug signed (no store takes it)")
 
@@ -152,6 +153,11 @@ def describe(legs, refused, number):
     if refused:
         lines += ["", "Not built:"] + ["- %s: %s" % r for r in refused]
     notes = ["Nothing is uploaded to a store: download the artifacts and upload them yourself."]
+    if any(l["platform"] == "Android" for l in legs):
+        notes.append("Android packages are built on Linux, where Unity's Burst compiler does not support Android. A "
+                     "package without lib_burst_generated.so is not signed, and an unsigned one is labelled no-burst "
+                     "(built without Burst). Treat none as ready for a store until a Linux-built package is shown to "
+                     "carry that library.")
     play = [l["product"] for l in legs if l["device"] in BUNDLE_DEVICES]
     if len(play) != len(set(play)):
         notes.append("An app's Aura and phone packages share its package name and this build number, and one Google Play "

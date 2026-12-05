@@ -10,6 +10,8 @@ The stricter literal reading of Google's page about RELRO is reported, not enfor
 (Quest 34 exactly, Android XR at least 34, phones at least 36), the version code, no debuggable build, and with
 --release a signer other than Android's debug key (an APK signed with scheme v2 or later; Quest APKs always). With
 --signer the certificate must be that one. The product's permissions are checked as tools/check-isolation.py does.
+Burst: with --release (a package signed for a store) one without lib/arm64-v8a/lib_burst_generated.so fails; without
+--release it is noted as built without Burst. burst=true or false goes to GITHUB_OUTPUT.
 
 Tools (paths): AAPT2, ZIPALIGN, APKSIGNER, KEYTOOL, JAVA, and BUNDLETOOL (the jar). Certificate holders are never
 printed. Writes the results to the job summary; exits 1 when a check fails.
@@ -27,7 +29,7 @@ import zipfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import ci_support  # noqa: E402
-from android_sign import APK_DIGEST, JAR_DIGEST, colons, normalize, tool  # noqa: E402
+from android_sign import APK_DIGEST, JAR_DIGEST, NO_BURST, colons, has_burst, normalize, tool  # noqa: E402
 
 PAGE = 0x4000
 LIBRARY = re.compile(r"(^|/)lib/(arm64-v8a|x86_64)/[^/]+\.so$")
@@ -120,6 +122,19 @@ def check_libraries(package, report):
                  "native libraries without 16 KB load alignment: " + ", ".join(small))
     for remark in remarks:
         report.note("stricter RELRO reading, not enforced: " + remark)
+
+
+def check_burst(package, release, report):
+    """Fails a RELEASE package built without Burst and notes any other, and tells the workflow which it is."""
+    burst = has_burst(package)
+    ci_support.output("burst", "true" if burst else "false")
+    if burst:
+        report.ok("built with Burst (lib_burst_generated.so)")
+    elif release:
+        report.fail(NO_BURST + "; not for a store")
+    else:
+        ci_support.warning("%s was %s" % (os.path.basename(package), NO_BURST))
+        report.note(NO_BURST + "; not for a store")
 
 
 def check_zipalign(apk, report):
@@ -248,6 +263,7 @@ def check_signature(package, device, release, signer, report):
 def check(package, product, device, number, release=False, signer=None):
     report = Report()
     check_libraries(package, report)
+    check_burst(package, release, report)
     if package.endswith(".apk"):
         check_zipalign(package, report)
         manifest = apk_manifest(package)

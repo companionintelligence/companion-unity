@@ -57,6 +57,7 @@ class Plan(unittest.TestCase):
         self.assertTrue(legs[0]["sign"])
         self.assertEqual("QUEST", legs[0]["keystore"])
         self.assertEqual("", legs[0]["reason"])
+        self.assertIn("refused if built without Burst", legs[0]["signing"])
 
     def test_secrets_alone_do_not_sign(self):
         legs, _ = plan.plan(inputs(), everything())
@@ -165,6 +166,14 @@ class Main(unittest.TestCase):
     def test_notes_pico(self):
         _, _, summary = self.run_main(self.values(INPUT_DEVICE="pico4pro"))
         self.assertIn("Khronos loader", summary)
+
+    def test_notes_burst_on_android_only(self):
+        _, _, android = self.run_main(self.values())
+        self.assertIn("lib_burst_generated.so", android)
+        self.assertIn("built without Burst", android)
+        for device in ("ios", "macos"):
+            _, _, other = self.run_main(self.values(INPUT_DEVICE=device))
+            self.assertNotIn("Burst", other)
 
 
 class Workflow(unittest.TestCase):

@@ -239,14 +239,24 @@ iPhone and macOS builds are packaged on a macOS runner.
 
 | Build | What it makes | Checks |
 | --- | --- | --- |
-| Quest, PICO | APK, debug signed or signed with that store's key | 16 KB pages; target API (Quest 34); version code; not debuggable; permissions; signature (v2 or later) |
-| Aura, phones | app bundle (or APK), debug signed or signed with Google Play's upload key | 16 KB pages; target API (Aura 34 or later, phones 36); version code; not debuggable; permissions; signature |
+| Quest, PICO | APK, debug signed or signed with that store's key | 16 KB pages; Burst's library (below); target API (Quest 34); version code; not debuggable; permissions; signature (v2 or later) |
+| Aura, phones | app bundle (or APK), debug signed or signed with Google Play's upload key | 16 KB pages; Burst's library (below); target API (Aura 34 or later, phones 36); version code; not debuggable; permissions; signature |
 | iPhone | unsigned `.ipa` (proves it compiles; cannot be installed), or an App Store `.ipa` | permissions and plug-ins (`check-isolation.py`); bundle id, build number, launch screen, SDK and minimum iOS, privacy manifest; UIScene and export compliance warnings |
 | macOS | ad hoc signed `.zip`, or Developer ID signed, notarized and stapled | bundle id, build number, Apple silicon; signature; notary acceptance; warns unless the certificate is from Apple's G2 authority |
 
 16 KB pages: every 64-bit library's loadable segments are aligned to 0x4000, an APK passes
 `zipalign -c -P 16`, and a bundle's config asks for `PAGE_ALIGNMENT_16K`. Google's stricter note about RELRO is only
 reported: some of Unity OpenXR's own libraries do not meet it.
+
+**Burst: no Android package from this workflow is ready for a store yet.** The workflow builds Android on Linux, and
+Unity's manual lists no Android target for Burst in a Linux editor: such a build goes ahead without Burst
+([Burst: building projects](https://docs.unity.com/en-us/engine/6000.6/manual/programming-environment/script-compilation/burst/building-projects)),
+so its jobs run unoptimized, where a package built on a Mac carries them compiled in
+`lib/arm64-v8a/lib_burst_generated.so`. The workflow looks for that library. Without it a package is not signed (and
+`android_check.py --release` fails it), and an unsigned one is named and labelled `no-burst`. Treat none of its Android
+packages as ready for a store until a Linux-built one is shown to carry the library. Android does not move to a macOS
+runner: GameCI's builder has a macOS path for it, but GameCI tests and documents only macOS and iOS players there, and
+GitHub's standard Apple silicon runner has 7 GB of memory, under the 8 GB Unity recommends.
 
 **Secrets.** Unity: `UNITY_LICENSE` (or `UNITY_SERIAL`), `UNITY_EMAIL`, `UNITY_PASSWORD`. A build is signed only with
 `sign` on and every secret of its row; otherwise it gets none of them, is built unsigned or debug signed, and says why.

@@ -92,11 +92,13 @@ jobs:
             echo "artifact=$NAME"
             echo "sha256=$sum"
           } >> "$GITHUB_OUTPUT"
+      # For the packaging job below only. unity.yml's last job deletes it once the leg has a package.
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ steps.pack.outputs.artifact }}
           path: ${{ runner.temp }}/unity-out.tar
           if-no-files-found: error
+          retention-days: 1
       - uses: actions/upload-artifact@v7
         if: ${{ failure() }}
         with:

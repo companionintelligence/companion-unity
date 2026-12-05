@@ -7,11 +7,12 @@ import os
 import plistlib
 import shutil
 import stat
+import subprocess
 import sys
 import zipfile
 
 TOOLS = ("zipalign", "apksigner", "keytool", "jarsigner", "zip", "aapt2", "java", "security", "xcodebuild", "ditto",
-         "codesign", "lipo", "openssl", "xcrun", "spctl")
+         "codesign", "lipo", "openssl", "xcrun", "spctl", "gh")
 # Environment variables whose presence a stub records.
 WATCHED = ("KEYSTORE_BASE64", "KEYSTORE_PASSWORD", "KEY_ALIAS", "KEY_PASSWORD", "KS_PASS", "KEY_PASS",
            "IOS_DIST_CERT_P12_BASE64", "IOS_DIST_CERT_PASSWORD", "APPLE_TEAM_ID", "IOS_PROVISIONING_PROFILE_BASE64",
@@ -237,6 +238,26 @@ def tool_xcrun(args, config):
 def tool_spctl(args, config):
     print("companion.app: accepted\nsource=Notarized Developer ID\n"
           "origin=Developer ID Application: Jane Holder (ABCDE12345)", file=sys.stderr)
+
+
+def tool_gh(args, config):
+    """The two API calls the workflows make: list the run's artifacts, a page at a time and filtered by the real jq, and
+    delete one."""
+    artifacts = config["artifacts"]
+    if "--method" in args:
+        number = int(args[-1].rsplit("/", 1)[1])
+        if artifacts[number - 1]["name"] in config.get("undeletable", []):
+            fail(1, "gh: Resource not accessible by integration (HTTP 403)")
+        return
+    if config.get("list_fails"):
+        fail(1, "gh: Server Error (HTTP 502)")
+    size = config.get("page_size", 100)
+    pages = [artifacts[start:start + size] for start in range(0, len(artifacts), size)] or [[]]
+    for page in pages if "--paginate" in args else pages[:1]:
+        body = json.dumps({"total_count": len(artifacts), "artifacts": page}).encode()
+        result = subprocess.run([config["jq"], "-r", after(args, "--jq")], input=body, stdout=subprocess.PIPE, check=True)
+        sys.stdout.buffer.write(result.stdout)
+        sys.stdout.flush()
 
 
 def main(argv):

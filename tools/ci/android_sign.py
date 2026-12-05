@@ -86,7 +86,9 @@ def sign_bundle(source, target, keystore, alias, env):
     with zipfile.ZipFile(target) as z:
         old = [n for n in z.namelist() if SIGNATURE_ENTRY.match(n)]
     if old:
-        ci_support.run([tool("zip"), "-q", "-d", target] + old, "removing the debug signature")
+        # zip takes options from the variable ZIP (and ZIPOPT), and here ZIP names the zip to run.
+        plain = {k: v for k, v in os.environ.items() if k not in ("ZIP", "ZIPOPT")}
+        ci_support.run([tool("zip"), "-q", "-d", target] + old, "removing the debug signature", env=plain)
     ci_support.run([tool("jarsigner"), "-keystore", keystore, "-storepass:env", "KS_PASS", "-keypass:env", "KEY_PASS",
                     target, alias], "signing the app bundle", env=env)
     verified = ci_support.run([tool("jarsigner"), "-verify", target], "verifying the app bundle")

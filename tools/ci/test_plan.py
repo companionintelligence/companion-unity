@@ -13,6 +13,7 @@ from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ci_support  # noqa: E402
 import plan  # noqa: E402
+import test_workflows  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -177,21 +178,56 @@ class Main(unittest.TestCase):
 
 
 class Workflow(unittest.TestCase):
-    """The workflow tells the plan which secrets exist, and gives a build signing secrets only when it signs."""
+    """The workflow tells the plan which secrets exist, and names a signing secret only for a run that will sign."""
+
+    signing = {n for n in plan.all_secret_names() if n not in plan.UNITY_SECRETS}
 
     def setUp(self):
         with open(os.path.join(ROOT, ".github", "workflows", "unity.yml"), encoding="utf-8") as f:
             self.text = f.read()
 
+    def job(self, name):
+        return [line.strip() for line in test_workflows.job("unity.yml", name)]
+
+    def named(self, lines):
+        """The signing secrets that LINES name: GitHub sends a job's runner every secret the job names."""
+        return self.signing.intersection(re.findall(r"secrets\.([A-Za-z0-9_]+)", "\n".join(lines)))
+
     def test_every_secret_is_reported(self):
+        planning, looking = self.job("plan"), self.job("signing_secrets")
         for name in plan.all_secret_names():
-            self.assertIn("HAS_%s: ${{ secrets.%s != '' }}" % (name, name), self.text)
+            if name in plan.UNITY_SECRETS:
+                self.assertIn("HAS_%s: ${{ secrets.%s != '' }}" % (name, name), planning)
+            else:
+                self.assertIn("%s: ${{ secrets.%s != '' }}" % (name, name), looking)
+                self.assertIn("HAS_%s: ${{ needs.signing_secrets.outputs.%s }}" % (name, name), planning)
+
+    def test_only_a_signing_run_names_a_signing_secret(self):
+        self.assertEqual(set(), self.named(self.job("plan")))
+        for name in test_workflows.job_names("unity.yml"):
+            if name not in ("signing_secrets", "build"):
+                self.assertEqual(set(), self.named(self.job(name)), name)
+        looking = self.job("signing_secrets")
+        self.assertIn("if: ${{ inputs.sign }}", looking)
+        self.assertEqual(self.signing, self.named(looking))
+        for line in looking:
+            if self.named([line]):
+                self.assertRegex(line, r"^([A-Z0-9_]+): \$\{\{ secrets\.\1 != '' \}\}$")
+        # It runs nothing from the repository, and hands on only those true or false answers.
+        self.assertEqual([], [l for l in looking if "uses:" in l or "tools/" in l])
+        self.assertIn("permissions: {}", looking)
+
+    def test_no_job_names_every_secret(self):
+        for name in ("unity.yml", "unity-leg.yml"):
+            with open(os.path.join(ROOT, ".github", "workflows", name), encoding="utf-8") as f:
+                text = f.read()
+            for whole in ("toJSON(secrets", "secrets[", "secrets: inherit"):
+                self.assertNotIn(whole, text, name)
 
     def test_signing_secrets_are_gated_on_the_leg(self):
-        signing = {n for n in plan.all_secret_names() if n not in plan.UNITY_SECRETS}
         uses = 0
         for line in self.text.splitlines():
-            if "!= ''" in line or not signing.intersection(re.findall(r"secrets\.([A-Z0-9_]+)", line)):
+            if "!= ''" in line or not self.named([line]):
                 continue
             uses += 1
             self.assertRegex(line, r": \$\{\{ matrix\.sign && ", line)

@@ -429,6 +429,22 @@ namespace Companion.Apps.Compass.Tests
         }
 
         [Test]
+        public void AMemoryNoRequestReaches_IsNamedInTheFeed()
+        {
+            // As on the Quest on 2026-12-05: the CI Portal listed a Private VPN Memory under a public name with no DNS record.
+            MemoryConnection memory = Signed(new Tokens { Current = "token-1" });
+            _memoryServer.AcceptsToken = token => token == "token-1";
+            var noSuchHost = new HttpReply { Status = 0, Error = "Cannot resolve destination host" };
+            foreach (string operation in new[] { "CompanionCompassPlaces", "CompanionCompassPins", "CompanionCompassPinsSearch" })
+                _memoryServer.Override[operation] = noSuchHost;
+            var feed = new PlaceFeed { UseWikipedia = false, UseOverpass = false, RadiusM = 1000, Memory = memory };
+
+            Done(feed.RefreshAsync(Here));
+
+            Assert.AreEqual("Memories failed (CI-Server at memory.example.org: Cannot resolve destination host)", feed.DescribeShort());
+        }
+
+        [Test]
         public void OtherCredentials_DoNotShowWhatTheSignInRead()
         {
             MemoryConnection memory = Signed(new Tokens { Current = "token-1" });

@@ -99,19 +99,21 @@ namespace Companion.Geo.Unity
             return SendAsync(request, cancel, headers, binary);
         }
 
+        /// <summary>A POST, given up after <paramref name="timeoutSeconds"/> (<see cref="TimeoutSeconds"/> when 0 or less).</summary>
         public static Task<WebReply> PostAsync(string absoluteUrl, string body, string contentType, CancellationToken cancel = default,
-            IReadOnlyDictionary<string, string> headers = null)
+            IReadOnlyDictionary<string, string> headers = null, int timeoutSeconds = 0)
         {
             EndpointCheck check = Check(absoluteUrl, "geo", out string pathAndQuery);
             if (!check.IsUsable) return Task.FromResult(new WebReply(0, null, "refused by the transport policy: " + check));
             string url = HttpsRequests.UrlFor(check, pathAndQuery);
             byte[] bytes = Encoding.UTF8.GetBytes(body ?? string.Empty);
-            if (TransportForTests != null) return SendForTestsAsync("POST", url, bytes, contentType, headers, false, cancel);
+            int timeout = timeoutSeconds > 0 ? timeoutSeconds : TimeoutSeconds;
+            if (TransportForTests != null) return SendForTestsAsync("POST", url, bytes, contentType, headers, false, cancel, timeout);
             var request = new UnityWebRequest(url, UnityWebRequest.kHttpVerbPOST)
             {
                 uploadHandler = new UploadHandlerRaw(bytes),
                 downloadHandler = new DownloadHandlerBuffer(),
-                timeout = TimeoutSeconds,
+                timeout = timeout,
             };
             request.SetRequestHeader("Content-Type", contentType);
             return SendAsync(request, cancel, headers);
@@ -163,9 +165,9 @@ namespace Companion.Geo.Unity
         }
 
         private static async Task<WebReply> SendForTestsAsync(string method, string url, byte[] body, string contentType,
-            IReadOnlyDictionary<string, string> headers, bool binary, CancellationToken cancel)
+            IReadOnlyDictionary<string, string> headers, bool binary, CancellationToken cancel, int timeoutSeconds = TimeoutSeconds)
         {
-            var call = new HttpCall { Method = method, Url = url, Body = body, TimeoutSeconds = TimeoutSeconds };
+            var call = new HttpCall { Method = method, Url = url, Body = body, TimeoutSeconds = timeoutSeconds };
             call.Headers["User-Agent"] = UserAgent;
             if (contentType != null) call.Headers["Content-Type"] = contentType;
             if (headers != null)

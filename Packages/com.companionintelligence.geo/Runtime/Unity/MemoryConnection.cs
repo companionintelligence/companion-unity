@@ -193,11 +193,24 @@ namespace Companion.Geo.Unity
         private MemoriesResult Read(WebReply reply, Func<string, string, MemoriesResult> parse)
         {
             if (reply.Body == null)
-                return new MemoriesResult(null, 0, false, "CI-Server: " + reply.Describe(), reply.Status == 401 ? "UNAUTHENTICATED" : null);
+                return new MemoriesResult(null, 0, false, NoAnswer(reply), reply.Status == 401 ? "UNAUTHENTICATED" : null);
             MemoriesResult result = parse(reply.Body, ServerUrl);
             if (!reply.Ok && result.Places.Count == 0 && result.ErrorCode == null)
-                result = new MemoriesResult(null, 0, false, "CI-Server: " + reply.Describe(), reply.Status == 401 ? "UNAUTHENTICATED" : null);
+                result = new MemoriesResult(null, 0, false, NoAnswer(reply), reply.Status == 401 ? "UNAUTHENTICATED" : null);
             return result;
+        }
+
+        /// <summary>
+        /// Why a call has nothing to read, for the status line: "CI-Server: HTTP 502", or, when the request reached no
+        /// server, the address it was sent to. "CI-Server: Cannot resolve destination host" alone left out which name has no
+        /// DNS record, and on 2026-12-05 that name was the whole story: the CI Portal listed a Private VPN Memory under a
+        /// public name that was never published.
+        /// </summary>
+        private string NoAnswer(WebReply reply)
+        {
+            if (reply.NetworkError == null || !Uri.TryCreate(ServerUrl ?? string.Empty, UriKind.Absolute, out Uri server))
+                return "CI-Server: " + reply.Describe();
+            return "CI-Server at " + server.Authority + ": " + reply.NetworkError;
         }
 
         private void SetStatus(MemoriesResult result) =>
@@ -211,7 +224,7 @@ namespace Companion.Geo.Unity
         public async Task<(bool found, GeoPoint point, DateTime endUtc, string error)> LatestPositionAsync(DateTime sinceUtc, CancellationToken cancel = default)
         {
             WebReply reply = await GraphqlAsync(CiServerMemories.BuildLatestPositionRequest(sinceUtc), cancel);
-            if (reply.Body == null) return (false, default, default, "CI-Server: " + reply.Describe());
+            if (reply.Body == null) return (false, default, default, NoAnswer(reply));
             bool found = CiServerMemories.TryParseLatestPosition(reply.Body, out GeoPoint point, out DateTime end, out _, out string error);
             Status = error == null ? "connected" : "refused: " + error;
             return (found, point, end, error);

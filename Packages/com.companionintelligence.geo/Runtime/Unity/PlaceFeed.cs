@@ -13,13 +13,15 @@ namespace Companion.Geo.Unity
     /// user's own CI-Server memories. Each source, and each Overpass part, keeps its last good answer when a refresh
     /// fails, as Compass does, so one busy server never blanks the world; so do the memories' places and pins, asked for
     /// apart (one may be refused while the other is not) and reported as one source, "Memories". Overpass gets at most two
-    /// queries in flight and Compass's backoff when it is busy.
+    /// queries in flight, each asked of its servers in turn until one answers, and Compass's backoff when none does.
     /// </summary>
     public sealed class PlaceFeed
     {
         private readonly Dictionary<string, List<Place>> _lastGood = new Dictionary<string, List<Place>>();
         private readonly Dictionary<string, string> _status = new Dictionary<string, string>();
         private readonly OverpassBackoff _backoff = new OverpassBackoff();
+        // The Overpass server that answered last: asked first, so a server that is down costs its timeout once, not per query.
+        private int _overpassServer;
         private int _memoryGeneration = -1;
         private Task _refresh;
         // The refresh owed to settings changed while another ran, and where it is centred.
@@ -48,6 +50,9 @@ namespace Companion.Geo.Unity
 
         /// <summary>The OpenStreetMap parts to ask for (all three unless a filter says otherwise).</summary>
         public IReadOnlyCollection<Overpass.Part> OverpassParts { get; set; } = Overpass.Parts;
+
+        /// <summary>The Overpass servers to ask, in turn (<see cref="Overpass.Servers"/> unless set, as tests do).</summary>
+        public IReadOnlyList<string> OverpassServers { get; set; } = Overpass.Servers;
 
         /// <summary>Where the last refresh was centred.</summary>
         public GeoPoint? LastCentre { get; private set; }
@@ -256,27 +261,59 @@ namespace Companion.Geo.Unity
                     Overpass.Part part = queue.Dequeue();
                     string key = "OpenStreetMap " + part.ToString().ToLowerInvariant();
                     string query = Overpass.BuildQuery(part, centre.LatitudeDeg, centre.LongitudeDeg, RadiusM);
-                    WebReply reply = await GeoWeb.PostAsync(Overpass.Endpoint, query, "text/plain; charset=utf-8", cancel);
-                    if (!reply.Ok)
-                    {
-                        failed++;
-                        if (reply.NetworkError != null || Overpass.IsBusyStatus(reply.Status)) busy = true;
-                        Keep(key, reply.Describe());
-                        continue;
-                    }
-                    PlaceResult result = Overpass.Parse(reply.Body);
-                    if (!result.Ok)
-                    {
-                        failed++;
-                        busy = true;
-                        Keep(key, result.Error);
-                    }
-                    else
+                    (PlaceResult result, bool unanswered) = await AskOverpassAsync(query, cancel);
+                    if (result.Ok)
                     {
                         Store(key, result.Places);
+                        continue;
                     }
+                    failed++;
+                    if (unanswered) busy = true;
+                    Keep(key, result.Error);
                 }
             }
+        }
+
+        /// <summary>
+        /// One part's query, asked of <see cref="OverpassServers"/> in turn from the one that answered last until one answers
+        /// with places. A server that gives no answer, says it is busy, fails (5xx) or answers with nothing to read hands the
+        /// query on to the next. Any other refusal (a 400, for the query itself) would be the same everywhere, so it is not
+        /// asked again. <c>unanswered</c> is true when no server answered, which is when the feed backs off.
+        /// </summary>
+        private async Task<(PlaceResult result, bool unanswered)> AskOverpassAsync(string query, CancellationToken cancel)
+        {
+            IReadOnlyList<string> servers = OverpassServers != null && OverpassServers.Count > 0 ? OverpassServers : Overpass.Servers;
+            int first = _overpassServer < servers.Count ? _overpassServer : 0;
+            var failures = new List<string>();
+            for (int i = 0; i < servers.Count && !cancel.IsCancellationRequested; i++)
+            {
+                int server = (first + i) % servers.Count;
+                WebReply reply = await GeoWeb.PostAsync(servers[server], query, "text/plain; charset=utf-8", cancel,
+                    timeoutSeconds: Overpass.TimeoutSeconds);
+                if (reply.Ok)
+                {
+                    PlaceResult result = Overpass.Parse(reply.Body);
+                    if (result.Ok)
+                    {
+                        _overpassServer = server;
+                        return (result, false);
+                    }
+                    failures.Add(result.Error);
+                    continue;
+                }
+                if (reply.NetworkError == null && !Overpass.IsBusyStatus(reply.Status) && reply.Status < 500)
+                    return (PlaceResult.Failed(reply.Describe()), false);
+                failures.Add(reply.Describe());
+            }
+            return (PlaceResult.Failed(NoServerAnswered(failures, servers.Count)), true);
+        }
+
+        /// <summary>"Request timeout" from one server; "no server answered: Request timeout; HTTP 504" from several.</summary>
+        private static string NoServerAnswered(List<string> failures, int servers)
+        {
+            if (failures.Count == 0) return "cancelled";
+            string why = string.Join("; ", failures.Distinct());
+            return servers > 1 ? "no server answered: " + why : why;
         }
 
         /// <summary>The source the user's memories are reported as.</summary>

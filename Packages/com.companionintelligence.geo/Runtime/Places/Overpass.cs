@@ -12,9 +12,26 @@ namespace Companion.Geo.Places
     /// </summary>
     public static class Overpass
     {
-        public const string Endpoint = "https://overpass-api.de/api/interpreter";
+        /// <summary>
+        /// The Overpass servers asked, in this order: overpass-api.de's two. FOSSGIS runs that name as two servers (lz4 and
+        /// z), and the name alone sends each query to either one. On 2026-12-05 z gave no answer and lz4 answered in 30
+        /// seconds, so half of Compass's queries went to the server that was down, and the other half gave up at 30 seconds.
+        /// Naming both lets a query one of them can't answer go to the other. They are the operator the name always reached,
+        /// so the user's location goes nowhere new.
+        /// </summary>
+        public static readonly IReadOnlyList<string> Servers = new[]
+        {
+            "https://lz4.overpass-api.de/api/interpreter",
+            "https://z.overpass-api.de/api/interpreter",
+        };
 
-        /// <summary>overpass-api.de runs two queries at a time for one address and refuses a third with a 429.</summary>
+        /// <summary>
+        /// How long to wait for a server's answer. A query runs for up to its own <c>[timeout:25]</c>, and may first wait
+        /// for a free slot: 30 seconds gave up on a busy server that answered in 30.
+        /// </summary>
+        public const int TimeoutSeconds = 60;
+
+        /// <summary>An Overpass server runs two queries at a time for one address and refuses a third with a 429.</summary>
         public const int MaxQueriesInFlight = 2;
 
         public enum Part

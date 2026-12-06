@@ -1,5 +1,5 @@
 # Unity tests and builds for companion-unity. Manual only (workflow_dispatch): Unity needs a licence secret, and the
-# builds are heavy. Nothing runs on push or pull request.
+# builds are heavy. This workflow does not run on push or pull request.
 #
 # Secrets: UNITY_LICENSE (the .ulf contents) or UNITY_SERIAL, plus UNITY_EMAIL and UNITY_PASSWORD (GameCI's
 # activation). The owner decides whether and where this runs.

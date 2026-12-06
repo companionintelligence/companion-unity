@@ -468,9 +468,11 @@ namespace Companion.Apps.Compass.Tests
 
             Assert.AreEqual(PortalAccountPage.Title, screen.Title);
             Assert.AreEqual(new[] { "Portal address", "Back" }, Labels(screen));
-            StringAssert.StartsWith("No CI Portal address is set.", screen.Body);
-            StringAssert.Contains("portalUrl", screen.Body);
+            StringAssert.StartsWith("No CI Portal address is set.\n", screen.Body);
+            StringAssert.Contains("Press Portal address to type one, such as hub.ci.computer.", screen.Body);
+            StringAssert.DoesNotContain("portalUrl", screen.Body, "a launch argument is for developers, not on the page");
             Assert.IsNull(screen.Picture);
+            Assert.IsNull(screen.Lead);
             Assert.AreEqual(0, _portalServer.Requests.Count, "nothing is sent");
             Press(screen, "Portal address");
             Assert.AreEqual(1, typed);
@@ -491,9 +493,11 @@ namespace Companion.Apps.Compass.Tests
 
             Assert.AreEqual(PortalAccountPage.Title, screen.Title);
             Assert.AreEqual(new[] { "New code", "Open link", "Cancel" }, Labels(screen));
-            StringAssert.Contains("WDJB-MJHT", screen.Body);
-            StringAssert.Contains("\nportal.example.org/device\n", screen.Body, "the address as it is typed, on a line of its own");
-            StringAssert.Contains("Pick your Memory", screen.Body);
+            Assert.AreEqual("WDJB-MJHT", screen.Lead, "the code, grouped, in large type above the text");
+            StringAssert.DoesNotContain("WDJB-MJHT", screen.Body, "said once");
+            StringAssert.StartsWith("On your phone or computer, open\nportal.example.org/device\nand enter the code above.\nIt expires in ", screen.Body,
+                "the address as it is typed, on a line of its own");
+            StringAssert.Contains("which Memory to read", screen.Body);
             StringAssert.DoesNotContain("CI Portal:", screen.Body, "the address above is the Portal's");
             StringAssert.DoesNotContain("Purpose.", screen.Body);
             Assert.IsNotNull(screen.Picture, "the QR code of the address with the code in it");
@@ -516,6 +520,7 @@ namespace Companion.Apps.Compass.Tests
             StringAssert.DoesNotContain("Purpose.", screen.Body, "the Memory line says what the sign-in reads");
             Assert.IsNull(screen.Picture, "the code's QR goes once signed in");
             Assert.IsNull(screen.Caption);
+            Assert.IsNull(screen.Lead, "and so does the code");
             foreach (string secret in _portalServer.Secrets) StringAssert.DoesNotContain(secret, screen.Body);
 
             Press(screen, "Sign out");
@@ -530,7 +535,7 @@ namespace Companion.Apps.Compass.Tests
             Assert.AreEqual(shown, PortalAccountPage.AsTyped(address));
 
         [Test]
-        public void ThePage_OnAHeadset_HasNoOpenLink()
+        public void ThePage_OnAHeadset_LeadsWithTheCode_WithNoQrCodeOrOpenLink()
         {
             CompassPortal portal = MakePortal();
             PortalAccountPage page = Page(portal, false);
@@ -540,6 +545,54 @@ namespace Companion.Apps.Compass.Tests
 
             Assert.AreEqual(new[] { "New code", "Cancel" }, Labels(screen));
             StringAssert.DoesNotContain("Open link", screen.Body);
+            Assert.AreEqual("WDJB-MJHT", screen.Lead);
+            Assert.IsNull(page.Qr, "no phone's camera sees inside a headset");
+            Assert.IsNull(screen.Picture);
+            Assert.IsFalse(screen.PictureLarge, "no room kept for one");
+            Assert.IsNull(screen.Caption, "no line asking to scan it");
+            StringAssert.Contains("\nportal.example.org/device\n", screen.Body, "the address to type");
+        }
+
+        [Test]
+        public void ThePage_WithAnAddressItCantUse_SaysWhy()
+        {
+            CompassPortal portal = MakePortal("http://portal.example.org");
+            PortalAccountPage page = Page(portal, false);
+
+            CompassUi.Screen screen = page.Build();
+
+            Assert.AreEqual(new[] { "Portal address", "Back" }, Labels(screen));
+            Assert.IsNotEmpty(portal.Address.Message);
+            StringAssert.StartsWith("The CI Portal address can't be used.\n" + portal.Address.Message + "\n", screen.Body);
+            StringAssert.EndsWith("Press Portal address to type one, such as hub.ci.computer.", screen.Body,
+                "why, rather than what signing in is for: both ran past the panel");
+            Assert.IsNull(screen.Lead);
+            Assert.AreEqual(0, _portalServer.Requests.Count, "nothing is sent");
+        }
+
+        [Test]
+        public void ThePublicPortal_IsTheAddress_WhenTheAppsOwnNamesNone()
+        {
+            ServiceEndpoints none = CompassApp.WithPublicPortal(null);
+            ServiceEndpoints asset = ServiceEndpoints.CreateEmpty();
+            asset.devCleartextHosts.Add("192.168.1.20");
+            ServiceEndpoints blank = CompassApp.WithPublicPortal(asset);
+            ServiceEndpoints named = ServiceEndpoints.CreateEmpty();
+            named.SetAssetValue(CompanionService.Portal, "https://portal.example.org");
+            ServiceEndpoints kept = CompassApp.WithPublicPortal(named);
+            try
+            {
+                Assert.AreEqual(CompassPortal.PublicAddress, none.AssetValue(CompanionService.Portal));
+                Assert.AreEqual(CompassPortal.PublicAddress, blank.AssetValue(CompanionService.Portal));
+                Assert.AreEqual(new[] { "192.168.1.20" }, blank.devCleartextHosts.ToArray(), "the rest of the asset comes along");
+                Assert.AreEqual(string.Empty, asset.AssetValue(CompanionService.Portal), "the asset itself is not changed");
+                Assert.AreEqual("https://portal.example.org", kept.AssetValue(CompanionService.Portal), "an app's own Portal wins");
+                Assert.AreEqual("https://hub.ci.computer", CompassPortal.PublicAddress, "core's CompanionAccount uses this one too");
+            }
+            finally
+            {
+                foreach (ServiceEndpoints each in new[] { none, asset, blank, named, kept }) UnityEngine.Object.DestroyImmediate(each);
+            }
         }
 
         [Test]

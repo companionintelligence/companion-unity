@@ -17,7 +17,7 @@ namespace Companion.Apps.Compass.Tests.PlayMode
 {
     /// <summary>
     /// Compass's Settings > Companion Account (a CI Portal sign-in, <see cref="PortalAccountPage"/>) on a Quest rig, pressed
-    /// with a controller's ray: the code and its QR code, a new code, the approval, the Memory the sign-in found through the
+    /// with a controller's ray: the code in large type (no QR code in a headset), a new code, the approval, the Memory the sign-in found through the
     /// Portal and reads with its token, and sign-out. Compass starts with its place sources off and no position (the Editor
     /// has no location), so little but the sign-in is fetched. The Portal (core's <see cref="FakePortal"/>, with the
     /// person's list of Memories), the Memory (<see cref="FakeMemoryServer"/>) and the settings are in memory, so nothing
@@ -70,7 +70,7 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             base.TearDown();
         }
 
-        /// Compass on the Quest rig, with the CI Portal's address as typed in a setting (none: no address at all).
+        /// Compass on the Quest rig, with the CI Portal's address as typed in a setting (none: the public Portal's).
         private IEnumerator StartCompass(string portal)
         {
             if (portal != null) _settings.SetString(ServiceEndpoints.PrefsKey(CompanionService.Portal), portal);
@@ -82,14 +82,13 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             _compass.endpoints = ServiceEndpoints.CreateEmpty();
             _app = _root.AddComponent<CompassApp>();
             _app.settings = _compass;
-            yield return Until(() => Find("Settings") != null && _app.Portal != null && PortalResolved(portal != null),
-                               5f, "Compass's home screen and its CI Portal address");
+            yield return Until(() => Find("Settings") != null && _app.Portal != null && PortalResolved(), 5f, "Compass's home screen and its CI Portal address");
             yield return null; // the panel places itself in front of the viewer in LateUpdate
         }
 
-        /// The Portal's address has been looked up (a coroutine reads the build's file first): usable, or none set.
-        private bool PortalResolved(bool expected) =>
-            expected ? _app.Portal.HasAddress : _app.Portal.Address.Status == EndpointStatus.NotConfigured;
+        /// The Portal's address has been looked up (a coroutine reads the build's file first), usable or not: until then it
+        /// is the sign-in's empty one, which came from nowhere.
+        private bool PortalResolved() => _app.Portal.Address.Source != null;
 
         private static IEnumerator Until(Func<bool> condition, float seconds, string what)
         {
@@ -121,6 +120,17 @@ namespace Companion.Apps.Compass.Tests.PlayMode
 
         private string Title => _app.Ui.Panel.Title.text;
         private string Body => _app.Ui.Panel.Body.text;
+        private Text Lead => _app.Ui.Lead;
+
+        private static float Top(RectTransform rect) => Corners(rect)[1].y;
+        private static float Bottom(RectTransform rect) => Corners(rect)[0].y;
+
+        private static Vector3[] Corners(RectTransform rect)
+        {
+            var corners = new Vector3[4];
+            rect.GetWorldCorners(corners);
+            return corners;
+        }
 
         private string KeptToken()
         {
@@ -142,15 +152,19 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             yield return Press(controller, "Companion Account");
             Assert.AreEqual(PortalAccountPage.Title, Title);
             Assert.IsTrue(_app.AccountPage.IsShowing);
-            StringAssert.Contains("WDJB-MJHT", Body, "the code, grouped");
-            StringAssert.Contains("\nportal.example.org/device\n", Body, "the address as it is typed");
-            Assert.IsNotNull(_app.AccountPage.Qr, "the QR code of the address with the code in it");
-            Assert.AreSame(_app.AccountPage.Qr, _app.Ui.Picture.texture);
+            Assert.AreEqual("WDJB-MJHT", Lead.text, "the code, grouped, in large type");
+            Assert.IsTrue(Lead.gameObject.activeInHierarchy);
+            Assert.Greater(Lead.fontSize, 2 * _app.Ui.Panel.Body.fontSize, "more than twice the body's size");
+            Assert.GreaterOrEqual(Bottom(Lead.rectTransform), Top(_app.Ui.Panel.Body.rectTransform) - 0.0001f, "above the text that says where to enter it");
+            StringAssert.DoesNotContain("WDJB-MJHT", Body, "said once, in large type");
+            StringAssert.Contains("\nportal.example.org/device\n", Body, "the address as it is typed, on a line of its own");
+            Assert.IsNull(_app.AccountPage.Qr, "no QR code: no phone's camera sees inside a headset");
+            Assert.IsNull(_app.Ui.Picture.texture);
             Assert.IsNull(Find("Open link"), "a headset opens no browser: the person approves on their phone");
             StringAssert.Contains("\"client_id\":\"companion-unity-compass\"", _portal.To(PortalSignIn.CodePath).Single().Body);
 
             yield return Press(controller, "New code");
-            StringAssert.Contains("BCDF-GHJK", Body);
+            Assert.AreEqual("BCDF-GHJK", Lead.text, "the new code replaces the old one");
 
             _portal.Approve();
             yield return Until(() => _app.Portal.SignedIn && _app.Portal.State == CompassPortal.MemoryState.Found, 5f, "the approved sign-in and its Memory");
@@ -161,6 +175,7 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             StringAssert.Contains("Signed in as Someone Example (someone@example.org).", Body);
             StringAssert.Contains("Your Memory: Office Hub, memory.example.org.", Body);
             Assert.IsNull(_app.AccountPage.Qr, "no code, no QR code");
+            Assert.IsFalse(Lead.gameObject.activeSelf, "no code, no lead line");
             foreach (string secret in _portal.Secrets) StringAssert.DoesNotContain(secret, Body);
 
             // The token reads the history, behind Memory's gateway, with nothing else.
@@ -186,15 +201,37 @@ namespace Companion.Apps.Compass.Tests.PlayMode
         }
 
         [UnityTest]
-        public IEnumerator WithoutAPortalAddress_ThePageAsksForOne_ThenSignsInThere()
+        public IEnumerator WithNoPortalNamed_SignInGoesStraightToACode_OnThePublicPortal()
         {
             yield return StartCompass(null);
+            Assert.AreEqual(CompassPortal.PublicAddress, _app.Portal.Origin, "the public Portal, when nothing names another");
+            Assert.AreEqual(string.Empty, _compass.endpoints.AssetValue(CompanionService.Portal), "the app's own addresses stay as they are");
+            var controller = _driver.AddTouchPlusController(right: true);
+            yield return Press(controller, "Settings");
+            StringAssert.Contains("Companion Account: not signed in", Body);
+
+            yield return Press(controller, "Companion Account");
+            Assert.AreEqual(PortalAccountPage.Title, Title);
+            Assert.AreEqual("WDJB-MJHT", Lead.text, "a code at once, with no address to type first");
+            StringAssert.StartsWith(CompassPortal.PublicAddress + "/", _portal.To(PortalSignIn.CodePath).Single().Url);
+
+            yield return Press(controller, "Cancel");
+            Assert.AreEqual("Settings", Title);
+        }
+
+        [UnityTest]
+        public IEnumerator WithAnAddressItCantUse_ThePageAsksForOne_ThenSignsInThere()
+        {
+            // Plain http to a host off the local network: refused by every build.
+            yield return StartCompass("http://portal.example.org");
             var controller = _driver.AddTouchPlusController(right: true);
             yield return Press(controller, "Settings");
             StringAssert.Contains("Companion Account: needs a CI Portal address", Body);
 
             yield return Press(controller, "Companion Account");
-            StringAssert.StartsWith("No CI Portal address is set.", Body);
+            StringAssert.StartsWith("The CI Portal address can't be used.\n", Body);
+            StringAssert.Contains("Press Portal address to type one, such as hub.ci.computer.", Body);
+            Assert.IsFalse(Lead.gameObject.activeSelf, "no code");
             Assert.IsNotNull(Find("Portal address"));
             Assert.IsNull(Find("New code"), "no code to ask for");
             Assert.AreEqual(0, _portal.Requests.Count, "nothing is sent");
@@ -204,11 +241,14 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             yield return null;
             Assert.AreEqual(Portal, _settings.GetString(ServiceEndpoints.PrefsKey(CompanionService.Portal)), "kept, with https:// added");
             Assert.AreEqual(PortalAccountPage.Title, Title);
-            StringAssert.Contains("WDJB-MJHT", Body, "a code from the Portal typed");
+            Assert.AreEqual("WDJB-MJHT", Lead.text, "a code from the Portal typed");
 
             yield return Press(controller, "Cancel");
             Assert.AreEqual("Settings", Title);
             StringAssert.Contains("Companion Account: not signed in", Body);
+
+            _app.TypedPortalAddressForTests(string.Empty);
+            Assert.AreEqual(CompassPortal.PublicAddress, _app.Portal.Origin, "a blank address goes back to the public Portal");
         }
     }
 }

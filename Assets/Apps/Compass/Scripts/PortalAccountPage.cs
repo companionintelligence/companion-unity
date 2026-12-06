@@ -10,10 +10,15 @@ namespace Companion.Apps.Compass
 {
     /// <summary>
     /// "Sign in to Companion" in Compass: the CI Portal sign-in (<see cref="CompassPortal"/>) on Compass's own panel, as a
-    /// <see cref="CompassUi.Screen"/>. While a code is shown: the address to open and the code, how long it lasts, the QR
-    /// code of the address with the code in it under them, New code, Open link (on a phone or a computer, which can open the
-    /// Portal's page themselves) and Cancel. Signed in: the account, the Memory Compass reads with it (or why none), Sign
-    /// out and Back. With no Portal address: why, and Portal address to type one.
+    /// <see cref="CompassUi.Screen"/>. While a code is shown: the code in large type at the top (the screen's lead line),
+    /// the address to enter it at and how long it lasts under it, New code and Cancel; on a phone or a computer also Open
+    /// link, which opens the Portal's page there, and the QR code of the address with the code in it. Signed in: the
+    /// account, the Memory Compass reads with it (or why none), Sign out and Back. With no usable Portal address: why, and
+    /// Portal address to type one.
+    /// <para>A headset gets no QR code: what it shows is inside its lenses, where no phone's camera can see it, so the code
+    /// is what a person copies onto their phone, and it is drawn more than twice the body's size to be read at a glance.
+    /// Its room went to the code (Quest 3 screenshots, 2026-12-05: the code was a body line between the address and the
+    /// countdown, the size of every other line).</para>
     /// <para>The panel's text is cut off past <c>CompassUi</c>'s greatest body height (about nine lines), so each state's text
     /// is kept within it, and the QR code is under the text: beside it, the text's column was narrower than a Portal's
     /// address (<c>hub.companionintelligence.com</c> alone).</para>
@@ -38,7 +43,7 @@ namespace Companion.Apps.Compass
         private readonly CompassUi _ui;
         private readonly CompassPortal _portal;
         private readonly string _purpose;
-        private readonly bool _canOpenLinks;
+        private readonly bool _onScreen;
         private readonly Action _closed;
         private readonly Action _typeAddress;
         private Texture2D _qr;
@@ -46,15 +51,18 @@ namespace Companion.Apps.Compass
         private int _shownVersion = -1;
         private string _shownActions;
 
-        /// <param name="canOpenLinks">A phone or a computer: Open link takes the person to the Portal's page in a browser.</param>
+        /// <param name="onScreen">
+        /// A phone or a computer, not a headset: Open link takes the person to the Portal's page in a browser, and the QR code
+        /// shows, as a phone's camera can see this screen.
+        /// </param>
         /// <param name="closed">Back or Cancel was pressed.</param>
         /// <param name="typeAddress">Portal address was pressed: the system keyboard for one.</param>
-        public PortalAccountPage(CompassUi ui, CompassPortal portal, string purpose, bool canOpenLinks, Action closed, Action typeAddress)
+        public PortalAccountPage(CompassUi ui, CompassPortal portal, string purpose, bool onScreen, Action closed, Action typeAddress)
         {
             _ui = ui;
             _portal = portal ?? throw new ArgumentNullException(nameof(portal));
             _purpose = purpose ?? string.Empty;
-            _canOpenLinks = canOpenLinks;
+            _onScreen = onScreen;
             _closed = closed;
             _typeAddress = typeAddress;
         }
@@ -95,6 +103,8 @@ namespace Companion.Apps.Compass
                 Show();
                 return;
             }
+            // A new code with the same buttons: on a headset there is no QR code to change with it, only the lead line.
+            _ui.SetLead(screen.Lead);
             _ui.SetBody(screen.Body);
         }
 
@@ -112,12 +122,13 @@ namespace Companion.Apps.Compass
             DeviceSignIn signIn = _portal.SignIn?.SignIn;
             DeviceSignInState state = State;
             bool code = state == DeviceSignInState.ShowingCode && _portal.HasAddress;
-            // The QR code first: its caption says to scan it only when there is one.
-            ShowQr(code ? signIn.VerificationUriComplete : null);
+            // The QR code first: its caption says to scan it only when there is one. None on a headset, where no camera sees it.
+            ShowQr(code && _onScreen ? signIn.VerificationUriComplete : null);
             var screen = new CompassUi.Screen
             {
                 Title = _portal.SignedIn ? SignedInTitle : Title,
                 TitleIcon = UiIcon.Account,
+                Lead = code ? signIn.GroupedCode : null,
                 Body = Body(),
                 Picture = _qr,
                 PictureLarge = _qr != null,
@@ -141,7 +152,7 @@ namespace Companion.Apps.Compass
             bool underWay = state == DeviceSignInState.Checking || code;
             if (state != DeviceSignInState.Checking && signIn != null && signIn.CanAskForCode)
                 screen.Actions.Add(("New code", () => _portal.SignIn?.SignIn.NewCode()));
-            if (code && _canOpenLinks && !string.IsNullOrEmpty(signIn.VerificationUriComplete))
+            if (code && _onScreen && !string.IsNullOrEmpty(signIn.VerificationUriComplete))
                 screen.Actions.Add(("Open link", () => OpenLink(signIn.VerificationUriComplete)));
             if (!underWay) screen.Actions.Add(("Portal address", () => _typeAddress?.Invoke()));
             screen.Actions.Add((underWay ? "Cancel" : "Back", Close));
@@ -154,25 +165,29 @@ namespace Companion.Apps.Compass
             var lines = new List<string>();
             if (!_portal.HasAddress)
             {
-                lines.Add("No CI Portal address is set.");
-                string why = _portal.Address.Status == Companion.Core.Net.EndpointStatus.NotConfigured ? null : _portal.Address.Message;
-                if (!string.IsNullOrEmpty(why)) lines.Add(why);
-                lines.Add("Press Portal address to type one, or give it at launch (portalUrl).");
-                lines.Add(_purpose);
+                // Compass falls back to the public Portal (CompassApp), so on a device this is an address that can't be used, with
+                // why. One never looked up has no why (and no status but the default's): none is set.
+                bool none = _portal.Address.Status == Companion.Core.Net.EndpointStatus.NotConfigured || string.IsNullOrEmpty(_portal.Address.Message);
+                lines.Add(none ? "No CI Portal address is set." : "The CI Portal address can't be used.");
+                if (!none) lines.Add(_portal.Address.Message);
+                lines.Add("Press Portal address to type one, such as " + AsTyped(CompassPortal.PublicAddress) + ".");
+                // Why it can't be used, rather than what signing in is for: both ran past the panel's text (two lines over).
+                if (none) lines.Add(_purpose);
                 return Join(lines);
             }
             DeviceSignIn signIn = _portal.SignIn.SignIn;
             switch (signIn.State)
             {
                 case DeviceSignInState.ShowingCode:
-                    // The address is the Portal's own: no "CI Portal" line under it.
-                    lines.Add("Open this address on your phone or computer and enter the code:");
+                    // The code is the lead line above this text (Build). The address is the Portal's own, on a line of its own
+                    // (one person types it), with no "CI Portal" line under it. Each line fits the panel's width at the body's size.
+                    lines.Add("On your phone or computer, open");
                     lines.Add(AsTyped(signIn.VerificationUri));
-                    lines.Add(signIn.GroupedCode);
-                    lines.Add("Expires in " + (signIn.SecondsLeft / 60).ToString(CultureInfo.InvariantCulture) + ":" +
-                              (signIn.SecondsLeft % 60).ToString("00", CultureInfo.InvariantCulture));
-                    if (_canOpenLinks) lines.Add("Or press Open link to approve it here.");
-                    lines.Add("Pick your Memory on the Portal's page: Compass reads it with this sign-in.");
+                    lines.Add("and enter the code above.");
+                    lines.Add("It expires in " + (signIn.SecondsLeft / 60).ToString(CultureInfo.InvariantCulture) + ":" +
+                              (signIn.SecondsLeft % 60).ToString("00", CultureInfo.InvariantCulture) + ".");
+                    if (_onScreen) lines.Add("Or press Open link to approve it here.");
+                    lines.Add("That page then asks which Memory to read.");
                     // The sign-in's own "Approve this code on your phone." says again what the first line does, and its
                     // line pushed the page's last one off a phone's panel: only a problem shows.
                     if (signIn.Problem != DeviceSignInProblem.None) lines.Add(signIn.Message);

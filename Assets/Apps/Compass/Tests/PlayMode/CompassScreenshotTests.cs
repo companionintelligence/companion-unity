@@ -256,9 +256,9 @@ namespace Companion.Apps.Compass.Tests.PlayMode
         }
 
         /// <summary>
-        /// Settings > Companion Account from no CI Portal address to the Memory read with the sign-in: the page asking for
-        /// an address, the code and its QR code, signed in for a Memory the Portal does not list (Find my Memory), signed in
-        /// with it found, and Settings after.
+        /// Settings > Companion Account on the public CI Portal to the Memory read with the sign-in: the code at once (with
+        /// its QR code on a phone, none in a headset), signed in for a Memory the Portal does not list (Find my Memory), signed
+        /// in with it found, Settings after, and the page for a typed address Compass can't use.
         /// </summary>
         private IEnumerator WalkTheAccountPages(string device, Func<string, string, IEnumerator> capture)
         {
@@ -271,11 +271,8 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             yield return Press("Settings");
             yield return Shot("27-settings-not-signed-in");
             yield return Press("Companion Account");
-            yield return Shot("28-account-no-portal-address");
-
-            _app.TypedPortalAddressForTests("portal.example.org");
-            yield return Until(() => _app.AccountPage.Qr != null, 5f, "the code and its QR code");
-            yield return Shot("29-account-code-and-qr");
+            yield return Until(() => _app.Ui.Lead.text.Length > 0 && (device != "phone" || _app.AccountPage.Qr != null), 5f, "the code");
+            yield return Shot("28-account-code");
 
             _portal.Approve();
             yield return Until(() => _app.Portal.SignedIn && _app.Portal.State == CompassPortal.MemoryState.Failed, 5f, "the sign-in, its Memory not listed");
@@ -288,6 +285,12 @@ namespace Companion.Apps.Compass.Tests.PlayMode
 
             yield return Press("Back");
             yield return Shot("32-settings-signed-in");
+
+            // Plain http to a host off the local network, which every build refuses.
+            _app.TypedPortalAddressForTests("http://portal.example.org");
+            yield return Press("Companion Account");
+            yield return Until(() => _app.Ui.Panel.Body.text.StartsWith("The CI Portal address can't be used.", StringComparison.Ordinal), 5f, "the refused address");
+            yield return Shot("33-account-address-cant-be-used");
         }
 
         /// <summary>
@@ -300,17 +303,24 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             Assert.LessOrEqual(body.preferredHeight, body.rectTransform.rect.height + 1f, name + " on " + device + ": the text is cut off:\n" + body.text);
         }
 
-        /// <summary>Compass with no CI Portal address and no Memory yet: the Portal is core's, with the person's Memories.</summary>
+        /// <summary>
+        /// Compass with no CI Portal named, so the public one, and no Memory yet: the Portal is core's, with the person's
+        /// Memories, and its page at the public Portal's address.
+        /// </summary>
         private IEnumerator StartCompassSignedOut(CompanionDevice device)
         {
             // The Portal's clock is the wall clock, as the sign-in's is, so the tokens' iat and exp are real times.
-            _portal = new FakePortal { Interval = 1, PickedMemory = "dev-2", Clock = () => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() };
+            _portal = new FakePortal
+            {
+                Interval = 1, PickedMemory = "dev-2", Clock = () => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                VerificationUri = CompassPortal.PublicAddress + "/device",
+            };
             _portalLists = new PortalWithMemories(_portal) { ListsTheMemory = false };
             CompassApp.PortalTransportForTests = _portalLists;
             CompassApp.PortalSettingsForTests = _settings;
             _server.AcceptsToken = token => token == _portal.LastAccessToken;
             yield return StartCompass(device, memoryAddress: false);
-            yield return Until(() => _app.Portal.Address.Status == EndpointStatus.NotConfigured, 5f, "no CI Portal address");
+            yield return Until(() => _app.Portal.Origin == CompassPortal.PublicAddress, 5f, "the public CI Portal");
         }
 
         private IEnumerator CaptureShown(string device, string name) =>

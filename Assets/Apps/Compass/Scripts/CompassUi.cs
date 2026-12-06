@@ -45,6 +45,12 @@ namespace Companion.Apps.Compass
 
             /// <summary>The icon before the title (the account page's); none by default.</summary>
             public UiIcon TitleIcon = UiIcon.None;
+
+            /// <summary>
+            /// A line in large type at the top of the content, above the body: what the person copies onto another device,
+            /// such as a sign-in code read through a headset's lenses. None by default.
+            /// </summary>
+            public string Lead;
         }
 
         /// <summary>The panel's size with nothing that needs more room; a long list or body makes it taller, never narrower.</summary>
@@ -71,9 +77,18 @@ namespace Companion.Apps.Compass
         public const float LargePictureMaxMm = 300f;
         private const float CaptionHeight = 40f;
 
+        /// <summary>
+        /// The lead line's type: more than twice the body's 24, so a sign-in code reads at a glance from 1.1 m. It shrinks to
+        /// as little as <see cref="LeadMinFontSize"/> to fit the panel's width, and its band is <see cref="LeadHeight"/> tall.
+        /// </summary>
+        public const int LeadFontSize = 56;
+        public const int LeadMinFontSize = 28;
+        private const float LeadHeight = 72f;
+
         private readonly WorldPanel _panel;
         private readonly RectTransform _list;
         private readonly RectTransform _actions;
+        private readonly Text _lead;
         private readonly Text _status;
         private readonly GameObject _reticle;
         private readonly Image _pictureFrame;
@@ -99,18 +114,22 @@ namespace Companion.Apps.Compass
         /// <summary>The status line under the body.</summary>
         public Text Status => _status;
 
+        /// <summary>The lead line above the body (<see cref="Screen.Lead"/>); inactive on a screen without one.</summary>
+        public Text Lead => _lead;
+
         /// <summary>
         /// Counts the screens shown. Something that finishes loading after its screen was shown (a photo, a page of
         /// history) updates the panel only while this is still what it was then.
         /// </summary>
         public int ScreenVersion { get; private set; }
 
-        private CompassUi(WorldPanel panel, RectTransform list, RectTransform actions, Text status, GameObject reticle, Image pictureFrame,
-            RawImage picture, Text caption)
+        private CompassUi(WorldPanel panel, RectTransform list, RectTransform actions, Text lead, Text status, GameObject reticle,
+            Image pictureFrame, RawImage picture, Text caption)
         {
             _panel = panel;
             _list = list;
             _actions = actions;
+            _lead = lead;
             _status = status;
             _reticle = reticle;
             _pictureFrame = pictureFrame;
@@ -129,6 +148,14 @@ namespace Companion.Apps.Compass
             panel.Body.fontSize = 24;
 
             Text status = WorldUi.AddText(panel.Content, "Status", string.Empty, 17, panel.Theme.Body);
+
+            // The lead line: large, bold and centred, in the title's colour (the lightest on the panel). Best fit shrinks a
+            // long one rather than wrapping it onto a second line its band has no room for.
+            Text lead = WorldUi.AddText(panel.Content, "Lead", string.Empty, LeadFontSize, panel.Theme.Title, TextAnchor.MiddleCenter, FontStyle.Bold);
+            lead.resizeTextForBestFit = true;
+            lead.resizeTextMinSize = LeadMinFontSize;
+            lead.resizeTextMaxSize = LeadFontSize;
+            lead.gameObject.SetActive(false);
 
             var list = new GameObject("List", typeof(RectTransform), typeof(GridLayoutGroup)).GetComponent<RectTransform>();
             list.SetParent(panel.Content, false);
@@ -171,7 +198,7 @@ namespace Companion.Apps.Compass
                 }
             }
 
-            var ui = new CompassUi(panel, list, actions, status, CreateReticle(viewer, panel.Theme), frame, picture, caption);
+            var ui = new CompassUi(panel, list, actions, lead, status, CreateReticle(viewer, panel.Theme), frame, picture, caption);
             ui.LayOut();
             return ui;
         }
@@ -184,6 +211,7 @@ namespace Companion.Apps.Compass
             _panel.SetTitleIcon(screen.TitleIcon);
             _panel.Title.text = screen.Title;
             _panel.Body.text = screen.Body ?? string.Empty;
+            _lead.text = screen.Lead ?? string.Empty;
             Fill(_list, screen.List, 18, screen.Checked);
             Fill(_actions, screen.Actions, 22, null);
             _rows = (screen.List.Count + 1) / 2;
@@ -217,11 +245,20 @@ namespace Companion.Apps.Compass
             LayOut();
         }
 
+        /// <summary>Changes the lead line alone (a new sign-in code), leaving the buttons as they are.</summary>
+        public void SetLead(string text)
+        {
+            string value = text ?? string.Empty;
+            if (_lead.text == value) return;
+            _lead.text = value;
+            LayOut();
+        }
+
         /// <summary>
         /// Stacks the screen's parts from the bottom (the actions, the list's rows, the status, a large picture with its
-        /// caption, then the body above them) and makes the panel tall enough for all of them, never shorter than
-        /// <see cref="PanelMm"/>. Every row of the list gets its own room, so no place or move is ever drawn under the
-        /// action row, where pressing it pressed the action on top (simulator test, 2026-12-01).
+        /// caption, then the body above them, and the lead line at the top) and makes the panel tall enough for all of them,
+        /// never shorter than <see cref="PanelMm"/>. Every row of the list gets its own room, so no place or move is ever
+        /// drawn under the action row, where pressing it pressed the action on top (simulator test, 2026-12-01).
         /// </summary>
         private void LayOut()
         {
@@ -244,9 +281,12 @@ namespace Companion.Apps.Compass
             WorldUi.Stretch(_panel.Body.rectTransform, Vector2.zero, Vector2.one, new Vector2(bodyInset, 0f), Vector2.zero);
             float bodyText = Mathf.Clamp(_panel.Body.preferredHeight, MinBodyHeight, MaxBodyHeight);
             float body = thumbnail ? Mathf.Max(bodyText, ThumbnailMm) : bodyText;
+            bool lead = _lead.text.Length > 0;
+            float leadBlock = lead ? LeadHeight + PartGap : 0f;
 
             _statusHeight = StatusHeightFor(_status.text);
-            float content = actionsHeight + PartGap + (listHeight > 0f ? listHeight + PartGap : 0f) + _statusHeight + PartGap + pictureBlock + body;
+            float content = actionsHeight + PartGap + (listHeight > 0f ? listHeight + PartGap : 0f) + _statusHeight + PartGap + pictureBlock + body +
+                            leadBlock;
             PanelStyle style = _panel.Style;
             float chrome = 2f * style.Frame + style.TitleBand + style.ContentBottom;
             SetHeight(Mathf.Max(PanelMm.y, Mathf.Ceil(content + chrome)));
@@ -270,7 +310,10 @@ namespace Companion.Apps.Compass
                 CentrePicture(largeSize);
                 y += largeSize.y + PartGap;
             }
-            WorldUi.Stretch(_panel.Body.rectTransform, Vector2.zero, Vector2.one, new Vector2(bodyInset, y), Vector2.zero);
+            // The lead line across the top of the content, and the body in the room between it and the parts under the body.
+            _lead.gameObject.SetActive(lead);
+            if (lead) WorldUi.Stretch(_lead.rectTransform, new Vector2(0f, 1f), Vector2.one, new Vector2(0f, -LeadHeight), Vector2.zero);
+            WorldUi.Stretch(_panel.Body.rectTransform, Vector2.zero, Vector2.one, new Vector2(bodyInset, y), new Vector2(0f, -leadBlock));
             if (thumbnail)
             {
                 // A square at the top left of the body's room, the picture fitted inside it.
@@ -279,7 +322,7 @@ namespace Companion.Apps.Compass
                 frame.anchorMax = new Vector2(0f, 1f);
                 frame.pivot = new Vector2(0f, 1f);
                 frame.sizeDelta = new Vector2(ThumbnailMm, ThumbnailMm);
-                frame.anchoredPosition = Vector2.zero;
+                frame.anchoredPosition = new Vector2(0f, -leadBlock);
                 CentrePicture(FitInside(ThumbnailMm, ThumbnailMm));
             }
         }
@@ -350,6 +393,7 @@ namespace Companion.Apps.Compass
             {
                 _pictureFrame.gameObject.SetActive(false);
                 _caption.gameObject.SetActive(false);
+                _lead.gameObject.SetActive(false);
             }
         }
 

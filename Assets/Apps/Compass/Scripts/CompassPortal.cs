@@ -21,6 +21,13 @@ namespace Companion.Apps.Compass
     /// </summary>
     public sealed class CompassPortal
     {
+        /// <summary>
+        /// The CI Portal everyone can sign in at: Compass's address when nothing names another (launch, Settings, the
+        /// environment, the build), so Sign in goes straight to a code, with no address to type on a headset first. Core's
+        /// <c>CompanionAccount</c> uses the same one for the Scan app.
+        /// </summary>
+        public const string PublicAddress = "https://hub.ci.computer";
+
         /// <summary>Where the search for the person's Memory stands.</summary>
         public enum MemoryState
         {

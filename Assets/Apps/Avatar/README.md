@@ -21,7 +21,7 @@ See the [current cross-platform UI, avatar, voice and user-story QA report](QA-R
 
 ### Meta XR Simulator in Unity Editor
 
-The editor needs a separate simulation-only Standalone OpenXR profile. Run `tools/configure-xrsim.sh` once, start the Meta XR Simulator, then open the Avatar scene with `tools/launch-xrsim-editor.sh`. The launcher selects the Quest 3 world-space rig and points OpenXR at the simulator runtime; this does not change Quest or Aura Android build profiles. Verify `metavr xrsim runtime status` reports a connected app before counting Game view output as XR evidence. The latest session connected and rendered the avatar, but its Game view had no visible controls. `WorldPanel.ComputeTarget` now faces the Canvas toward the viewer; rerun EditMode and restart Play Mode for a fresh disclosure, main, Settings and input capture before calling the UI fixed.
+The editor needs a separate simulation-only Standalone OpenXR profile. Run `tools/configure-xrsim.sh` once, start the Meta XR Simulator, then open the Avatar scene with `tools/launch-xrsim-editor.sh`. The launcher selects the Quest 3 world-space rig and points OpenXR at the simulator runtime; this does not change Quest or Aura Android build profiles. Verify `metavr xrsim runtime status` reports a connected app before counting Game view output as XR evidence. The latest session connected and rendered the avatar, but its Game view had no visible controls. `WorldPanel.ComputeTarget` now faces the Canvas toward the viewer; the targeted test and full EditMode suite pass. Restart Play Mode for a fresh disclosure, main, Settings and input capture before calling the UI fixed.
 
 Rebuild the scene and the config assets:
 

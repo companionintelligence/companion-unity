@@ -17,11 +17,11 @@ folder holds only what the Avatar app uses: its scene, app UI and config. The in
 | `Tests/Editor` | Scene wiring, model URL formats, body motion, settings and transcript behavior. |
 | `Tests/PlayMode` | Account sign-in, the talk hint, and the phone settings layout. |
 
-See the [current cross-platform UI, avatar, voice and user-story QA report](QA-REPORT-2026-12-02.md), including current Quest simulator and device status. The [2026-12-01 Quest capture report](TEST-REPORT-2026-12-01-HISTORICAL.md) and screenshots are retained as historical failure evidence.
+See the [current cross-platform UI, avatar, voice and user-story QA report](QA-REPORT-2026-12-02.md), refreshed 2026-12-06 with Quest 3 simulator connection evidence, the world-panel facing fix, and outstanding validation gates. The [2026-12-01 Quest capture report](TEST-REPORT-2026-12-01-HISTORICAL.md) and screenshots are retained as historical failure evidence.
 
 ### Meta XR Simulator in Unity Editor
 
-The editor needs a separate simulation-only Standalone OpenXR profile. Run `tools/configure-xrsim.sh` once, start the Meta XR Simulator, then open the Avatar scene with `tools/launch-xrsim-editor.sh`. The launcher selects the Quest 3 world-space rig and points OpenXR at the simulator runtime; this does not change Quest or Aura Android build profiles. Verify `metavr xrsim runtime status` reports a connected app before counting Game view output as XR evidence. See the QA report for the latest simulator result and remaining UI/input gates.
+The editor needs a separate simulation-only Standalone OpenXR profile. Run `tools/configure-xrsim.sh` once, start the Meta XR Simulator, then open the Avatar scene with `tools/launch-xrsim-editor.sh`. The launcher selects the Quest 3 world-space rig and points OpenXR at the simulator runtime; this does not change Quest or Aura Android build profiles. Verify `metavr xrsim runtime status` reports a connected app before counting Game view output as XR evidence. The latest session connected and rendered the avatar, but its Game view had no visible controls. `WorldPanel.ComputeTarget` now faces the Canvas toward the viewer; rerun EditMode and restart Play Mode for a fresh disclosure, main, Settings and input capture before calling the UI fixed.
 
 Rebuild the scene and the config assets:
 

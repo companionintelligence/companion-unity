@@ -145,6 +145,22 @@ namespace Companion.Core.Tests
         }
 
         [Test]
+        public void WorldPanel_PlacedInFront_FacesTheViewer()
+        {
+            var camera = new GameObject("Camera", typeof(Camera)).GetComponent<Camera>();
+            camera.transform.SetParent(_root.transform, false);
+            camera.transform.SetPositionAndRotation(new Vector3(0f, 1.6f, 0f), Quaternion.identity);
+            var panel = WorldPanel.Create("Companion Avatar", new Vector2(760, 520), DisplayKind.VideoPassthrough, camera);
+            panel.transform.SetParent(_root.transform, false);
+
+            panel.PlaceInFront();
+
+            Vector3 towardViewer = (camera.transform.position - panel.transform.position).normalized;
+            Assert.Greater(Vector3.Dot(panel.transform.forward, towardViewer), 0.999f,
+                "the Canvas front (+Z) must face the viewer for XR rendering and raycasts");
+        }
+
+        [Test]
         public void Quest_HasAGripPosePerHand_AndHaptics_FromTheSameMapAsTheRay()
         {
             var rig = Build(CompanionDevice.Quest3);

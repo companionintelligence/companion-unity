@@ -1,10 +1,14 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using Companion.Capture;
+using Companion.Core.Auth;
 using Companion.Core.Devices;
+using Companion.Core.Settings;
 using Companion.Core.Tests.PlayMode;
 using Companion.Core.UI;
 using Companion.Core.XR;
+using Companion.Perception;
 using Companion.Perception.Facts;
 using Companion.Perception.Tagging;
 using NUnit.Framework;
@@ -20,10 +24,11 @@ namespace Companion.Apps.Scan.Tests.PlayMode
     /// phone and an iPhone, each held upright and sideways, and on a tablet, through core's screen test surface
     /// (<see cref="WorldUi.ScreenForTests"/>), and on a Quest 3 and an XREAL Aura, seen from the viewer's eye
     /// (<see cref="PanelPictures"/>). The scan's states are shown with <see cref="ScanApp.SetPhaseForTests"/>, so no
-    /// scan starts and nothing is sent; the sign-in is the in-memory FakeSignInServer, and the tag is one placed by
+    /// scan starts and nothing is sent; the sign-in is the in-memory CI Portal (core's FakePortal), and the tag is one placed by
     /// hand. They are written as PNGs under <c>SCAN_SCREENSHOT_DIR</c> (a folder per device) when it is set; either way
     /// each picture must show the page (it is not one colour). Like the other scene tests it runs on the input test
-    /// fixture's own devices, so the Editor's input state is left as it was.
+    /// fixture's own devices, so the Editor's input state is left as it was. The headsets also walk the states the pages
+    /// pass through (<see cref="WalkStates"/>, G-1): 48 pictures each, named the same in every run.
     /// </summary>
     public class ScanScreenshotTests : InputTestFixture
     {
@@ -106,6 +111,7 @@ namespace Companion.Apps.Scan.Tests.PlayMode
         {
             yield return Start(CompanionDevice.Quest3, null);
             yield return Walk("quest", headset: true);
+            yield return WalkStates("quest");
         }
 
         [UnityTest]
@@ -113,6 +119,7 @@ namespace Companion.Apps.Scan.Tests.PlayMode
         {
             yield return Start(CompanionDevice.XrealAura, null);
             yield return Walk("aura", headset: true);
+            yield return WalkStates("aura");
         }
 
         // ---- The walk ----------------------------------------------------------------------------------------------
@@ -219,6 +226,184 @@ namespace Companion.Apps.Scan.Tests.PlayMode
                 yield return Capture(device, "11-placing-a-tag", app);
                 app.SetPhaseForTests(null);
             }
+        }
+
+        /// <summary>
+        /// The states the walk above does not pass through (G-1), on the headsets: the main page while a scan opens, waits
+        /// for the camera's prompt or is withdrawn, and with Withdraw armed; what became of the last scan (the upload's steps,
+        /// SAVED, NOT FINALIZED, SAVING again, NOT SAVED); the tag sheet's other editors and Delete armed; Settings on
+        /// /detect and with no server, and Start then; each way a sign-in ends, with the Scan server the Companion Account
+        /// gives; and the server offline. Each is set with a test hook, so nothing is sent, and the badge each shows is
+        /// checked as it is pictured. Run after <see cref="Walk"/>, which leaves the scan idle with a tag on the page.
+        /// </summary>
+        private IEnumerator WalkStates(string device)
+        {
+            ScanApp app = ScanTestScene.App();
+            app.SetPhaseForTests(null);
+            yield return Page(app, "Main");
+
+            // A scan opening its session, waiting for the camera's prompt, and being withdrawn.
+            app.SetPhaseForTests("Opening");
+            yield return Badge(app, "CONNECTING");
+            yield return Capture(device, "12-main-connecting", app);
+            app.SetPhaseForTests("Preparing");
+            app.Capture.AwaitingCameraForTests(true);
+            yield return Badge(app, "WAITING");
+            yield return Capture(device, "13-main-waiting-for-the-camera", app);
+            app.Capture.AwaitingCameraForTests(false);
+            app.SetPhaseForTests("Withdrawing");
+            yield return Badge(app, "WITHDRAWING");
+            yield return Capture(device, "14-main-withdrawing", app);
+            app.SetPhaseForTests(null);
+
+            // Withdraw's first press. No scan ran, so the button is greyed: its handler runs, as ScanNoticeTests run it.
+            yield return Page(app, "Main");
+            ScanTestScene.FindButton("Withdraw").onClick.Invoke();
+            Assert.IsTrue(app.WithdrawArmedForTests, "the first press arms Withdraw");
+            yield return Capture(device, "15-main-withdraw-armed", app);
+            // Another page puts it back.
+            yield return Page(app, "Main");
+
+            // What became of the last scan (G-4): the upload's steps, then each way it ended.
+            string glb = device + "-scan-20261205-120000.glb";
+            yield return Upload(app, DetectionPinner.ExportStep.Waiting);
+            yield return Capture(device, "16-main-upload-waiting-for-tags", app);
+            yield return Upload(app, DetectionPinner.ExportStep.Building);
+            yield return Capture(device, "17-main-upload-building", app);
+            yield return Upload(app, DetectionPinner.ExportStep.Uploading, "uploading " + glb);
+            yield return Capture(device, "18-main-upload-uploading", app);
+            yield return Upload(app, DetectionPinner.ExportStep.Uploaded, "uploaded", glb);
+            yield return Badge(app, "SAVED");
+            yield return Capture(device, "19-main-saved", app);
+            app.Capture.FinalizeFailedForTests(true);
+            yield return Badge(app, "NOT FINALIZED");
+            yield return Capture(device, "20-main-not-finalized", app);
+            app.Capture.FinalizeFailedForTests(false);
+            app.Capture.ResavingForTests(true);
+            yield return Badge(app, "SAVING");
+            yield return Capture(device, "21-main-saving-again", app);
+            app.Capture.ResavingForTests(false);
+            yield return Upload(app, DetectionPinner.ExportStep.Failed, "upload failed: HTTP 500");
+            yield return Badge(app, "NOT SAVED");
+            yield return Capture(device, "22-main-not-saved", app);
+            yield return Upload(app, DetectionPinner.ExportStep.None);
+
+            // The tag sheet's other editors (a choice, a text, the size and one of its sides, a whole number) and Delete's
+            // first press, on a tag placed while a scan records.
+            app.SetPhaseForTests("Recording");
+            app.Pinner.Book.Recording = true;
+            Transform head = CompanionRig.Instance.Head;
+            string tag = app.Pinner.AddManualTag("table", head.position + head.forward * 1.4f + head.right * 0.6f + Vector3.down * 0.4f, Vector3.up);
+            Assert.IsNotNull(tag, "the tag book took the tag");
+            yield return TagSubPage(app, tag, "TagField", "condition");
+            yield return Capture(device, "23-tag-condition", app);
+            yield return TagSubPage(app, tag, "TagField", "brand");
+            yield return Capture(device, "24-tag-brand", app);
+            yield return TagSubPage(app, tag, "TagField", "size");
+            yield return Capture(device, "25-tag-size", app);
+            yield return TagSubPage(app, tag, "TagField", "lengthMm");
+            yield return Capture(device, "26-tag-length", app);
+            yield return TagSubPage(app, tag, "TagField", "quantity");
+            yield return Capture(device, "27-tag-quantity", app);
+            yield return TagPage(app, tag);
+            ScanTestScene.FindButton("Delete").onClick.Invoke();
+            yield return null;
+            Assert.AreEqual("Tap again", ScanTestScene.FindButton("Delete").GetComponent<IconButton>().Label.text, "the first press arms Delete");
+            yield return Capture(device, "28-tag-delete-armed", app);
+            yield return TagPage(app, tag);
+            app.Pinner.Book.Recording = false;
+            app.SetPhaseForTests(null);
+
+            // Settings with Tagging on /detect: Detection address and Clear beside the switch.
+            yield return Page(app, "Settings");
+            yield return Press("Backend");
+            Assert.IsNotNull(ScanTestScene.FindButton("EditDetection"), "on /detect, Detection address shows");
+            yield return Capture(device, "29-settings-detect", app);
+            yield return Press("Backend");
+
+            // No Scan server: none typed, and none from the environment or the build. Start then says where one comes from.
+            ConfigOverrides.EnvironmentReader = _ => null;
+            yield return Press("ResetServer");
+            StringAssert.Contains("Scan server: not set", app.Panel.Body.text);
+            yield return Capture(device, "30-settings-no-server", app);
+            yield return Page(app, "Main");
+            ScanTestScene.FindButton("Start").onClick.Invoke();
+            yield return null;
+            StringAssert.Contains(ScanApp.NoServerNotice, app.Status.Notice);
+            yield return Capture(device, "31-main-start-without-a-server", app);
+            yield return Page(app, "Settings");
+            yield return Type(app, "EditServer", ScanTestScene.TestServer);
+
+            // Each way a sign-in ends. The person picks the Scan server on the Portal's page, and the Portal lists it.
+            FakePortal portal = ScanTestScene.Portal;
+            portal.PickedMemory = PortalWithScanServers.Device;
+            ScanTestScene.ScanServers.Apps.Add(PortalWithScanServers.App(PortalWithScanServers.Server));
+            yield return Press("Account");
+            yield return Until(() => app.Account.SignIn.State == DeviceSignInState.ShowingCode, 5f, "a code");
+            portal.Deny();
+            yield return Until(() => app.Account.SignIn.State == DeviceSignInState.Denied, 5f, "the code declined");
+            yield return Capture(device, "32-account-declined", app);
+            app.Account.SignIn.Begin();
+            yield return Until(() => app.Account.SignIn.State == DeviceSignInState.ShowingCode, 5f, "a new code");
+            portal.Approve();
+            yield return Until(() => app.Account.SignIn.State == DeviceSignInState.SignedIn, 5f, "the sign-in");
+            yield return Capture(device, "33-account-signed-in", app);
+            yield return Until(() => app.ScanServerFromAccountForTests, 5f, "the account's Scan server");
+            yield return Page(app, "Settings");
+            StringAssert.Contains("From: your Companion Account (Scan Hub)", app.Panel.Body.text);
+            yield return Capture(device, "34-settings-from-the-account", app);
+            yield return Type(app, "EditServer", "https://other.example.org:5173");
+            StringAssert.Contains(ScanApp.TypedAddressKeptNotice, app.Panel.Body.text);
+            yield return Capture(device, "35-settings-typed-address-kept", app);
+            yield return Press("Account");
+            yield return Press(AccountPage.SignOutName);
+            Assert.AreEqual(DeviceSignInState.Idle, app.Account.SignIn.State);
+            yield return Capture(device, "36-account-signed-out", app);
+            portal.CodeExpiresIn = 1;
+            app.Account.SignIn.Begin();
+            yield return Until(() => app.Account.SignIn.State == DeviceSignInState.Expired, 5f, "the code running out");
+            yield return Capture(device, "37-account-code-ran-out", app);
+            portal.CodeExpiresIn = 300;
+            portal.Enqueue(PortalSignIn.CodePath, FakePortal.NoAnswer());
+            app.Account.SignIn.Begin();
+            yield return Until(() => app.Account.SignIn.State == DeviceSignInState.Failed, 5f, "no answer from the Portal");
+            yield return Capture(device, "38-account-no-portal", app);
+            yield return Press(AccountPage.CancelName);
+
+            // The Scan server out of reach: OFFLINE, and Settings says why.
+            app.HealthForTests.Apply(ApiResult.Refused("connection refused"), 0);
+            yield return Page(app, "Main");
+            yield return Badge(app, "OFFLINE");
+            yield return Capture(device, "39-main-offline", app);
+            yield return Page(app, "Settings");
+            StringAssert.Contains("Connection: not reachable", app.Panel.Body.text);
+            yield return Capture(device, "40-settings-offline", app);
+        }
+
+        /// Refreshes the panel and checks the badge in its title band.
+        private static IEnumerator Badge(ScanApp app, string badge)
+        {
+            app.NoticeForTests("");
+            yield return null;
+            Assert.AreEqual(badge, app.Status.Badge, "the badge");
+        }
+
+        /// Sets the last scan's export step, as its upload goes (DetectionPinner.ExportForTests), and refreshes the panel.
+        private static IEnumerator Upload(ScanApp app, DetectionPinner.ExportStep step, string status = null, string uploadedFile = null)
+        {
+            app.Pinner.ExportForTests(step, status, uploadedFile);
+            app.NoticeForTests("");
+            yield return null;
+        }
+
+        /// Types <paramref name="text"/> with the system keyboard's stand-in, from the button that opens it.
+        private static IEnumerator Type(ScanApp app, string button, string text)
+        {
+            app.KeyboardStandInForTests = true;
+            yield return Press(button);
+            app.TypeForTests(text);
+            app.KeyboardStandInForTests = false;
+            yield return null;
         }
 
         private static IEnumerator Page(ScanApp app, string page)

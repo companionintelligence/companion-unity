@@ -140,7 +140,10 @@ a device that sends none is told that nothing is sent.
   uploads it (one in flight, the web client's retries and its 10 s pause after a failure; a keyframe that still fails
   is kept on the device, below). An upload that gets no answer twice (`UploadPolicy.NoResponsesBeforeSignInCheck`) asks
   `/authenticate/status`, then `/authenticate/whoami`: with sign-in on, the server refuses before it reads the body and
-  cuts a large one off, so a 401 or 403 there ends the upload and the app asks for a sign-in. Every attempt of a scan
+  cuts a large one off, so a 401 or 403 there ends the upload and the app asks for a sign-in. Each result names the
+  token its request carried by a stamp (`ApiResult.TokenStamp`, from `ScanServerClient.StampOf`; never the token), so
+  a 401 that comes back after a renewal can be told from a refusal of the renewed token
+  (`ScanServerClient.RefusedAnEarlierToken`; the Scan app ignores those). Every attempt of a scan
   upload carries the same `Idempotency-Key` (`ScanServer.UploadKey`: the session id and the GLB's SHA-256), so a retry
   whose first reply was lost gets that reply and is not stored twice (`ScanServerTokenTests`, `ScanContractTests`).
   Stop lets its `Finisher`
@@ -320,7 +323,12 @@ a device that sends none is told that nothing is sent.
   rotation.
 - **`ScanServerClient`** takes its address from Companion Core's `ServiceEndpoints`, so a release build only sends to
   https. A `POST /sessions` reply without a `sessionId` is refused: the Scan server's web front answers unknown routes
-  with its `index.html` and a 200.
+  with its `index.html` and a 200. For the Scan app's Place page it also reads the server's Places (`ListPlaces`:
+  `GET /projects`) and where a scan is on Earth (`GetScanGeoPose`: `GET /worlds/:slug/scans/:scanId/geo-pose`, the map
+  editor's route, the scan named by its uploaded file name). `ScanServer.TryParsePlaces` and `TryParseScanGeoPose` read
+  the replies into `ScanPlace` and `ScanGeoPose` (the heading from true north, as the route gives it), and
+  `ScanServer.WorldSlug` names a Place's world as the server does (`ScanPlaceTests`, `ScanPlaceRequestsTests`).
+  Neither route is in the contract fixtures yet: the Place itself goes in the sidecar's `projectId`, which is.
 
 The Quest lens maths was checked against Meta's MR Utility Kit 209 (`PassthroughCameraAccess.MakeLensOffset` and
 `GetCameraPose`, read from another project's package cache): the same Z mirror, inverse and half turn about X, and the
@@ -433,7 +441,8 @@ Packages/com.companionintelligence.capture/Tests~/DotNet/run.sh [filter]
 
 `Tests/PlayMode` (`Companion.Capture.Tests.PlayMode`) runs in the Editor against `MockScanServer`, a Scan server on a
 loopback port: `ScanCaptureFlowTests`, `ScanCaptureLifecycleTests`, `ScanCaptureQueueTests` and
-`ScanCaptureArDepthTests` run `ScanCapture`, and `ScanServerTokenTests` sends `ScanServerClient`'s requests itself. The Scan
+`ScanCaptureArDepthTests` run `ScanCapture`, and `ScanServerTokenTests` and `ScanPlaceRequestsTests` send
+`ScanServerClient`'s requests themselves. The Scan
 app's `Tests/PlayMode` (`Companion.Apps.Scan.Tests.PlayMode`) loads the app's scene as each device and goes through its
 pages, among them the consent page (`ScanConsentPageTests`, which also checks that the longer `/detect` page fits the
 Quest 3 hand panel) and the Companion Account page (`ScanAccountPageTests`). After the EditMode tests `tools/gate.sh`

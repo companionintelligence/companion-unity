@@ -92,14 +92,20 @@ it shows a web one:
 - **`Export`**: `GlbWriter` is a small glTF 2.0 binary writer with per-node extras, which glTFast's exporter cannot write.
   `ScanExport` builds the GLB in the web exporter's layout (`room-scan` > `Floor_Ground` > `Room_Unknown` > camera path,
   `detections`, `scene-planes`, `scene-meshes`, and an estimated floor only without a floor plane), every node stamped
-  with `sessionId` and `capturedAt`, detection nodes named `<safe label>_NNN` with gltf.ts's extras plus `facts`,
+  with `sessionId` and `capturedAt`, detection nodes named by their object's own id (`TaggedObject.ObjectId`, a UUID the
+  tag book makes when it first lists the object and keeps for its life, so a rename, a delete or a resave leaves it;
+  `<safe label>_NNN` as in gltf.ts for an object without one, and for every Unity scan before 2026-12-05: TAM-4,
+  `ScanExportTests`), with that id as `objectId` and gltf.ts's extras plus `facts`,
   `factSources`, `aiLabel`, `labelSource`, `origin`, `placement`, `sceneObjectId` and `obb`, and for what a person
   wrote, `descriptionSource: "user"` and `fields` (their own fields, as `TagFields` writes them; the sidecar's
   detections and `extras.json` carry them too). As in gltf.ts, only a
   usable measured box (`scene-volume`, `scene-mesh`) gives `placeholder: false` and `dimensionsEstimated: false`; a
   `bbox-at-distance` estimate sizes the node and stays a placeholder. Plane and mesh nodes never carry `label`. Meshes
-  past 200,000 vertices are in the sidecar only. The sidecar has the web's keys (no `geo*`: a Quest has no GNSS), the
-  detections in node order with their `objectId`, `sceneGraph` (without the volumes a person deleted), and `device`.
+  past 200,000 vertices are in the sidecar only. The sidecar has the web's keys (no `geo*`: a Quest has no GNSS, and
+  a phone's location goes to Compass only), the detections in node order with their `objectId`, `sceneGraph` (without
+  the volumes a person deleted), and `device`. Its `projectId`, also in the scene's extras, is the Place the Scan app
+  chose for the scan (`DetectionPinner.ProjectId`; null for none, as the contract has it), in whose world the server
+  files the scan (`ScanSidecarContractTests`).
 
 ## The engine layer (`Runtime/Unity`)
 
@@ -157,7 +163,11 @@ the Scan app's panel renames, confirms or deletes the object. With
 `holdToMove` (the Scan app sets it on phones and tablets), holding the card for a second (`PinDrag`) moves the pin: it
 follows the ray through the finger, with the finger's offset from the point kept, wherever `SceneProbe` meets the room,
 and the tag book takes the place where the finger lifts (`TagBook.Move`). The tap that would follow is swallowed, and
-`MoveStarted` and `MoveEnded` tell the app what happened. In `extras.json` a move's edit has `from` and `to` places
+`MoveStarted` and `MoveEnded` tell the app what happened. A headset's ray cannot hold a card, so its app arms the move
+instead (`BeginRayMove`, from the tag sheet's Move): `AimMove` takes the pin to where each frame's ray meets the room,
+`DropMove` gives the tag book the ray's hit point and normal, as a finger's lift does, and `CancelMove` leaves the tag
+where it was. The same rules hold: a tag the book will not move (none recording, a measured one) is refused with the
+finger's reasons. In `extras.json` a move's edit has `from` and `to` places
 (unity-world, as the objects' poses).
 
 ## Running the tests

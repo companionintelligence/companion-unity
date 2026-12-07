@@ -29,7 +29,8 @@ namespace Companion.Perception
     /// where the ray meets the room, and the TrackTable fuses the hits across keyframes. The <see cref="TagBook"/> holds
     /// every object: the tracks with the model's facts, the room's Space Setup volumes with their measured sizes, and
     /// the tags a person places; a person can rename, confirm or delete any of them through its pin, and, with
-    /// <see cref="holdToMove"/>, hold a pin for a second and drag it to move the object (<see cref="PinDrag"/>). When the
+    /// <see cref="holdToMove"/>, hold a pin for a second and drag it to move the object (<see cref="PinDrag"/>); a headset's
+    /// ray moves one the same way once the app arms it (<see cref="BeginRayMove"/>). When the
     /// session ends it is the scan's <see cref="IScanFinisher"/>: it builds the GLB and its sidecar (<see cref="ScanExport"/>)
     /// and uploads them, and writes the session's extras v2 document beside the session's files on the device.
     /// </summary>
@@ -59,7 +60,7 @@ namespace Companion.Perception
         public float adoptMarginMetres = 0.15f;
         [Tooltip("Keep a copy of each scan's GLB and sidecar in the session's folder on the device.")]
         public bool keepLocalCopy = true;
-        [Tooltip("Hold a pin for a second, then drag it, to move its object: on a touchscreen or with the mouse (phones, tablets, the Editor). A headset's ray does not hold to move.")]
+        [Tooltip("Hold a pin for a second, then drag it, to move its object: on a touchscreen or with the mouse (phones, tablets, the Editor). A headset's ray does not hold to move: the app arms a ray move instead (BeginRayMove).")]
         public bool holdToMove;
 
         /// <summary>What came of holding a pin to move it.</summary>
@@ -67,9 +68,9 @@ namespace Companion.Perception
         {
             /// <summary>Dropped on a surface: the object is there now (<see cref="TagBook.Move"/>).</summary>
             Moved,
-            /// <summary>Dropped where the finger's ray met no surface: it stays where it was.</summary>
+            /// <summary>Dropped where the finger's or the hand's ray met no surface: it stays where it was.</summary>
             NoSurface,
-            /// <summary>Lifted without dragging, or the move was cut off: it stays where it was.</summary>
+            /// <summary>Lifted without dragging, or the move was cut off or cancelled: it stays where it was.</summary>
             Unmoved,
             /// <summary>No scan records: the scan's tags move only while it records, as they are added (<see cref="TagBook.CanMove"/>).</summary>
             NotRecording,
@@ -88,7 +89,9 @@ namespace Companion.Perception
         private TrackTable _table = new TrackTable();
         // A person's changes to the scan's own tags are taken while it records (TagBook.Recording) and, after Stop, while the
         // scan can be sent again (TagBook.Resavable): OnCaptureChanged keeps both in step.
-        private readonly TagBook _book = new TagBook { Recording = false };
+        // Each object gets a random UUID when the book first lists it, kept for its life: its node's name and objectId in the
+        // scan's GLB and sidecar, which a rename, a delete or a resave leaves as it was (TaggedObject.ObjectId, TAM-4).
+        private readonly TagBook _book = new TagBook(() => Guid.NewGuid().ToString("D")) { Recording = false };
         // How many of the book's edits the last scan the server took held: the edits after that are not in the uploaded scan yet.
         // _editsBuilt is how many the scan being built holds; it becomes _editsExported once the server has the scan.
         private int _editsExported;
@@ -111,8 +114,9 @@ namespace Companion.Perception
         private int _captureIndex;
         private ScanCapture.Phase _lastPhase = ScanCapture.Phase.Idle;
         private ScanConsent _consent;
-        // The pin a finger moves: its key, the screen offset from the finger to the pin's point when the hold began (so
-        // the point keeps its place under the finger, not the card's), and where the finger's ray last met the room.
+        // The pin a finger or a headset's ray moves: its key, the screen offset from the finger to the pin's point when the
+        // hold began (so the point keeps its place under the finger, not the card's; none for a ray), and where the finger's
+        // or the hand's ray last met the room.
         private string _movingKey;
         private Vector2 _grabOffset;
         private Vector3? _movingTo;
@@ -182,14 +186,21 @@ namespace Companion.Perception
         /// <summary>A pin's card was pressed: the object's key.</summary>
         public event Action<string> PinSelected;
 
-        /// <summary>A pin was held long enough to move: it follows the finger now (the object's key).</summary>
+        /// <summary>A pin was held long enough to move, or a ray move was armed: it follows the finger or the ray now (the object's key).</summary>
         public event Action<string> MoveStarted;
 
-        /// <summary>A held pin was let go, or could not be moved: the object's key, and what came of it.</summary>
+        /// <summary>A held pin was let go, a ray dropped or cancelled it, or it could not be moved: the object's key, and what came of it.</summary>
         public event Action<string, PinMove> MoveEnded;
 
-        /// <summary>The key of the object whose pin a finger is moving; null when none is.</summary>
+        /// <summary>The key of the object whose pin a finger or a ray is moving; null when none is.</summary>
         public string MovingKey => _movingKey;
+
+        /// <summary>
+        /// The Place (the Scan server's project) the scans go to: the sidecar's and the scene's <c>projectId</c>, so the server
+        /// files the scan in that Place's world (G20). The app sets it as a scan starts, and the scan keeps it, a resave
+        /// after Stop included. Null or empty: no Place, as before, and the server files the scan with the Unassigned ones.
+        /// </summary>
+        public string ProjectId { get; set; }
 
         /// <summary>The tag book or the status changed.</summary>
         public event Action Changed;
@@ -672,28 +683,101 @@ namespace Companion.Perception
 
         bool IPinMover.BeginMove(string key, Vector2 screenPoint)
         {
-            if (_movingKey != null || !_book.TryGet(key, out TaggedObject item) || !item.IsListed) return false;
-            if (!_book.CanMove(item))
-            {
-                MoveEnded?.Invoke(key, item.Origin == ObjectOrigin.Scene ? PinMove.Measured : PinMove.NotRecording);
-                return false;
-            }
-            if (_viewer == null || !_pins.TryGetValue(key, out PinView pin) || pin == null) return false;
+            if (!CanStartMove(key, out TaggedObject item, out PinView pin) || _viewer == null) return false;
             // The finger is on the card, which floats above the point: the point keeps its offset from the finger.
             Vec3 at = item.PinPosition;
             Vector3 onScreen = _viewer.WorldToScreenPoint(new Vector3((float)at.X, (float)at.Y, (float)at.Z));
             _grabOffset = onScreen.z > 0f ? (Vector2)onScreen - screenPoint : Vector2.zero;
-            _movingKey = key;
-            _movingTo = null;
-            pin.SetMoving(true);
-            MoveStarted?.Invoke(key);
+            StartMove(key, pin);
             return true;
         }
 
         void IPinMover.Move(string key, Vector2 screenPoint)
         {
-            if (key != _movingKey || !_pins.TryGetValue(key, out PinView pin) || pin == null) return;
-            if (TryHitUnder(screenPoint, out Vector3 point, out _))
+            if (key != _movingKey) return;
+            Follow(TryHitUnder(screenPoint, out Vector3 point, out _), point);
+        }
+
+        void IPinMover.EndMove(string key, Vector2 screenPoint, bool drop)
+        {
+            if (key != _movingKey) return;
+            Vector3 point = default, normal = default;
+            bool hit = drop && TryHitUnder(screenPoint, out point, out normal);
+            EndMoving(drop, hit, point, normal);
+        }
+
+        // ── Moving a pin with a headset's ray (the tag sheet's Move) ─────────────────────────────────────────────────
+
+        /// <summary>
+        /// Arms a ray move of the object's pin (G21: a headset's ray does not hold to move): the pin follows
+        /// <see cref="AimMove"/> until <see cref="DropMove"/> moves the object where the ray meets the room, with the hit's
+        /// point and normal (<see cref="TagBook.Move"/>, as a finger's drop does), or <see cref="CancelMove"/> leaves it where
+        /// it was. As for a finger, false when it cannot move now, and when the book refuses the move MoveEnded says why
+        /// (<see cref="PinMove.NotRecording"/>, <see cref="PinMove.Measured"/>).
+        /// </summary>
+        public bool BeginRayMove(string key)
+        {
+            if (!CanStartMove(key, out _, out PinView pin)) return false;
+            _grabOffset = Vector2.zero;
+            StartMove(key, pin);
+            return true;
+        }
+
+        /// <summary>The ray of the hand moving the pin, in Unity's world: the pin follows where it meets the room, and waits dimmed while it meets nothing.</summary>
+        public void AimMove(Ray ray)
+        {
+            if (_movingKey == null) return;
+            Follow(TryHit(ray, out Vector3 point, out _), point);
+        }
+
+        /// <summary>
+        /// Drops the pin a ray moves where <paramref name="ray"/> meets the room: the object is there now, the hit's normal
+        /// with it. What came of it, as MoveEnded says it (<see cref="PinMove.Unmoved"/> when no pin was moving).
+        /// </summary>
+        public PinMove DropMove(Ray ray)
+        {
+            if (_movingKey == null) return PinMove.Unmoved;
+            bool hit = TryHit(ray, out Vector3 point, out Vector3 normal);
+            return EndMoving(true, hit, point, normal);
+        }
+
+        /// <summary>Puts the pin a ray (or a finger) moves back where it was: MoveEnded says <see cref="PinMove.Unmoved"/>. False when no pin was moving.</summary>
+        public bool CancelMove()
+        {
+            if (_movingKey == null) return false;
+            EndMoving(false, false, default, default);
+            return true;
+        }
+
+        // ── The steps a finger's and a ray's moves share ──────────────────────────────────────────────────────────────
+
+        /// <summary>Whether the object's pin can start a move now; when the book refuses the move, MoveEnded says why.</summary>
+        private bool CanStartMove(string key, out TaggedObject item, out PinView pin)
+        {
+            item = null;
+            pin = null;
+            if (_movingKey != null || !_book.TryGet(key, out item) || !item.IsListed) return false;
+            if (!_book.CanMove(item))
+            {
+                MoveEnded?.Invoke(key, item.Origin == ObjectOrigin.Scene ? PinMove.Measured : PinMove.NotRecording);
+                return false;
+            }
+            return _pins.TryGetValue(key, out pin) && pin != null;
+        }
+
+        private void StartMove(string key, PinView pin)
+        {
+            _movingKey = key;
+            _movingTo = null;
+            pin.SetMoving(true);
+            MoveStarted?.Invoke(key);
+        }
+
+        /// <summary>The moving pin goes where the finger's or the hand's ray met the room; with no surface there, it waits at the last one, dimmed.</summary>
+        private void Follow(bool hit, Vector3 point)
+        {
+            if (_movingKey == null || !_pins.TryGetValue(_movingKey, out PinView pin) || pin == null) return;
+            if (hit)
             {
                 _movingTo = point;
                 pin.MoveTo(point);
@@ -701,14 +785,14 @@ namespace Companion.Perception
             }
             else
             {
-                // No surface under the finger: the pin waits at the last one, dimmed.
                 pin.SetLost(true);
             }
         }
 
-        void IPinMover.EndMove(string key, Vector2 screenPoint, bool drop)
+        /// <summary>Ends the move: with <paramref name="drop"/> and a <paramref name="hit"/>, the object moves there.</summary>
+        private PinMove EndMoving(bool drop, bool hit, Vector3 point, Vector3 normal)
         {
-            if (key != _movingKey) return;
+            string key = _movingKey;
             _movingKey = null;
             _movingTo = null;
             if (_pins.TryGetValue(key, out PinView pin) && pin != null) pin.SetMoving(false);
@@ -717,7 +801,7 @@ namespace Companion.Perception
             {
                 outcome = PinMove.Unmoved;
             }
-            else if (!TryHitUnder(screenPoint, out Vector3 point, out Vector3 normal))
+            else if (!hit)
             {
                 outcome = PinMove.NoSurface;
             }
@@ -727,21 +811,29 @@ namespace Companion.Perception
             }
             else
             {
-                // The scan stopped while the finger held the pin (Stop with another finger, or the keyframe limit).
+                // The scan stopped while the finger or the ray held the pin (Stop with another finger, or the keyframe limit).
                 outcome = _book.TryGet(key, out TaggedObject item) && item.Origin == ObjectOrigin.Scene ? PinMove.Measured : PinMove.NotRecording;
             }
             // The pin goes to the book's place: the new one, or back where it was.
             _shownVersion = -1;
             Changed?.Invoke();
             MoveEnded?.Invoke(key, outcome);
+            return outcome;
         }
 
         /// <summary>Where the ray through <paramref name="screenPoint"/> (with the grab's offset) meets the room, as Add tag finds it.</summary>
         private bool TryHitUnder(Vector2 screenPoint, out Vector3 point, out Vector3 normal)
         {
             point = normal = default;
-            if (_probe == null || _viewer == null) return false;
-            Ray ray = _viewer.ScreenPointToRay(screenPoint + _grabOffset);
+            if (_viewer == null) return false;
+            return TryHit(_viewer.ScreenPointToRay(screenPoint + _grabOffset), out point, out normal);
+        }
+
+        /// <summary>Where <paramref name="ray"/> (Unity's world) meets the room, as Add tag finds it (SceneProbe.TryHit).</summary>
+        private bool TryHit(Ray ray, out Vector3 point, out Vector3 normal)
+        {
+            point = normal = default;
+            if (_probe == null) return false;
             var ray3 = new Ray3(new Vec3(ray.origin.x, ray.origin.y, ray.origin.z), new Vec3(ray.direction.x, ray.direction.y, ray.direction.z).Normalized());
             if (!_probe.TryHit(ray3, out Vec3 hit, out Vec3 up)) return false;
             point = new Vector3((float)hit.X, (float)hit.Y, (float)hit.Z);
@@ -769,7 +861,7 @@ namespace Companion.Perception
                 string text = item.Origin == ObjectOrigin.Vision && item.LabelSource == Tagging.LabelSource.Vision
                     ? item.Label + " " + item.Confidence.ToString("0.00", CultureInfo.InvariantCulture)
                     : item.Label;
-                // The pin a finger moves stays under the finger until it is dropped, whatever a reply meanwhile says.
+                // The pin a finger or a ray moves stays under it until it is dropped, whatever a reply meanwhile says.
                 Vector3 shown = item.Key == _movingKey ? (_movingTo ?? pin.transform.position) : new Vector3((float)p.X, (float)p.Y, (float)p.Z);
                 pin.Show(text, TagIcons.For(item.Label), FactsText.Summary(item.Facts.Facts), shown, item.ReviewedByUser);
                 if (item.TrackId.HasValue && _lostTracks.Contains(item.TrackId.Value) && item.Key != _movingKey) pin.SetLost(true);
@@ -909,6 +1001,7 @@ namespace Companion.Perception
                     RoomSetupOffered = RoomSetupOffered,
                     RoomSetupStarted = RoomSetupStarted,
                     OriginFloorY = floorY,
+                    ProjectId = ProjectId,
                 };
                 export = ScanExport.Build(input);
                 _editsBuilt = _book.Edits.Count;
@@ -1097,6 +1190,19 @@ namespace Companion.Perception
         /// <summary>Tests only: the folder the sessions' folders go in (a temporary one), so a test neither writes nor prunes
         /// the Editor's own scan-sessions. Null: the persistent data folder's.</summary>
         internal static string SessionsRootForTests;
+
+        /// <summary>
+        /// Tests only: the last scan's export at <paramref name="step"/>, saying <paramref name="status"/>, stored under
+        /// <paramref name="uploadedFile"/> (Uploaded), as Stop's upload leaves it, without building or sending anything: the
+        /// Scan app's panel shows its upload steps, SAVED and NOT SAVED from it (G-4).
+        /// </summary>
+        internal void ExportForTests(ExportStep step, string status = null, string uploadedFile = null)
+        {
+            Export = step;
+            ExportStatus = status ?? "";
+            UploadedFile = uploadedFile;
+            Changed?.Invoke();
+        }
 
         /// <summary>
         /// Deletes the folders of older scans on the device, past the newest SessionFolders.MaxSessions or older than its

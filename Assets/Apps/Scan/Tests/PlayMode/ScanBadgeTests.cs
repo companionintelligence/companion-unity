@@ -1,6 +1,7 @@
 using System.Collections;
 using Companion.Core.Devices;
 using Companion.Core.XR;
+using Companion.Perception;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.InputSystem;
@@ -88,6 +89,59 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             Assert.AreEqual("Placing", app.Page);
 
             yield return ClockGoesOn(app);
+        }
+
+        /// The last scan's states after Stop, in the badge and the upload row, staged through the capture's and the
+        /// pinner's test hooks (G-4), so nothing is built or sent: the upload's steps, SAVED, NOT SAVED, NOT FINALIZED
+        /// (which comes before SAVED: the model is there, the session does not name it), and SAVING while a changed scan
+        /// is sent again, when Start waits.
+        [UnityTest]
+        public IEnumerator AfterStop_TheBadgeAndUploadRow_SayWhatBecameOfTheScan()
+        {
+            yield return ScanTestScene.Load(CompanionDevice.Quest3, ScanTestScene.TestServer);
+            yield return ScanTestScene.WaitForButton("Settings");
+            ScanApp app = ScanTestScene.App();
+            const string glb = "quest-scan-20261205-120000.glb";
+
+            Stage(app, DetectionPinner.ExportStep.Waiting);
+            Assert.AreEqual("waiting for the last tags…", app.Status.Value(ScanStatusView.Upload));
+            Stage(app, DetectionPinner.ExportStep.Building);
+            Assert.AreEqual("building the 3D model (glTF)…", app.Status.Value(ScanStatusView.Upload));
+            Stage(app, DetectionPinner.ExportStep.Uploading, "uploading " + glb);
+            Assert.AreEqual("uploading " + glb + "…", app.Status.Value(ScanStatusView.Upload));
+            Assert.AreEqual(StatusTone.Busy, app.Status.Tone(ScanStatusView.Upload));
+
+            Stage(app, DetectionPinner.ExportStep.Uploaded, "uploaded", glb);
+            Assert.AreEqual("SAVED", app.Status.Badge);
+            Assert.AreEqual(StatusTone.Ok, app.Status.BadgeTone);
+            StringAssert.StartsWith("uploaded: " + glb, app.Status.Value(ScanStatusView.Upload));
+
+            app.Capture.FinalizeFailedForTests(true);
+            Assert.AreEqual("NOT FINALIZED", app.Status.Badge, "the model is there, but the session does not name it");
+            Assert.AreEqual(StatusTone.Bad, app.Status.BadgeTone);
+            StringAssert.Contains("but the session was not finalized", app.Status.Value(ScanStatusView.Upload));
+            app.Capture.FinalizeFailedForTests(false);
+            Assert.AreEqual("SAVED", app.Status.Badge);
+
+            app.Capture.ResavingForTests(true);
+            Assert.AreEqual("SAVING", app.Status.Badge, "a changed scan is being sent again");
+            Button start = ScanTestScene.FindButton("Start");
+            Assert.IsFalse(start.interactable, "a new scan waits for it");
+            Assert.AreEqual("Saving…", start.GetComponent<Companion.Core.UI.IconButton>().Label.text);
+            app.Capture.ResavingForTests(false);
+            Assert.AreEqual("SAVED", app.Status.Badge);
+
+            Stage(app, DetectionPinner.ExportStep.Failed, "upload failed: HTTP 500");
+            Assert.AreEqual("NOT SAVED", app.Status.Badge);
+            Assert.AreEqual(StatusTone.Bad, app.Status.BadgeTone);
+            Assert.AreEqual("upload failed: HTTP 500", app.Status.Value(ScanStatusView.Upload));
+        }
+
+        /// Sets the last scan's export step and refreshes the panel now (the pinner's changes reach it within 0.1 s).
+        private static void Stage(ScanApp app, DetectionPinner.ExportStep step, string status = null, string uploadedFile = null)
+        {
+            app.Pinner.ExportForTests(step, status, uploadedFile);
+            app.SetPhaseForTests(null);
         }
 
         /// The badge reads REC, and its clock moves on while the page stays open (the panel refreshes twice a second).

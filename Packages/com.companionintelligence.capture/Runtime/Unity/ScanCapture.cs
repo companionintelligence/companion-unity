@@ -167,7 +167,7 @@ namespace Companion.Capture
         public Phase CurrentPhase => _phase;
         /// The permission whose system prompt Start is waiting for (the camera's, or one of AlsoAsk's), the phase then
         /// Preparing; null otherwise.
-        public string AwaitingPermission => _phase == Phase.Preparing ? _awaiting : null;
+        public string AwaitingPermission => _awaitingForTests ?? (_phase == Phase.Preparing ? _awaiting : null);
         public CaptureProfile Profile => _profile;
         public KeyframeGate Gate => _gate;
         public IFrameSource Frames => _frames;
@@ -1805,6 +1805,42 @@ namespace Companion.Capture
         /// Tests only: <paramref name="frame"/> reaches the capture as a frame source hands one over, for the scan recording
         /// now. A phone's AR camera gives the Editor no frames, nor a tracked pose to take them at.
         internal void FrameForTests(CapturedFrame frame) => OnFrame(_sessionId, frame, null);
+
+        /// Tests only: the last scan's finalize did not reach the server (<see cref="LastFinalizeFailed"/>), or it did, as a
+        /// Stop leaves it, without a session or a server: the Scan app's panel shows NOT FINALIZED from it (G-4).
+        internal void FinalizeFailedForTests(bool failed)
+        {
+            LastFinalizeFailed = failed;
+            Changed?.Invoke();
+        }
+
+        /// Tests only: a changed scan is being sent again (<see cref="IsResaving"/>), or no longer, without sending
+        /// anything: the Scan app's panel shows SAVING after Stop from it (G-4).
+        internal void ResavingForTests(bool resaving)
+        {
+            _resaving = resaving;
+            Changed?.Invoke();
+        }
+
+        /// Tests only: Start waits for the camera's prompt (<see cref="AwaitingPermission"/>, with the status line it gives),
+        /// or no longer (the status line as it was), without asking for anything: with the app's test phase at Preparing,
+        /// the Scan app's panel shows WAITING from it (G-1).
+        internal void AwaitingCameraForTests(bool waiting)
+        {
+            if (waiting == (_awaitingForTests != null)) return;
+            if (waiting)
+            {
+                _statusBeforeWaitForTests = Status;
+                _awaitingForTests = _profile != null && _profile.Permissions.Length > 0 ? _profile.Permissions[0] : "camera";
+                SetStatus(CameraWaitingStatusFor(_profile));
+                return;
+            }
+            _awaitingForTests = null;
+            SetStatus(_statusBeforeWaitForTests);
+        }
+
+        private string _awaitingForTests;
+        private string _statusBeforeWaitForTests;
 
         /// True while a request is on its way to the server: a session opening, a keyframe, the scan's model, a finalize
         /// or a delete, and any other request the capture's clients have sent, whichever code sent it (they count them).

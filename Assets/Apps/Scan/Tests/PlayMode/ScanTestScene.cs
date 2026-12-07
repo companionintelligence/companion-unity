@@ -19,31 +19,45 @@ namespace Companion.Apps.Scan.Tests.PlayMode
         /// <summary>The address tests give the Scan server. None is committed.</summary>
         public const string TestServer = "https://scan.example.org:5173";
 
-        /// <summary>The Scan server's sign-in routes for this test, in memory: no sign-in request leaves the Editor.</summary>
-        public static FakeSignInServer SignInServer { get; private set; }
+        /// <summary>The CI Portal tests sign in to (Companion.Url.Portal): the app's own default is the public Portal.</summary>
+        public const string TestPortal = "https://portal.example.org";
+
+        /// <summary>
+        /// The CI Portal for this test, in memory (core's FakePortal, its codes polled every second): the device sign-in, the
+        /// token's renewal, and the person's Scan servers (<see cref="ScanServers"/>). No request leaves the Editor.
+        /// </summary>
+        public static FakePortal Portal { get; private set; }
+
+        /// <summary>The Portal's list of the person's Scan servers, which every Portal request goes through.</summary>
+        public static PortalWithScanServers ScanServers { get; private set; }
 
         /// <summary>The settings (PlayerPrefs) for this test, in memory: the Editor's own are never read or written.</summary>
         public static MemorySettingsStore Settings { get; private set; }
 
         /// <summary>
         /// Loads Scan.unity with the rig built for <paramref name="device"/>, through the rig's own Awake. The settings and the
-        /// sign-in are in memory (<see cref="Settings"/>, <see cref="SignInServer"/>); <paramref name="scanServer"/>, when
-        /// given, is the Scan server's address as typed in Settings, <paramref name="prepare"/> can put more in the
-        /// settings before the app starts, and <paramref name="signIn"/> can queue or hold the sign-in server's replies
-        /// before the app's first request (a kept sign-in is checked as the app starts).
+        /// CI Portal are in memory (<see cref="Settings"/>, <see cref="Portal"/>, at <see cref="TestPortal"/>);
+        /// <paramref name="scanServer"/>, when given, is the Scan server's address as typed in Settings,
+        /// <paramref name="prepare"/> can put more in the settings before the app starts (a kept sign-in), and
+        /// <paramref name="portal"/> can set up the Portal before the app's first request (the device picked, the Scan servers
+        /// it lists, replies queued or held: a kept sign-in looks its Scan server up as the app starts).
         /// </summary>
         public static IEnumerator Load(CompanionDevice device, string scanServer = null, System.Action<MemorySettingsStore> prepare = null,
-                                       System.Action<FakeSignInServer> signIn = null)
+                                       System.Action<PortalWithScanServers> portal = null)
         {
-            // No /health requests from a test run.
+            // No /health requests from a test run, and none from the Place page (its tests answer for the server).
             ScanApp.HealthChecksOffForTests = true;
+            ScanApp.PlaceRequestsOffForTests = true;
             Settings = new MemorySettingsStore();
             ConfigOverrides.Store = Settings;
+            Settings.SetString(ServiceEndpoints.PrefsKey(CompanionService.Portal), TestPortal);
             if (scanServer != null) Settings.SetString(ServiceEndpoints.PrefsKey(CompanionService.ScanServer), scanServer);
             prepare?.Invoke(Settings);
-            SignInServer = new FakeSignInServer();
-            signIn?.Invoke(SignInServer);
-            CompanionAccount.TransportForTests = SignInServer;
+            Portal = new FakePortal { Interval = 1, Clock = () => System.DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() };
+            ScanServers = new PortalWithScanServers(Portal);
+            portal?.Invoke(ScanServers);
+            CompanionAccount.TransportForTests = ScanServers;
+            ScanApp.PortalTransportForTests = ScanServers;
             CompanionRig.TraitsOverrideForTests = DeviceCatalog.Traits(device);
             try
             {
@@ -71,8 +85,10 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             foreach (GameObject go in SceneManager.GetActiveScene().GetRootGameObjects()) Object.DestroyImmediate(go);
             QuestInputDriver.DestroyEventSystems();
             CompanionAccount.TransportForTests = null;
+            ScanApp.PortalTransportForTests = null;
             ConfigOverrides.ResetToDefaults();
-            SignInServer = null;
+            Portal = null;
+            ScanServers = null;
             Settings = null;
         }
 

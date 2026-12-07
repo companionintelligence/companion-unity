@@ -18,9 +18,10 @@ namespace Companion.Apps.Scan.Tests.PlayMode
 {
     /// <summary>
     /// Scan's "Companion Account" page (core's AccountPage), opened from Settings and pressed as on each device: a Quest
-    /// controller's ray, an XREAL Aura hand's pinch, an Android phone's taps. The Scan server's sign-in routes are in memory
-    /// (ScanTestScene.SignInServer), so nothing is sent anywhere, and the settings too, so the Editor's PlayerPrefs stay as
-    /// they are.
+    /// controller's ray, an XREAL Aura hand's pinch, an Android phone's taps. The sign-in is the CI Portal's device grant
+    /// as companion-unity-scan since 2026-12-05 (LOGIN-01; it was the Scan server's own grant before). The Portal is in
+    /// memory (ScanTestScene.Portal), so nothing is sent anywhere, and the settings too, so the Editor's PlayerPrefs stay as
+    /// they are. ScanAccountServerTests check the Scan server the Portal gives for the sign-in.
     /// </summary>
     public class ScanAccountPageTests : InputTestFixture
     {
@@ -80,9 +81,10 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             for (int i = 0; i < 3; i++) yield return null;
         }
 
+        /// The access token kept for Scan on the test's CI Portal (core keeps a sign-in per app and Portal origin).
         private static string StoredToken()
         {
-            EndpointUrl.TryParse(ScanTestScene.TestServer, out EndpointUrl url, out _);
+            EndpointUrl.TryParse(ScanTestScene.TestPortal, out EndpointUrl url, out _);
             return SettingsSignInStore.TokenFor(ScanTestScene.Settings, DeviceClientIds.Scan, url);
         }
 
@@ -97,11 +99,11 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             Assert.AreEqual(grouped, page.CodeText.text, "the code, grouped XXXX-XXXX");
             Assert.IsTrue(page.CodeText.gameObject.activeInHierarchy);
             Assert.AreEqual(grouped, page.CodeBesideText.text, "and again beside the QR code");
-            Assert.AreEqual(ScanTestScene.TestServer + "/authenticate/device?user_code=" + userCode, page.QrPayload);
+            Assert.AreEqual(ScanTestScene.TestPortal + "/device?user_code=" + userCode, page.QrPayload, "the Portal's verification_uri_complete");
             Assert.IsTrue(page.QrImage.gameObject.activeInHierarchy, "the QR code shows");
-            Assert.AreEqual(37 + 2 * QrTexture.QuietZone, page.QrTexture2D.width, "version 5 with its quiet zone");
+            Assert.AreEqual(33 + 2 * QrTexture.QuietZone, page.QrTexture2D.width, "version 4 with its quiet zone");
             Assert.AreEqual(FilterMode.Point, page.QrTexture2D.filterMode);
-            Assert.AreEqual(ScanTestScene.TestServer + "/authenticate/device", page.UriText.text, "the short address");
+            Assert.AreEqual(ScanTestScene.TestPortal + "/device", page.UriText.text, "the short address: the Portal's /device");
             StringAssert.IsMatch("^Expires in [45]:[0-5][0-9]$", page.CountdownText.text, "the five minutes counting down");
             if (page.OpenInBrowserLabel != null)
             {
@@ -114,7 +116,7 @@ namespace Companion.Apps.Scan.Tests.PlayMode
                 StringAssert.Contains("Approve this code on your phone", page.StatusText.text);
                 Assert.IsFalse(page.OpenInBrowserButton.gameObject.activeInHierarchy, "no open button off a phone");
             }
-            StringAssert.Contains("Scan sends this sign-in with every request", page.StatusText.text, "what signing in does in Scan");
+            StringAssert.Contains("sends this sign-in with every request", page.StatusText.text, "what signing in does in Scan");
         }
 
         [UnityTest]
@@ -178,7 +180,7 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             yield return ScanTestScene.WaitForButton("Start");
             yield return Press(controller, "Start");
             Assert.AreEqual("Main", app.Page, "with no server there is nothing to ask consent for");
-            StringAssert.Contains("no Scan server is set: set it in Settings with Type address", app.Status.Notice);
+            StringAssert.Contains(ScanApp.NoServerNotice, app.Status.Notice, "and it says where one comes from");
         }
 
         [UnityTest]
@@ -203,8 +205,7 @@ namespace Companion.Apps.Scan.Tests.PlayMode
         public IEnumerator Quest_TheRay_OpensTheSignInPage_GetsANewCode_SignsIn_AndSignsOut()
         {
             yield return ScanTestScene.Load(CompanionDevice.Quest3, ScanTestScene.TestServer);
-            FakeSignInServer server = ScanTestScene.SignInServer;
-            server.Interval = 1;
+            FakePortal portal = ScanTestScene.Portal;
             yield return ScanTestScene.WaitForButton("Settings");
             ScanApp app = ScanTestScene.App();
             var controller = _driver.AddTouchPlusController(right: true);
@@ -214,28 +215,34 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             StringAssert.Contains("Companion Account: not signed in", app.Panel.Body.text);
             yield return Press(controller, "Account");
             AssertCodeShown(app, "WDJB-MJHT", "WDJBMJHT");
-            StringAssert.Contains("\"client_id\":\"companion-unity-scan\"", server.To(DeviceSignIn.CodePath).Single().Body);
+            FakePortal.Request code = portal.To(PortalSignIn.CodePath).Single();
+            StringAssert.Contains("\"client_id\":\"companion-unity-scan\"", code.Body, "Scan's own client id on the Portal");
+            StringAssert.StartsWith(ScanTestScene.TestPortal + "/", code.Url, "the code comes from the CI Portal, not the Scan server");
             Assert.IsNull(ScanTestScene.FindButton(AccountPage.SignOutName), "no Sign out before a sign-in");
             Assert.AreEqual("Cancel", ScanTestScene.FindButton(AccountPage.CancelName).GetComponent<IconButton>().Label.text);
 
             yield return Press(controller, AccountPage.NewCodeName);
             Assert.AreEqual("BCDF-GHJK", app.AccountPage.CodeText.text, "New code gives a new code");
 
-            server.Approve();
+            portal.Approve();
             yield return Until(() => app.Account.SignIn.State == DeviceSignInState.SignedIn, 5f, "the approved sign-in");
-            Assert.AreEqual(server.LastToken, StoredToken(), "the token is kept for Scan on this server");
+            Assert.AreEqual(portal.LastAccessToken, StoredToken(), "the token is kept for Scan on this Portal");
             Assert.AreEqual("Signed in", app.AccountPage.HeadlineText.text);
             Assert.AreEqual(AccountPage.SignedInTitle, app.Panel.Title.text, "signed in, the page is the account's, not a sign-in");
             StringAssert.Contains("Signed in as Someone Example (someone@example.org)", app.AccountPage.StatusText.text);
             Assert.IsFalse(app.AccountPage.CodeText.gameObject.activeInHierarchy, "no code once signed in");
-            Assert.AreEqual(server.LastToken, app.Account.TokenFor(app.Account.Server), "the Scan client's token now");
+            // The person picked no Scan server on the Portal's page: the typed server stays in use, and it never gets the
+            // Portal's token, which is for the device picked (ScanAccountServerTests).
+            Assert.AreEqual(ScanTestScene.TestServer, app.ScanServerForTests);
+            Assert.AreNotEqual(portal.LastAccessToken, app.ScanServerTokenForTests, "the typed server gets no Portal token");
+            Assert.AreEqual(ScanServerFinder.NoServerPicked, app.AccountServerProblemForTests);
 
             yield return Press(controller, AccountPage.SignOutName);
             Assert.IsNull(StoredToken(), "Sign out drops the token");
-            Assert.IsFalse(ScanTestScene.Settings.Keys.Any(k => k.EndsWith(".Session")));
+            Assert.IsFalse(ScanTestScene.Settings.Keys.Any(k => k.EndsWith(".Session")), "and the refresh token with it");
             Assert.AreEqual("Signed out", app.AccountPage.HeadlineText.text);
             Assert.AreEqual(AccountPage.Title, app.Panel.Title.text, "signed out, it asks to sign in again");
-            Assert.IsNull(app.Account.TokenFor(app.Account.Server));
+            Assert.IsNull(app.AccountServerProblemForTests, "signed out, the account gives no Scan server and has nothing to say of one");
 
             Assert.AreEqual("Back", ScanTestScene.FindButton(AccountPage.CancelName).GetComponent<IconButton>().Label.text);
             yield return Press(controller, AccountPage.CancelName);
@@ -247,8 +254,7 @@ namespace Companion.Apps.Scan.Tests.PlayMode
         public IEnumerator Aura_APinch_OpensTheSignInPage_AndCancelStopsThePolls()
         {
             yield return ScanTestScene.Load(CompanionDevice.XrealAura, ScanTestScene.TestServer);
-            FakeSignInServer server = ScanTestScene.SignInServer;
-            server.Interval = 1;
+            FakePortal portal = ScanTestScene.Portal;
             yield return ScanTestScene.WaitForButton("Settings");
             ScanApp app = ScanTestScene.App();
             var hand = _driver.AddHand(right: true);
@@ -257,15 +263,15 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             yield return Press(hand, "Account");
             AssertCodeShown(app, "WDJB-MJHT", "WDJBMJHT");
             Assert.AreEqual(UiTheme.Additive.Accent, app.AccountPage.CodeText.color, "bright on the see-through glasses");
-            yield return Until(() => server.To(DeviceSignIn.TokenPath).Count > 0, 5f, "the first poll");
+            yield return Until(() => portal.To(PortalSignIn.TokenPath).Count > 0, 5f, "the first poll");
 
             yield return Press(hand, AccountPage.CancelName);
             Assert.AreEqual("Settings", app.Page);
             Assert.AreEqual(DeviceSignInState.Idle, app.Account.SignIn.State);
-            int polls = server.To(DeviceSignIn.TokenPath).Count;
+            int polls = portal.To(PortalSignIn.TokenPath).Count;
             float until = Time.realtimeSinceStartup + 2.5f;
             while (Time.realtimeSinceStartup < until) yield return null;
-            Assert.AreEqual(polls, server.To(DeviceSignIn.TokenPath).Count, "no polls after Cancel");
+            Assert.AreEqual(polls, portal.To(PortalSignIn.TokenPath).Count, "no polls after Cancel");
         }
 
         [UnityTest]
@@ -275,8 +281,7 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             _surface = ScreenTestSurface.Phone(true, default);
             WorldUi.ScreenForTests = _surface;
             yield return ScanTestScene.Load(CompanionDevice.AndroidPhone, ScanTestScene.TestServer);
-            FakeSignInServer server = ScanTestScene.SignInServer;
-            server.Interval = 1;
+            FakePortal portal = ScanTestScene.Portal;
             yield return ScanTestScene.WaitForButton("Settings");
             yield return null;
             ScanApp app = ScanTestScene.App();
@@ -294,32 +299,29 @@ namespace Companion.Apps.Scan.Tests.PlayMode
                 Assert.IsTrue(screen.Contains(r.min) && screen.Contains(r.max - Vector2.one * 0.01f), part.name + " is not wholly on the screen: " + r);
             }
 
-            server.Approve();
+            portal.Approve();
             yield return Until(() => app.Account.SignIn.State == DeviceSignInState.SignedIn, 5f, "the approved sign-in");
-            Assert.AreEqual(server.LastToken, StoredToken());
+            Assert.AreEqual(portal.LastAccessToken, StoredToken());
             yield return Tap(AccountPage.SignOutName);
             Assert.IsNull(StoredToken(), "Sign out drops the token");
             yield return Tap(AccountPage.CancelName);
             Assert.AreEqual("Settings", app.Page);
         }
 
+        /// The CI Portal always signs in (it has no status route to say otherwise): signed out, a 401 opens the sign-in page.
+        /// The Scan server's own grant asked its /authenticate/status first, and a server with sign-in off kept the 401 as
+        /// the request's own error.
         [UnityTest]
-        public IEnumerator A401_OpensTheSignInPage_OnlyWhenTheServerHasSignInOn()
+        public IEnumerator A401_WhenSignedOut_OpensTheSignInPage()
         {
             yield return ScanTestScene.Load(CompanionDevice.Quest3, ScanTestScene.TestServer);
-            FakeSignInServer server = ScanTestScene.SignInServer;
             yield return ScanTestScene.WaitForButton("Settings");
             ScanApp app = ScanTestScene.App();
 
-            server.SignInEnabled = false;
-            app.UnauthorizedForTests();
-            yield return null;
-            Assert.AreEqual("Main", app.Page, "sign-in off: a 401 stays the request's own error");
-
-            server.SignInEnabled = true;
             app.UnauthorizedForTests();
             yield return Until(() => app.Page == "Account", 2f, "the sign-in page");
             AssertCodeShown(app, "WDJB-MJHT", "WDJBMJHT");
+            Assert.AreEqual(0, ScanTestScene.ScanServers.Lookups.Count, "nothing to look up before a sign-in");
         }
 
         [UnityTest]
@@ -337,35 +339,17 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             AssertCodeShown(app, "WDJB-MJHT", "WDJBMJHT");
         }
 
-        [UnityTest]
-        public IEnumerator AKeptSignIn_IsCheckedWithWhoAmIAtStart_AndARefusedOneIsDropped()
-        {
-            EndpointUrl.TryParse(ScanTestScene.TestServer, out EndpointUrl url, out _);
-            // A sign-in kept from an earlier run, which the server no longer takes.
-            yield return ScanTestScene.Load(CompanionDevice.Quest3, ScanTestScene.TestServer, settings =>
-                SettingsSignInStore.For(settings, DeviceClientIds.Scan, url).Session = new ShellSession { token = "expired-session", email = "someone@example.org" });
-            yield return ScanTestScene.WaitForButton("Settings");
-            ScanApp app = ScanTestScene.App();
-            FakeSignInServer.Request whoAmI = ScanTestScene.SignInServer.To(DeviceSignIn.WhoAmIPath).Single();
-            Assert.AreEqual("Bearer expired-session", whoAmI.Authorization, "whoami checks the kept token at start");
-            Assert.IsNull(StoredToken(), "a 401 from whoami drops it");
-            Assert.AreEqual(DeviceSignInState.Idle, app.Account.SignIn.State);
-            Assert.AreEqual(DeviceSignInProblem.SessionEnded, app.Account.SignIn.Problem);
-            Assert.IsNull(app.Account.TokenFor(app.Account.Server), "and the Scan client sends none");
-        }
-
         /// A sign-in made now asks the capture to finalize what earlier runs left waiting for one
         /// (ScanCapture.RetryPendingNow): a finalize refused with 401 or 403 uses up no try, and it waited for the next launch
-        /// (review of #44, 2026-12-02). Here a 401 opens the sign-in page and the code is approved. Then Settings point the
-        /// app at another server, whose sign-in is a new one (the capture's SetClient retries there by itself), and a
-        /// sign-in there asks again. Nothing is pending, so the capture sends nothing: ScanCaptureLifecycleTests, in the
-        /// capture package, check what a retry sends.
+        /// (review of #44, 2026-12-02). Here a 401 opens the sign-in page and the code is approved. An address typed in
+        /// Settings afterwards changes the Scan server only: the sign-in is the CI Portal's, and stays as it is, so it is no
+        /// new sign-in and asks nothing more. Nothing is pending, so the capture sends nothing: ScanCaptureLifecycleTests, in
+        /// the capture package, check what a retry sends.
         [UnityTest]
-        public IEnumerator ASignIn_AsksTheCaptureToRetry_AndASignInOnAnotherServerAsksAgain()
+        public IEnumerator ASignIn_AsksTheCaptureToRetry_AndATypedAddressLeavesTheSignInAsItIs()
         {
             yield return ScanTestScene.Load(CompanionDevice.Quest3, ScanTestScene.TestServer);
-            FakeSignInServer server = ScanTestScene.SignInServer;
-            server.Interval = 1;
+            FakePortal portal = ScanTestScene.Portal;
             yield return ScanTestScene.WaitForButton("Settings");
             ScanApp app = ScanTestScene.App();
             Assert.AreEqual(0, app.SignInRetries, "no sign-in at the start");
@@ -374,7 +358,7 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             yield return Until(() => app.Page == "Account", 2f, "the sign-in page");
             AssertCodeShown(app, "WDJB-MJHT", "WDJBMJHT");
             Assert.AreEqual(0, app.SignInRetries, "a code shown is no sign-in yet");
-            server.Approve();
+            portal.Approve();
             yield return Until(() => app.Account.SignIn.State == DeviceSignInState.SignedIn, 5f, "the approved sign-in");
             Assert.AreEqual(1, app.SignInRetries, "the sign-in asks the capture to retry");
 
@@ -384,44 +368,46 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             app.KeyboardStandInForTests = true;
             ScanTestScene.FindButton("EditServer").onClick.Invoke();
             app.TypeForTests("https://other.example.org:5173");
-            Assert.AreNotSame(first, app.Account.SignIn, "the other server has a sign-in of its own");
-            Assert.AreEqual(DeviceSignInState.Idle, app.Account.SignIn.State, "none kept for it");
-            Assert.AreEqual(1, app.SignInRetries, "another server's sign-in is no sign-in made now");
-
-            ScanTestScene.FindButton("Account").onClick.Invoke();
-            yield return Until(() => app.Account.SignIn.State == DeviceSignInState.ShowingCode, 2f, "a code for the other server");
-            server.Approve();
-            yield return Until(() => app.Account.SignIn.State == DeviceSignInState.SignedIn, 5f, "the sign-in on the other server");
-            Assert.AreEqual(2, app.SignInRetries, "a sign-in there asks again");
+            Assert.AreEqual("https://other.example.org:5173", app.ScanServerForTests, "the typed server is the one in use");
+            Assert.AreSame(first, app.Account.SignIn, "the Portal's sign-in stays");
+            Assert.AreEqual(DeviceSignInState.SignedIn, app.Account.SignIn.State);
+            Assert.AreEqual(portal.LastAccessToken, StoredToken(), "and so does its token");
+            Assert.AreEqual(1, app.SignInRetries, "a typed address is no sign-in made now");
         }
 
-        /// A kept sign-in is checked with whoami as the app starts, and the capture's retry at launch sends its token
-        /// anyway: the check is no sign-in made now, so it asks the capture for nothing more. whoami's answer is held here
-        /// until the app has started, so the capture starts while the token is being checked.
+        /// A sign-in kept from an earlier run looks its Scan server up as the app starts, and the server's requests carry
+        /// its token. The capture's retry at launch carries it anyway, so the kept sign-in asks the capture for nothing more.
         [UnityTest]
-        public IEnumerator AKeptSignIn_CheckedAtStart_AsksTheCaptureForNoRetry()
+        public IEnumerator AKeptSignIn_FindsItsScanServerAtStart_AndAsksTheCaptureForNoRetry()
         {
-            EndpointUrl.TryParse(ScanTestScene.TestServer, out EndpointUrl url, out _);
-            // A sign-in kept from an earlier run, which the server still takes.
+            EndpointUrl.TryParse(ScanTestScene.TestPortal, out EndpointUrl portalUrl, out _);
+            string kept = FakePortal.Jwt("{\"sub\":\"user-1\",\"aud\":[\"" + DeviceClientIds.Scan + "\",\"" + PortalSignIn.MemoryAudiencePrefix +
+                                         PortalWithScanServers.Device + "\"],\"azp\":\"" + DeviceClientIds.Scan + "\",\"email\":\"someone@example.org\"," +
+                                         "\"email_verified\":true,\"name\":\"Someone Example\"}");
+            long expires = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + 3600 * 1000L;
             yield return ScanTestScene.Load(CompanionDevice.Quest3, ScanTestScene.TestServer,
-                settings => SettingsSignInStore.For(settings, DeviceClientIds.Scan, url).Session = new ShellSession { token = "kept-session", email = "someone@example.org" },
-                signIn =>
+                settings => SettingsSignInStore.For(settings, DeviceClientIds.Scan, portalUrl).Session = new ShellSession
                 {
-                    signIn.Enqueue(DeviceSignIn.WhoAmIPath, FakeSignInServer.Json(200, "{\"sub\":\"user-1\",\"email\":\"someone@example.org\",\"name\":\"Someone Example\",\"via\":\"device\"}"));
-                    signIn.Hold = true;
+                    token = kept, refreshToken = "kept-refresh-for-tests", expiresAtUnixMs = expires, email = "someone@example.org",
+                    name = "Someone Example", scope = PortalSignIn.DefaultScope,
+                },
+                portal =>
+                {
+                    portal.AcceptedToken = kept;
+                    portal.Apps.Add(PortalWithScanServers.App(PortalWithScanServers.Server));
                 });
             yield return ScanTestScene.WaitForButton("Settings");
             ScanApp app = ScanTestScene.App();
-            FakeSignInServer server = ScanTestScene.SignInServer;
-            Assert.AreEqual(DeviceSignInState.Checking, app.Account.SignIn.State, "whoami not answered yet");
+            yield return Until(() => app.ScanServerFromAccountForTests, 2f, "the account's Scan server");
 
-            server.Hold = false;
-            server.Release();
-            yield return Until(() => app.Account.SignIn.State == DeviceSignInState.SignedIn, 2f, "whoami's answer");
-            Assert.AreEqual("Bearer kept-session", server.To(DeviceSignIn.WhoAmIPath).Single().Authorization);
-            Assert.IsTrue(app.Account.SignIn.Verified, "the server took the kept token");
-            Assert.AreEqual("kept-session", StoredToken());
-            Assert.AreEqual(0, app.SignInRetries, "a kept sign-in checked at the start asks for no retry");
+            HttpCall lookup = ScanTestScene.ScanServers.Lookups.Single();
+            Assert.AreEqual(ScanTestScene.TestPortal + "/api/users/me/apps?slug=ci-web-xr-scan&include=self-hosted", lookup.Url);
+            Assert.AreEqual("Bearer " + kept, lookup.Headers["Authorization"], "asked with the kept sign-in");
+            Assert.AreEqual(PortalWithScanServers.Server, app.ScanServerForTests, "the scans go to the account's Scan server");
+            Assert.AreEqual(kept, app.ScanServerTokenForTests, "with the account's token");
+            Assert.AreEqual(DeviceSignInState.SignedIn, app.Account.SignIn.State);
+            Assert.AreEqual(0, ScanTestScene.Portal.To(PortalSignIn.RefreshPath).Count, "a token with an hour left is not renewed");
+            Assert.AreEqual(0, app.SignInRetries, "a kept sign-in asks the capture for no retry");
         }
     }
 }

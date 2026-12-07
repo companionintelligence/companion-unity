@@ -50,6 +50,12 @@ namespace Companion.Apps.Scan
         private Text _badgeText;
         private StatusTone _badgeTone;
         private Text _notice;
+        private RectTransform _title;
+        // How far the title's right edge stays from the panel's: the badge, the padding beside it, and a gap.
+        private float _titleClear;
+
+        /// <summary>The badge's width in canvas units: a button in the title band goes left of it (ScanApp's Help).</summary>
+        public float BadgeWidth { get; private set; }
 
         /// The rows' values as shown (tests and the input log read them).
         public string Value(int row) => _rows[row].Value.text;
@@ -85,7 +91,10 @@ namespace Companion.Apps.Scan
             view._badgeText = WorldUi.AddText(view._badge.transform, "Text", "READY", size, UiTheme.Hex(0x06201c), TextAnchor.MiddleCenter, FontStyle.Bold);
             // The title stops short of the badge, and a long one (the consent question, an object's name) gets smaller.
             RectTransform title = panel.Title.rectTransform;
-            title.offsetMax = new Vector2(-(style.Padding + badgeWidth + size), title.offsetMax.y);
+            view.BadgeWidth = badgeWidth;
+            view._title = title;
+            view._titleClear = style.Padding + badgeWidth + size;
+            title.offsetMax = new Vector2(-view._titleClear, title.offsetMax.y);
             panel.Title.resizeTextForBestFit = true;
             panel.Title.resizeTextMinSize = Mathf.Max(1, Mathf.RoundToInt(style.TitleSize * 0.65f));
             panel.Title.resizeTextMaxSize = style.TitleSize;
@@ -127,6 +136,15 @@ namespace Companion.Apps.Scan
             view._notice.resizeTextMinSize = Mathf.Max(1, size - 2);
             view._notice.resizeTextMaxSize = Mathf.Max(1, size - 1);
             return view;
+        }
+
+        /// <summary>
+        /// Keeps the title short of the badge and of <paramref name="before"/> canvas units more on the badge's left, where
+        /// a page has a button in the title band; 0: of the badge alone.
+        /// </summary>
+        public void KeepTitleClear(float before)
+        {
+            if (_title != null) _title.offsetMax = new Vector2(-(_titleClear + Mathf.Max(0f, before)), _title.offsetMax.y);
         }
 
         public void SetVisible(bool visible)

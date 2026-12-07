@@ -17,7 +17,7 @@ folder holds only what the Avatar app uses: its scene, app UI and config. The in
 | `Tests/Editor` | Scene wiring, model URL formats, body motion, settings and transcript behavior. |
 | `Tests/PlayMode` | Account sign-in, the talk hint, and the phone settings layout. |
 
-See the [current cross-platform UI, avatar, voice and user-story QA report](QA-REPORT-2026-12-02.md), refreshed 2026-12-06 with Quest 3 simulator connection evidence, the world-panel facing fix, and outstanding validation gates. The [2026-12-01 Quest capture report](TEST-REPORT-2026-12-01-HISTORICAL.md) and screenshots are retained as historical failure evidence.
+See the [current cross-platform UI, avatar, voice and user-story QA report](QA-REPORT-2026-12-02.md), refreshed 2026-12-06 with Quest 3 simulator connection evidence, the world-panel facing fix, and outstanding validation gates. The Unity change is in [PR #66](https://github.com/companionintelligence/companion-unity/pull/66); merge is blocked by the required frozen-spec check, which reports 33 unaccepted repository spec changes and also failed on the base commit. The [2026-12-01 Quest capture report](TEST-REPORT-2026-12-01-HISTORICAL.md) and screenshots are retained as historical failure evidence.
 
 ### Meta XR Simulator in Unity Editor
 

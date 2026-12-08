@@ -9,14 +9,18 @@ namespace Companion.Avatar
     {
         private static TextGenerator s_measure;
 
-        /// <summary>How tall <paramref name="text"/> is, at its full size, wrapped at <paramref name="width"/>; 0 when empty.</summary>
-        public static float TextHeight(Text text, float width)
+        /// <summary>
+        /// How tall <paramref name="text"/> is, at its full size, wrapped at <paramref name="width"/>; 0 when empty. It is
+        /// measured at <paramref name="pixelsPerUnit"/> when given, else at the density its canvas draws it now.
+        /// </summary>
+        public static float TextHeight(Text text, float width, float pixelsPerUnit = 0f)
         {
             if (string.IsNullOrEmpty(text.text)) return 0f;
             if (s_measure == null) s_measure = new TextGenerator();
             TextGenerationSettings settings = text.GetGenerationSettings(new Vector2(Mathf.Max(1f, width), 0f));
             settings.resizeTextForBestFit = false;
-            return s_measure.GetPreferredHeight(text.text, settings) / Mathf.Max(0.01f, text.pixelsPerUnit);
+            if (pixelsPerUnit > 0f) settings.scaleFactor = pixelsPerUnit;
+            return s_measure.GetPreferredHeight(text.text, settings) / Mathf.Max(0.01f, settings.scaleFactor);
         }
 
         /// <summary>Puts a rect of the given size at (x, y) from its parent's <paramref name="corner"/> (0 to 1 each way).</summary>

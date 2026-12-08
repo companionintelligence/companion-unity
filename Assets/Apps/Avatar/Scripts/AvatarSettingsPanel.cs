@@ -19,13 +19,13 @@ namespace Companion.Avatar
     /// <summary>
     /// The avatar's settings, on the core package's UI: a world panel on headsets, the Aura's glasses and the desktop (the
     /// old panel was uGUI driven by thumbsticks; the scanner found IMGUI does not draw on the glasses at all), and a
-    /// full-screen card with a scrolling list on phones and tablets (the world panel was about 85 degrees tall there). The
-    /// first row chooses the shared web avatar catalog, bundled CI Companion or Green Orb. The second opens CI Portal's
-    /// Companion Account page. Personality and voice rows then tune the conversation and animation; other rows come from
-    /// <see cref="AiSettingsModel"/>: the LLM server
-    /// and model (the server's own list, read when the panel opens), the reply check, speech, the cloud opt-in, report a
-    /// reply, the AI line, and Reset. Rays, hands, touch and the mouse press its buttons. An address is typed in a field
-    /// that opens the system keyboard where there is one.
+    /// full-screen card on phones and tablets (the world panel was about 85 degrees tall there). On both, each row is as
+    /// tall as its words and the rows scroll while they do not all fit. The first row chooses the shared web avatar
+    /// catalog, bundled CI Companion or Green Orb. The second opens CI Portal's Companion Account page. Personality and
+    /// voice rows then tune the conversation and animation; other rows come from <see cref="AiSettingsModel"/>: the LLM
+    /// server and model (the server's own list, read when the panel opens), the reply check, speech, the cloud opt-in,
+    /// report a reply, the AI line, and Reset. Rays, hands, touch and the mouse press its buttons. An address is typed in a
+    /// field that opens the system keyboard where there is one.
     /// </summary>
     public sealed class AvatarSettingsPanel : MonoBehaviour
     {
@@ -41,8 +41,19 @@ namespace Companion.Avatar
         private const float PhoneButtonsWidth = 104f;
         private const float PhoneGap = 8f;
         private const float PhoneRowPadding = 8f;
-        // The world row's buttons stand in its rightmost quarter, from this fraction of its width.
+        // The world row's buttons stand in its rightmost quarter, from this fraction of its width. The wider Aura panel gives
+        // them a column of their own width instead, so that a row's words get the rest.
         private const float WorldButtonsFrom = 0.74f;
+        private const float AuraButtonsWidth = 118f;
+        private const float AuraButtonsGap = 10f;
+        // Under a world panel's rows, in mm: Close, the address field and Save, and the notice over them, as tall as its words.
+        // Rows that fit above WorldRowsBottom (a two-line notice) are all in view at once.
+        private const float WorldButtonHeight = 64f;
+        private const float WorldNoticeBottom = 76f;
+        private const float WorldRowsBottom = 150f;
+        private const float WorldGap = 6f;
+        // Between a row's words and the next row, when the row is taller than its least height.
+        private const float WorldRowGap = 4f;
 
         [SerializeField] private AiConfig config;
         [SerializeField] private LanguageModelBackend languageModel;
@@ -52,11 +63,9 @@ namespace Companion.Avatar
         private int _detailFontSize = 18;
         private AiSettingsModel _model;
         private WorldPanel _panel;
-        // Where the rows go: a child of the panel, or the phone's scrolling content.
+        // Where the rows go: the content of a list that scrolls.
         private RectTransform _rows;
-        private readonly List<RectTransform> _worldRows = new List<RectTransform>();
-        // What shows and hides the rows: the rows themselves, or the phone's scroll view around them.
-        private GameObject _rowsArea;
+        private GameObject _more; // a world list's scrollbar, shown while rows are out of view
         private Text _notice;
         private InputField _editor;
         private SettingId _editing;
@@ -71,7 +80,7 @@ namespace Companion.Avatar
         private bool _aura;
         private bool _phone;
         private ScrollRect _scroll;
-        private readonly List<PhoneRow> _phoneRows = new List<PhoneRow>();
+        private readonly List<Row> _lines = new List<Row>();
 
         private static readonly string[] TtsVoices =
         {
@@ -125,7 +134,7 @@ namespace Companion.Avatar
         public WorldPanel Panel => _panel;
         public AccountPage AccountPage => _accountPage;
 
-        /// <summary>Tests only: the phone's scrolling list (null elsewhere), the notice and the address field.</summary>
+        /// <summary>Tests only: the list of rows, the notice and the address field.</summary>
         internal ScrollRect Scroll => _scroll;
         internal string NoticeShown => _notice != null ? _notice.text : null;
         internal InputField Editor => _editor;
@@ -238,47 +247,44 @@ namespace Companion.Avatar
         {
             bool aura = traits.Display == DisplayKind.OpticalSeeThrough;
             _aura = aura;
-            _rowHeight = aura ? 44 : 92; // at most: LayoutWorld fits them all above the notice
+            _rowHeight = aura ? 44 : 92; // at most for a one-line row: LayoutWorld fits them all above the notice
             _labelFontSize = aura ? 18 : 24;
             _detailFontSize = aura ? 14 : 18;
-            // The Aura's panel is tall enough for the 14 rows at 44. A headset's is already about 70 degrees tall, so its
-            // rows get shorter instead.
-            var size = aura ? new Vector2(520f, 900f) : new Vector2(1000f, 1382f);
+            // The Aura's glasses see about 61 by 41 degrees (70 across the diagonal). At 1.7 m this panel takes 29 by 30 of
+            // them: it cannot get much taller, so it is wide enough for each row's words to take one line. A headset's panel
+            // is already about 70 degrees tall, so its rows get shorter instead.
+            var size = aura ? new Vector2(860f, 900f) : new Vector2(1000f, 1382f);
             _panel = WorldPanel.Create("Settings", size, traits.Display, viewer);
             _panel.transform.SetParent(transform, false);
-            // "Sign in to Companion" is wider than the Aura's narrow panel at the title's size: it gets smaller there.
-            AccountPage.FitTitle(_panel);
+            AccountPage.FitTitle(_panel); // a long title gets smaller rather than lose its end
             _panel.distance = aura ? 1.7f : traits.IsHeadset ? 1.0f : 0.75f;
             _panel.follow = false;
             _panel.Body.text = string.Empty;
 
-            var rows = new GameObject("Rows", typeof(RectTransform));
-            rows.transform.SetParent(_panel.Content, false);
-            _rows = (RectTransform)rows.transform;
-            _rowsArea = rows;
-            WorldUi.Stretch(_rows, Vector2.zero, Vector2.one, new Vector2(0, 150), Vector2.zero);
+            _scroll = AvatarScreenUi.AddScroll(_panel.Content, "Rows", Color.clear);
+            _scroll.scrollSensitivity = 20f; // millimetres for a notch of a desktop's mouse wheel
+            _rows = _scroll.content;
+            _more = AddScrollbar(_scroll);
 
             _notice = WorldUi.AddText(_panel.Content, "Notice", string.Empty, 22, _panel.Theme.Accent, TextAnchor.UpperLeft, FontStyle.Italic);
-            WorldUi.Stretch(_notice.rectTransform, new Vector2(0, 0), new Vector2(1, 0), new Vector2(0, 76), new Vector2(0, 144));
 
-            // Save and Close take more of the Aura's narrow panel, so that their words stay on one line.
-            float saveFrom = aura ? 0.6f : 0.74f;
-            float closeFrom = aura ? 0.8f : 0.87f;
+            const float saveFrom = 0.74f;
+            const float closeFrom = 0.87f;
 
             _editor = AvatarApp.AddInputField(_panel.Content, "Editor", "https://host:port", _panel.Theme);
-            WorldUi.Stretch((RectTransform)_editor.transform, new Vector2(0, 0), new Vector2(saveFrom, 0), Vector2.zero, new Vector2(-8, 64));
+            WorldUi.Stretch((RectTransform)_editor.transform, new Vector2(0, 0), new Vector2(saveFrom, 0), Vector2.zero, new Vector2(-8, WorldButtonHeight));
             _editor.contentType = InputField.ContentType.Standard;
             _editor.keyboardType = TouchScreenKeyboardType.URL;
             _editor.gameObject.SetActive(false);
 
             var save = WorldUi.AddButton(_panel.Content, "Save", "Save", _panel.Theme, 26);
-            WorldUi.Stretch((RectTransform)save.transform, new Vector2(saveFrom, 0), new Vector2(closeFrom, 0), new Vector2(0, 0), new Vector2(-4, 64));
+            WorldUi.Stretch((RectTransform)save.transform, new Vector2(saveFrom, 0), new Vector2(closeFrom, 0), new Vector2(0, 0), new Vector2(-4, WorldButtonHeight));
             save.onClick.AddListener(CommitEdit);
             save.gameObject.SetActive(false);
             _saveButton = save.gameObject;
 
             var close = WorldUi.AddButton(_panel.Content, "Close", "Close", _panel.Theme, 26);
-            WorldUi.Stretch((RectTransform)close.transform, new Vector2(closeFrom, 0), new Vector2(1, 0), new Vector2(4, 0), new Vector2(0, 64));
+            WorldUi.Stretch((RectTransform)close.transform, new Vector2(closeFrom, 0), new Vector2(1, 0), new Vector2(4, 0), new Vector2(0, WorldButtonHeight));
             close.onClick.AddListener(Close);
             _closeButton = close.gameObject;
         }
@@ -297,9 +303,10 @@ namespace Companion.Avatar
             _panel.Body.text = string.Empty;
             UiTheme theme = _panel.Theme;
 
+            _labelFontSize = PhoneLabelSize;
+            _detailFontSize = PhoneDetailSize;
             _scroll = AvatarScreenUi.AddScroll(_panel.Content, "Rows", Color.clear);
             _rows = _scroll.content;
-            _rowsArea = _scroll.gameObject;
 
             _notice = WorldUi.AddText(_panel.Content, "Notice", string.Empty, PhoneDetailSize, theme.Accent, TextAnchor.LowerLeft, FontStyle.Italic);
 
@@ -318,6 +325,26 @@ namespace Companion.Avatar
             _closeButton = close.gameObject;
 
             _panel.ScreenArea.Changed += RefreshIfOpen; // the screen turned: the rows are measured again
+        }
+
+        /// <summary>
+        /// A thin bar beside a world list, in the panel's right margin, shown while some of its rows are out of view: it says
+        /// there is more, which a drag of the list brings up (a pinch or trigger held and moved, or the mouse).
+        /// </summary>
+        private GameObject AddScrollbar(ScrollRect scroll)
+        {
+            UiTheme theme = _panel.Theme;
+            Image track = WorldUi.AddImage(_panel.Content, "More", new Color(theme.Frame.r, theme.Frame.g, theme.Frame.b, 0.25f));
+            track.raycastTarget = false;
+            Image handle = WorldUi.AddImage(track.transform, "Handle", theme.Frame);
+            handle.raycastTarget = false;
+            var bar = track.gameObject.AddComponent<Scrollbar>();
+            bar.transition = Selectable.Transition.None;
+            bar.interactable = false;
+            bar.handleRect = handle.rectTransform;
+            bar.direction = Scrollbar.Direction.BottomToTop;
+            scroll.verticalScrollbar = bar;
+            return track.gameObject;
         }
 
         // ── The Companion Account ────────────────────────────────────────────────────────────────────────────────────
@@ -387,9 +414,10 @@ namespace Companion.Avatar
 
         private void ShowRows(bool visible)
         {
-            _rowsArea.SetActive(visible);
+            _scroll.gameObject.SetActive(visible);
             _notice.gameObject.SetActive(visible);
             if (_closeButton != null) _closeButton.SetActive(visible);
+            if (_more != null) _more.SetActive(visible && _scroll.enabled);
         }
 
         private void RefreshIfOpen()
@@ -401,51 +429,108 @@ namespace Companion.Avatar
         {
             if (_rows == null || Model == null) return;
             for (int i = _rows.childCount - 1; i >= 0; i--) Destroy(_rows.GetChild(i).gameObject);
-            _phoneRows.Clear();
-            _worldRows.Clear();
+            _lines.Clear();
 
             AddAvatarRow();
             AddAccountRow();
             AddPersonalityRow();
             AddVoiceRow();
             foreach (SettingRow row in Model.BuildRows()) AddRow(row);
-            LayoutWorld();
-            LayoutPhone();
+            Layout();
         }
 
         /// <summary>
-        /// A row's line: its label and value on top, its detail under them, its buttons on the right. A world row without
-        /// buttons has its whole width for the words.
+        /// A row's line: its label and value on top, its detail under them, its buttons on the right. Its words are never
+        /// cut: <see cref="Layout"/> makes the row as tall as they are (a long address or reason wraps).
         /// </summary>
-        private Transform AddLine(string lineName, string label, string detail, bool warning, bool hasButtons = true)
+        private Transform AddLine(string lineName, string label, string detail, bool warning)
         {
-            if (_phone) return AddPhoneLine(lineName, label, detail, warning);
             var theme = _panel.Theme;
             var line = new GameObject(lineName, typeof(RectTransform));
             line.transform.SetParent(_rows, false);
-            _worldRows.Add((RectTransform)line.transform);
-
-            float right = hasButtons ? 0.7f : 1f;
-            float labelHeight = Mathf.Ceil(_labelFontSize * 1.2f); // one line; the detail has the rest of the row
-            var title = WorldUi.AddText(line.transform, "Label", label, _labelFontSize, warning ? theme.Accent : theme.Title, TextAnchor.UpperLeft, FontStyle.Bold);
-            WorldUi.Stretch(title.rectTransform, new Vector2(0, 1), new Vector2(right, 1), new Vector2(0, -labelHeight), Vector2.zero);
-            var body = WorldUi.AddText(line.transform, "Detail", detail, _detailFontSize, theme.Body, TextAnchor.UpperLeft, FontStyle.Normal);
-            WorldUi.Stretch(body.rectTransform, Vector2.zero, new Vector2(right, 1), Vector2.zero, new Vector2(0, -labelHeight));
+            var row = new Row
+            {
+                Root = (RectTransform)line.transform,
+                Label = WorldUi.AddText(line.transform, "Label", label, _labelFontSize, warning ? theme.Accent : theme.Title, TextAnchor.UpperLeft, FontStyle.Bold),
+                Detail = WorldUi.AddText(line.transform, "Detail", detail, _detailFontSize, theme.Body),
+            };
+            row.Label.verticalOverflow = VerticalWrapMode.Overflow;
+            row.Detail.verticalOverflow = VerticalWrapMode.Overflow;
+            if (_phone)
+            {
+                var divider = WorldUi.AddImage(line.transform, "Divider", new Color(theme.Frame.r, theme.Frame.g, theme.Frame.b, 0.35f));
+                divider.raycastTarget = false;
+                WorldUi.Stretch(divider.rectTransform, Vector2.zero, new Vector2(1f, 0f), Vector2.zero, new Vector2(0f, 1f));
+            }
+            _lines.Add(row);
             return line.transform;
         }
 
+        private void Layout()
+        {
+            if (_panel == null) return;
+            if (_phone) LayoutPhone();
+            else LayoutWorld();
+        }
+
         /// <summary>
-        /// Stacks the world panel's rows from the top, <see cref="_rowHeight"/> tall or shorter, so that all of them end
-        /// above the notice: this panel does not scroll, and a row below that would lie under the notice, the address
-        /// field or Close.
+        /// A world panel's notice over Close, as tall as its words; the list has the room above it. Each row is
+        /// <see cref="_rowHeight"/> tall, or less so that all of them end above a two-line notice, or as tall as its words
+        /// where that is more. While they do not all fit, the list scrolls.
         /// </summary>
         private void LayoutWorld()
         {
-            if (_phone) return;
-            int height = Mathf.Min(_rowHeight, Mathf.FloorToInt(_rows.rect.height / _worldRows.Count));
-            for (int i = 0; i < _worldRows.Count; i++)
-                WorldUi.Stretch(_worldRows[i], new Vector2(0, 1), Vector2.one, new Vector2(0, -(i + 1) * height), new Vector2(0, -i * height));
+            Rect content = _panel.Content.rect;
+            float notice = Mathf.Ceil(Mathf.Min(TextHeight(_notice, content.width), _notice.fontSize * 1.2f * 4f));
+            WorldUi.Stretch(_notice.rectTransform, Vector2.zero, new Vector2(1f, 0f), new Vector2(0f, WorldNoticeBottom), new Vector2(0f, WorldNoticeBottom + notice));
+            float bottom = notice > 0f ? WorldNoticeBottom + notice + WorldGap : WorldButtonHeight + WorldGap;
+            WorldUi.Stretch((RectTransform)_scroll.transform, Vector2.zero, Vector2.one, new Vector2(0f, bottom), Vector2.zero);
+
+            float least = Mathf.Min(_rowHeight, Mathf.Floor((content.height - WorldRowsBottom) / Mathf.Max(1, _lines.Count)));
+            float top = 0f;
+            foreach (Row row in _lines) top += LayoutWorldRow(row, content.width, least, top);
+            _rows.sizeDelta = new Vector2(0f, top);
+
+            // A list with nothing to scroll takes no drags, so a pinch that moves a little still presses its button.
+            bool scrolls = top > content.height - bottom + 0.5f;
+            _scroll.enabled = scrolls;
+            if (!scrolls) _rows.anchoredPosition = Vector2.zero;
+            _more.SetActive(scrolls && _scroll.gameObject.activeSelf);
+            WorldUi.Stretch((RectTransform)_more.transform, new Vector2(1f, 0f), Vector2.one, new Vector2(8f, bottom), new Vector2(18f, 0f));
         }
+
+        /// <summary>
+        /// One row at <paramref name="top"/> below the list's top: its words in their own height, its buttons beside them in
+        /// the upper and lower half of the row's <paramref name="least"/> height; returns the row's height.
+        /// </summary>
+        private float LayoutWorldRow(Row row, float width, float least, float top)
+        {
+            float buttons = _aura ? AuraButtonsWidth : width * (1f - WorldButtonsFrom);
+            float textWidth = row.Buttons.Count == 0 ? width : _aura ? width - buttons - AuraButtonsGap : width * 0.7f;
+            float label = Mathf.Ceil(TextHeight(row.Label, textWidth));
+            float detail = Mathf.Ceil(TextHeight(row.Detail, textWidth));
+            float height = Mathf.Max(least, label + detail + WorldRowGap);
+
+            WorldUi.Stretch(row.Root, new Vector2(0f, 1f), Vector2.one, new Vector2(0f, -(top + height)), new Vector2(0f, -top));
+            PlaceFromTop(row.Label.rectTransform, 0f, 0f, textWidth, label);
+            PlaceFromTop(row.Detail.rectTransform, 0f, label, textWidth, detail);
+            foreach (RowButton button in row.Buttons)
+            {
+                float from = (button.From - WorldButtonsFrom) / (1f - WorldButtonsFrom);
+                float to = (button.To - WorldButtonsFrom) / (1f - WorldButtonsFrom);
+                float y = button.Lower ? least * 0.52f : 0f;
+                float tall = button.Lower ? least * 0.48f : least * 0.5f;
+                PlaceFromTop(button.Rect, width - buttons + from * buttons + 2f, y + 2f, (to - from) * buttons - 4f, tall - 4f);
+            }
+            return height;
+        }
+
+        // A rect of the given size at x from its row's left and top below the row's top; its pivot stays in its middle.
+        private static void PlaceFromTop(RectTransform rect, float x, float top, float width, float height) =>
+            WorldUi.Stretch(rect, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(x, -(top + height)), new Vector2(x + width, -top));
+
+        // A world canvas draws its text at the panel's density, but says so only from its first frame on.
+        private float TextHeight(Text text, float width) => AvatarScreenUi.TextHeight(text, width, _panel.Style.PixelsPerMm);
 
         /// <summary>The shared web GLB/VRM catalog, bundled CI Companion, or Green Orb.</summary>
         private void AddAvatarRow()
@@ -569,7 +654,7 @@ namespace Companion.Avatar
         private void AddRow(SettingRow row)
         {
             var line = AddLine(row.Id.ToString(), row.Label + (string.IsNullOrEmpty(row.Value) ? "" : ":  " + row.Value), row.Detail,
-                row.IsWarning, row.Kind != SettingKind.Info);
+                row.IsWarning);
 
             switch (row.Kind)
             {
@@ -591,9 +676,10 @@ namespace Companion.Avatar
         }
 
         /// <summary>
-        /// A row's button from <paramref name="from"/> to <paramref name="to"/> across the row's width (its rightmost
-        /// quarter), in its upper half or, with <paramref name="lower"/>, its lower one. On a phone the same fractions place
-        /// it in the column beside the text, a line down when <paramref name="lower"/>.
+        /// A row's button in the column beside its text, from <paramref name="from"/> to <paramref name="to"/> as fractions
+        /// of a world row's width (<see cref="WorldButtonsFrom"/> to 1 is the whole column), in the row's upper half or, with
+        /// <paramref name="lower"/>, its lower one. On a phone the same fractions place it in the column, a line down when
+        /// <paramref name="lower"/>. <see cref="Layout"/> puts it there.
         /// </summary>
         private void AddButton(Transform parent, string text, float from, float to, System.Action onClick, bool lower = false, string name = null)
         {
@@ -601,29 +687,20 @@ namespace Companion.Avatar
             var button = _phone
                 ? WorldUi.AddButton(parent, name ?? text, text, _panel.Theme, PhoneButtonSize, UiIcon.None, ButtonTone.Normal, 0f, 10f)
                 : WorldUi.AddButton(parent, name ?? text, text, _panel.Theme, _aura ? 18 : 24);
-            var rect = (RectTransform)button.transform;
-            if (_phone)
-            {
-                PhoneRow row = _phoneRows.Find(r => r.Root == parent);
-                row.Buttons.Add(new PhoneButton(rect, from, to, lower));
-            }
-            else
-            {
-                WorldUi.Stretch(rect, new Vector2(from, lower ? 0f : 0.5f), new Vector2(to, lower ? 0.48f : 1f), new Vector2(2, 2), new Vector2(-2, -2));
-            }
+            _lines.Find(r => r.Root == parent).Buttons.Add(new RowButton((RectTransform)button.transform, from, to, lower));
             button.onClick.AddListener(() => onClick());
         }
 
-        // ── A phone's rows ───────────────────────────────────────────────────────────────────────────────────────────
+        // ── A row ────────────────────────────────────────────────────────────────────────────────────────────────────
 
-        private readonly struct PhoneButton
+        private readonly struct RowButton
         {
             public readonly RectTransform Rect;
             public readonly float From;
             public readonly float To;
             public readonly bool Lower;
 
-            public PhoneButton(RectTransform rect, float from, float to, bool lower)
+            public RowButton(RectTransform rect, float from, float to, bool lower)
             {
                 Rect = rect;
                 From = from;
@@ -632,34 +709,15 @@ namespace Companion.Avatar
             }
         }
 
-        private sealed class PhoneRow
+        private sealed class Row
         {
             public RectTransform Root;
             public Text Label;
             public Text Detail;
-            public readonly List<PhoneButton> Buttons = new List<PhoneButton>();
+            public readonly List<RowButton> Buttons = new List<RowButton>();
         }
 
-        private Transform AddPhoneLine(string lineName, string label, string detail, bool warning)
-        {
-            var theme = _panel.Theme;
-            var line = new GameObject(lineName, typeof(RectTransform));
-            line.transform.SetParent(_rows, false);
-            var row = new PhoneRow
-            {
-                Root = (RectTransform)line.transform,
-                Label = WorldUi.AddText(line.transform, "Label", label, PhoneLabelSize, warning ? theme.Accent : theme.Title, TextAnchor.UpperLeft, FontStyle.Bold),
-                Detail = WorldUi.AddText(line.transform, "Detail", detail, PhoneDetailSize, theme.Body),
-            };
-            // Never cut: the row grows to hold them (a long address or reason wraps).
-            row.Label.verticalOverflow = VerticalWrapMode.Overflow;
-            row.Detail.verticalOverflow = VerticalWrapMode.Overflow;
-            var divider = WorldUi.AddImage(line.transform, "Divider", new Color(theme.Frame.r, theme.Frame.g, theme.Frame.b, 0.35f));
-            divider.raycastTarget = false;
-            WorldUi.Stretch(divider.rectTransform, Vector2.zero, new Vector2(1f, 0f), Vector2.zero, new Vector2(0f, 1f));
-            _phoneRows.Add(row);
-            return line.transform;
-        }
+        // ── A phone's rows ───────────────────────────────────────────────────────────────────────────────────────────
 
         /// <summary>The content's width in dp, as the screen card is fitted (its safe area less the card's margins and padding).</summary>
         private float PhoneContentWidth()
@@ -673,7 +731,6 @@ namespace Companion.Avatar
         /// <summary>Stacks Close, the address field and Save, and the notice from the bottom; the list fills the rest.</summary>
         private void LayoutPhone()
         {
-            if (!_phone || _panel == null) return;
             float width = PhoneContentWidth();
             var bottom = Vector2.zero;
             float y = 0f;
@@ -691,18 +748,18 @@ namespace Companion.Avatar
             WorldUi.Stretch((RectTransform)_scroll.transform, Vector2.zero, Vector2.one, new Vector2(0f, y), Vector2.zero);
 
             float top = 0f;
-            foreach (PhoneRow row in _phoneRows) top += LayoutPhoneRow(row, width, top);
+            foreach (Row row in _lines) top += LayoutPhoneRow(row, width, top);
             _rows.sizeDelta = new Vector2(0f, top);
         }
 
         /// <summary>One row at <paramref name="top"/> below the list's top: its texts, its buttons beside them; returns its height.</summary>
-        private static float LayoutPhoneRow(PhoneRow row, float width, float top)
+        private static float LayoutPhoneRow(Row row, float width, float top)
         {
             float textWidth = row.Buttons.Count > 0 ? width - PhoneButtonsWidth - PhoneGap : width;
             float label = Mathf.Ceil(AvatarScreenUi.TextHeight(row.Label, textWidth));
             float detail = Mathf.Ceil(AvatarScreenUi.TextHeight(row.Detail, textWidth));
             int lines = 0;
-            foreach (PhoneButton button in row.Buttons) lines = Mathf.Max(lines, button.Lower ? 2 : 1);
+            foreach (RowButton button in row.Buttons) lines = Mathf.Max(lines, button.Lower ? 2 : 1);
             float text = label + (detail > 0f ? 2f + detail : 0f);
             float buttons = lines > 0 ? lines * PhoneButtonHeight + (lines - 1) * PhoneGap * 0.5f : 0f;
             float height = Mathf.Max(text, buttons) + 2f * PhoneRowPadding;
@@ -711,7 +768,7 @@ namespace Companion.Avatar
             var corner = new Vector2(0f, 1f);
             AvatarScreenUi.Place(row.Label.rectTransform, corner, 0f, -PhoneRowPadding, textWidth, label);
             AvatarScreenUi.Place(row.Detail.rectTransform, corner, 0f, -(PhoneRowPadding + label + 2f), textWidth, detail);
-            foreach (PhoneButton button in row.Buttons)
+            foreach (RowButton button in row.Buttons)
             {
                 float from = (button.From - WorldButtonsFrom) / (1f - WorldButtonsFrom);
                 float to = (button.To - WorldButtonsFrom) / (1f - WorldButtonsFrom);
@@ -727,7 +784,7 @@ namespace Companion.Avatar
         private void SetNotice(string message)
         {
             _notice.text = message;
-            LayoutPhone();
+            Layout();
         }
 
         private void Show(string message, SettingId changed)
@@ -792,7 +849,7 @@ namespace Companion.Avatar
             _editor.DeactivateInputField();
             _editor.gameObject.SetActive(false);
             _saveButton.SetActive(false);
-            LayoutPhone();
+            Layout();
         }
 
         /// <summary>Asks the LLM server which models it has, for the model row; nothing is sent while the endpoint is unusable.</summary>

@@ -5,6 +5,7 @@ using Companion.Core.Devices;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEditor.Build.Reporting;
+using UnityEngine.XR.OpenXR;
 
 namespace Companion.Build.Tests
 {
@@ -76,6 +77,19 @@ namespace Companion.Build.Tests
             CollectionAssert.AreEqual(new[] { BuildMatrix.OpenXRLoader }, profile.Loaders);
             CollectionAssert.Contains(profile.Features, "com.unity.openxr.feature.input.oculustouch");
             StringAssert.Contains("simulation only", profile.Notes.ToLowerInvariant());
+        }
+
+        [Test]
+        public void OpenXR_IsMultiPassForTheEditorSimulator_AndSinglePassInstancedOnDevices()
+        {
+            // Single pass instanced draws no panels in the Meta XR Simulator on macOS (see XrConfigurator.RenderModeFor).
+            Assert.AreEqual(OpenXRSettings.RenderMode.MultiPass, XrConfigurator.RenderModeFor(BuildTargetGroup.Standalone));
+            Assert.AreEqual(OpenXRSettings.RenderMode.SinglePassInstanced, XrConfigurator.RenderModeFor(BuildTargetGroup.Android));
+            // The committed settings too: tools/launch-xrsim-editor.sh opens the editor without configuring it first.
+            Assert.AreEqual(OpenXRSettings.RenderMode.MultiPass,
+                OpenXRSettings.GetSettingsForBuildTargetGroup(BuildTargetGroup.Standalone).renderMode);
+            Assert.AreEqual(OpenXRSettings.RenderMode.SinglePassInstanced,
+                OpenXRSettings.GetSettingsForBuildTargetGroup(BuildTargetGroup.Android).renderMode);
         }
 
         [Test]

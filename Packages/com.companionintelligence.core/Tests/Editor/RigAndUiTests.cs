@@ -169,6 +169,30 @@ namespace Companion.Core.Tests
         }
 
         [Test]
+        public void WorldPanel_PlacedBeforeTheViewerHasAPose_IsPlacedAgainWhenItArrives()
+        {
+            var camera = new GameObject("Camera", typeof(Camera)).GetComponent<Camera>();
+            camera.transform.SetParent(_root.transform, false);
+            var panel = WorldPanel.Create("Settings", new Vector2(760, 520), DisplayKind.VideoPassthrough, camera);
+            panel.transform.SetParent(_root.transform, false);
+            panel.follow = false;
+            // Edit mode runs no lifecycle, so the test makes the frame's call itself.
+            var frame = typeof(WorldPanel).GetMethod("LateUpdate", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+
+            // A headset's camera is at its parent's origin until its first tracked pose: the panel lands at the floor.
+            panel.PlaceInFront();
+            Assert.AreEqual(-panel.drop, panel.transform.position.y, 1e-4f);
+
+            camera.transform.localPosition = new Vector3(0f, 1.7f, 0f);
+            frame.Invoke(panel, null);
+            Assert.AreEqual(1.7f - panel.drop, panel.transform.position.y, 1e-4f, "placed again, in front of the head");
+
+            camera.transform.localPosition = new Vector3(0f, 1.2f, 0f);
+            frame.Invoke(panel, null);
+            Assert.AreEqual(1.7f - panel.drop, panel.transform.position.y, 1e-4f, "once only: a panel that does not follow stays");
+        }
+
+        [Test]
         public void Quest_HasAGripPosePerHand_AndHaptics_FromTheSameMapAsTheRay()
         {
             var rig = Build(CompanionDevice.Quest3);

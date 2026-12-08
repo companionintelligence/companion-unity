@@ -133,6 +133,7 @@ namespace Companion.Core.UI
         private Quaternion _targetRotation;
         private Vector3 _velocity;
         private bool _placed;
+        private bool _placedBeforePose;
 
         /// <summary>Makes a panel for the given display and viewer, with the original measurements.</summary>
         public static WorldPanel Create(string name, Vector2 sizeMm, DisplayKind display, Camera viewer) =>
@@ -311,7 +312,11 @@ namespace Companion.Core.UI
             foreach (Transform child in transform) child.gameObject.SetActive(visible);
         }
 
-        /// <summary>Moves the panel in front of the viewer at once (a panel on a screen stays where it is).</summary>
+        /// <summary>
+        /// Moves the panel in front of the viewer at once (a panel on a screen stays where it is). A tracked camera sits at
+        /// its parent's origin until its first pose arrives, which on a floor-level headset is the floor, so a panel placed
+        /// that early is placed once more when the pose arrives (while <see cref="autoPlace"/> is on).
+        /// </summary>
         public void PlaceInFront()
         {
             if (OnScreen || _viewer == null) return;
@@ -319,6 +324,7 @@ namespace Companion.Core.UI
             transform.SetPositionAndRotation(_targetPosition, _targetRotation);
             _velocity = Vector3.zero;
             _placed = true;
+            _placedBeforePose = !HasPose(_viewer);
         }
 
         private void LateUpdate()
@@ -332,7 +338,7 @@ namespace Companion.Core.UI
                 if (Canvas != null && Canvas.worldCamera == null) Canvas.worldCamera = main;
             }
             if (!autoPlace) return;
-            if (!_placed) { PlaceInFront(); return; }
+            if (!_placed || (_placedBeforePose && HasPose(_viewer))) { PlaceInFront(); return; }
             if (!follow) return;
 
             Vector3 toPanel = transform.position - _viewer.position;
@@ -352,6 +358,10 @@ namespace Companion.Core.UI
             // HandPanelPlacement.Facing). Turned round it is mirrored, and takes no mouse clicks or taps.
             rotation = Quaternion.LookRotation(position - _viewer.position, Vector3.up);
         }
+
+        /// <summary>Whether the viewer has left its parent's origin or turned from it, as its first tracked pose makes it.</summary>
+        private static bool HasPose(Transform viewer) =>
+            viewer.localPosition != Vector3.zero || viewer.localRotation != Quaternion.identity;
 
         private static Vector3 Flatten(Vector3 v)
         {

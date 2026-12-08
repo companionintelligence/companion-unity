@@ -4,6 +4,9 @@ Companion Scan: capture a room and send it to the Scan server. This folder holds
 its addresses and its UI. The capture and the detection are in `com.companionintelligence.capture` and
 `com.companionintelligence.perception`.
 
+On a device the app is **Scan Unity**, and the macOS build, which only shows sessions, is **Scan Sessions**; their icons
+are the Scan reticle with a UNITY or VIEW badge. Companion-Scan's README, "Builds", lists every Scan app.
+
 | Path | What |
 | --- | --- |
 | `Scripts/ScanApp.cs` | The app: reads the build's server address, asks for the room's scene permission, then adds the scene managers to the rig (planes and raycasts; on Quest also Space Setup's bounding boxes and room mesh; on an iPhone or iPad with LiDAR, ARKit's room mesh, built only while a scan records), the capture (`ScanCapture`), tagging and pins (`DetectionPinner`), the scene recorder, the Companion Account (core's `CompanionAccount`, whose token goes with each Scan-server request), and a panel (Start scan or Stop scan, Add tag, Detect, Space Setup, Settings, Withdraw), every button with an icon: above a hand on headsets, in front on the desktop, and docked to the screen on phones and tablets (`ScanPhoneDock`: Start or Stop, Add tag, Detect and Settings in a bar along the lower edge, the scan's state in a chip at the top that opens the Status page, the other pages full screen while open; Withdraw is on Settings, and there is no Space Setup) |
@@ -288,7 +291,7 @@ On every device that sends keyframes, one whose upload failed waits in the app's
 
 The files on a device are under the app's persistent data folder, `scan-sessions/<session id>/`. On Android:
 `adb pull /sdcard/Android/data/com.companionintelligence.scan.unity/files/scan-sessions/`. On an iPhone the folder is in
-the app's Documents: in Xcode, Window > Devices and Simulators, select the phone, then Companion Scan under Installed
+the app's Documents: in Xcode, Window > Devices and Simulators, select the phone, then Scan Unity under Installed
 Apps, and Download Container from the … menu under the list. The files are in the saved `.xcappdata` (Show Package
 Contents) under `AppData/Documents/scan-sessions/`.
 

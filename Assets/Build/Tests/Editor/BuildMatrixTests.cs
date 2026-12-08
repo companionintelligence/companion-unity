@@ -20,6 +20,22 @@ namespace Companion.Build.Tests
         }
 
         [Test]
+        public void ScansBuilds_ShowScanUnity_AndItsMacViewerScanSessions_EachWithItsIcon()
+        {
+            foreach (var profile in BuildMatrix.All().Where(p => p.Product == CompanionProduct.Scan))
+            {
+                bool viewer = profile.Device == CompanionDevice.MacOS;
+                Assert.AreEqual(viewer ? "Scan Sessions" : "Scan Unity", profile.ProductName, profile.Id);
+                Assert.AreEqual("Assets/Build/Icons/" + (viewer ? "scan-sessions" : "scan") + ".png", profile.IconPath, profile.Id);
+                FileAssert.Exists(profile.IconPath);
+            }
+            foreach (var profile in BuildMatrix.All().Where(p => p.Product != CompanionProduct.Scan))
+            {
+                Assert.AreEqual(DeviceCatalog.ProductName(profile.Product), profile.ProductName, profile.Id);
+            }
+        }
+
+        [Test]
         public void AppIds_AreOnePerProduct()
         {
             foreach (var group in BuildMatrix.All().GroupBy(p => p.Product))

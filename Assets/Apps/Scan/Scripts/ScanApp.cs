@@ -421,7 +421,7 @@ namespace Companion.Apps.Scan
         /// a prompt may be, ScanCapture.WithPromptPlace).
         internal const string RoomRefusedNotice =
             "no access to the room's layout: walls, furniture and the room mesh stay empty " +
-            "(allow spatial data for Companion Scan in the headset's settings, then come back)";
+            "(allow spatial data for Scan Unity in the headset's settings, then come back)";
         internal const string RoomUnansweredNotice =
             "the room layout permission was not answered, so walls and furniture stay empty for now: Start scan asks again";
 
@@ -1831,7 +1831,7 @@ namespace Companion.Apps.Scan
         {
             if (_roomRefused.Count > 0)
             {
-                _status.SetRow(ScanStatusView.Room, "not allowed: allow spatial data for Companion Scan in the headset's settings", StatusTone.Bad);
+                _status.SetRow(ScanStatusView.Room, "not allowed: allow spatial data for Scan Unity in the headset's settings", StatusTone.Bad);
                 return;
             }
             if (_askingForRoom || (_capture.AwaitingPermission != null && _profile.ScenePermissions.Contains(_capture.AwaitingPermission)))

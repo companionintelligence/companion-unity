@@ -5,6 +5,7 @@ using System.Linq;
 using System.Text;
 using Companion.AI.Unity;
 using Companion.Core.Auth;
+using Companion.Core.Devices;
 using Companion.Core.Settings;
 using Companion.Core.Tests.PlayMode;
 using Companion.Core.UI;
@@ -19,8 +20,9 @@ namespace Companion.Avatar.Tests.PlayMode
 {
     /// <summary>
     /// Pictures of the avatar's panels on a Quest rig, for a development contact sheet (tools/contact-sheet.ps1): the
-    /// first-run notice about the answers, the main panel, Settings, and the Companion Account's sign-in, each seen from
-    /// the viewer's eye (<see cref="PanelPictures"/>). The app runs with an AI config and a conversation that have no
+    /// first-run notice about the answers, the main panel, Settings (also while an address is typed), and the Companion
+    /// Account's sign-in, each seen from the viewer's eye (<see cref="PanelPictures"/>); Settings and the sign-in again on
+    /// an XREAL Aura rig, whose panel is narrower. The app runs with an AI config and a conversation that have no
     /// servers, its settings are in memory and CI Portal's sign-in is the in-memory FakePortal, so nothing is sent. They
     /// are written as PNGs under <c>AVATAR_SCREENSHOT_DIR</c> when it is set; either way each picture must show the panel.
     /// </summary>
@@ -35,6 +37,7 @@ namespace Companion.Avatar.Tests.PlayMode
         private GameObject _host;
         private GameObject _settingsHost;
         private AiConfig _config;
+        private string _device;
         private readonly List<string> _written = new List<string>();
 
         public override void Setup()
@@ -47,6 +50,7 @@ namespace Companion.Avatar.Tests.PlayMode
             _settings.SetString(ServiceEndpoints.PrefsKey(CompanionService.Portal), Portal);
             CompanionAccount.TransportForTests = new FakePortal { Interval = 1, VerificationUri = Portal + "/device" };
             _written.Clear();
+            _device = "quest";
         }
 
         public override void TearDown()
@@ -75,9 +79,7 @@ namespace Companion.Avatar.Tests.PlayMode
         public IEnumerator EveryPanel_OnAQuest()
         {
             QuestInputDriver.BuildQuestRig(out _root);
-            _config = ScriptableObject.CreateInstance<AiConfig>();
-            _config.llm = ScriptableObject.CreateInstance<LlmConfig>();
-            _config.voice = ScriptableObject.CreateInstance<VoiceConfig>();
+            CreateConfig();
             _host = new GameObject("Avatar for pictures");
             _host.SetActive(false);
             ConversationRunner runner = _host.AddComponent<ConversationRunner>();
@@ -102,7 +104,29 @@ namespace Companion.Avatar.Tests.PlayMode
             }
             yield return CaptureShown("02-main");
 
-            // Settings, and the Companion Account's sign-in in it, against CI Portal's in-memory device grant.
+            yield return CaptureSettings();
+        }
+
+        [UnityTest]
+        public IEnumerator Settings_OnAnAura()
+        {
+            _device = "aura";
+            QuestInputDriver.BuildRig(CompanionDevice.XrealAura, out _root);
+            CreateConfig();
+            yield return CaptureSettings();
+        }
+
+        private void CreateConfig()
+        {
+            _config = ScriptableObject.CreateInstance<AiConfig>();
+            _config.llm = ScriptableObject.CreateInstance<LlmConfig>();
+            _config.voice = ScriptableObject.CreateInstance<VoiceConfig>();
+        }
+
+        /// <summary>Settings, then an address being typed there, then the Companion Account's sign-in, against CI Portal's
+        /// in-memory device grant.</summary>
+        private IEnumerator CaptureSettings()
+        {
             _settingsHost = new GameObject("Avatar settings for pictures");
             AvatarSettingsPanel settings = _settingsHost.AddComponent<AvatarSettingsPanel>();
             settings.Configure(_config, null);
@@ -110,6 +134,8 @@ namespace Companion.Avatar.Tests.PlayMode
             settings.Open();
             yield return Until(() => Find("Account") != null, 5f, "the account row");
             yield return Capture("03-settings", settings.Panel);
+            GameObject.Find("LlmEndpoint").transform.Find("Edit").GetComponent<Button>().onClick.Invoke();
+            yield return Capture("03-settings-typing-an-address", settings.Panel);
             settings.OpenAccount();
             yield return Until(() => settings.AccountPage != null && settings.AccountPage.CodeText.text.Length > 0, 5f, "the sign-in code");
             yield return Capture("04-account-sign-in", settings.Panel);
@@ -136,7 +162,7 @@ namespace Companion.Avatar.Tests.PlayMode
             yield return new WaitForSecondsRealtime(0.3f);
             Canvas.ForceUpdateCanvases();
             Texture2D picture = PanelPictures.RenderPanel(panel.Canvas, CompanionRig.Instance.Head.position);
-            string path = PanelPictures.Keep(DirectoryVariable, "quest", name, picture);
+            string path = PanelPictures.Keep(DirectoryVariable, _device, name, picture);
             if (path != null) _written.Add(path);
         }
 

@@ -54,6 +54,7 @@ namespace Companion.Avatar
         private WorldPanel _panel;
         // Where the rows go: a child of the panel, or the phone's scrolling content.
         private RectTransform _rows;
+        private readonly List<RectTransform> _worldRows = new List<RectTransform>();
         // What shows and hides the rows: the rows themselves, or the phone's scroll view around them.
         private GameObject _rowsArea;
         private Text _notice;
@@ -237,11 +238,12 @@ namespace Companion.Avatar
         {
             bool aura = traits.Display == DisplayKind.OpticalSeeThrough;
             _aura = aura;
-            _rowHeight = aura ? 44 : 92;
+            _rowHeight = aura ? 44 : 92; // at most: LayoutWorld fits them all above the notice
             _labelFontSize = aura ? 18 : 24;
             _detailFontSize = aura ? 14 : 18;
-            // The avatar, account, personality and voice rows fit above the endpoint editor and Close button on Aura too.
-            var size = aura ? new Vector2(520f, 844f) : new Vector2(1000f, 1382f);
+            // The Aura's panel is tall enough for the 14 rows at 44. A headset's is already about 70 degrees tall, so its
+            // rows get shorter instead.
+            var size = aura ? new Vector2(520f, 900f) : new Vector2(1000f, 1382f);
             _panel = WorldPanel.Create("Settings", size, traits.Display, viewer);
             _panel.transform.SetParent(transform, false);
             // "Sign in to Companion" is wider than the Aura's narrow panel at the title's size: it gets smaller there.
@@ -259,20 +261,24 @@ namespace Companion.Avatar
             _notice = WorldUi.AddText(_panel.Content, "Notice", string.Empty, 22, _panel.Theme.Accent, TextAnchor.UpperLeft, FontStyle.Italic);
             WorldUi.Stretch(_notice.rectTransform, new Vector2(0, 0), new Vector2(1, 0), new Vector2(0, 76), new Vector2(0, 144));
 
+            // Save and Close take more of the Aura's narrow panel, so that their words stay on one line.
+            float saveFrom = aura ? 0.6f : 0.74f;
+            float closeFrom = aura ? 0.8f : 0.87f;
+
             _editor = AvatarApp.AddInputField(_panel.Content, "Editor", "https://host:port", _panel.Theme);
-            WorldUi.Stretch((RectTransform)_editor.transform, new Vector2(0, 0), new Vector2(0.74f, 0), Vector2.zero, new Vector2(-8, 64));
+            WorldUi.Stretch((RectTransform)_editor.transform, new Vector2(0, 0), new Vector2(saveFrom, 0), Vector2.zero, new Vector2(-8, 64));
             _editor.contentType = InputField.ContentType.Standard;
             _editor.keyboardType = TouchScreenKeyboardType.URL;
             _editor.gameObject.SetActive(false);
 
             var save = WorldUi.AddButton(_panel.Content, "Save", "Save", _panel.Theme, 26);
-            WorldUi.Stretch((RectTransform)save.transform, new Vector2(0.74f, 0), new Vector2(0.87f, 0), new Vector2(0, 0), new Vector2(-4, 64));
+            WorldUi.Stretch((RectTransform)save.transform, new Vector2(saveFrom, 0), new Vector2(closeFrom, 0), new Vector2(0, 0), new Vector2(-4, 64));
             save.onClick.AddListener(CommitEdit);
             save.gameObject.SetActive(false);
             _saveButton = save.gameObject;
 
             var close = WorldUi.AddButton(_panel.Content, "Close", "Close", _panel.Theme, 26);
-            WorldUi.Stretch((RectTransform)close.transform, new Vector2(0.87f, 0), new Vector2(1, 0), new Vector2(4, 0), new Vector2(0, 64));
+            WorldUi.Stretch((RectTransform)close.transform, new Vector2(closeFrom, 0), new Vector2(1, 0), new Vector2(4, 0), new Vector2(0, 64));
             close.onClick.AddListener(Close);
             _closeButton = close.gameObject;
         }
@@ -317,9 +323,9 @@ namespace Companion.Avatar
         // ── The Companion Account ────────────────────────────────────────────────────────────────────────────────────
 
         /// <summary>The account row: its state, and Open, which shows the sign-in page in this panel.</summary>
-        private void AddAccountRow(int index)
+        private void AddAccountRow()
         {
-            var line = AddLine("CompanionAccount", index, "Companion Account:  " + AccountValue(),
+            var line = AddLine("CompanionAccount", "Companion Account:  " + AccountValue(),
                                "Sign in to CI Portal with a short code. Profile only; AI server settings stay on this device.", false);
             AddButton(line, "Open", WorldButtonsFrom, 1f, OpenAccount, name: "Account");
         }
@@ -396,35 +402,53 @@ namespace Companion.Avatar
             if (_rows == null || Model == null) return;
             for (int i = _rows.childCount - 1; i >= 0; i--) Destroy(_rows.GetChild(i).gameObject);
             _phoneRows.Clear();
+            _worldRows.Clear();
 
-            int index = 0;
-            AddAvatarRow(index++);
-            AddAccountRow(index++);
-            AddPersonalityRow(index++);
-            AddVoiceRow(index++);
-            foreach (SettingRow row in Model.BuildRows()) AddRow(row, index++);
+            AddAvatarRow();
+            AddAccountRow();
+            AddPersonalityRow();
+            AddVoiceRow();
+            foreach (SettingRow row in Model.BuildRows()) AddRow(row);
+            LayoutWorld();
             LayoutPhone();
         }
 
-        /// <summary>A row's line: its label and value on top, its detail under them, its buttons on the right.</summary>
-        private Transform AddLine(string lineName, int index, string label, string detail, bool warning)
+        /// <summary>
+        /// A row's line: its label and value on top, its detail under them, its buttons on the right. A world row without
+        /// buttons has its whole width for the words.
+        /// </summary>
+        private Transform AddLine(string lineName, string label, string detail, bool warning, bool hasButtons = true)
         {
             if (_phone) return AddPhoneLine(lineName, label, detail, warning);
             var theme = _panel.Theme;
             var line = new GameObject(lineName, typeof(RectTransform));
             line.transform.SetParent(_rows, false);
-            var rect = (RectTransform)line.transform;
-            WorldUi.Stretch(rect, new Vector2(0, 1), new Vector2(1, 1), new Vector2(0, -(index + 1) * _rowHeight), new Vector2(0, -index * _rowHeight));
+            _worldRows.Add((RectTransform)line.transform);
 
+            float right = hasButtons ? 0.7f : 1f;
+            float labelHeight = Mathf.Ceil(_labelFontSize * 1.2f); // one line; the detail has the rest of the row
             var title = WorldUi.AddText(line.transform, "Label", label, _labelFontSize, warning ? theme.Accent : theme.Title, TextAnchor.UpperLeft, FontStyle.Bold);
-            WorldUi.Stretch(title.rectTransform, new Vector2(0, 0.5f), new Vector2(0.7f, 1), Vector2.zero, Vector2.zero);
+            WorldUi.Stretch(title.rectTransform, new Vector2(0, 1), new Vector2(right, 1), new Vector2(0, -labelHeight), Vector2.zero);
             var body = WorldUi.AddText(line.transform, "Detail", detail, _detailFontSize, theme.Body, TextAnchor.UpperLeft, FontStyle.Normal);
-            WorldUi.Stretch(body.rectTransform, new Vector2(0, 0), new Vector2(0.7f, 0.52f), Vector2.zero, Vector2.zero);
+            WorldUi.Stretch(body.rectTransform, Vector2.zero, new Vector2(right, 1), Vector2.zero, new Vector2(0, -labelHeight));
             return line.transform;
         }
 
+        /// <summary>
+        /// Stacks the world panel's rows from the top, <see cref="_rowHeight"/> tall or shorter, so that all of them end
+        /// above the notice: this panel does not scroll, and a row below that would lie under the notice, the address
+        /// field or Close.
+        /// </summary>
+        private void LayoutWorld()
+        {
+            if (_phone) return;
+            int height = Mathf.Min(_rowHeight, Mathf.FloorToInt(_rows.rect.height / _worldRows.Count));
+            for (int i = 0; i < _worldRows.Count; i++)
+                WorldUi.Stretch(_worldRows[i], new Vector2(0, 1), Vector2.one, new Vector2(0, -(i + 1) * height), new Vector2(0, -i * height));
+        }
+
         /// <summary>The shared web GLB/VRM catalog, bundled CI Companion, or Green Orb.</summary>
-        private void AddAvatarRow(int index)
+        private void AddAvatarRow()
         {
             var style = AvatarStylePreference.Current;
             string label = CurrentAvatarLabel(style);
@@ -433,7 +457,7 @@ namespace Companion.Avatar
                 : string.IsNullOrWhiteSpace(AvatarModelSourcePreference.Url)
                     ? "Bundled model or 24 shared GLB/VRM models. URL imports must use HTTPS and stay under 64 MB."
                     : "Shared catalog or custom URL avatar. File downloads from the configured public avatar host.";
-            var line = AddLine("AvatarStyle", index, "Avatar:  " + label, detail, false);
+            var line = AddLine("AvatarStyle", "Avatar:  " + label, detail, false);
             AddButton(line, "<", WorldButtonsFrom, 0.86f, () => ChangeAvatar(-1));
             AddButton(line, ">", 0.88f, 1f, () => ChangeAvatar(1));
             AddButton(line, "URL", WorldButtonsFrom, 1f, BeginAvatarUrlEdit, lower: true);
@@ -503,9 +527,9 @@ namespace Companion.Avatar
             if (placeholder != null) placeholder.text = value;
         }
 
-        private void AddPersonalityRow(int index)
+        private void AddPersonalityRow()
         {
-            var line = AddLine("Personality", index, "Personality:  " + CompanionPersonalityPreference.Label,
+            var line = AddLine("Personality", "Personality:  " + CompanionPersonalityPreference.Label,
                 "Sets the conversation tone and the avatar's gesture energy.", false);
             AddButton(line, "<", WorldButtonsFrom, 0.86f, () => ChangePersonality(-1));
             AddButton(line, ">", 0.88f, 1f, () => ChangePersonality(1));
@@ -518,12 +542,12 @@ namespace Companion.Avatar
             Refresh();
         }
 
-        private void AddVoiceRow(int index)
+        private void AddVoiceRow()
         {
             string voice = config != null && config.Configuration.Speech != null
                 ? config.Configuration.Speech.EffectiveTtsVoice
                 : TtsVoices[0];
-            var line = AddLine("SpeechVoice", index, "Voice:  " + voice,
+            var line = AddLine("SpeechVoice", "Voice:  " + voice,
                 "OpenAI-compatible TTS voice. The speech server may offer a smaller set.", false);
             AddButton(line, "<", WorldButtonsFrom, 0.86f, () => ChangeVoice(-1));
             AddButton(line, ">", 0.88f, 1f, () => ChangeVoice(1));
@@ -542,10 +566,10 @@ namespace Companion.Avatar
             Refresh();
         }
 
-        private void AddRow(SettingRow row, int index)
+        private void AddRow(SettingRow row)
         {
-            var line = AddLine(row.Id.ToString(), index, row.Label + (string.IsNullOrEmpty(row.Value) ? "" : ":  " + row.Value), row.Detail,
-                row.IsWarning);
+            var line = AddLine(row.Id.ToString(), row.Label + (string.IsNullOrEmpty(row.Value) ? "" : ":  " + row.Value), row.Detail,
+                row.IsWarning, row.Kind != SettingKind.Info);
 
             switch (row.Kind)
             {
@@ -573,9 +597,10 @@ namespace Companion.Avatar
         /// </summary>
         private void AddButton(Transform parent, string text, float from, float to, System.Action onClick, bool lower = false, string name = null)
         {
+            // A world button is half its row high: at 24 an Aura's would show no words at all.
             var button = _phone
                 ? WorldUi.AddButton(parent, name ?? text, text, _panel.Theme, PhoneButtonSize, UiIcon.None, ButtonTone.Normal, 0f, 10f)
-                : WorldUi.AddButton(parent, name ?? text, text, _panel.Theme, 24);
+                : WorldUi.AddButton(parent, name ?? text, text, _panel.Theme, _aura ? 18 : 24);
             var rect = (RectTransform)button.transform;
             if (_phone)
             {

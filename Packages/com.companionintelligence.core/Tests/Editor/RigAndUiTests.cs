@@ -149,15 +149,23 @@ namespace Companion.Core.Tests
         {
             var camera = new GameObject("Camera", typeof(Camera)).GetComponent<Camera>();
             camera.transform.SetParent(_root.transform, false);
-            camera.transform.SetPositionAndRotation(new Vector3(0f, 1.6f, 0f), Quaternion.identity);
+            // Turned away from the world's axes, so the panel has to follow the viewer's own heading.
+            camera.transform.SetPositionAndRotation(new Vector3(0f, 1.6f, 0f), Quaternion.Euler(0f, 130f, 0f));
             var panel = WorldPanel.Create("Companion Avatar", new Vector2(760, 520), DisplayKind.VideoPassthrough, camera);
             panel.transform.SetParent(_root.transform, false);
 
             panel.PlaceInFront();
 
-            Vector3 towardViewer = (camera.transform.position - panel.transform.position).normalized;
-            Assert.Greater(Vector3.Dot(panel.transform.forward, towardViewer), 0.999f,
-                "the Canvas front (+Z) must face the viewer for XR rendering and raycasts");
+            // A world-space canvas is read from its -Z side, as HandPanelPlacement.Facing has it. Turned round it still
+            // draws, since the UI shader draws both sides, but its text is mirrored.
+            Vector3 away = (panel.transform.position - camera.transform.position).normalized;
+            Assert.Greater(Vector3.Dot(panel.transform.forward, away), 0.999f, "the canvas's +Z points away from the viewer");
+            var corners = new Vector3[4]; // lower left, upper left, upper right, lower right, as the canvas lays them out
+            ((RectTransform)panel.transform).GetWorldCorners(corners);
+            Assert.Less(camera.WorldToViewportPoint(corners[0]).x, camera.WorldToViewportPoint(corners[3]).x,
+                "the canvas's left edge is on the viewer's left");
+            Assert.Less(camera.WorldToViewportPoint(corners[0]).y, camera.WorldToViewportPoint(corners[1]).y,
+                "the canvas's lower edge is below its upper one");
         }
 
         [Test]

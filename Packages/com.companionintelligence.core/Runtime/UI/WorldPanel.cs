@@ -348,9 +348,9 @@ namespace Companion.Core.UI
         {
             Vector3 forward = Flatten(_viewer.forward);
             position = _viewer.position + forward * distance + Vector3.down * drop;
-            // A world-space Canvas faces along its local +Z. Point it back toward the viewer;
-            // the placement vector points away from the camera and leaves the UI back-facing in XR.
-            rotation = Quaternion.LookRotation(_viewer.position - position, Vector3.up);
+            // A world-space canvas is read from its -Z side, so its +Z points away from the viewer (as in
+            // HandPanelPlacement.Facing). Turned round it is mirrored, and takes no mouse clicks or taps.
+            rotation = Quaternion.LookRotation(position - _viewer.position, Vector3.up);
         }
 
         private static Vector3 Flatten(Vector3 v)

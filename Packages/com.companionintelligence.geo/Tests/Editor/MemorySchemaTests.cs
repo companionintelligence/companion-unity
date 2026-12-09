@@ -14,7 +14,9 @@ namespace Companion.Geo.Tests
     /// Every GraphQL document Compass sends to Companion Memory, checked against the slice of Memory's committed schema in
     /// Tests/Fixtures~/memory-schema (introspection is off in production, so the committed schema is the contract): each
     /// field, argument, inline fragment and input field exists, the variables a request sends are the ones its operation
-    /// declares, and each document stays under Memory's limits (complexity 150, one point a field; depth 12).
+    /// declares, and each document stays under Memory's limits (complexity 150, one point a field; depth 12). Then what a
+    /// read-only CI Portal sign-in may send (Memory's history scope): the fields each document selects, the inputs each
+    /// request sets, and what those inputs say.
     /// </summary>
     public class MemorySchemaTests
     {
@@ -149,6 +151,27 @@ namespace Companion.Geo.Tests
         };
 
         /// <summary>
+        /// Every input a read-only CI Portal sign-in may set: Memory's HISTORY_GRAPHQL_ARGUMENTS (the same file, Companion-Memory
+        /// #3728), copied so a change on either side shows here. A root query's argument is written <c>Query.field(argument:)</c>
+        /// and an input object's field <c>Input.field</c>, at any depth. Memory refuses a call that sets any other input, even
+        /// to null, with FORBIDDEN (over HTTP 200); an input the request leaves out is not set.
+        /// </summary>
+        private static readonly HashSet<string> HistoryScopeInputs = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "Query.search(input:)", "SearchInput.hasLocation", "SearchInput.includeTypes", "SearchInput.bbox", "SearchInput.startTime",
+            "SearchInput.endTime", "SearchInput.eventTypes", "SearchInput.places", "SearchInput.first", "SearchInput.after",
+            "SearchInput.sortBy", "SearchInput.sortOrder", "Query.activityTimeline(start:)", "Query.activityTimeline(end:)",
+            "Query.activityTimeline(filters:)", "ActivityTimelineFiltersInput.includeTypes", "Query.events(first:)", "Query.events(after:)",
+            "Query.events(last:)", "Query.events(before:)", "Query.event(id:)", "Query.places(first:)", "Query.places(after:)",
+            "Query.places(last:)", "Query.places(before:)", "Query.places(query:)", "Query.place(id:)", "Query.placesNear(latitude:)",
+            "Query.placesNear(longitude:)", "Query.placesNear(radiusMeters:)", "Query.placesNear(limit:)",
+            "Query.placesContaining(latitude:)", "Query.placesContaining(longitude:)", "Query.placesContaining(limit:)",
+            "Query.knownPlaces(kind:)", "Query.positionTrack(input:)", "Query.positionTrackExtent(input:)", "PositionTrackInput.startTime",
+            "PositionTrackInput.endTime", "PositionTrackInput.bbox", "PositionTrackInput.maxPoints", "PositionTrackInput.first",
+            "PositionTrackInput.after", "Query.refreshMediaUrls(urls:)"
+        };
+
+        /// <summary>
         /// Compass's documents a Portal sign-in cannot send, and what Compass does instead: the pins come from
         /// CompanionCompassPinsSearch, and the Filters page says the kinds of memory need a Memory key.
         /// </summary>
@@ -176,6 +199,28 @@ namespace Companion.Geo.Tests
         }
 
         [Test]
+        public void WithAPortalSignIn_EveryRequestSetsOnlyInputsTheHistoryScopeLists()
+        {
+            int checkedRequests = 0;
+            foreach (string body in Requests())
+            {
+                JsonNode request = JsonText.Parse(body);
+                Operation op = Operation.Parse(request["query"].AsString(), Slice);
+                // Refused for a field they select (the test above), before Memory looks at what they set.
+                if (Array.IndexOf(OutsideTheHistoryScope, op.Name) >= 0) continue;
+                List<string> unlisted = Unlisted(op.InputsSet(request["variables"]));
+                Assert.IsEmpty(unlisted, op.Name + " sets what a Portal sign-in may not: " + string.Join(", ", unlisted));
+                checkedRequests++;
+            }
+            Assert.Greater(checkedRequests, 0);
+        }
+
+        /// <summary>
+        /// What Memory requires of the inputs it lists (historyArgumentRefusal): a search asks for located things only
+        /// (<c>hasLocation: true</c>) and names no kind but events (<c>includeTypes</c> left out or <c>["event"]</c>), and
+        /// the timeline counts events only.
+        /// </summary>
+        [Test]
         public void WithAPortalSignIn_SearchesAskForLocatedThings_AndTheTimelineCountsEventsOnly()
         {
             int searches = 0, timelines = 0;
@@ -187,7 +232,12 @@ namespace Companion.Geo.Tests
                 {
                     JsonNode input = request["variables"]["input"];
                     Assert.IsTrue(input["hasLocation"].AsBool(false), op.Name + ": Memory takes a history search only with hasLocation: true");
-                    Assert.IsTrue(input["shareToken"].IsNull, op.Name + ": a history search may not open a shared search");
+                    JsonNode kinds = input["includeTypes"];
+                    if (!kinds.IsNull)
+                    {
+                        Assert.AreEqual(1, kinds.Count, op.Name + ": a history search names events only");
+                        Assert.AreEqual("event", kinds[0].AsString(), op.Name + ": a history search names events only");
+                    }
                     searches++;
                 }
                 if (op.Selected.Contains("Query.activityTimeline"))
@@ -200,6 +250,68 @@ namespace Companion.Geo.Tests
             }
             Assert.Greater(searches, 0);
             Assert.Greater(timelines, 0);
+        }
+
+        [Test]
+        public void TheInputsARequestSets_AreNamedAsMemoryNamesThem_SentAsNullIsSet_LeftOutIsNot()
+        {
+            // The root query's arguments, and its input object's fields whether the document writes them or a variable sends
+            // them. No time range or kinds here: they go as null, and null is set.
+            CollectionAssert.AreEquivalent(new[]
+            {
+                "Query.mapPins(input:)", "Query.mapPins(limit:)", "SearchInput.bbox", "SearchInput.hasLocation", "SearchInput.startTime",
+                "SearchInput.endTime", "SearchInput.eventTypes"
+            }, InputsSet(CiServerMemories.BuildPinsRequest(37.8047, -122.443, 5000)));
+            // A variable the request does not send sets nothing, not even the field it stands in.
+            CollectionAssert.AreEquivalent(new[] { "Query.positionTrack(input:)", "PositionTrackInput.startTime" },
+                InputsSet(Request(CiServerMemories.LatestPositionQuery, "{\"startTime\":\"2026-11-29T00:00:00.000Z\"}")));
+            CollectionAssert.IsEmpty(InputsSet(Request(MemoryHistory.TrailQuery, "{}")));
+        }
+
+        [Test]
+        public void AnInputTheHistoryScopeDoesNotList_IsCaught_WrittenOrSent_AsNull_AndAtAnyDepth()
+        {
+            // query also reads descriptions and photos, and people the names of who was there. A share token is refused even as null.
+            CollectionAssert.AreEquivalent(new[] { "SearchInput.query" },
+                Unlisted(InputsSet(Request(MemoryHistory.SearchQuery, "{\"input\":{\"hasLocation\":true,\"query\":\"palace\"}}"))));
+            CollectionAssert.AreEquivalent(new[] { "SearchInput.people" },
+                Unlisted(InputsSet(Request("query Q { search(input: { hasLocation: true, people: [\"a%\"] }) { totalCount } }", "{}"))));
+            CollectionAssert.AreEquivalent(new[] { "SearchInput.shareToken" },
+                Unlisted(InputsSet(Request(MemoryHistory.SearchQuery, "{\"input\":{\"hasLocation\":true,\"shareToken\":null}}"))));
+            CollectionAssert.AreEquivalent(new[] { "ActivityTimelineFiltersInput.tags" },
+                Unlisted(InputsSet(Request(MemoryHistory.ActivityDaysQuery,
+                    "{\"start\":\"2026-11-01\",\"end\":\"2026-11-29\",\"filters\":{\"includeTypes\":[\"event\"],\"tags\":null}}"))));
+
+            // Input objects inside input objects and in lists, which Memory walks too: the slice has none, so a schema of its own.
+            Schema nested = Schema.Parse(
+                "type Query { find(where: Where): Int } input Where { inner: Inner all: [Inner!] } input Inner { at: Int hidden: Int }");
+            CollectionAssert.AreEquivalent(new[] { "Query.find(where:)", "Where.inner", "Inner.at", "Where.all", "Inner.hidden" },
+                InputsSet(Request("query Deep($where: Where) { find(where: $where) }",
+                    "{\"where\":{\"inner\":{\"at\":1},\"all\":[{},{\"hidden\":null}]}}"), nested));
+            CollectionAssert.AreEquivalent(new[] { "Query.find(where:)", "Where.inner", "Where.all", "Inner.hidden" },
+                InputsSet(Request("query Deep($at: Int) { find(where: { inner: { at: $at }, all: [{ hidden: 2 }] }) }", "{}"), nested));
+        }
+
+        /// <summary>A request as Compass sends one: the document, and its variables as JSON.</summary>
+        private static string Request(string document, string variables) =>
+            "{\"query\":" + JsonText.Quote(document) + ",\"variables\":" + variables + "}";
+
+        /// <summary>The inputs a request sets (<see cref="Operation.InputsSet"/>), read against the slice or another schema.</summary>
+        private static HashSet<string> InputsSet(string body, Schema schema = null)
+        {
+            JsonNode request = JsonText.Parse(body);
+            return Operation.Parse(request["query"].AsString(), schema ?? Slice).InputsSet(request["variables"]);
+        }
+
+        /// <summary>Those of <paramref name="inputs"/> that Memory's history scope does not list.</summary>
+        private static List<string> Unlisted(IEnumerable<string> inputs)
+        {
+            var unlisted = new List<string>();
+            foreach (string input in inputs)
+            {
+                if (!HistoryScopeInputs.Contains(input)) unlisted.Add(input);
+            }
+            return unlisted;
         }
 
         // ---- A small GraphQL reader: enough for a schema slice and Compass's documents --------------------------------
@@ -215,6 +327,21 @@ namespace Companion.Geo.Tests
             public string Type;
             /// <summary>Argument name to its type.</summary>
             public readonly Dictionary<string, string> Arguments = new Dictionary<string, string>(StringComparer.Ordinal);
+        }
+
+        /// <summary>An input as a document writes it: a variable, a list, an input object, or a literal (all three null).</summary>
+        private sealed class InputValue
+        {
+            public string Variable;
+            public List<InputValue> Items;
+            public Dictionary<string, InputValue> Fields;
+        }
+
+        /// <summary>A root field a document calls, by its own name (not an alias), with the arguments it writes.</summary>
+        private sealed class RootCall
+        {
+            public string Field;
+            public readonly Dictionary<string, InputValue> Arguments = new Dictionary<string, InputValue>(StringComparer.Ordinal);
         }
 
         private sealed class Schema
@@ -291,6 +418,12 @@ namespace Companion.Geo.Tests
 
             /// <summary>Every field selected, as <c>Type.field</c> (the parent type, or an inline fragment's), as Memory names them.</summary>
             public readonly HashSet<string> Selected = new HashSet<string>(StringComparer.Ordinal);
+
+            /// <summary>
+            /// Every root field called, with its arguments: Memory checks a root query's inputs only, as no field below the root
+            /// that its history scope lists takes an argument.
+            /// </summary>
+            public readonly List<RootCall> Calls = new List<RootCall>();
             private Schema _schema;
 
             private static void Check(bool ok, string why)
@@ -352,6 +485,7 @@ namespace Companion.Geo.Tests
                     Check(_schema.Types.TryGetValue(type, out Dictionary<string, Field> fields), Name + ": the slice has no type " + type);
                     Check(fields.TryGetValue(name, out Field field), Name + ": " + type + " has no field " + name);
                     Selected.Add(type + "." + name);
+                    var call = new RootCall { Field = name };
                     if (tokens.Peek == "(")
                     {
                         tokens.Next();
@@ -361,10 +495,11 @@ namespace Companion.Geo.Tests
                             Check(field.Arguments.TryGetValue(argument, out string argumentType),
                                 Name + ": " + type + "." + name + " takes no argument " + argument);
                             tokens.Expect(":");
-                            Value(tokens, argumentType);
+                            call.Arguments[argument] = Value(tokens, argumentType);
                         }
                         tokens.Next();
                     }
+                    if (type == "Query") Calls.Add(call);
                     string target = Schema.BaseType(field.Type);
                     if (tokens.Peek == "{") SelectionSet(tokens, target, depth + 1);
                     else CheckNot(_schema.Types.ContainsKey(target), Name + ": " + type + "." + name + " is an object and needs a selection");
@@ -372,8 +507,8 @@ namespace Companion.Geo.Tests
                 tokens.Next();
             }
 
-            /// <summary>An argument's value; an inline input object's fields are checked against <paramref name="type"/>.</summary>
-            private void Value(Tokens tokens, string type)
+            /// <summary>An argument's value, as written; an inline input object's fields are checked against <paramref name="type"/>.</summary>
+            private InputValue Value(Tokens tokens, string type)
             {
                 string t = tokens.Next();
                 switch (t)
@@ -381,13 +516,15 @@ namespace Companion.Geo.Tests
                     case "$":
                         string variable = tokens.Name();
                         Check(Variables.ContainsKey(variable), Name + " uses $" + variable + " without declaring it");
-                        return;
+                        return new InputValue { Variable = variable };
                     case "[":
-                        while (tokens.Peek != "]") Value(tokens, type);
+                        var items = new List<InputValue>();
+                        while (tokens.Peek != "]") items.Add(Value(tokens, type));
                         tokens.Next();
-                        return;
+                        return new InputValue { Items = items };
                     case "{":
                         _schema.Inputs.TryGetValue(type ?? string.Empty, out Dictionary<string, string> fields);
+                        var written = new Dictionary<string, InputValue>(StringComparer.Ordinal);
                         while (tokens.Peek != "}")
                         {
                             string field = tokens.Name();
@@ -398,13 +535,71 @@ namespace Companion.Geo.Tests
                                 fieldType = Schema.BaseType(fieldType);
                             }
                             tokens.Expect(":");
-                            Value(tokens, fieldType);
+                            written[field] = Value(tokens, fieldType);
                         }
                         tokens.Next();
-                        return;
+                        return new InputValue { Fields = written };
                     default:
                         // A literal: a number, a string, true, false, null or an enum value.
-                        return;
+                        return new InputValue();
+                }
+            }
+
+            /// <summary>
+            /// The inputs a request of this document sets, named as Memory's historyInputRefusals names them: each root
+            /// field's arguments as <c>Query.field(argument:)</c>, and the fields of the input objects among them as
+            /// <c>Input.field</c>, at any depth and in every item of a list. An input whose variable the request does not send
+            /// is not set, as graphql-js leaves it out of the arguments; one sent as null is set.
+            /// </summary>
+            public HashSet<string> InputsSet(JsonNode variables)
+            {
+                var set = new HashSet<string>(StringComparer.Ordinal);
+                foreach (RootCall call in Calls)
+                {
+                    Field field = _schema.Types["Query"][call.Field];
+                    foreach (KeyValuePair<string, InputValue> argument in call.Arguments)
+                    {
+                        if (!Sent(argument.Value, variables)) continue;
+                        set.Add("Query." + call.Field + "(" + argument.Key + ":)");
+                        AddInputFields(field.Arguments[argument.Key], argument.Value, variables, set);
+                    }
+                }
+                return set;
+            }
+
+            private static bool Sent(InputValue value, JsonNode variables) => value.Variable == null || variables.Has(value.Variable);
+
+            /// <summary>Adds the fields that <paramref name="value"/>, an input of <paramref name="type"/> as written, sets.</summary>
+            private void AddInputFields(string type, InputValue value, JsonNode variables, HashSet<string> set)
+            {
+                if (value.Variable != null)
+                {
+                    AddInputFields(type, variables[value.Variable], set);
+                    return;
+                }
+                if (value.Items != null)
+                {
+                    foreach (InputValue item in value.Items) AddInputFields(type, item, variables, set);
+                    return;
+                }
+                if (value.Fields == null || !_schema.Inputs.TryGetValue(type, out Dictionary<string, string> fields)) return;
+                foreach (KeyValuePair<string, InputValue> f in value.Fields)
+                {
+                    if (!Sent(f.Value, variables)) continue;
+                    set.Add(type + "." + f.Key);
+                    if (fields.TryGetValue(f.Key, out string fieldType)) AddInputFields(Schema.BaseType(fieldType), f.Value, variables, set);
+                }
+            }
+
+            /// <summary>The same for a variable's value as the request sends it: every member is set, null or not.</summary>
+            private void AddInputFields(string type, JsonNode value, HashSet<string> set)
+            {
+                foreach (JsonNode item in value.Items) AddInputFields(type, item, set);
+                if (!_schema.Inputs.TryGetValue(type, out Dictionary<string, string> fields)) return;
+                foreach (KeyValuePair<string, JsonNode> member in value.Members)
+                {
+                    set.Add(type + "." + member.Key);
+                    if (fields.TryGetValue(member.Key, out string fieldType)) AddInputFields(Schema.BaseType(fieldType), member.Value, set);
                 }
             }
         }

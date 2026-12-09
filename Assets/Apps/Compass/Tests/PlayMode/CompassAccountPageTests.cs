@@ -187,6 +187,18 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             Assert.AreEqual("Bearer " + _portal.LastAccessToken, read.Header("Authorization"));
             Assert.IsNull(read.Header("x-api-key"));
 
+            // The kinds: a Memory released before Companion-Memory #3757 refuses them to the token; one with it reads them.
+            var refused = _app.Memory.EventTypesAsync();
+            yield return Until(() => refused.IsCompleted, 5f, "an older Memory's answer on the kinds");
+            Assert.IsTrue(refused.Result.IsForbidden, refused.Result.Error);
+            _memory.PinsAndKindsInHistoryScope = true;
+            var kinds = _app.Memory.EventTypesAsync();
+            yield return Until(() => kinds.IsCompleted, 5f, "a newer Memory's answer on the kinds");
+            Assert.IsTrue(kinds.Result.HasValue, kinds.Result.Error);
+            CollectionAssert.AreEquivalent(new[] { "photo", "visited" }, kinds.Result.Value);
+            FakeMemoryServer.Request kindsRead = _memory.Requests.Last(r => r.Operation == "CompanionCompassEventTypes");
+            Assert.AreEqual("Bearer " + _portal.LastAccessToken, kindsRead.Header("Authorization"));
+
             yield return Press(controller, "Sign out");
             Assert.IsNull(KeptToken(), "Sign out drops the tokens");
             Assert.IsFalse(_settings.Keys.Any(k => k.EndsWith(".Session")));

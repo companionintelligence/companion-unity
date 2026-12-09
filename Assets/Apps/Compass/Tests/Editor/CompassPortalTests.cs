@@ -21,8 +21,9 @@ namespace Companion.Apps.Compass.Tests
     /// <summary>
     /// Compass's Companion Account against an in-memory CI Portal (core's <see cref="FakePortal"/>, with the person's list of
     /// Memories) and an in-memory Memory gateway that reads a Portal token as Memory's <c>history</c> scope does: the token on
-    /// Memory calls and its one renewal, the Memory found from the token's audience, the pins from search when the scope
-    /// refuses <c>mapPins</c>, the place feed across a change of credentials, and the account page's buttons. Nothing is sent
+    /// Memory calls and its one renewal, the Memory found from the token's audience, the pins from search where an older
+    /// Memory's scope refuses <c>mapPins</c> and from <c>mapPins</c> where a newer one's reads it, the kinds of event refused
+    /// and read likewise, the place feed across a change of credentials, and the account page's buttons. Nothing is sent
     /// anywhere, and every reply arrives at once.
     /// </summary>
     public class CompassPortalTests
@@ -353,10 +354,10 @@ namespace Companion.Apps.Compass.Tests
             Assert.AreEqual("https://other-portal.example.org", portal.Origin);
         }
 
-        // ── The pins when Memory's history scope refuses mapPins ─────────────────────────────────────────────────────
+        // ── The pins and the kinds: an older Memory refuses them to a Portal sign-in, a newer one reads them ─────────
 
         [Test]
-        public void UnderTheHistoryScope_ThePlacesStay_AndThePinsComeFromSearch()
+        public void UnderAnOlderHistoryScope_ThePlacesStay_AndThePinsComeFromSearch()
         {
             MemoryConnection memory = Signed(new Tokens { Current = "token-1" });
             _memoryServer.AcceptsToken = token => token == "token-1";
@@ -379,6 +380,48 @@ namespace Companion.Apps.Compass.Tests
             MemoriesResult pins = Done(memory.PinsAsync(Here.LatitudeDeg, Here.LongitudeDeg, 1000, null, null, null));
             Assert.IsTrue(pins.Ok, pins.Error);
             Assert.AreEqual(new[] { "CompanionCompassPinsSearch" }, Operations(), "remembered: mapPins is not asked again");
+        }
+
+        [Test]
+        public void UnderANewerHistoryScope_ThePinsComeFromMapPins_WithTheSignIn()
+        {
+            MemoryConnection memory = Signed(new Tokens { Current = "token-1" });
+            _memoryServer.AcceptsToken = token => token == "token-1";
+            _memoryServer.PinsAndKindsInHistoryScope = true;
+
+            MemoriesResult all = Done(memory.MemoriesAsync(Here.LatitudeDeg, Here.LongitudeDeg, 1000, null));
+
+            Assert.IsTrue(all.Ok, all.Error);
+            Assert.IsFalse(memory.PinsBySearch);
+            Assert.AreEqual(new[] { "CompanionCompassPlaces", "CompanionCompassPins" }, Operations());
+            CollectionAssert.AreEquivalent(new[] { "ciserver_place_p1", "ciserver_event_e1", "ciserver_event_e2" }, all.Places.Select(p => p.Id).ToArray());
+            Assert.AreEqual(2, all.TotalPins);
+            Assert.AreEqual("Bearer token-1", _memoryServer.Calls[1].Authorization);
+            Assert.AreEqual("connected", memory.Status);
+
+            _memoryServer.Calls.Clear();
+            MemoriesResult pins = Done(memory.PinsAsync(Here.LatitudeDeg, Here.LongitudeDeg, 1000, null, null, null));
+            Assert.IsTrue(pins.Ok, pins.Error);
+            Assert.AreEqual(new[] { "CompanionCompassPins" }, Operations(), "still from mapPins");
+        }
+
+        [Test]
+        public void TheKinds_AnOlderHistoryScopeRefusesThem_ANewerOneReadsThem()
+        {
+            MemoryConnection memory = Signed(new Tokens { Current = "token-1" });
+            _memoryServer.AcceptsToken = token => token == "token-1";
+
+            MemoryAnswer<List<string>> older = Done(memory.EventTypesAsync());
+            Assert.IsFalse(older.HasValue);
+            Assert.IsTrue(older.IsForbidden, older.Error);
+
+            _memoryServer.PinsAndKindsInHistoryScope = true;
+            MemoryAnswer<List<string>> newer = Done(memory.EventTypesAsync());
+            Assert.IsTrue(newer.HasValue, newer.Error);
+            CollectionAssert.AreEquivalent(new[] { "photo", "visited" }, newer.Value);
+
+            Assert.AreEqual(new[] { "CompanionCompassEventTypes", "CompanionCompassEventTypes" }, Operations());
+            Assert.IsTrue(_memoryServer.Calls.All(c => c.Authorization == "Bearer token-1"));
         }
 
         [Test]
@@ -687,9 +730,10 @@ namespace Companion.Apps.Compass.Tests
 
         /// <summary>
         /// Companion Memory behind its gateway, for <see cref="GeoWeb.TransportForTests"/>: GraphQL at <c>/graphql</c> and
-        /// <c>/api/graphql</c>; a key reads everything, a Portal token reads as the <c>history</c> scope does (mapPins and
-        /// eventTypes FORBIDDEN), a refused one gets UNAUTHENTICATED (in a 200, as Memory answers, or a 401); <c>/static</c>
-        /// refuses any request with credentials.
+        /// <c>/api/graphql</c>; a key reads everything, a Portal token reads as the <c>history</c> scope does (by default as in
+        /// v2026.12.5 and earlier, mapPins and eventTypes FORBIDDEN; with <see cref="PinsAndKindsInHistoryScope"/> as with
+        /// Companion-Memory #3757, both read), a refused one gets UNAUTHENTICATED (in a 200, as Memory answers, or a 401);
+        /// <c>/static</c> refuses any request with credentials.
         /// </summary>
         private sealed class GatewayMemory : IHttpTransport
         {
@@ -710,7 +754,10 @@ namespace Companion.Apps.Compass.Tests
             public Func<string, bool> AcceptsToken = _ => false;
             public string AcceptedKey;
             public long RefusalStatus = 200;
-            public readonly HashSet<string> OutsideTheHistoryScope = new HashSet<string> { "CompanionCompassPins", "CompanionCompassEventTypes" };
+            /// <summary>A Memory with Companion-Memory #3757: its history scope reads mapPins and eventTypes.</summary>
+            public bool PinsAndKindsInHistoryScope;
+            /// <summary>What an older Memory's history scope refuses a Portal token (v2026.12.5 and earlier).</summary>
+            public readonly HashSet<string> OutsideAnOlderHistoryScope = new HashSet<string> { "CompanionCompassPins", "CompanionCompassEventTypes" };
             /// <summary>Answers by operation, given before any other.</summary>
             public readonly Dictionary<string, HttpReply> Override = new Dictionary<string, HttpReply>();
 
@@ -754,10 +801,12 @@ namespace Companion.Apps.Compass.Tests
                     return FakePortal.Json(401, Unauthenticated);
                 }
                 if (Override.TryGetValue(call.Operation ?? string.Empty, out HttpReply given)) return given;
-                if (history && OutsideTheHistoryScope.Contains(call.Operation ?? string.Empty))
+                if (history && !PinsAndKindsInHistoryScope && OutsideAnOlderHistoryScope.Contains(call.Operation ?? string.Empty))
                     return FakePortal.Json(200, "{\"errors\":[{\"message\":\"This sign-in can only read history, places and photos\",\"extensions\":{\"code\":\"FORBIDDEN\"}}],\"data\":null}");
                 switch (call.Operation)
                 {
+                    case "CompanionCompassEventTypes":
+                        return FakePortal.Json(200, "{\"data\":{\"eventTypes\":[\"visited\",\"photo\"]}}");
                     case "CompanionCompassPlaces":
                         return FakePortal.Json(200, "{\"data\":{\"places\":[{\"distanceMeters\":10,\"place\":{\"id\":\"p1\",\"name\":\"Home\",\"latitude\":37.8047,\"longitude\":-122.443,\"placeKind\":\"home\"}}]}}");
                     case "CompanionCompassPins":

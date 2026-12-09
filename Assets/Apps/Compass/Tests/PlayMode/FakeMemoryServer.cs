@@ -22,9 +22,10 @@ namespace Companion.Apps.Compass.Tests.PlayMode
     /// summary and Wikimedia's image server. It keeps every request it got (<see cref="Requests"/>) for tests to check.
     /// <para>GraphQL answers at <c>/graphql</c> (the API, as an address typed in reaches it) and at <c>/api/graphql</c> (behind
     /// Memory's gateway, the address the CI Portal lists). A read-only key (<see cref="AcceptedKey"/>) reads everything; a
-    /// CI Portal token (<see cref="AcceptsToken"/>) reads as Memory's <c>history</c> scope does: <c>mapPins</c> and
-    /// <c>eventTypes</c> are refused with FORBIDDEN, and a refused token gets UNAUTHENTICATED, both with HTTP 200 as Memory
-    /// answers GraphQL.</para>
+    /// CI Portal token (<see cref="AcceptsToken"/>) reads as Memory's <c>history</c> scope does. In a Memory released before
+    /// Companion-Memory #3757 (v2026.12.5 and earlier, the default here) that scope refuses <c>mapPins</c> and
+    /// <c>eventTypes</c> with FORBIDDEN; with <see cref="PinsAndKindsInHistoryScope"/> it reads them, as later Memories do. A
+    /// refused token gets UNAUTHENTICATED. Both come with HTTP 200, as Memory answers GraphQL.</para>
     /// </summary>
     public sealed class FakeMemoryServer : IHttpTransport
     {
@@ -76,8 +77,14 @@ namespace Companion.Apps.Compass.Tests.PlayMode
         /// </summary>
         public Func<string, bool> AcceptsToken;
 
-        /// <summary>The operations a Portal token may not run: Memory's history scope refuses mapPins and eventTypes.</summary>
-        public static readonly HashSet<string> OutsideTheHistoryScope = new HashSet<string> { "CompanionCompassPins", "CompanionCompassEventTypes" };
+        /// <summary>
+        /// The history scope reads mapPins and eventTypes, as in a Memory with Companion-Memory #3757. False (the default): a
+        /// Memory released before it, v2026.12.5 and earlier, which refuses both to a Portal token.
+        /// </summary>
+        public bool PinsAndKindsInHistoryScope;
+
+        /// <summary>The operations an older Memory's history scope refuses a Portal token: mapPins and eventTypes.</summary>
+        public static readonly HashSet<string> OutsideAnOlderHistoryScope = new HashSet<string> { "CompanionCompassPins", "CompanionCompassEventTypes" };
 
         private const string Unauthenticated = "{\"errors\":[{\"message\":\"Unauthorized\",\"extensions\":{\"code\":\"UNAUTHENTICATED\"}}],\"data\":null}";
 
@@ -208,7 +215,7 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             {
                 return Json(401, Unauthenticated);
             }
-            if (history && OutsideTheHistoryScope.Contains(request.Operation ?? string.Empty))
+            if (history && !PinsAndKindsInHistoryScope && OutsideAnOlderHistoryScope.Contains(request.Operation ?? string.Empty))
             {
                 string field = request.Operation == "CompanionCompassPins" ? "Query.mapPins" : "Query.eventTypes";
                 return Json(200, "{\"errors\":[{\"message\":\"This sign-in can only read history, places and photos, not " + field +

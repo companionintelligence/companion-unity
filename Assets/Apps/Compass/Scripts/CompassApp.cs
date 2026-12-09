@@ -48,7 +48,7 @@ namespace Companion.Apps.Compass
         /// </summary>
         internal static IHttpTransport PortalTransportForTests;
 
-        /// <summary>Tests only: the Portal sign-in's settings store (null: core's, the Keychain on an iPhone and PlayerPrefs elsewhere) and clocks.</summary>
+        /// <summary>Tests only: the Portal sign-in's settings store (null: core's, the Keychain on an iPhone, the Android Keystore on Android and PlayerPrefs elsewhere) and clocks.</summary>
         internal static ISettingsStore PortalSettingsForTests;
         internal static Func<long> PortalClockForTests;
 

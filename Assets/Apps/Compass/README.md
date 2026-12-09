@@ -234,6 +234,7 @@ Memory key. Photos are fetched from `/static` with no credentials, as with a key
 given at launch are used again once signed out, or when the sign-in finds no Memory. A change of credentials drops the
 memories shown and asks again.
 
-The tokens are kept per Portal and app where core's `SignInStores` says (on an iPhone in the Keychain; elsewhere in
-PlayerPrefs, plain text, until the Android Keystore follows), and are never logged or shown. Sign out forgets them here;
+The tokens are kept per Portal and app where core's `SignInStores` says (on an iPhone in the Keychain; on Quest, PICO,
+the Aura and Android phones sealed with a key in the Android Keystore; on a Mac in PlayerPrefs, plain text), and are
+never logged or shown. Sign out forgets them here;
 the Portal is not called.

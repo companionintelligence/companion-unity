@@ -5,11 +5,15 @@ namespace Companion.Core.Auth
 {
     /// <summary>
     /// A place for secrets outside the settings store: text kept under an account name. The iOS Keychain in an iPhone player
-    /// (<see cref="IosKeychain"/>, read through a <see cref="CachedKeychain"/>), <see cref="MemoryKeychain"/> in tests. Each
-    /// call says whether the keychain did it and, when it did not, why, in words for the log that never hold the secret.
+    /// (<see cref="IosKeychain"/>), the Android Keystore in an Android player (<see cref="AndroidKeystore"/>), each read
+    /// through a <see cref="CachedKeychain"/>; <see cref="MemoryKeychain"/> in tests. Each call says whether the keychain did
+    /// it and, when it did not, why, in words for the log that never hold the secret.
     /// </summary>
     public interface IKeychain
     {
+        /// <summary>What the log calls it, mid-sentence: <c>the Keychain</c>, <c>the Android Keystore</c>.</summary>
+        string Name { get; }
+
         /// <summary>
         /// True when the keychain answered: <paramref name="value"/> is what is kept under <paramref name="account"/>, or null
         /// when nothing is. False when it could not be read: <paramref name="problem"/> says why.
@@ -31,12 +35,15 @@ namespace Companion.Core.Auth
 
     /// <summary>
     /// A keychain in memory, for tests and previews: nothing leaves the process. A test can make it refuse reads, writes or
-    /// deletes, as an iPhone's Keychain does before the phone's first unlock or in a build without its entitlement, and
-    /// count the calls.
+    /// deletes, as an iPhone's Keychain does before the phone's first unlock or in a build without its entitlement (or an
+    /// Android Keystore that cannot use its key), and count the calls.
     /// </summary>
     public sealed class MemoryKeychain : IKeychain
     {
         private readonly Dictionary<string, string> _items = new Dictionary<string, string>(StringComparer.Ordinal);
+
+        /// <summary>What the log calls it: <c>the Keychain</c> unless a test stands it in for another.</summary>
+        public string Name { get; set; } = "the Keychain";
 
         /// <summary>What is kept, by account, for tests that check what went in.</summary>
         public IReadOnlyDictionary<string, string> Items => _items;
@@ -105,8 +112,9 @@ namespace Companion.Core.Auth
     /// <summary>
     /// A keychain read once per account: after the first read, reads come from memory, and each write and delete goes
     /// through and updates what is remembered. An iOS Keychain call is a round trip to the system's security service on the
-    /// calling (main) thread, and the apps read their token at every Scan server request. Only this process writes these
-    /// items, so what it remembers stays right. A refused call is not remembered: the next read asks the keychain again.
+    /// calling (main) thread, an Android Keystore read a JNI call, a file read and a decryption in the Keystore, and the
+    /// apps read their token at every Scan server request. Only this process writes these items, so what it remembers stays
+    /// right. A refused call is not remembered: the next read asks the keychain again.
     /// </summary>
     public sealed class CachedKeychain : IKeychain
     {
@@ -122,6 +130,8 @@ namespace Companion.Core.Auth
 
         /// <summary>The keychain behind this one.</summary>
         public IKeychain Inner => _keychain;
+
+        public string Name => _keychain.Name;
 
         public bool TryRead(string account, out string value, out string problem)
         {

@@ -76,7 +76,9 @@ namespace Companion.Build
     /// Core's Keychain plug-in is the other kind (<see cref="EveryProduct"/>): every product signs in, and on an iPhone
     /// keeps its tokens in the Keychain through it, so it carries no define constraint and every product's Xcode project
     /// must name it. Its privacy manifest goes with it: the plug-in reads NSUserDefaults (UserDefaults, CA92.1), which
-    /// UnityFramework's own manifest does not declare, and Unity merges the plug-in's into it.
+    /// UnityFramework's own manifest does not declare, and Unity merges the plug-in's into it. Core's Keystore plug-in is
+    /// the same on Android: every product keeps its tokens sealed with an Android Keystore key through it, and the builder's
+    /// record fails an APK whose dex lacks its class (<c>CLI.BuildRecord.CheckKeystorePlugin</c>).
     /// </para>
     /// <para>
     /// Two checks keep it so: <see cref="ProductPluginGuard"/> stops any build when a plug-in has lost its constraint
@@ -107,6 +109,9 @@ namespace Companion.Build
             // Its privacy manifest: it reads this app's NSUserDefaults (UserDefaults, CA92.1). tools/check-isolation.py fails
             // an Xcode project whose UnityFramework/PrivacyInfo.xcprivacy lacks it.
             new CommonPlugin("Packages/com.companionintelligence.core/Plugins/iOS/CompanionKeychain.xcprivacy", BuildTarget.iOS),
+            // Where the sign-in tokens are kept on Android (Quest, PICO, the Aura, phones): sealed with an Android Keystore
+            // key, not in PlayerPrefs; core's AndroidKeystore calls it through JNI. The build record fails an APK without it.
+            new CommonPlugin("Packages/com.companionintelligence.core/Plugins/Android/CompanionKeystore.java", BuildTarget.Android),
         };
 
         /// <summary>

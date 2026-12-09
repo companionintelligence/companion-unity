@@ -48,8 +48,9 @@ namespace Companion.Core.Auth
 
     /// <summary>
     /// Where sign-in state is kept: <see cref="MemorySignInStore"/> in tests; on a device one per app and server origin, as
-    /// <see cref="SignInStores"/> chooses: <see cref="KeychainSignInStore"/> on an iPhone (the session in the iOS Keychain),
-    /// <see cref="SettingsSignInStore"/> elsewhere (on the settings store: PlayerPrefs, plain text). See the package README.
+    /// <see cref="SignInStores"/> chooses: <see cref="KeychainSignInStore"/> on an iPhone (the session in the iOS Keychain)
+    /// and on Android (the session sealed with an Android Keystore key), <see cref="SettingsSignInStore"/> elsewhere (on the
+    /// settings store: PlayerPrefs, plain text). See the package README.
     /// </summary>
     public interface ISignInStore
     {

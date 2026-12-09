@@ -9,7 +9,8 @@ namespace Companion.Build
     /// Draws the provisional app icons: a phthalo square with a sage mark, one per product (a viewfinder for Scan, a
     /// head and shoulders for Avatar, a compass needle for Compass). Placeholders until the owner's icons exist.
     /// Scan has its own: <c>Icons/scan.png</c> and <c>Icons/scan-sessions.png</c> are Companion-Scan's reticle with a
-    /// badge, drawn from <c>scripts/icon-source/</c> in that repository.
+    /// badge, drawn from <c>scripts/icon-source/</c> in that repository. So has Avatar: <c>Icons/avatar.png</c> is
+    /// Companion-Avatar's mark with the UNITY badge, from its <c>pnpm gen-icons --unity</c>.
     /// </summary>
     public static class IconMaker
     {

@@ -4,6 +4,12 @@ Companion Avatar on every device in the build matrix: talk to the companion, and
 folder holds only what the Avatar app uses: its scene, app UI and config. The intelligence and the avatar rig are in
 `Packages/com.companionintelligence.ai`; the rig, devices and world-space UI are in `com.companionintelligence.core`.
 
+On a device the app is called **Avatar Unity**, so it can be told from the Capacitor app called Avatar; a store
+listing would say Companion Avatar. Its icon is Companion Avatar's mark with a UNITY badge
+(`Assets/Build/Icons/avatar.png`, drawn by Companion-Avatar's `pnpm gen-icons --unity`), set as the build's default
+icon. Android, Quest, PICO and Aura builds still show Unity's own icon, as every product's do: the build sets only the
+default icon, and the project's Android icon slots are empty.
+
 | Path | What |
 | --- | --- |
 | `Scenes/Avatar.unity` | The start scene: the core rig, the avatar (`CI_Companion.glb`), the language model and its reply check, speech in and out, the conversation loop, the app and its settings panel. Made by `Editor/AvatarSceneBuilder.cs`; do not edit it by hand, rebuild it. |

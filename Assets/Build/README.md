@@ -25,8 +25,8 @@ first errors, the XR set-up, the OpenXR validation lines and what the build is k
 
 `BuildMatrix` holds the 18 profiles. Per device: the XR loader, the OpenXR feature groups and features, the Android
 SDK levels, graphics API and activity; per product: the app id `com.companionintelligence.<product>.unity`, the name
-("Companion Avatar", "Companion Compass"; Scan's builds are "Scan Unity", and its macOS build "Scan Sessions") and the
-icon. The product and device defines go in through `extraScriptingDefines`.
+("Avatar Unity" and "Scan Unity", told apart from those products' other apps on a device; Scan's macOS build is "Scan
+Sessions"; "Companion Compass") and the icon. The product and device defines go in through `extraScriptingDefines`.
 `SettingsSnapshot` puts `ProjectSettings.asset` and `Assets/XR` back after every build, so `git status` stays clean.
 
 | Device | Route | Loader | Notes |

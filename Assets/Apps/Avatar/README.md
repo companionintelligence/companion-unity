@@ -6,9 +6,8 @@ folder holds only what the Avatar app uses: its scene, app UI and config. The in
 
 On a device the app is called **Avatar Unity**, so it can be told from the Capacitor app called Avatar; a store
 listing would say Companion Avatar. Its icon is Companion Avatar's mark with a UNITY badge
-(`Assets/Build/Icons/avatar.png`, drawn by Companion-Avatar's `pnpm gen-icons --unity`), set as the build's default
-icon. Android, Quest, PICO and Aura builds still show Unity's own icon, as every product's do: the build sets only the
-default icon, and the project's Android icon slots are empty.
+(`Assets/Build/Icons/avatar.png`, drawn by Companion-Avatar's `pnpm gen-icons --unity`): the build's default icon, and
+on Android, Quest, PICO and the Aura the adaptive icon each build makes from it (`Assets/Build/Editor/AdaptiveIcon.cs`).
 
 | Path | What |
 | --- | --- |

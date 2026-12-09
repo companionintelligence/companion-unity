@@ -9,8 +9,10 @@ namespace Companion.Build
     /// Draws the provisional app icons: a phthalo square with a sage mark, one per product (a viewfinder for Scan, a
     /// head and shoulders for Avatar, a compass needle for Compass). Placeholders until the owner's icons exist.
     /// Scan has its own: <c>Icons/scan.png</c> and <c>Icons/scan-sessions.png</c> are Companion-Scan's reticle with a
-    /// badge, drawn from <c>scripts/icon-source/</c> in that repository. So has Avatar: <c>Icons/avatar.png</c> is
-    /// Companion-Avatar's mark with the UNITY badge, from its <c>pnpm gen-icons --unity</c>.
+    /// badge, drawn from <c>scripts/icon-source/</c> in that repository. So have Avatar and Compass: <c>Icons/avatar.png</c>
+    /// is Companion-Avatar's mark with the UNITY badge, from its <c>pnpm gen-icons --unity</c>, and <c>Icons/compass.png</c>
+    /// companion-compass's compass mark with the UNITY badge (<c>node scripts/generate-icons.mjs others &lt;dir&gt;</c>
+    /// there). <see cref="HasArt"/> says which products' icons are art.
     /// </summary>
     public static class IconMaker
     {
@@ -18,6 +20,10 @@ namespace Companion.Build
         static readonly Color Phthalo = new Color(0x0a / 255f, 0x63 / 255f, 0x58 / 255f);
         static readonly Color Deep = new Color(0x06 / 255f, 0x3d / 255f, 0x36 / 255f);
         static readonly Color Sage = new Color(0xc5 / 255f, 0xe8 / 255f, 0xdc / 255f);
+
+        /// <summary>True when the product's icon is art from its own repository, which a placeholder must never replace.</summary>
+        public static bool HasArt(CompanionProduct product) =>
+            product == CompanionProduct.Scan || product == CompanionProduct.Avatar || product == CompanionProduct.Compass;
 
         public static void Write(CompanionProduct product, string path)
         {

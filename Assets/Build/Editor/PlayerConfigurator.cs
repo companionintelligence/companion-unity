@@ -59,7 +59,12 @@ namespace Companion.Build
             PlayerSettings.insecureHttpOption = development ? InsecureHttpOption.DevelopmentOnly : InsecureHttpOption.NotAllowed;
 
             var icon = AssetDatabase.LoadAssetAtPath<Texture2D>(profile.IconPath);
-            if (icon != null) PlayerSettings.SetIcons(NamedBuildTarget.Unknown, new[] { icon }, IconKind.Any);
+            if (icon != null)
+            {
+                PlayerSettings.SetIcons(NamedBuildTarget.Unknown, new[] { icon }, IconKind.Any);
+                // Android does not use the default icon: see AdaptiveIcon.
+                if (profile.Target == BuildTarget.Android) AdaptiveIcon.Apply(profile.IconPath, icon);
+            }
             else Debug.LogWarning("[Companion.Build] No icon at " + profile.IconPath + "; run Companion.Build.CLI.Setup.");
 
             switch (profile.Target)

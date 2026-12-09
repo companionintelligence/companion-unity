@@ -36,10 +36,27 @@ namespace Companion.Build.Tests
                 Assert.AreEqual("Assets/Build/Icons/avatar.png", profile.IconPath, profile.Id);
                 FileAssert.Exists(profile.IconPath);
             }
-            foreach (var profile in BuildMatrix.All().Where(p => p.Product == CompanionProduct.Compass))
+        }
+
+        [Test]
+        public void CompassBuilds_ShowCompassUnity_OnEveryDevice_WithItsIcon()
+        {
+            var compass = BuildMatrix.All().Where(p => p.Product == CompanionProduct.Compass).ToList();
+            Assert.IsNotEmpty(compass);
+            foreach (var profile in compass)
             {
-                Assert.AreEqual(DeviceCatalog.ProductName(profile.Product), profile.ProductName, profile.Id);
+                Assert.AreEqual("Compass Unity", profile.ProductName, profile.Id);
+                Assert.AreEqual("Assets/Build/Icons/compass.png", profile.IconPath, profile.Id);
+                FileAssert.Exists(profile.IconPath);
             }
+        }
+
+        [Test]
+        public void ScanAvatarAndCompassIcons_AreArt_ThatProjectSetUpNeverReplaces()
+        {
+            Assert.IsTrue(IconMaker.HasArt(CompanionProduct.Scan));
+            Assert.IsTrue(IconMaker.HasArt(CompanionProduct.Avatar));
+            Assert.IsTrue(IconMaker.HasArt(CompanionProduct.Compass));
         }
 
         [Test]

@@ -1,6 +1,8 @@
 # Compass app
 
 Companion Compass in Unity: places and the user's own memories around them, labelled where they are in the world.
+On a device it is **Compass Unity**, its icon the Compass mark with the UNITY badge, so it can be told from the other
+Compass apps (companion-compass's README, "Builds"); the app ids are unchanged.
 This folder holds only what the Compass app uses; the geodesy, placement and place sources are in
 `Packages/com.companionintelligence.geo`.
 

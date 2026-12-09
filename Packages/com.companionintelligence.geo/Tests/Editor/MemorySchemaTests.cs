@@ -16,7 +16,8 @@ namespace Companion.Geo.Tests
     /// field, argument, inline fragment and input field exists, the variables a request sends are the ones its operation
     /// declares, and each document stays under Memory's limits (complexity 150, one point a field; depth 12). Then what a
     /// read-only CI Portal sign-in may send (Memory's history scope): the fields each document selects, the inputs each
-    /// request sets, and what those inputs say.
+    /// request sets and what those inputs say, and the documents a Memory released before mapPins and eventTypes joined that
+    /// scope refuses.
     /// </summary>
     public class MemorySchemaTests
     {
@@ -121,13 +122,15 @@ namespace Companion.Geo.Tests
 
         /// <summary>
         /// Every <c>Type.field</c> a read-only CI Portal sign-in may select, at any depth: Memory's HISTORY_GRAPHQL_FIELDS
-        /// (backend/apps/api/src/common/guards/historyScope.ts, Companion-Memory #3725), copied so a change on either side shows
-        /// here. Memory refuses a whole document with FORBIDDEN (over HTTP 200) when any one field is outside it.
+        /// (backend/apps/api/src/common/guards/historyScope.ts, Companion-Memory #3725, with mapPins and eventTypes from #3757),
+        /// copied so a change on either side shows here. Memory refuses a whole document with FORBIDDEN (over HTTP 200) when any
+        /// one field is outside it. A Memory released before #3757 lists all but <see cref="OpenedForThePinsAndTheKinds"/>.
         /// </summary>
         private static readonly HashSet<string> HistoryScope = new HashSet<string>(StringComparer.Ordinal)
         {
-            "Query.search", "Query.activityTimeline", "Query.events", "Query.event", "Query.places", "Query.place", "Query.placesNear",
-            "Query.placesContaining", "Query.knownPlaces", "Query.positionTrack", "Query.positionTrackExtent", "Query.refreshMediaUrls",
+            "Query.search", "Query.mapPins", "Query.activityTimeline", "Query.events", "Query.event", "Query.eventTypes", "Query.places",
+            "Query.place", "Query.placesNear", "Query.placesContaining", "Query.knownPlaces", "Query.positionTrack", "Query.positionTrackExtent",
+            "Query.refreshMediaUrls",
             "PageInfo.startCursor", "PageInfo.endCursor", "PageInfo.hasNextPage", "PageInfo.hasPreviousPage", "SearchResultConnection.edges",
             "SearchResultConnection.pageInfo", "SearchResultConnection.totalCount", "SearchResultConnection.nameSortCutShort",
             "SearchResultEdge.cursor", "SearchResultEdge.node", "EventConnection.edges", "EventConnection.pageInfo", "EventConnection.totalCount",
@@ -136,7 +139,10 @@ namespace Companion.Geo.Tests
             "EventType.category", "EventType.status", "EventType.sourceSystem", "EventType.sourceType", "EventType.locationName",
             "EventType.locationCoordinates", "EventType.locationEntityId", "EventType.location", "EventType.previewUrl", "EventType.mediaUrl",
             "EventType.mediaContentType", "EventType.mediaWidth", "EventType.mediaHeight", "EventType.mediaSize", "EventType.playbackUrl",
-            "EventType.playbackContentType", "ActivityBucketType.date", "ActivityBucketType.count", "PlaceConnection.edges",
+            "EventType.playbackContentType", "MapPinsType.pins", "MapPinsType.totalCount", "MapPinsType.truncated", "MapPinType.id",
+            "MapPinType.title", "MapPinType.latitude", "MapPinType.longitude", "MapPinType.startTime", "MapPinType.endTime",
+            "MapPinType.eventType", "MapPinType.locationName", "MapPinType.timeSource",
+            "ActivityBucketType.date", "ActivityBucketType.count", "PlaceConnection.edges",
             "PlaceConnection.pageInfo", "PlaceConnection.totalCount", "PlaceEdge.cursor", "PlaceEdge.node", "PlaceNearType.distanceMeters",
             "PlaceNearType.place", "PlaceType.id", "PlaceType.name", "PlaceType.type", "PlaceType.placeKind", "PlaceType.entityType",
             "PlaceType.latitude", "PlaceType.longitude", "PlaceType.geolocation", "PlaceType.geoFormat", "PlaceType.boundary",
@@ -152,15 +158,16 @@ namespace Companion.Geo.Tests
 
         /// <summary>
         /// Every input a read-only CI Portal sign-in may set: Memory's HISTORY_GRAPHQL_ARGUMENTS (the same file, Companion-Memory
-        /// #3728), copied so a change on either side shows here. A root query's argument is written <c>Query.field(argument:)</c>
-        /// and an input object's field <c>Input.field</c>, at any depth. Memory refuses a call that sets any other input, even
-        /// to null, with FORBIDDEN (over HTTP 200); an input the request leaves out is not set.
+        /// #3728, with mapPins's from #3757), copied so a change on either side shows here. A root query's argument is written
+        /// <c>Query.field(argument:)</c> and an input object's field <c>Input.field</c>, at any depth. Memory refuses a call that
+        /// sets any other input, even to null, with FORBIDDEN (over HTTP 200); an input the request leaves out is not set.
         /// </summary>
         private static readonly HashSet<string> HistoryScopeInputs = new HashSet<string>(StringComparer.Ordinal)
         {
             "Query.search(input:)", "SearchInput.hasLocation", "SearchInput.includeTypes", "SearchInput.bbox", "SearchInput.startTime",
             "SearchInput.endTime", "SearchInput.eventTypes", "SearchInput.places", "SearchInput.first", "SearchInput.after",
-            "SearchInput.sortBy", "SearchInput.sortOrder", "Query.activityTimeline(start:)", "Query.activityTimeline(end:)",
+            "SearchInput.sortBy", "SearchInput.sortOrder", "Query.mapPins(input:)", "Query.mapPins(limit:)",
+            "Query.activityTimeline(start:)", "Query.activityTimeline(end:)",
             "Query.activityTimeline(filters:)", "ActivityTimelineFiltersInput.includeTypes", "Query.events(first:)", "Query.events(after:)",
             "Query.events(last:)", "Query.events(before:)", "Query.event(id:)", "Query.places(first:)", "Query.places(after:)",
             "Query.places(last:)", "Query.places(before:)", "Query.places(query:)", "Query.place(id:)", "Query.placesNear(latitude:)",
@@ -172,30 +179,61 @@ namespace Companion.Geo.Tests
         };
 
         /// <summary>
-        /// Compass's documents a Portal sign-in cannot send, and what Compass does instead: the pins come from
-        /// CompanionCompassPinsSearch, and the Filters page says the kinds of memory need a Memory key.
+        /// The fields Companion-Memory #3757 added to the history scope: <c>mapPins</c> and <c>eventTypes</c>. A Memory released
+        /// before it (v2026.12.5 and earlier, what devices run until a release has it) refuses them to a Portal sign-in.
         /// </summary>
-        private static readonly string[] OutsideTheHistoryScope = { "CompanionCompassPins", "CompanionCompassEventTypes" };
+        private static readonly HashSet<string> OpenedForThePinsAndTheKinds = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "Query.mapPins", "Query.eventTypes", "MapPinsType.pins", "MapPinsType.totalCount", "MapPinsType.truncated", "MapPinType.id",
+            "MapPinType.title", "MapPinType.latitude", "MapPinType.longitude", "MapPinType.startTime", "MapPinType.endTime",
+            "MapPinType.eventType", "MapPinType.locationName", "MapPinType.timeSource"
+        };
+
+        /// <summary>
+        /// Compass's documents an older Memory refuses to a Portal sign-in, and what Compass does there instead: the pins come
+        /// from CompanionCompassPinsSearch, and the Filters page says the kinds of memory need a Memory key.
+        /// </summary>
+        private static readonly string[] OutsideAnOlderHistoryScope = { "CompanionCompassPins", "CompanionCompassEventTypes" };
 
         [Test]
-        public void WithAPortalSignIn_EveryDocumentButThePinsAndTheKinds_StaysInMemorysHistoryScope()
+        public void WithAPortalSignIn_EveryDocument_StaysInMemorysHistoryScope()
         {
             foreach (KeyValuePair<string, string> d in Documents())
             {
-                Operation op = Operation.Parse(d.Value, Slice);
-                var outside = new List<string>();
-                foreach (string f in op.Selected)
-                {
-                    if (!HistoryScope.Contains(f)) outside.Add(f);
-                }
-                if (Array.IndexOf(OutsideTheHistoryScope, d.Key) >= 0)
-                    Assert.IsNotEmpty(outside, d.Key + " is inside the history scope now: Compass could send it with a Portal sign-in");
+                List<string> outside = Outside(Operation.Parse(d.Value, Slice), HistoryScope);
+                Assert.IsEmpty(outside, d.Key + " selects what a Portal sign-in may not: " + string.Join(", ", outside));
+            }
+        }
+
+        [Test]
+        public void WithAPortalSignIn_AnOlderMemory_RefusesThePinsAndTheKinds_AndNothingElse()
+        {
+            CollectionAssert.IsSubsetOf(OpenedForThePinsAndTheKinds, HistoryScope);
+            var older = new HashSet<string>(HistoryScope, StringComparer.Ordinal);
+            older.ExceptWith(OpenedForThePinsAndTheKinds);
+            foreach (KeyValuePair<string, string> d in Documents())
+            {
+                List<string> outside = Outside(Operation.Parse(d.Value, Slice), older);
+                if (Array.IndexOf(OutsideAnOlderHistoryScope, d.Key) >= 0)
+                    Assert.IsNotEmpty(outside, d.Key + " is inside an older Memory's history scope: list it no more");
                 else
-                    Assert.IsEmpty(outside, d.Key + " selects what a Portal sign-in may not: " + string.Join(", ", outside));
+                    Assert.IsEmpty(outside, d.Key + " selects what an older Memory refuses to a Portal sign-in, with nothing to fall back on: " +
+                                            string.Join(", ", outside));
             }
             CollectionAssert.Contains(Operation.Parse(CiServerMemories.PinsQuery, Slice).Selected, "Query.mapPins");
             CollectionAssert.DoesNotContain(Operation.Parse(CiServerMemories.PlacesQuery, Slice).Selected, "Query.mapPins",
                 "the places never share a document with mapPins");
+        }
+
+        /// <summary>The fields a document selects that <paramref name="scope"/> does not list.</summary>
+        private static List<string> Outside(Operation op, HashSet<string> scope)
+        {
+            var outside = new List<string>();
+            foreach (string f in op.Selected)
+            {
+                if (!scope.Contains(f)) outside.Add(f);
+            }
+            return outside;
         }
 
         [Test]
@@ -206,8 +244,6 @@ namespace Companion.Geo.Tests
             {
                 JsonNode request = JsonText.Parse(body);
                 Operation op = Operation.Parse(request["query"].AsString(), Slice);
-                // Refused for a field they select (the test above), before Memory looks at what they set.
-                if (Array.IndexOf(OutsideTheHistoryScope, op.Name) >= 0) continue;
                 List<string> unlisted = Unlisted(op.InputsSet(request["variables"]));
                 Assert.IsEmpty(unlisted, op.Name + " sets what a Portal sign-in may not: " + string.Join(", ", unlisted));
                 checkedRequests++;
@@ -216,40 +252,44 @@ namespace Companion.Geo.Tests
         }
 
         /// <summary>
-        /// What Memory requires of the inputs it lists (historyArgumentRefusal): a search asks for located things only
-        /// (<c>hasLocation: true</c>) and names no kind but events (<c>includeTypes</c> left out or <c>["event"]</c>), and
-        /// the timeline counts events only.
+        /// What Memory requires of the inputs it lists (historyArgumentRefusal): a search, and the pins since Companion-Memory
+        /// #3757, ask for located things only (<c>hasLocation: true</c>) and name no kind but events (<c>includeTypes</c> left
+        /// out or <c>["event"]</c>), and the timeline counts events only. Read per call as its resolver gets it: the document's
+        /// literals with the request's variables in place.
         /// </summary>
         [Test]
-        public void WithAPortalSignIn_SearchesAskForLocatedThings_AndTheTimelineCountsEventsOnly()
+        public void WithAPortalSignIn_SearchesAndPinsAskForLocatedThings_AndTheTimelineCountsEventsOnly()
         {
-            int searches = 0, timelines = 0;
+            var calls = new HashSet<string>(StringComparer.Ordinal);
             foreach (string body in Requests())
             {
                 JsonNode request = JsonText.Parse(body);
                 Operation op = Operation.Parse(request["query"].AsString(), Slice);
-                if (op.Selected.Contains("Query.search"))
+                foreach (RootCall call in op.Calls)
                 {
-                    JsonNode input = request["variables"]["input"];
-                    Assert.IsTrue(input["hasLocation"].AsBool(false), op.Name + ": Memory takes a history search only with hasLocation: true");
-                    JsonNode kinds = input["includeTypes"];
-                    if (!kinds.IsNull)
+                    string what = op.Name + "'s " + call.Field;
+                    if (call.Field == "search" || call.Field == "mapPins")
                     {
-                        Assert.AreEqual(1, kinds.Count, op.Name + ": a history search names events only");
-                        Assert.AreEqual("event", kinds[0].AsString(), op.Name + ": a history search names events only");
+                        JsonNode input = op.Argument(call, "input", request["variables"]);
+                        Assert.IsTrue(input["hasLocation"].AsBool(false), what + ": Memory takes it only with hasLocation: true");
+                        JsonNode kinds = input["includeTypes"];
+                        if (!kinds.IsNull)
+                        {
+                            Assert.AreEqual(1, kinds.Count, what + " names events only");
+                            Assert.AreEqual("event", kinds[0].AsString(), what + " names events only");
+                        }
+                        calls.Add(call.Field);
                     }
-                    searches++;
-                }
-                if (op.Selected.Contains("Query.activityTimeline"))
-                {
-                    JsonNode types = request["variables"]["filters"]["includeTypes"];
-                    Assert.AreEqual(1, types.Count, op.Name + ": count events only");
-                    Assert.AreEqual("event", types[0].AsString(), op.Name);
-                    timelines++;
+                    if (call.Field == "activityTimeline")
+                    {
+                        JsonNode types = op.Argument(call, "filters", request["variables"])["includeTypes"];
+                        Assert.AreEqual(1, types.Count, what + ": count events only");
+                        Assert.AreEqual("event", types[0].AsString(), what + ": count events only");
+                        calls.Add(call.Field);
+                    }
                 }
             }
-            Assert.Greater(searches, 0);
-            Assert.Greater(timelines, 0);
+            CollectionAssert.AreEquivalent(new[] { "search", "mapPins", "activityTimeline" }, calls);
         }
 
         [Test]
@@ -329,12 +369,13 @@ namespace Companion.Geo.Tests
             public readonly Dictionary<string, string> Arguments = new Dictionary<string, string>(StringComparer.Ordinal);
         }
 
-        /// <summary>An input as a document writes it: a variable, a list, an input object, or a literal (all three null).</summary>
+        /// <summary>An input as a document writes it: a variable, a list, an input object, or a literal (its token).</summary>
         private sealed class InputValue
         {
             public string Variable;
             public List<InputValue> Items;
             public Dictionary<string, InputValue> Fields;
+            public string Literal;
         }
 
         /// <summary>A root field a document calls, by its own name (not an alias), with the arguments it writes.</summary>
@@ -541,7 +582,58 @@ namespace Companion.Geo.Tests
                         return new InputValue { Fields = written };
                     default:
                         // A literal: a number, a string, true, false, null or an enum value.
-                        return new InputValue();
+                        return new InputValue { Literal = t };
+                }
+            }
+
+            /// <summary>
+            /// A call's argument as its resolver gets it, as JSON: the document's literals with the request's variables in
+            /// place, and any input whose variable the request does not send left out. Missing when the call does not set it.
+            /// </summary>
+            public JsonNode Argument(RootCall call, string name, JsonNode variables)
+            {
+                if (!call.Arguments.TryGetValue(name, out InputValue value) || !Sent(value, variables)) return JsonNode.Missing;
+                return JsonText.Parse(Json(value, variables));
+            }
+
+            private static string Json(InputValue value, JsonNode variables)
+            {
+                if (value.Variable != null) return Json(variables[value.Variable]);
+                var parts = new List<string>();
+                if (value.Items != null)
+                {
+                    foreach (InputValue item in value.Items) parts.Add(Json(item, variables));
+                    return "[" + string.Join(",", parts) + "]";
+                }
+                if (value.Fields != null)
+                {
+                    foreach (KeyValuePair<string, InputValue> f in value.Fields)
+                    {
+                        if (Sent(f.Value, variables)) parts.Add(JsonText.Quote(f.Key) + ":" + Json(f.Value, variables));
+                    }
+                    return "{" + string.Join(",", parts) + "}";
+                }
+                // An enum value is a name JSON does not have: it stands as its string.
+                bool name = char.IsLetter(value.Literal[0]) || value.Literal[0] == '_';
+                return name && value.Literal != "true" && value.Literal != "false" && value.Literal != "null" ? JsonText.Quote(value.Literal) : value.Literal;
+            }
+
+            private static string Json(JsonNode node)
+            {
+                var parts = new List<string>();
+                switch (node.Kind)
+                {
+                    case JsonKind.Bool: return node.AsBool() ? "true" : "false";
+                    case JsonKind.Number: return JsonText.Number(node.AsDouble());
+                    case JsonKind.String: return JsonText.Quote(node.AsString());
+                    case JsonKind.Array:
+                        foreach (JsonNode item in node.Items) parts.Add(Json(item));
+                        return "[" + string.Join(",", parts) + "]";
+                    case JsonKind.Object:
+                        foreach (KeyValuePair<string, JsonNode> m in node.Members) parts.Add(JsonText.Quote(m.Key) + ":" + Json(m.Value));
+                        return "{" + string.Join(",", parts) + "}";
+                    default:
+                        return "null";
                 }
             }
 

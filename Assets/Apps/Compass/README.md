@@ -17,7 +17,7 @@ This folder holds only what the Compass app uses; the geodesy, placement and pla
 | `Scripts/Search/` | `CompassFilters` (what shows, kept between launches), `FiltersPages`, `SearchPages` (search and a place's card) and `GuideArrow` |
 | `Scripts/Pins/` | `GroundModel` (where the ground is), `EnvironmentDepthSource` and `DepthSnapshot` (environment depth for near pins), `OffscreenArrow` |
 | `Editor/` | Build hooks (Android location permissions and optional features; iOS CoreLocation, CoreMotion and usage string) and the scene maker. The geo package's iOS plug-in comes in by its own `COMPANION_PRODUCT_COMPASS` define constraint |
-| `Tests/Editor/` | Edit-mode tests for the build hooks, the launch options, the picture cache, headers and EXIF orientation (`CompassMediaTests`), the filters and their credit (`CompassFiltersTests`), and the pins' bands, stacking, depth reading, a phone's ground and short status line (`CompassPinsEditTests`). The Companion Account against an in-memory CI Portal and Memory gateway: the token on Memory calls and its renewal, the Memory found from the token, the pins from search under the history scope, and the account page's buttons (`CompassPortalTests`) |
+| `Tests/Editor/` | Edit-mode tests for the build hooks, the launch options, the picture cache, headers and EXIF orientation (`CompassMediaTests`), the filters and their credit (`CompassFiltersTests`), and the pins' bands, stacking, depth reading, a phone's ground and short status line (`CompassPinsEditTests`). The Companion Account against an in-memory CI Portal and Memory gateway: the token on Memory calls and its renewal, the Memory found from the token, the pins and the list of kinds where Memory's history scope refuses them (the pins from search) and where it reads them, and the account page's buttons (`CompassPortalTests`) |
 | `Tests/PlayMode/` | Play-mode tests on a Quest rig pressed with a controller's ray: the sign-in page (a code, the approval, the Memory read with the sign-in, sign-out), and the position and north (the moves, Forget, a typed position, Home's messages, a recentre, the list fitting the panel). The pins' bands, stacking without overlaps, a pin underfoot, a label 60 m away pressed through the panel, and the status band fitting its text (`CompassPinsTests`). A phone's layout, sources and start (`CompassOnAPhoneTests`). History, photos and the typed key against `FakeMemoryServer`, a mock Companion Memory in memory (`CompassHistoryTests`), search, select and filter (`CompassSearchFilterTests`), and pictures of the pages (`CompassScreenshotTests`, written as PNGs when `COMPASS_SCREENSHOT_DIR` is set) |
 
 ## Per device
@@ -95,16 +95,16 @@ check every field against a pinned slice of it and Memory's limits (complexity 1
 - **Radius:** 0.5 to 20 km. It is how far labels go and how far the sources are asked; Wikipedia's geosearch is asked
   twice as far, up to its 10 km limit.
 - **Memories from:** any time, the past year, month, week or day, or a day picked in History (Only this day).
-- **Kinds of memory:** the kinds of event your Memory has (`eventTypes`). Memory's history scope does not let a
-  Companion Account's sign-in read them, so the page says they need a Memory key.
+- **Kinds of memory:** the kinds of event your Memory has (`eventTypes`). Memory v2026.12.5 and earlier do not let a
+  Companion Account's sign-in read them, so the page says they need a Memory key; later ones list them.
 
 A filter that is on shows a check mark. Each change applies at once and is kept in the shared settings store
 (`Companion.Compass.Filter.*`). Show everything puts them all back. The status line credits every source that is on,
 and the source of every place on show whatever the filters say: a pin, the selected place, and Search's results.
 It says each source shortly, a count or why it failed, with OpenStreetMap's three layers as one
 (`PlaceFeed.DescribeShort`), and its band grows to fit, up to seven lines, so the credit on its last line always shows.
-The memories' time range and kinds are asked of Memory too (`mapPins`' `startTime`, `endTime` and `eventTypes`; under
-a sign-in, `search`'s, below). Places
+The memories' time range and kinds are asked of Memory too (`mapPins`' `startTime`, `endTime` and `eventTypes`; where
+a Memory refuses `mapPins` to a sign-in, `search`'s, below). Places
 the user knows (not events) have no time and stay. The build's own switches in `CompassSettings` still turn a source off
 for good.
 
@@ -224,13 +224,15 @@ refuses one (a 401, or an UNAUTHENTICATED error in a 200 answer, as Memory gives
 sent once more; a token still refused after that is not renewed again, so the Portal's one-time refresh tokens are not
 spent call after call.
 
-**What it can read:** Memory reads a Portal token with its read-only `history` scope: history, places and photos, not
-`mapPins` or `eventTypes`, and no filter on what the scope may not read, such as `query`, which also looks in
-descriptions and photos. So Search sends the words as `places`, which matches place names only. Compass asks for the
-places (`placesNear`) and the pins in documents of their own, so a refusal of one leaves the other; when `mapPins` is
-refused (FORBIDDEN), the pins come from `search` (`hasLocation`, the box, newest first, 100 at a time instead of 300)
-until the credentials change. The list of kinds in Filters needs a
-Memory key. Photos are fetched from `/static` with no credentials, as with a key.
+**What it can read:** Memory reads a Portal token with its read-only `history` scope: history, places and photos, and
+no filter on what the scope may not read, such as `query`, which also looks in descriptions and photos. So Search sends
+the words as `places`, which matches place names only. Memory v2026.12.5 and earlier also refuse `mapPins` and
+`eventTypes` to it; later ones (with Companion-Memory #3757) read both, `mapPins` only with `hasLocation: true` and
+events alone (`includeTypes` left out or `["event"]`), as Compass asks. Compass asks for the places (`placesNear`) and
+the pins in documents of their own, so a refusal of one leaves the other; when `mapPins` is refused (FORBIDDEN), the
+pins come from `search` (`hasLocation`, the box, newest first, 100 at a time instead of 300) until the credentials
+change. Where `eventTypes` is refused, the list of kinds in Filters needs a Memory key. Photos are fetched from
+`/static` with no credentials, as with a key.
 
 **With a key as well:** while signed in, the Memory of the sign-in is read; a Memory address and key typed in Settings or
 given at launch are used again once signed out, or when the sign-in finds no Memory. A change of credentials drops the

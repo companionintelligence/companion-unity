@@ -108,6 +108,8 @@ namespace Companion.Core.Tests
                 _marked = marked;
             }
 
+            public string Name => _inner.Name;
+
             private void Note(string call) => Calls.Add(call + (_marked() ? " (marked)" : ""));
 
             public bool TryRead(string account, out string value, out string problem)
@@ -209,9 +211,9 @@ namespace Companion.Core.Tests
         [Test]
         public void TheKeychain_IsUsedOnlyWhenOneIsSet_AndNoSettingsStoreIsGiven()
         {
-            Assert.IsNull(SignInStores.Keychain, "none outside an iPhone player");
+            Assert.IsNull(SignInStores.Keychain, "none until a start sets one (an iPhone or Android player's)");
             Assert.IsInstanceOf<SettingsSignInStore>(SignInStores.For(null, DeviceClientIds.Scan, Url(ScanServer)),
-                                                     "Android, macOS and the Editor keep PlayerPrefs");
+                                                     "macOS and the Editor keep PlayerPrefs");
 
             SignInStores.Keychain = _keychain;
             Assert.IsInstanceOf<KeychainSignInStore>(SignInStores.For(null, DeviceClientIds.Scan, Url(ScanServer)));

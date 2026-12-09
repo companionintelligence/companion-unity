@@ -16,8 +16,9 @@ namespace Companion.Core.Auth
     /// <c>scope</c> when the session has them (a CI Portal sign-in). A session kept before those existed reads back as
     /// it was.</para>
     /// <para>PlayerPrefs is plain text in the app's private storage, not a secure store. On an iPhone the apps keep the
-    /// session in the Keychain instead (<see cref="KeychainSignInStore"/>, chosen by <see cref="SignInStores"/>), and this
-    /// store holds only the rest; see the package README.</para>
+    /// session in the Keychain instead, and on Android sealed with a key in the Android Keystore
+    /// (<see cref="KeychainSignInStore"/>, chosen by <see cref="SignInStores"/>), and this store holds only the rest; see
+    /// the package README.</para>
     /// </summary>
     public sealed class SettingsSignInStore : ISignInStore
     {

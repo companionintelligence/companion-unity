@@ -42,7 +42,8 @@ namespace Companion.Core.Auth
     /// longer the person's.</item>
     /// </list>
     /// <para><b>The tokens</b> are kept per Portal origin and app (client id) in the store <see cref="SignInStores"/> gives:
-    /// the iOS Keychain on an iPhone, PlayerPrefs (plain text) elsewhere. Each refresh token works once: a renewal keeps the
+    /// the iOS Keychain on an iPhone, the Android Keystore on Android, PlayerPrefs (plain text) on macOS and in the Editor.
+    /// Each refresh token works once: a renewal keeps the
     /// new pair before the new access token is handed out, only one renewal runs at a time (callers who need one meanwhile
     /// wait for the same answer), and a caller who stops waiting does not abort it, since the Portal may already have spent
     /// the old refresh token. The access token is renewed when it has <see cref="RefreshMarginSeconds"/> left, on this
@@ -53,7 +54,7 @@ namespace Companion.Core.Auth
     /// <see cref="GetAccessTokenAsync"/> and, after a 401, <see cref="RenewAfterUnauthorizedAsync(string, CancellationToken)"/>.
     /// Call everything from the main thread. A reply is handled, and the task given out completes, on the thread that
     /// completes the request: the main thread with UnityHttpTransport, at once for a test's completed task. Nothing moves to
-    /// the thread pool, since the store is PlayerPrefs or the Keychain. No token is ever logged or put in a message.</para>
+    /// the thread pool, since the store is PlayerPrefs or a keychain. No token is ever logged or put in a message.</para>
     /// </summary>
     public sealed class PortalSignIn : IBearerTokenSource
     {
@@ -92,8 +93,9 @@ namespace Companion.Core.Auth
         /// <summary>
         /// A Portal sign-in for <paramref name="clientId"/> (<see cref="DeviceClientIds"/>) on the Portal at
         /// <paramref name="portal"/>, keeping its tokens on <paramref name="settings"/> under the Portal's origin and the
-        /// client id (null: on the device's own, as <see cref="SignInStores.For"/> gives it: the Keychain on an iPhone,
-        /// <see cref="ConfigOverrides.Store"/> elsewhere, PlayerPrefs in the player). An invalid address keeps nothing
+        /// client id (null: on the device's own, as <see cref="SignInStores.For"/> gives it: the Keychain on an iPhone, the
+        /// Android Keystore on Android, <see cref="ConfigOverrides.Store"/> elsewhere, PlayerPrefs in the player). An
+        /// invalid address keeps nothing
         /// and reports <see cref="DeviceSignInProblem.NoServer"/>. <paramref name="clockMs"/> is a monotonic clock for the
         /// code's polls (a Stopwatch's by default); <paramref name="unixTimeMs"/> the wall clock in Unix milliseconds for the
         /// tokens' expiry (the system's by default).

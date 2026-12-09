@@ -186,6 +186,7 @@ namespace Companion.Build
                 if (profile.Target == BuildTarget.Android && File.Exists(location))
                 {
                     record.CheckXrOperator(location, development);
+                    record.CheckKeystorePlugin(location);
                     record.permissions = ApkContents.Permissions(location).ToArray();
                     record.CheckManifest(ApkContents.Manifest(location), ManifestExpectations.For(profile));
                 }
@@ -330,6 +331,11 @@ namespace Companion.Build
             public string[] missing = new string[0];
             /// <summary>Android builds: "bundled" or "absent", for Meta XR Operator's OpenXR API layer.</summary>
             public string xrOperator = string.Empty;
+            /// <summary>
+            /// Android builds: "bundled" or "absent", for core's Keystore plug-in (<c>CompanionKeystore</c>), where every
+            /// product keeps its sign-in tokens on Android. An APK without it fails (<see cref="CheckKeystorePlugin"/>).
+            /// </summary>
+            public string keystorePlugin = string.Empty;
             /// <summary>Android builds: the permissions the APK asks for (aapt2 dump permissions).</summary>
             public string[] permissions = new string[0];
             /// <summary>iOS builds: the product-only native plug-ins (<see cref="ProductPlugins"/>) the Xcode project names.</summary>
@@ -384,6 +390,26 @@ namespace Companion.Build
                     result = "Failed";
                     errors = errors.Concat(new[] { "Release build carries Meta XR Operator (" + XrOperatorLayerName + "); it must only be in development builds." }).ToArray();
                 }
+            }
+
+            /// <summary>
+            /// Fails an APK whose dex lacks core's Keystore plug-in (<see cref="Companion.Core.Auth.AndroidKeystore.PluginClass"/>):
+            /// the app would then keep its sign-in tokens in PlayerPrefs, plain text, and say so only in the device's log.
+            /// The plug-in's import settings are checked before the build (<see cref="ProductPluginGuard"/>); this catches
+            /// what happens to it after, such as a minified build that strips the class, which only JNI calls.
+            /// </summary>
+            public void CheckKeystorePlugin(string apkPath)
+            {
+                string pluginClass = Companion.Core.Auth.AndroidKeystore.PluginClass;
+                bool bundled = ApkContents.DexHasClass(apkPath, pluginClass);
+                keystorePlugin = bundled ? "bundled" : "absent";
+                if (bundled) return;
+                result = "Failed";
+                errors = errors.Concat(new[]
+                {
+                    "The APK's dex lacks core's Keystore plug-in (" + pluginClass + "), so the app would keep its sign-in tokens in " +
+                    "PlayerPrefs. Is Plugins/Android/CompanionKeystore.java enabled for Android, or did minifying strip it?"
+                }).ToArray();
             }
 
             /// <summary>
@@ -646,6 +672,45 @@ namespace Companion.Build
         /// <summary>aapt2's file name in the SDK's build tools: <c>aapt2.exe</c> on Windows, so the record lists the
         /// permissions there too.</summary>
         internal static string Aapt2FileName(bool windows) => windows ? "aapt2.exe" : "aapt2";
+
+        /// <summary>
+        /// Whether one of the APK's dex files (<c>classes.dex</c>, <c>classes2.dex</c>, ...) names the Java class
+        /// <paramref name="className"/> (<c>com.example.Name</c>): its type descriptor, <c>Lcom/example/Name;</c>, is among
+        /// the dex's strings, as it is for every class the dex defines.
+        /// </summary>
+        public static bool DexHasClass(string apkPath, string className)
+        {
+            byte[] descriptor = System.Text.Encoding.ASCII.GetBytes("L" + className.Replace('.', '/') + ";");
+            using (var stream = File.OpenRead(apkPath))
+            using (var zip = new System.IO.Compression.ZipArchive(stream, System.IO.Compression.ZipArchiveMode.Read))
+            {
+                foreach (var entry in zip.Entries)
+                {
+                    string name = entry.FullName;
+                    if (name.IndexOf('/') >= 0 || !name.StartsWith("classes", StringComparison.Ordinal) ||
+                        !name.EndsWith(".dex", StringComparison.Ordinal))
+                        continue;
+                    using (var dex = entry.Open())
+                    using (var bytes = new MemoryStream())
+                    {
+                        dex.CopyTo(bytes);
+                        if (IndexOf(bytes.GetBuffer(), (int)bytes.Length, descriptor) >= 0) return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        static int IndexOf(byte[] data, int length, byte[] part)
+        {
+            for (int i = 0; i + part.Length <= length; i++)
+            {
+                int j = 0;
+                while (j < part.Length && data[i + j] == part[j]) j++;
+                if (j == part.Length) return i;
+            }
+            return -1;
+        }
 
         public static bool HasEntryContaining(string apkPath, string text)
         {

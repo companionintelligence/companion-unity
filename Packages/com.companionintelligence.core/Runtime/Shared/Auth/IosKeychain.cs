@@ -68,6 +68,8 @@ namespace Companion.Core.Auth
         /// <summary>The items' <c>kSecAttrService</c>: the app's bundle id, such as <c>com.companionintelligence.scan.unity</c>.</summary>
         public string Service { get; }
 
+        public string Name => "the Keychain";
+
         public bool TryRead(string account, out string value, out string problem)
         {
             value = null;

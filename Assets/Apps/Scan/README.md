@@ -132,8 +132,9 @@ back to the account signed in (review of the iOS clients, 2026-12-02, U-06; `Acc
   clients, 2026-12-02, C-02; `DeviceSignInTests` and `AccountPageTests`, core package).
 - **Sign-in off** (`{"enabled": false}`): the page says the server needs no sign-in, and requests go without a token,
   as before.
-- **Kept per server:** the token is kept for this app and the server's origin (in the Keychain on an iPhone, in
-  PlayerPrefs elsewhere; see the core package's README), so it never goes to another server; changing the address in
+- **Kept per server:** the token is kept for this app and the server's origin (in the Keychain on an iPhone, sealed
+  with an Android Keystore key on Quest, PICO, the Aura and Android phones, in PlayerPrefs on a Mac; see the core
+  package's README), so it never goes to another server; changing the address in
   Settings switches to that server's sign-in. At start a kept token is checked with `GET /authenticate/whoami`, and a
   401 or 403 drops it.
 - **Scans that wait for a sign-in:** the finalize of a scan an earlier run left unfinalized is sent again at each

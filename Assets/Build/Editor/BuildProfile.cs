@@ -138,14 +138,15 @@ namespace Companion.Build
         public string ApplicationId => "com.companionintelligence." + ProductId + ".unity";
 
         /// <summary>
-        /// The name under the icon. Scan's and Avatar's builds are "Scan Unity" and "Avatar Unity", so they can be told from
-        /// the other Scan and Avatar apps on a device, and Scan's macOS build, which only shows the server's sessions, is
-        /// "Scan Sessions". Compass's are "Companion Compass".
+        /// The name under the icon. Each product's builds are "Scan Unity", "Avatar Unity" or "Compass Unity", so they
+        /// can be told from that product's other apps on a device, and Scan's macOS build, which only shows the server's
+        /// sessions, is "Scan Sessions".
         /// </summary>
         public string ProductName =>
             IsSessionViewer ? "Scan Sessions"
             : Product == CompanionProduct.Scan ? "Scan Unity"
             : Product == CompanionProduct.Avatar ? "Avatar Unity"
+            : Product == CompanionProduct.Compass ? "Compass Unity"
             : DeviceCatalog.ProductName(Product);
 
         bool IsSessionViewer => Product == CompanionProduct.Scan && Device == CompanionDevice.MacOS;

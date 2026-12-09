@@ -36,22 +36,19 @@ namespace Companion.Build
         }
 
         /// <summary>
-        /// Icons and minimal scenes, made when missing (or always, with <paramref name="overwrite"/>). Scan's and Avatar's
-        /// icons are art, not placeholders, so a placeholder never replaces one.
+        /// Icons and minimal scenes, made when missing (or always, with <paramref name="overwrite"/>). Scan's, Avatar's and
+        /// Compass's icons are art, not placeholders (<see cref="IconMaker.HasArt"/>), so a placeholder never replaces one.
         /// </summary>
         public static void EnsureAssets(bool overwrite)
         {
             foreach (var product in DeviceCatalog.Products)
             {
                 var iconPath = "Assets/Build/Icons/" + DeviceCatalog.ProductId(product) + ".png";
-                if ((overwrite && !HasArtIcon(product)) || !File.Exists(iconPath)) IconMaker.Write(product, iconPath);
+                if ((overwrite && !IconMaker.HasArt(product)) || !File.Exists(iconPath)) IconMaker.Write(product, iconPath);
                 var scenePath = BuildMatrix.MinimalScenePath(product);
                 if (overwrite || !File.Exists(scenePath)) MakeMinimalScene(product, scenePath);
             }
         }
-
-        /// <summary>Whether the product's icon is drawn by its own repository, not <see cref="IconMaker"/>.</summary>
-        static bool HasArtIcon(CompanionProduct product) => product == CompanionProduct.Scan || product == CompanionProduct.Avatar;
 
         /// <summary>AR Foundation draws the phone camera feed through a URP renderer feature.</summary>
         static void ConfigureRenderers()

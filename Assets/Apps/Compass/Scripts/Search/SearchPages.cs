@@ -273,7 +273,12 @@ namespace Companion.Apps.Compass
             }
             if (!string.IsNullOrEmpty(place.Description) && place.Description != SourceName(place)) lines.Add(place.Description);
             lines.Add("The arrow below your view points to it.");
-            var screen = new CompassUi.Screen { Title = Short(place.Name, 40), Body = string.Join("\n", lines) };
+            // The category's icon in its colour before the name, as on the place's card in the world.
+            var screen = new CompassUi.Screen
+            {
+                Title = Short(place.Name, 40), Body = string.Join("\n", lines), TitleIcon = PlaceStyle.Icon(place.Category),
+                TitleIconColour = PlaceStyle.Colour(place.Category),
+            };
             bool picture = place.Source == PlaceSource.Wikipedia || (place.Source == PlaceSource.Memory && CompassFilters.IsEvent(place) && _memory.IsConfigured);
             if (picture) screen.PictureExpected = true;
             if (picture) screen.Actions.Add(("Photos", () => ShowPhotos(place, () => ShowCard(place, back))));

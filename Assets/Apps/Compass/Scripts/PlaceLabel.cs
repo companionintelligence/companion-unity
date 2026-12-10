@@ -29,6 +29,9 @@ namespace Companion.Apps.Compass
     /// it would there, with a short stem below it.</item>
     /// <item><b>Far:</b> a compact label (the name and the distance) on a ring at the horizon.</item>
     /// </list>
+    /// Every card wears its category (<see cref="PlaceStyle"/>): its frame in the category's colour and, at its left, the
+    /// category's icon on that colour. A card is smaller (<see cref="DepthScale"/>) and, past 200 m, a little fainter
+    /// (<see cref="HazeAlpha"/>) the farther its place is, so near and far places read apart before their distances do.
     /// Labels that share a bearing stack upwards; a stacked card has a leader line down to its place's line of sight. The
     /// camera's far plane is 200 m, so nothing is drawn farther than the render distance.
     /// </summary>
@@ -38,11 +41,33 @@ namespace Companion.Apps.Compass
         public const float NearM = 50f;
         public const float FarM = 2000f;
 
-        /// <summary>The label's size at 1 m, in millimetres: about 13 degrees wide whatever its distance.</summary>
+        /// <summary>The label's size at 1 m, in millimetres: about 13 degrees wide at its largest.</summary>
         private static readonly Vector2 SizeMm = new Vector2(230, 64);
         private const float StackSpacing = 1.15f;
-        /// <summary>A far label is this much smaller.</summary>
-        private const float FarScale = 0.6f;
+
+        /// <summary>
+        /// The smallest a card gets (at <see cref="SmallestAtM"/> and beyond): 0.6 of its full size, the size horizon
+        /// cards always had, so they are never harder to read or aim at than before.
+        /// </summary>
+        public const float FarScale = 0.6f;
+        /// <summary>A card is its full size up to this distance, and shrinks steadily (by the log of the distance) to <see cref="FarScale"/>.</summary>
+        public const float FullSizeToM = 20f;
+        /// <summary>The far band's edge: every horizon label is the smallest size, and haze tells them apart.</summary>
+        public const float SmallestAtM = FarM;
+        /// <summary>
+        /// Cards farther than this fade a little with distance, as far things do outdoors, to <see cref="FarthestAlpha"/> at
+        /// <see cref="HazestAtM"/>; a selected card never does.
+        /// </summary>
+        public const float HazeFromM = 200f;
+        public const float HazestAtM = 10000f;
+        public const float FarthestAlpha = 0.75f;
+
+        /// <summary>The card's border, in its category's colour.</summary>
+        private const float FrameMm = 2f;
+        /// <summary>The category's tile at the card's left: its icon on its colour.</summary>
+        private const float TileMm = 48f;
+        /// <summary>Where the card's words start, right of the tile.</summary>
+        private const float TextLeftMm = 62f;
 
         /// <summary>
         /// How far apart in bearing two labels can be and still overlap: a card's width (230 mm at 1 m, about 13°).
@@ -75,10 +100,12 @@ namespace Companion.Apps.Compass
         private GeoAnchor _anchor;
         private Canvas _canvas;
         private CanvasGroup _group;
-        private Image _strip;
+        private Image _tile;
         private Image _fill;
         private Text _title;
         private Text _subtitle;
+        private Text _distance;
+        private float _alpha = 1f;
         private Transform _viewer;
         private float _renderDistance;
         private int _stack;
@@ -125,6 +152,26 @@ namespace Companion.Apps.Compass
 
         public static PinBand BandFor(float distanceM) => distanceM <= NearM ? PinBand.Near : distanceM <= FarM ? PinBand.Mid : PinBand.Far;
 
+        /// <summary>
+        /// How big a card is for its distance, as a share of its full angular size: 1 up to <see cref="FullSizeToM"/>, then
+        /// smaller by the log of the distance down to <see cref="FarScale"/> at <see cref="SmallestAtM"/>, the far band's
+        /// edge: each tenfold of distance takes 0.2 of the full size off. The whole range is spent on the distances one
+        /// walks, where most places are: the old cards kept one size to 100 m and shrank only to 0.8 by 1 km, so a bench 30 m
+        /// away and steps 960 m away looked alike (1 and 0.8; now 0.96 and 0.66).
+        /// </summary>
+        public static float DepthScale(float distanceM)
+        {
+            float t = Mathf.Log10(Mathf.Max(1f, distanceM / FullSizeToM)) / Mathf.Log10(SmallestAtM / FullSizeToM);
+            return Mathf.Lerp(1f, FarScale, Mathf.Clamp01(t));
+        }
+
+        /// <summary>A card's opacity for its distance: 1 up to <see cref="HazeFromM"/>, then fading to <see cref="FarthestAlpha"/> at <see cref="HazestAtM"/>.</summary>
+        public static float HazeAlpha(float distanceM)
+        {
+            float t = Mathf.Log10(Mathf.Max(1f, distanceM / HazeFromM)) / Mathf.Log10(HazestAtM / HazeFromM);
+            return Mathf.Lerp(1f, FarthestAlpha, Mathf.Clamp01(t));
+        }
+
         private static float TanDeg(float degrees) => Mathf.Tan(degrees * Mathf.Deg2Rad);
 
         /// <summary>A level bearing turned up by <paramref name="degrees"/>: a unit direction.</summary>
@@ -155,26 +202,68 @@ namespace Companion.Apps.Compass
 
         public void SetStack(int stack) => _stack = stack;
 
+        /// <summary>
+        /// The card's border in <paramref name="colour"/>: four edges round the fill, none under it. A whole rectangle behind
+        /// the fill, as the panel has, showed through the fill's 8 % and more as a far card faded, and blending in linear
+        /// space made that a tint: Wikipedia's white turned the card grey and memories' gold brown (2026-12-08).
+        /// </summary>
+        private void AddFrame(Color colour)
+        {
+            var frame = (RectTransform)new GameObject("Frame", typeof(RectTransform)).transform;
+            frame.SetParent(_canvas.transform, false);
+            WorldUi.Stretch(frame, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
+            var edges = new[]
+            {
+                (min: new Vector2(0, 0), max: new Vector2(1, 0), offsetMin: Vector2.zero, offsetMax: new Vector2(0, FrameMm)),
+                (min: new Vector2(0, 1), max: new Vector2(1, 1), offsetMin: new Vector2(0, -FrameMm), offsetMax: Vector2.zero),
+                (min: new Vector2(0, 0), max: new Vector2(0, 1), offsetMin: new Vector2(0, FrameMm), offsetMax: new Vector2(FrameMm, -FrameMm)),
+                (min: new Vector2(1, 0), max: new Vector2(1, 1), offsetMin: new Vector2(-FrameMm, FrameMm), offsetMax: new Vector2(0, -FrameMm)),
+            };
+            foreach (var edge in edges)
+            {
+                Image image = WorldUi.AddImage(frame, "Edge", colour);
+                image.raycastTarget = false;
+                WorldUi.Stretch(image.rectTransform, edge.min, edge.max, edge.offsetMin, edge.offsetMax);
+            }
+        }
+
         private void BuildVisual(Camera viewer)
         {
             _canvas = WorldUi.CreateCanvas("Card", SizeMm, viewer, transform);
             _group = _canvas.gameObject.AddComponent<CanvasGroup>();
-            WorldUi.AddImage(_canvas.transform, "Frame", _theme.Frame);
+            // The category shows before the words can be read, even on the horizon: the frame in its colour, and its tile
+            // (its icon on its colour) at the card's left. It was an 8 mm strip down the left edge until 2026-12-08.
+            Color colour = PlaceStyle.Colour(Place.Category);
+            AddFrame(colour);
             _fill = WorldUi.AddImage(_canvas.transform, "Fill", _theme.Panel);
-            WorldUi.Stretch(_fill.rectTransform, Vector2.zero, Vector2.one, new Vector2(2, 2), new Vector2(-2, -2));
-            _strip = WorldUi.AddImage(_fill.transform, "Category", CategoryColour(Place.Category));
-            WorldUi.Stretch(_strip.rectTransform, new Vector2(0, 0), new Vector2(0, 1), Vector2.zero, new Vector2(8, 0));
+            WorldUi.Stretch(_fill.rectTransform, Vector2.zero, Vector2.one, new Vector2(FrameMm, FrameMm), new Vector2(-FrameMm, -FrameMm));
+            _tile = PlaceStyle.AddTile(_fill.transform, Place.Category, TileMm);
+            RectTransform tile = _tile.rectTransform;
+            tile.anchorMin = tile.anchorMax = tile.pivot = new Vector2(0f, 0.5f);
+            tile.anchoredPosition = new Vector2((SizeMm.y - 2f * FrameMm - TileMm) * 0.5f, 0f);
             _title = WorldUi.AddText(_fill.transform, "Name", Place.Name, 22, _theme.Title, TextAnchor.UpperLeft, FontStyle.Bold);
-            WorldUi.Stretch(_title.rectTransform, new Vector2(0, 0.45f), new Vector2(1, 1), new Vector2(16, 0), new Vector2(-8, -6));
-            _subtitle = WorldUi.AddText(_fill.transform, "Detail", string.Empty, 16, _theme.Body);
-            WorldUi.Stretch(_subtitle.rectTransform, new Vector2(0, 0), new Vector2(1, 0.45f), new Vector2(16, 4), new Vector2(-8, 0));
+            WorldUi.Stretch(_title.rectTransform, new Vector2(0, 0.45f), new Vector2(1, 1), new Vector2(TextLeftMm, 0), new Vector2(-8, -6));
+            // A long name gets smaller rather than losing its end.
+            _title.resizeTextForBestFit = true;
+            _title.resizeTextMaxSize = 22;
+            _title.resizeTextMinSize = 15;
+            // The distance first, bold, in the title's colour, then what the place is (a far card: the distance alone, in Detail).
+            _distance = WorldUi.AddText(_fill.transform, "Distance", string.Empty, 16, _theme.Title, TextAnchor.MiddleLeft, FontStyle.Bold);
+            _distance.horizontalOverflow = HorizontalWrapMode.Overflow;
+            WorldUi.Stretch(_distance.rectTransform, new Vector2(0, 0), new Vector2(0, 0.45f), new Vector2(TextLeftMm, 4), new Vector2(TextLeftMm, 0));
+            _subtitle = WorldUi.AddText(_fill.transform, "Detail", string.Empty, 16, _theme.Body, TextAnchor.MiddleLeft);
+            WorldUi.Stretch(_subtitle.rectTransform, new Vector2(0, 0), new Vector2(1, 0.45f), new Vector2(TextLeftMm, 4), new Vector2(-8, 0));
+            // A long description gets smaller rather than losing its end, down to 12, where it is cut (the place's page has
+            // all of it). Both lines are centred on one line, so the distance and a smaller description stay level.
+            _subtitle.resizeTextForBestFit = true;
+            _subtitle.resizeTextMaxSize = 16;
+            _subtitle.resizeTextMinSize = 12;
 
             // The whole card is a button: a ray, a tap or a click picks the place.
             var button = _fill.gameObject.AddComponent<Button>();
             button.targetGraphic = _fill;
             button.onClick.AddListener(() => Clicked?.Invoke(this));
 
-            Color colour = CategoryColour(Place.Category);
             _ring = Line("Ring", colour, 32, loop: true);
             _ring.alignment = LineAlignment.TransformZ;
             _stem = Line("Stem", colour, 2, loop: false);
@@ -230,7 +319,8 @@ namespace Companion.Apps.Compass
                 case PinBand.Near:
                 {
                     float shown = Mathf.Max(NearestCardM, distance);
-                    scale = shown;
+                    // Where the place is, a little smaller the farther it is (DepthScale).
+                    scale = shown * DepthScale(distance);
                     cardHeightM = SizeMm.y * WorldUi.MetresPerUnit * scale;
                     Vector3 ground = GroundUnder(place);
                     // Never nearer than NearestCardM: a pin closer than that, such as one where the person stands, has its card
@@ -245,9 +335,8 @@ namespace Companion.Apps.Compass
                 case PinBand.Mid:
                 {
                     float shown = Mathf.Min(distance, _renderDistance);
-                    // The same angular size at any distance, a little smaller the further the place is.
-                    float far = Mathf.Clamp01(Mathf.Log10(Mathf.Max(1f, distance / 100f)) / 2f);
-                    scale = shown * Mathf.Lerp(1f, FarScale, far);
+                    // Pulled in, but the size it would look from its true distance: smaller the farther it is (DepthScale).
+                    scale = shown * DepthScale(distance);
                     cardHeightM = SizeMm.y * WorldUi.MetresPerUnit * scale;
                     // On the true bearing, pulled in to the render distance, just above the horizon like the near cards.
                     basePosition = eye + Raised(bearing, CardAboveEyeDeg) * shown;
@@ -260,9 +349,10 @@ namespace Companion.Apps.Compass
                 }
                 default:
                 {
-                    // On the horizon: at eye level on the true bearing, compact, whatever the place's height.
+                    // On the horizon: at eye level on the true bearing, whatever the place's height, at the smallest size
+                    // (FarScale, by DepthScale); its haze tells it from nearer far places.
                     float shown = _renderDistance;
-                    scale = shown * FarScale;
+                    scale = shown * DepthScale(distance);
                     cardHeightM = SizeMm.y * WorldUi.MetresPerUnit * scale;
                     basePosition = eye + bearing * shown;
                     position = eye + Raised(bearing, _stack * StackStepDeg) * shown;
@@ -290,11 +380,12 @@ namespace Companion.Apps.Compass
             }
 
             UpdateOcclusion(position, cardHeightM);
+            ApplyAlpha(distance);
 
             if (Time.unscaledTime >= _nextTextTime)
             {
                 _nextTextTime = Time.unscaledTime + 0.5f;
-                _subtitle.text = Detail();
+                UpdateText();
             }
         }
 
@@ -354,11 +445,17 @@ namespace Companion.Apps.Compass
             SetHidden(snapshot.Hides(stemMiddle, OcclusionMarginM) && snapshot.Hides(cardPosition, OcclusionMarginM));
         }
 
-        private void SetHidden(bool hidden)
+        private void SetHidden(bool hidden) => Hidden = hidden;
+
+        /// <summary>
+        /// The card's and its lines' opacity: faded behind a real surface (<see cref="HiddenAlpha"/>), and by distance
+        /// (<see cref="HazeAlpha"/>) unless it is the selected place.
+        /// </summary>
+        private void ApplyAlpha(float distanceM)
         {
-            if (Hidden == hidden) return;
-            Hidden = hidden;
-            float alpha = hidden ? HiddenAlpha : 1f;
+            float alpha = (Hidden ? HiddenAlpha : 1f) * (_selected ? 1f : HazeAlpha(distanceM));
+            if (Mathf.Abs(alpha - _alpha) < 0.005f) return;
+            _alpha = alpha;
             if (_group != null) _group.alpha = alpha;
             foreach (LineRenderer line in new[] { _ring, _stem, _leader })
             {
@@ -368,35 +465,34 @@ namespace Companion.Apps.Compass
             }
         }
 
-        private string Detail()
+        /// <summary>
+        /// The line under the name: the distance in bold, then what the place is. A far label is compact: the distance
+        /// alone, in bold, in Detail.
+        /// </summary>
+        private void UpdateText()
         {
             GeoPoint? here = _session.DevicePosition;
             string distance = here.HasValue
                 ? Geodesy.FormatDistance(Geodesy.HaversineDistanceM(here.Value.LatitudeDeg, here.Value.LongitudeDeg, Place.LatitudeDeg, Place.LongitudeDeg))
                 : string.Empty;
-            // A far label is compact: how far, and nothing else.
-            if (Band == PinBand.Far) return distance;
+            if (Band == PinBand.Far)
+            {
+                _distance.text = string.Empty;
+                _subtitle.text = distance;
+                _subtitle.fontStyle = FontStyle.Bold;
+                _subtitle.rectTransform.offsetMin = new Vector2(TextLeftMm, 4f);
+                return;
+            }
             string what = Place.Description ?? string.Empty;
             if (Place.LowConfidence && !what.Contains("date unknown")) what += " · date unknown";
-            return string.IsNullOrEmpty(distance) ? what : distance + "  ·  " + what;
+            _distance.text = distance;
+            _subtitle.text = distance.Length > 0 && what.Length > 0 ? "·  " + what : what;
+            _subtitle.fontStyle = FontStyle.Normal;
+            float left = distance.Length > 0 ? TextLeftMm + _distance.preferredWidth + 6f : TextLeftMm;
+            _subtitle.rectTransform.offsetMin = new Vector2(left, 4f);
         }
 
-        /// <summary>Category colours: data, like Compass's dataPalette.ts, not theme colours.</summary>
-        public static Color CategoryColour(string category)
-        {
-            switch (category)
-            {
-                case PlaceCategories.Memories: return UiTheme.Hex(0x8ff0d4);
-                case PlaceCategories.Wikipedia: return UiTheme.Hex(0xe8e8e8);
-                case PlaceCategories.Mountains: return UiTheme.Hex(0xc9a27a);
-                case PlaceCategories.Lakes: return UiTheme.Hex(0x6fb7e8);
-                case PlaceCategories.Cities: return UiTheme.Hex(0xf2c46d);
-                case PlaceCategories.Parks: return UiTheme.Hex(0x7fd17a);
-                case PlaceCategories.History: return UiTheme.Hex(0xd99a6c);
-                case PlaceCategories.Medical: return UiTheme.Hex(0xf07f7f);
-                case PlaceCategories.Airports: return UiTheme.Hex(0xb59cf0);
-                default: return UiTheme.Hex(0xa8b8b2);
-            }
-        }
+        /// <summary>A category's colour (<see cref="PlaceStyle.Colour"/>).</summary>
+        public static Color CategoryColour(string category) => PlaceStyle.Colour(category);
     }
 }

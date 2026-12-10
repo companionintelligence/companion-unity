@@ -43,8 +43,17 @@ namespace Companion.Apps.Compass
 
             public bool HasPicture => Picture != null || PictureExpected;
 
-            /// <summary>The icon before the title (the account page's); none by default.</summary>
+            /// <summary>The icon before the title (the account page's, a place's category); none by default.</summary>
             public UiIcon TitleIcon = UiIcon.None;
+
+            /// <summary>The title icon's colour (a place's category colour); the theme's accent when not set.</summary>
+            public Color? TitleIconColour;
+
+            /// <summary>
+            /// List entries that stand for a place category, by index: each gets the category's tile (its icon on its colour,
+            /// <see cref="PlaceStyle.AddTile"/>) at its right end, so the Categories filter is also the legend.
+            /// </summary>
+            public readonly Dictionary<int, string> ListCategories = new Dictionary<int, string>();
 
             /// <summary>
             /// A line in large type at the top of the content, above the body: what the person copies onto another device,
@@ -85,7 +94,17 @@ namespace Companion.Apps.Compass
         public const int LeadMinFontSize = 28;
         private const float LeadHeight = 72f;
 
+        /// <summary>The minimise button's side, at the title band's right end.</summary>
+        public const float MinimiseMm = 56f;
+        /// <summary>The Menu chip that stands in for the minimised panel (<see cref="MenuChip"/>).</summary>
+        public static readonly Vector2 ChipMm = new Vector2(160, 48);
+        /// <summary>A category tile's side on a list row.</summary>
+        private const float RowTileMm = 28f;
+
         private readonly WorldPanel _panel;
+        private readonly Button _minimise;
+        private readonly MenuChip _chip;
+        private bool _minimised;
         private readonly RectTransform _list;
         private readonly RectTransform _actions;
         private readonly Text _lead;
@@ -123,10 +142,40 @@ namespace Companion.Apps.Compass
         /// </summary>
         public int ScreenVersion { get; private set; }
 
+        /// <summary>The button at the title band's right end that minimises the panel.</summary>
+        public Button MinimiseButton => _minimise;
+
+        /// <summary>The Menu chip shown while the panel is minimised.</summary>
+        public MenuChip Chip => _chip;
+
+        /// <summary>Raised when the panel is minimised (true) or brought back (false).</summary>
+        public event Action<bool> MinimisedChanged;
+
+        /// <summary>
+        /// True while the panel is put away: its contents hidden and a small Menu chip (<see cref="MenuChip"/>) where its
+        /// lower edge was, so the horizon is clear. The minimise button in the title band sets it; the chip, the left menu
+        /// button or palm-up pinch (<see cref="MenuToggle"/>) and pressing a place's card clear it. A screen shown meanwhile
+        /// (a page that finished loading) waits behind the chip.
+        /// </summary>
+        public bool Minimised
+        {
+            get => _minimised;
+            set
+            {
+                if (_minimised == value) return;
+                _minimised = value;
+                _panel.SetContentVisible(!value);
+                _chip.gameObject.SetActive(value);
+                MinimisedChanged?.Invoke(value);
+            }
+        }
+
         private CompassUi(WorldPanel panel, RectTransform list, RectTransform actions, Text lead, Text status, GameObject reticle,
-            Image pictureFrame, RawImage picture, Text caption)
+            Image pictureFrame, RawImage picture, Text caption, Button minimise, MenuChip chip)
         {
             _panel = panel;
+            _minimise = minimise;
+            _chip = chip;
             _list = list;
             _actions = actions;
             _lead = lead;
@@ -186,6 +235,20 @@ namespace Companion.Apps.Compass
             frame.gameObject.SetActive(false);
             caption.gameObject.SetActive(false);
 
+            // Minimise: a button at the title band's right end puts the panel away, leaving the Menu chip where its lower edge
+            // was. The title stops short of the button.
+            PanelStyle style = panel.Style;
+            Button minimise = WorldUi.AddButton(panel.Fill.transform, "Minimise", string.Empty, panel.Theme, 22, UiIcon.Minimise,
+                ButtonTone.Normal, 34f, 12f);
+            var minimiseRect = (RectTransform)minimise.transform;
+            minimiseRect.anchorMin = minimiseRect.anchorMax = new Vector2(1f, 1f);
+            minimiseRect.pivot = new Vector2(1f, 0.5f);
+            minimiseRect.sizeDelta = new Vector2(MinimiseMm, MinimiseMm);
+            minimiseRect.anchoredPosition = new Vector2(-style.Padding, -(style.TitleInset + style.TitleBand - style.TitleGap) * 0.5f);
+            RectTransform titleRect = panel.Title.rectTransform;
+            titleRect.offsetMax = new Vector2(-(style.Padding + MinimiseMm + 12f), titleRect.offsetMax.y);
+            MenuChip chip = MenuChip.Create(panel, viewer, ChipMm);
+
             // On a headset only the panel's buttons stop a ray: its frame, fill and title let a ray through to a label or pin
             // behind them. The panel stands in front of what the person looks at, and a ray from the hand to a pin straight
             // ahead crosses it; it hit the empty fill and pressed nothing (simulator, 2026-12-01). A phone's tap still stops
@@ -198,7 +261,9 @@ namespace Companion.Apps.Compass
                 }
             }
 
-            var ui = new CompassUi(panel, list, actions, lead, status, CreateReticle(viewer, panel.Theme), frame, picture, caption);
+            var ui = new CompassUi(panel, list, actions, lead, status, CreateReticle(viewer, panel.Theme), frame, picture, caption, minimise, chip);
+            minimise.onClick.AddListener(() => ui.Minimised = true);
+            chip.Button.onClick.AddListener(() => ui.Minimised = false);
             ui.LayOut();
             return ui;
         }
@@ -209,11 +274,12 @@ namespace Companion.Apps.Compass
             ScreenVersion++;
             ShowScreenParts(true);
             _panel.SetTitleIcon(screen.TitleIcon);
+            if (_panel.TitleIcon != null) _panel.TitleIcon.color = screen.TitleIconColour ?? _panel.Theme.Accent;
             _panel.Title.text = screen.Title;
             _panel.Body.text = screen.Body ?? string.Empty;
             _lead.text = screen.Lead ?? string.Empty;
-            Fill(_list, screen.List, 18, screen.Checked);
-            Fill(_actions, screen.Actions, 22, null);
+            Fill(_list, screen.List, 18, screen.Checked, screen.ListCategories);
+            Fill(_actions, screen.Actions, 22, null, null);
             _rows = (screen.List.Count + 1) / 2;
             _actionCount = screen.Actions.Count;
             _pictureShown = screen.HasPicture;
@@ -446,7 +512,8 @@ namespace Companion.Apps.Compass
         /// </summary>
         public const int ReticleSortingOrder = 50;
 
-        private void Fill(RectTransform parent, List<(string label, Action action)> buttons, int fontSize, HashSet<int> on)
+        private void Fill(RectTransform parent, List<(string label, Action action)> buttons, int fontSize, HashSet<int> on,
+            Dictionary<int, string> categories)
         {
             for (int i = parent.childCount - 1; i >= 0; i--)
             {
@@ -464,6 +531,13 @@ namespace Companion.Apps.Compass
                     : WorldUi.AddButton(parent, label, label, _panel.Theme, fontSize);
                 Action captured = action;
                 button.onClick.AddListener(() => captured?.Invoke());
+                if (categories != null && categories.TryGetValue(i, out string category))
+                {
+                    // The category's tile at the row's right end, inside its rounded corner.
+                    RectTransform tile = PlaceStyle.AddTile(button.transform, category, RowTileMm).rectTransform;
+                    tile.anchorMin = tile.anchorMax = tile.pivot = new Vector2(1f, 0.5f);
+                    tile.anchoredPosition = new Vector2(-(RowHeight - RowTileMm) * 0.5f, 0f);
+                }
             }
         }
 

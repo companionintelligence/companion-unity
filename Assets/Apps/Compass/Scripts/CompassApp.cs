@@ -44,6 +44,9 @@ namespace Companion.Apps.Compass
             PickPlace,
             AimPlace,
             Position,
+            Account,
+            NavigationPicker,
+            Navigation,
         }
 
         private CompanionRig _rig;
@@ -51,17 +54,26 @@ namespace Companion.Apps.Compass
         private PlaceFeed _feed;
         private MemoryConnection _memory;
         private CompassUi _ui;
+        private CompassCardinalDisplay _cardinals;
+        private PortalAccount _portalAccount;
         private UiTheme _theme;
         private readonly Dictionary<string, PlaceLabel> _labels = new Dictionary<string, PlaceLabel>();
         private Mode _mode = Mode.Home;
         private Place _aimPlace;
+        private Place _navigationTarget;
         private string _message;
         private float _nextStatus;
         private float _nextLayout;
+        private float _positionStepM = 10f;
+        private string _addressQuery = string.Empty;
+        private string _positionMessage;
         private bool _isHeadset;
         private bool _isDesktop;
         private TrailLocationSource _trail;
         private readonly List<XRInputSubsystem> _inputSubsystems = new List<XRInputSubsystem>();
+#if UNITY_ANDROID && !UNITY_EDITOR
+        private UnityEngine.Android.PermissionCallbacks _handTrackingPermissionCallbacks;
+#endif
 
         private float RenderDistance => settings != null ? settings.labelRenderDistanceM : 60f;
 
@@ -71,6 +83,18 @@ namespace Companion.Apps.Compass
             DeviceTraits traits = _rig.Traits;
             _isHeadset = traits.IsHeadset;
             _isDesktop = traits.Stack == XrStack.None;
+#if UNITY_ANDROID && !UNITY_EDITOR
+            if (traits.Device == CompanionDevice.XrealAura &&
+                !UnityEngine.Android.Permission.HasUserAuthorizedPermission("android.permission.HAND_TRACKING"))
+            {
+                _handTrackingPermissionCallbacks = new UnityEngine.Android.PermissionCallbacks();
+                _handTrackingPermissionCallbacks.PermissionGranted += permission =>
+                    Debug.Log("[Compass] Android XR hand tracking permission granted.");
+                _handTrackingPermissionCallbacks.PermissionDenied += permission =>
+                    Debug.LogWarning("[Compass] Android XR hand tracking permission denied; the panel will stay in front of the viewer.");
+                UnityEngine.Android.Permission.RequestUserPermission("android.permission.HAND_TRACKING", _handTrackingPermissionCallbacks);
+            }
+#endif
             _theme = UiTheme.For(traits.Display);
             LaunchOptions launch = LaunchOptions.Read();
 
@@ -96,7 +120,14 @@ namespace Companion.Apps.Compass
             // Counts and failures only (no coordinates or addresses), so a device log says what each source answered.
             _feed.Changed += () => Debug.Log("[Compass] Places refreshed: " + _feed.Describe() + "; " + _labels.Count + " labels.");
 
-            _ui = CompassUi.Create(traits.Display, _rig.Camera);
+            _ui = CompassUi.Create(traits, _rig);
+            _portalAccount = gameObject.AddComponent<PortalAccount>();
+            EndpointCheck portal = settings != null && settings.endpoints != null
+                ? settings.endpoints.Resolve(CompanionService.Portal)
+                : default;
+            _portalAccount.Configure(portal.IsUsable ? portal.Url.ToString() : null);
+            _portalAccount.Changed += OnAccountChanged;
+            _cardinals = new CompassCardinalDisplay(_session, _rig.Camera);
             ShowHome();
             WatchForRecentres();
             Debug.Log("[Compass] Started on " + traits.DisplayName + " with " + SourceList() + ".");
@@ -124,6 +155,8 @@ namespace Companion.Apps.Compass
         private void OnDestroy()
         {
             foreach (XRInputSubsystem s in _inputSubsystems) s.trackingOriginUpdated -= OnRecentred;
+            if (_portalAccount != null) _portalAccount.Changed -= OnAccountChanged;
+            _cardinals?.Dispose();
         }
 
         private MemoryConnection CreateMemoryConnection(LaunchOptions launch)
@@ -184,8 +217,9 @@ namespace Companion.Apps.Compass
         private void Update()
         {
             if (_session == null) return;
+            _cardinals?.Refresh();
             GeoPoint? here = _session.DevicePosition;
-            if (here.HasValue && _feed.NeedsRefresh(here.Value)) _ = _feed.RefreshAsync(here.Value);
+            if (here.HasValue && _feed != null && _feed.NeedsRefresh(here.Value)) _ = _feed.RefreshAsync(here.Value);
 
             if (Time.unscaledTime >= _nextLayout && here.HasValue)
             {
@@ -196,9 +230,11 @@ namespace Companion.Apps.Compass
             if (Time.unscaledTime >= _nextStatus)
             {
                 _nextStatus = Time.unscaledTime + 0.5f;
+                if (_ui == null) return;
                 _ui.SetStatus(StatusLine());
                 foreach (PlaceLabel label in _labels.Values) label.gameObject.SetActive(_session.Estimate.IsPlaced);
                 if (_mode == Mode.Home) _ui.SetBody(HomeBody());
+                else if (_mode == Mode.Navigation) _ui.SetBody(NavigationBody());
             }
         }
 
@@ -263,10 +299,14 @@ namespace Companion.Apps.Compass
                 if (_labels.TryGetValue(l.Place.Id, out PlaceLabel existing))
                 {
                     existing.SetStack(l.Stack);
+                    existing.Selected = IsSamePlace(existing.Place, _navigationTarget) ||
+                                        (_mode == Mode.AimPlace && IsSamePlace(existing.Place, _aimPlace));
                     continue;
                 }
                 PlaceLabel label = PlaceLabel.Create(_session, l.Place, l.Stack, _theme, _rig.Camera, RenderDistance);
                 label.Clicked += OnLabelClicked;
+                label.Selected = IsSamePlace(label.Place, _navigationTarget) ||
+                                 (_mode == Mode.AimPlace && IsSamePlace(label.Place, _aimPlace));
                 _labels[l.Place.Id] = label;
             }
             foreach (string id in _labels.Keys.Where(id => !keep.Contains(id)).ToList())
@@ -278,7 +318,10 @@ namespace Companion.Apps.Compass
 
         private void OnLabelClicked(PlaceLabel label)
         {
-            if (_mode == Mode.PickPlace || _mode == Mode.AimPlace || _mode == Mode.Home) StartAimAtPlace(label.Place);
+            if (_mode == Mode.NavigationPicker || _mode == Mode.Navigation)
+                StartNavigation(label.Place);
+            else if (_mode == Mode.PickPlace || _mode == Mode.AimPlace || _mode == Mode.Home)
+                StartAimAtPlace(label.Place);
         }
 
         // ---- Screens ---------------------------------------------------------------------------------------------
@@ -294,18 +337,80 @@ namespace Companion.Apps.Compass
                 screen.Actions.Add(("Aim at the sun", StartAimAtSun));
                 screen.Actions.Add(("Aim at a place", ShowPickPlace));
             }
+            screen.Actions.Add(("Navigate", ShowNavigation));
             screen.Actions.Add(("Position", ShowPosition));
             screen.Actions.Add(("Refresh", () =>
             {
                 GeoPoint? here = _session.DevicePosition;
                 if (here.HasValue) _ = _feed.RefreshAsync(here.Value);
             }));
+            screen.Actions.Add(("Account", ShowAccount));
             _ui.Show(screen);
+        }
+
+        private void ShowAccount()
+        {
+            _mode = Mode.Account;
+            _ui.ReticleVisible = false;
+            var screen = new CompassUi.Screen
+            {
+                Title = "Companion Account",
+                Body = _portalAccount != null && _portalAccount.IsSignedIn
+                    ? "Signed in as " + (_portalAccount.Email.Length > 0 ? _portalAccount.Email : "your account") + "."
+                    : "Sign in with your Companion Intelligence account in the browser on this headset.",
+            };
+
+            if (_portalAccount != null && _portalAccount.IsSignedIn)
+            {
+                screen.Actions.Add(("Sign out", () =>
+                {
+                    _portalAccount.SignOut();
+                    ShowAccount();
+                }));
+            }
+            else if (_portalAccount != null && _portalAccount.IsWaiting)
+            {
+                screen.Body = _portalAccount.StatusMessage;
+                screen.Actions.Add(("Cancel sign-in", () =>
+                {
+                    _portalAccount.CancelSignIn();
+                    ShowAccount();
+                }));
+            }
+            else
+            {
+                if (_portalAccount != null && !string.IsNullOrEmpty(_portalAccount.StatusMessage))
+                    screen.Body += "\n\n" + _portalAccount.StatusMessage;
+                screen.Actions.Add(("Sign in with Companion", () =>
+                {
+                    if (_portalAccount == null)
+                    {
+                        _message = "Companion sign-in is not available.";
+                        ShowAccount();
+                    }
+                    else if (!_portalAccount.BeginSignIn(out string error))
+                    {
+                        _message = error;
+                        ShowAccount();
+                    }
+                    else ShowAccount();
+                }));
+            }
+
+            screen.Actions.Add(("Back", ShowHome));
+            _ui.Show(screen);
+        }
+
+        private void OnAccountChanged()
+        {
+            if (_mode == Mode.Account) ShowAccount();
         }
 
         private string HomeBody()
         {
             RegistrationEstimate e = _session.Estimate;
+            if (_navigationTarget != null)
+                return "Navigation active to " + _navigationTarget.Name + ". Open Navigate to follow the direct bearing.";
             if (!e.HasPosition)
                 return _isHeadset
                     ? "This headset has no GPS. Set your position: your phone's trail on your CI-Server, a place you are at, or a position given at launch."
@@ -316,6 +421,106 @@ namespace Companion.Apps.Compass
                     : "Finding north. Hold the phone up and turn slowly, or aim at the sun or a place.";
             return _message ?? "Tap a label to aim at it if the labels sit off their places.";
         }
+
+        private void ShowNavigation()
+        {
+            if (_navigationTarget == null)
+            {
+                ShowNavigationPicker();
+                return;
+            }
+
+            _mode = Mode.Navigation;
+            _ui.ReticleVisible = false;
+            var screen = new CompassUi.Screen
+            {
+                Title = "Navigate to " + Short(_navigationTarget.Name),
+                Body = NavigationBody(),
+            };
+            screen.Actions.Add(("Choose destination", ShowNavigationPicker));
+            screen.Actions.Add(("Stop navigation", StopNavigation));
+            screen.Actions.Add(("Back", ShowHome));
+            _ui.Show(screen);
+        }
+
+        private void ShowNavigationPicker()
+        {
+            _mode = Mode.NavigationPicker;
+            _ui.ReticleVisible = false;
+            var screen = new CompassUi.Screen
+            {
+                Title = "Choose destination",
+                Body = "Select a nearby place for a straight-line AR bearing. This does not route along streets.",
+            };
+            GeoPoint? here = _session.DevicePosition;
+            if (here.HasValue)
+            {
+                foreach (LabelledPlace l in PlaceSelection.Select(_feed.Places(), here.Value)
+                             .OrderBy(l => l.DistanceM).Take(12))
+                {
+                    Place place = l.Place;
+                    screen.List.Add((Short(place.Name) + " · " + Geodesy.FormatDistance(l.DistanceM),
+                                     () => StartNavigation(place)));
+                }
+            }
+            if (screen.List.Count == 0)
+                screen.Body = here.HasValue
+                    ? "No nearby destinations are loaded yet. Refresh places, or wait for the place sources to respond."
+                    : "Set your position first, then refresh nearby places to choose a destination.";
+            Action back = _navigationTarget != null ? (Action)ShowNavigation : ShowHome;
+            screen.Actions.Add(("Back", back));
+            _ui.Show(screen);
+        }
+
+        private void StartNavigation(Place place)
+        {
+            if (place == null) return;
+            _navigationTarget = place;
+            _cardinals?.SetNavigationTarget(place);
+            foreach (PlaceLabel label in _labels.Values) label.Selected = IsSamePlace(label.Place, place);
+            ShowNavigation();
+        }
+
+        private void StopNavigation()
+        {
+            _navigationTarget = null;
+            _cardinals?.ClearNavigationTarget();
+            foreach (PlaceLabel label in _labels.Values) label.Selected = false;
+            ShowHome();
+        }
+
+        private string NavigationBody()
+        {
+            if (_navigationTarget == null) return "Choose a destination to begin.";
+            GeoPoint? here = _session.DevicePosition;
+            if (!here.HasValue) return "Waiting for a position. Set your position to show the destination bearing.";
+
+            GeoPoint destination = _navigationTarget.Point;
+            double distanceM = Geodesy.HaversineDistanceM(here.Value, destination);
+            double bearingDeg = Geodesy.BearingDeg(here.Value, destination);
+            string body = "Distance  " + Geodesy.FormatDistance(distanceM) + "\n" +
+                          "Bearing  " + bearingDeg.ToString("000", CultureInfo.InvariantCulture) + "° " +
+                          Geodesy.BearingToCardinal(bearingDeg);
+
+            double? viewerBearing = _session.ViewerBearingDeg;
+            if (viewerBearing.HasValue)
+            {
+                double turn = Angles.Wrap180(bearingDeg - viewerBearing.Value);
+                double magnitude = Math.Abs(turn);
+                string cue = magnitude < 12 ? "Ahead" : magnitude > 168 ? "Behind" :
+                    (turn > 0 ? "Turn right " : "Turn left ") + magnitude.ToString("0", CultureInfo.InvariantCulture) + "°";
+                body += "\n" + cue;
+            }
+            else
+            {
+                body += "\nAim at the sun or a visible place to calibrate north.";
+            }
+
+            return body + "\nDirect bearing only · no streets or obstacle avoidance.";
+        }
+
+        private static bool IsSamePlace(Place a, Place b) =>
+            a != null && b != null && string.Equals(a.Id, b.Id, StringComparison.Ordinal);
 
         private void StartAimAtSun()
         {
@@ -408,38 +613,58 @@ namespace Companion.Apps.Compass
             var screen = new CompassUi.Screen
             {
                 Title = "Your position",
-                Body = _session.Describe(),
+                Body = _positionMessage ?? _session.Describe(),
+                ShowPositionControls = true,
+                AddressText = _addressQuery,
+                PositionStepM = _positionStepM,
+                PositionDepthM = _cardinals != null ? (float)_cardinals.RadiusM : 4.2f,
+            };
+            screen.SearchAddress = SearchAddress;
+            screen.NudgePosition = (east, north) =>
+            {
+                if (_session.DevicePosition.HasValue)
+                {
+                    _session.NudgeManualPosition(east, north);
+                    _positionMessage = null;
+                }
+                else _positionMessage = "Set an approximate position before moving the map.";
+                ShowPosition();
             };
             GeoPoint? here = _session.DevicePosition;
             if (here.HasValue)
             {
-                foreach (LabelledPlace l in PlaceSelection.Select(_feed.Places(), here.Value).OrderBy(l => l.DistanceM).Take(4))
+                LabelledPlace nearest = PlaceSelection.Select(_feed.Places(), here.Value).OrderBy(l => l.DistanceM).FirstOrDefault();
+                if (nearest.Place != null)
                 {
-                    Place place = l.Place;
-                    screen.List.Add(("I am at " + Short(place.Name), () =>
+                    Place place = nearest.Place;
+                    screen.Actions.Add(("I am at " + Short(place.Name), () =>
                     {
                         _session.SetManualPosition(new GeoPoint(place.LatitudeDeg, place.LongitudeDeg), 15);
-                        ShowPosition();
-                    }));
-                }
-                foreach (var (label, east, north) in new[] { ("10 m north", 0.0, 10.0), ("10 m south", 0.0, -10.0), ("10 m east", 10.0, 0.0), ("10 m west", -10.0, 0.0) })
-                {
-                    double e = east, n = north;
-                    screen.List.Add(("Move " + label, () =>
-                    {
-                        _session.NudgeManualPosition(e, n);
+                        _positionMessage = null;
                         ShowPosition();
                     }));
                 }
             }
+            screen.Actions.Add(("Depth closer", () => { _cardinals?.SetRadiusM((_cardinals.RadiusM - 0.5)); ShowPosition(); }));
+            screen.Actions.Add(("Depth farther", () => { _cardinals?.SetRadiusM((_cardinals.RadiusM + 0.5)); ShowPosition(); }));
             if (_trail != null) screen.Actions.Add(("Phone's trail", () => _trail.PollNow()));
             screen.Actions.Add(("Forget set position", () =>
             {
                 _session.ForgetManualPosition();
+                _positionMessage = null;
                 ShowPosition();
             }));
             screen.Actions.Add(("Back", ShowHome));
             _ui.Show(screen);
+        }
+
+        private void SearchAddress(string address)
+        {
+            _addressQuery = (address ?? string.Empty).Trim();
+            _positionMessage = string.IsNullOrEmpty(_addressQuery)
+                ? "Enter an address to search."
+                : "Address lookup will be available when the Companion GIS proxy is connected.";
+            ShowPosition();
         }
 
         private static string Short(string name) => name.Length <= 24 ? name : name.Substring(0, 23) + "…";

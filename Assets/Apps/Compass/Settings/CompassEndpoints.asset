@@ -12,5 +12,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 3aa90637b4bcc45a2a64764115b2ba6d, type: 3}
   m_Name: CompassEndpoints
   m_EditorClassIdentifier: Companion.Core::Companion.Core.Settings.ServiceEndpoints
-  endpoints: []
+  endpoints:
+  - service: 5
+    url: https://hub.ci.computer/api/auth
   devCleartextHosts: []

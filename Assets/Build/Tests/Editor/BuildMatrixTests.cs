@@ -83,6 +83,14 @@ namespace Companion.Build.Tests
         }
 
         [Test]
+        public void CompassOnAura_EnablesXrHandsSubsystem_NotMicrosoftHandProfile()
+        {
+            var aura = BuildMatrix.Create(CompanionProduct.Compass, CompanionDevice.XrealAura, XrRoute.KhronosOpenXR);
+            CollectionAssert.Contains(aura.Features, BuildMatrix.HandTrackingSubsystemFeature);
+            CollectionAssert.DoesNotContain(aura.Features, BuildMatrix.MicrosoftHandInteractionFeature);
+        }
+
+        [Test]
         public void Defines_NameTheProductAndDevice()
         {
             var profile = BuildMatrix.Create(CompanionProduct.Compass, CompanionDevice.XrealAura, XrRoute.KhronosOpenXR);

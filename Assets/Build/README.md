@@ -33,15 +33,16 @@ SDK levels, graphics API and activity; per product: the app id `com.companionint
 | quest3 | Meta OpenXR | OpenXR | Meta Quest feature group: session and passthrough only; Touch, Touch Plus, hands. minSdk 32, target 34. |
 | pico4pro | Khronos OpenXR (default) | OpenXR | No PICO code. Unity OpenXR's Khronos loader; the builder adds the immersive-HMD category and `pvr.app.type`. |
 | pico4pro | PICO Integration | PXR_Loader | `COMPANION_PICO_ROUTE=integration`: PICO's Integration SDK 3.4.0 is installed for this build only. |
-| aura | Android XR | OpenXR | Android XR feature group: support and session only. |
+| aura | Android XR | OpenXR | Android XR support and session, hand interaction profile, and XR Hands joint subsystem; the app requests `android.permission.HAND_TRACKING` at runtime. |
 | android | ARCore | ARCore | OpenGL ES 3, classic activity, minSdk 24. |
 | ios | ARKit | ARKit | Unity writes an Xcode project; `COMPANION_IOS_TEAM_ID` sets the signing team. |
 | macos | none | none | Mono desktop test build. |
 
-**Quest hands.** The Quest profile enables XR Hands' joint subsystem, `com.unity.openxr.feature.input.handtrackingsubsystem`.
+**Hand tracking.** Quest and Aura enable XR Hands' joint subsystem, `com.unity.openxr.feature.input.handtrackingsubsystem`.
 Since OpenXR 1.19 the old id `com.unity.openxr.feature.input.handtracking` is the OpenXR package's Microsoft Hand
-Interaction profile, so the list got no hand joints, no Meta hand aim and no HAND_TRACKING permission. The Aura and
-Khronos (PICO) lists still name the old id; their devices are not part of the 0.2.2 test and need their own check.
+Interaction profile, not XR Hands. Quest also enables Meta Hand Tracking Aim and declares its Oculus permission. Android
+XR's package adds `android.permission.HAND_TRACKING` to the manifest, and Compass requests it at runtime. The Khronos
+(PICO) profile still names the Microsoft profile and needs a separate device check.
 Quest development builds also carry the Meta XR Core SDK (for XR Operator), whose own manifest step
 (`OVRGradleGeneration`, callback order 99999) removes the hand-tracking permission and feature, and the overlay
 keyboard, unless the SDK's project config asks for them: a development build installed on 2026-11-26 had no hands for

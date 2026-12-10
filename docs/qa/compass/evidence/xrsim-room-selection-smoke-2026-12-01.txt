@@ -1,0 +1,74 @@
+Meta XR Simulator room-selection smoke record
+Run date: 2026-12-01 (America/Los_Angeles)
+Command for each room: metavr xrsim env set --id <environment-id>
+Scope: scene selection only; no Compass app attached, no rendered app content or user walking captured.
+
+[Bedroom] syntheticenvserversynthenvserver_Bedroom_Bedroom
+exit_code=0
+ENVIRONMENT                                       RESTART REQUIRED  MESSAGE                                                       
+------------------------------------------------  ----------------  --------------------------------------------------------------
+syntheticenvserversynthenvserver_Bedroom_Bedroom  true              Environment changed. All connected runtimes will be restarted.
+[GameRoom] syntheticenvserversynthenvserver_GameRoom_GameRoom
+exit_code=0
+ENVIRONMENT                                         RESTART REQUIRED  MESSAGE                                                       
+--------------------------------------------------  ----------------  --------------------------------------------------------------
+syntheticenvserversynthenvserver_GameRoom_GameRoom  true              Environment changed. All connected runtimes will be restarted.
+[LivingRoom] syntheticenvserversynthenvserver_LivingRoom_LivingRoom
+exit_code=0
+ENVIRONMENT                                             RESTART REQUIRED  MESSAGE                                                       
+------------------------------------------------------  ----------------  --------------------------------------------------------------
+syntheticenvserversynthenvserver_LivingRoom_LivingRoom  true              Environment changed. All connected runtimes will be restarted.
+[Corridor] xroomssessynthenvserverextrarooms_Corridor_XRoom23
+exit_code=0
+ENVIRONMENT                                         RESTART REQUIRED  MESSAGE                                                       
+--------------------------------------------------  ----------------  --------------------------------------------------------------
+xroomssessynthenvserverextrarooms_Corridor_XRoom23  true              Environment changed. All connected runtimes will be restarted.
+[Furniture-filled Room] xroomssessynthenvserverextrarooms_FurniturefilledRoom_XRoom24
+exit_code=0
+ENVIRONMENT                                                    RESTART REQUIRED  MESSAGE                                                       
+-------------------------------------------------------------  ----------------  --------------------------------------------------------------
+xroomssessynthenvserverextrarooms_FurniturefilledRoom_XRoom24  true              Environment changed. All connected runtimes will be restarted.
+[High-ceiling Room] xroomssessynthenvserverextrarooms_HighceilingRoom_XRoom56
+exit_code=0
+ENVIRONMENT                                                RESTART REQUIRED  MESSAGE                                                       
+---------------------------------------------------------  ----------------  --------------------------------------------------------------
+xroomssessynthenvserverextrarooms_HighceilingRoom_XRoom56  true              Environment changed. All connected runtimes will be restarted.
+[L-shape Room] xroomssessynthenvserverextrarooms_LshapeRoom_XRoom51
+exit_code=0
+ENVIRONMENT                                           RESTART REQUIRED  MESSAGE                                                       
+----------------------------------------------------  ----------------  --------------------------------------------------------------
+xroomssessynthenvserverextrarooms_LshapeRoom_XRoom51  true              Environment changed. All connected runtimes will be restarted.
+[Office] xroomssessynthenvserverextrarooms_Office_XRoom12
+exit_code=0
+ENVIRONMENT                                       RESTART REQUIRED  MESSAGE                                                       
+------------------------------------------------  ----------------  --------------------------------------------------------------
+xroomssessynthenvserverextrarooms_Office_XRoom12  true              Environment changed. All connected runtimes will be restarted.
+[Trapezoidal Room] xroomssessynthenvserverextrarooms_TrapezoidalRoom_XRoom14
+exit_code=0
+ENVIRONMENT                                                RESTART REQUIRED  MESSAGE                                                       
+---------------------------------------------------------  ----------------  --------------------------------------------------------------
+xroomssessynthenvserverextrarooms_TrapezoidalRoom_XRoom14  true              Environment changed. All connected runtimes will be restarted.
+
+Restore selection: LivingRoom
+restore_exit_code=0
+ENVIRONMENT                                             RESTART REQUIRED  MESSAGE                                                       
+------------------------------------------------------  ----------------  --------------------------------------------------------------
+syntheticenvserversynthenvserver_LivingRoom_LivingRoom  true              Environment changed. All connected runtimes will be restarted.
+
+Current environment after run:
+list_exit_code=0
+ID                                                             NAME                   CURRENT
+-------------------------------------------------------------  ---------------------  -------
+syntheticenvserversynthenvserver_Bedroom_Bedroom               Bedroom                false  
+syntheticenvserversynthenvserver_GameRoom_GameRoom             GameRoom               false  
+syntheticenvserversynthenvserver_LivingRoom_LivingRoom         LivingRoom             true   
+xroomssessynthenvserverextrarooms_Corridor_XRoom23             Corridor               false  
+xroomssessynthenvserverextrarooms_FurniturefilledRoom_XRoom24  Furniture-filled Room  false  
+xroomssessynthenvserverextrarooms_HighceilingRoom_XRoom56      High-ceiling Room      false  
+xroomssessynthenvserverextrarooms_LshapeRoom_XRoom51           L-shape Room           false  
+xroomssessynthenvserverextrarooms_Office_XRoom12               Office                 false  
+xroomssessynthenvserverextrarooms_TrapezoidalRoom_XRoom14      Trapezoidal Room       false
+
+XR runtime status after run:
+status_exit_code=1
+Error: XR Simulator is running but no app is connected. Launch an XR application first.

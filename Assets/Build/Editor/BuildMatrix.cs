@@ -67,7 +67,7 @@ namespace Companion.Build
             "com.unity.openxr.feature.arfoundation-androidxr-session",
             "com.unity.openxr.feature.input.handinteraction",
             "com.unity.openxr.feature.input.khrsimpleprofile",
-            "com.unity.openxr.feature.input.handtracking",
+            HandTrackingSubsystemFeature,
         };
 
         /// <summary>

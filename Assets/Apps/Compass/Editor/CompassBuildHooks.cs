@@ -66,7 +66,8 @@ namespace Companion.Apps.Compass.Editor
                 Debug.LogWarning("[Compass] No AndroidManifest.xml at " + manifest + "; location permissions not added.");
                 return;
             }
-            File.WriteAllText(manifest, AddLocationToManifest(File.ReadAllText(manifest)));
+            string patched = AddLocationToManifest(File.ReadAllText(manifest));
+            File.WriteAllText(manifest, AddAccountCallbackToManifest(patched));
         }
 
         public void OnPostprocessBuild(BuildReport report)
@@ -88,6 +89,8 @@ namespace Companion.Apps.Compass.Editor
             project.AddFrameworkToProject(framework, "CoreLocation.framework", false);
             project.AddFrameworkToProject(framework, "CoreMotion.framework", false);
             project.WriteToFile(projectPath);
+
+            AddAccountCallbackToPlist(plistPath);
 #endif
         }
 
@@ -121,6 +124,86 @@ namespace Companion.Apps.Compass.Editor
                 return writer.ToString();
             }
         }
+
+        /// <summary>Adds the exact Companion Compass OIDC callback to the launch activity, idempotently.</summary>
+        public static string AddAccountCallbackToManifest(string xml)
+        {
+            var doc = new XmlDocument { PreserveWhitespace = true };
+            doc.LoadXml(xml);
+            XmlElement root = doc.DocumentElement;
+            XmlElement application = null;
+            foreach (XmlNode node in root.ChildNodes)
+                if (node is XmlElement child && child.Name == "application") application = child;
+            if (application == null) throw new ArgumentException("AndroidManifest.xml has no application element");
+
+            XmlElement launchActivity = null;
+            foreach (XmlNode node in application.ChildNodes)
+            {
+                if (!(node is XmlElement element) || (element.Name != "activity" && element.Name != "activity-alias")) continue;
+                foreach (XmlNode filterNode in element.ChildNodes)
+                {
+                    if (!(filterNode is XmlElement filter) || filter.Name != "intent-filter") continue;
+                    bool main = false;
+                    bool launcher = false;
+                    foreach (XmlNode entry in filter.ChildNodes)
+                    {
+                        if (!(entry is XmlElement item)) continue;
+                        if (item.Name == "action" && item.GetAttribute("name", AndroidNs) == "android.intent.action.MAIN") main = true;
+                        if (item.Name == "category" && item.GetAttribute("name", AndroidNs) == "android.intent.category.LAUNCHER") launcher = true;
+                    }
+                    if (main && launcher) launchActivity = element;
+                }
+            }
+            if (launchActivity == null) throw new ArgumentException("AndroidManifest.xml has no launcher activity");
+
+            foreach (XmlNode filterNode in launchActivity.ChildNodes)
+            {
+                if (!(filterNode is XmlElement filter) || filter.Name != "intent-filter") continue;
+                foreach (XmlNode dataNode in filter.ChildNodes)
+                {
+                    if (!(dataNode is XmlElement data) || data.Name != "data") continue;
+                    if (data.GetAttribute("scheme", AndroidNs) == "companion" &&
+                        data.GetAttribute("host", AndroidNs) == "oidc" &&
+                        data.GetAttribute("path", AndroidNs) == "/callback") return WriteUtf8(doc);
+                }
+            }
+
+            XmlElement callback = doc.CreateElement("intent-filter");
+            AddAndroidEntry(doc, callback, "action", "android.intent.action.VIEW");
+            AddAndroidEntry(doc, callback, "category", "android.intent.category.DEFAULT");
+            AddAndroidEntry(doc, callback, "category", "android.intent.category.BROWSABLE");
+            XmlElement callbackData = doc.CreateElement("data");
+            callbackData.Attributes.Append(AndroidAttribute(doc, "scheme", "companion"));
+            callbackData.Attributes.Append(AndroidAttribute(doc, "host", "oidc"));
+            callbackData.Attributes.Append(AndroidAttribute(doc, "path", "/callback"));
+            callback.AppendChild(callbackData);
+            launchActivity.AppendChild(callback);
+            return WriteUtf8(doc);
+        }
+
+#if UNITY_IOS
+        private static void AddAccountCallbackToPlist(string plistPath)
+        {
+            var plist = new PlistDocument();
+            plist.ReadFromFile(plistPath);
+            PlistElementArray urlTypes;
+            if (plist.root.values.TryGetValue("CFBundleURLTypes", out PlistElement existing)) urlTypes = existing.AsArray();
+            else urlTypes = plist.root.CreateArray("CFBundleURLTypes");
+
+            foreach (PlistElement element in urlTypes.values)
+            {
+                PlistElementDict dict = element.AsDict();
+                if (!dict.values.TryGetValue("CFBundleURLSchemes", out PlistElement schemesElement)) continue;
+                foreach (PlistElement scheme in schemesElement.AsArray().values)
+                    if (scheme.AsString() == "companion") return;
+            }
+
+            PlistElementDict urlType = urlTypes.AddDict();
+            urlType.SetString("CFBundleURLName", ApplicationId);
+            urlType.CreateArray("CFBundleURLSchemes").AddString("companion");
+            plist.WriteToFile(plistPath);
+        }
+#endif
 
         private sealed class Utf8StringWriter : StringWriter
         {
@@ -156,6 +239,22 @@ namespace Companion.Apps.Compass.Editor
             // Before <application>, where Android expects them.
             if (application != null) root.InsertBefore(e, application);
             else root.AppendChild(e);
+        }
+
+        private static void AddAndroidEntry(XmlDocument doc, XmlElement parent, string element, string name)
+        {
+            XmlElement entry = doc.CreateElement(element);
+            entry.Attributes.Append(AndroidAttribute(doc, "name", name));
+            parent.AppendChild(entry);
+        }
+
+        private static string WriteUtf8(XmlDocument doc)
+        {
+            using (var writer = new Utf8StringWriter())
+            {
+                doc.Save(writer);
+                return writer.ToString();
+            }
         }
     }
 }

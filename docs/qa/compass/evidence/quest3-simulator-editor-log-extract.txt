@@ -1,0 +1,10 @@
+# Quest 3 Meta XR Simulator run — selected Unity log lines
+# OpenXR session reached FOCUSED at 2026-12-01T07:46:44Z.
+# Source: companion-unity/Logs/Editor.log. No coordinates or credentials included.
+[CompanionRig] Built the Unity Editor rig (None, Screen).
+[Compass] Started on Unity Editor with Simulated position (Running).
+[Compass] Placed: position ±5 m (GPS), north ±0.1° (aimed).
+[XR] [0x1fbd51300] [23:46:43.750][Error  ] xrSuggestInteractionProfileBindings: XR_ERROR_PATH_UNSUPPORTED
+[XR] [0x1fbd51300] [23:46:44.289][Info   ] [FAILURE] xrSuggestInteractionProfileBindings: XR_ERROR_PATH_UNSUPPORTED (1x)
+[Compass] Places refreshed: Wikipedia: 50; OpenStreetMap infrastructure: failed (HTTP 502); OpenStreetMap buildings: failed (HTTP 502); OpenStreetMap nature: failed (Request timeout); 0 labels.
+[XR] [0x1fbd51300] [23:55:56.396][Info   ] [FAILURE] xrSuggestInteractionProfileBindings: XR_ERROR_PATH_UNSUPPORTED (1x)

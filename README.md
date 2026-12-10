@@ -118,3 +118,10 @@ Port code with its tests.
   | Compass session | `com.companionintelligence.geo`, `Assets/Apps/Compass/` |
 
   Change another owner's files only by asking them, through the planning session.
+
+## Companion Compass QA
+
+- [Current-state review](docs/qa/compass/COMPASS-CURRENT-STATE-REVIEW-2026-12-06.md) — merged account/Memory flow, dirty-checkout UI WIP, current tests, screenshots, and Quest simulator status.
+- [Unity UI/UX test report](docs/qa/compass/COMPASS-UI-UX-TEST-REPORT-2026-11-30.md) — 19 stories, 18 flows, screenshots, and device/runtime results.
+- [Cross-app data, API, and UX flow audit](docs/qa/compass/COMPASS-CROSS-APP-DATA-AND-FLOW-AUDIT-2026-12-01.md) — Compass, CI Portal, Memory, Atlas, and Scan sources, user journeys, and integration gaps.
+- [QA report index](docs/qa/compass/README.md) — screenshots and simulator evidence register.

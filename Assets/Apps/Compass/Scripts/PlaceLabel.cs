@@ -27,12 +27,14 @@ namespace Companion.Apps.Compass
         private Image _fill;
         private Text _title;
         private Text _subtitle;
+        private CompassButtonFeedback _feedback;
         private Transform _viewer;
         private float _renderDistance;
         private int _stack;
         private float _nextTextTime;
         private GeoSession _session;
         private UiTheme _theme;
+        private bool _selected;
 
         public Place Place { get; private set; }
 
@@ -42,7 +44,9 @@ namespace Companion.Apps.Compass
         {
             set
             {
-                if (_fill != null) _fill.color = value ? Color.Lerp(_theme.Panel, _theme.Accent, 0.45f) : _theme.Panel;
+                _selected = value;
+                if (_feedback != null) _feedback.SetSelected(value);
+                else if (_fill != null) _fill.color = value ? Color.Lerp(_theme.Panel, _theme.Accent, 0.45f) : _theme.Panel;
             }
         }
 
@@ -72,15 +76,32 @@ namespace Companion.Apps.Compass
             WorldUi.Stretch(_fill.rectTransform, Vector2.zero, Vector2.one, new Vector2(2, 2), new Vector2(-2, -2));
             _strip = WorldUi.AddImage(_fill.transform, "Category", CategoryColour(Place.Category));
             WorldUi.Stretch(_strip.rectTransform, new Vector2(0, 0), new Vector2(0, 1), Vector2.zero, new Vector2(8, 0));
+            var iconObject = new GameObject("Category icon", typeof(RectTransform));
+            iconObject.transform.SetParent(_fill.transform, false);
+            RectTransform iconRect = (RectTransform)iconObject.transform;
+            iconRect.anchorMin = iconRect.anchorMax = new Vector2(0.07f, 0.69f);
+            iconRect.pivot = new Vector2(0.5f, 0.5f);
+            iconRect.sizeDelta = new Vector2(20f, 20f);
+            CompassIconGraphic icon = iconObject.AddComponent<CompassIconGraphic>();
+            icon.SetKind(CompassIconKind.Pin);
+            icon.color = CategoryColour(Place.Category);
+            icon.raycastTarget = false;
             _title = WorldUi.AddText(_fill.transform, "Name", Place.Name, 22, _theme.Title, TextAnchor.UpperLeft, FontStyle.Bold);
-            WorldUi.Stretch(_title.rectTransform, new Vector2(0, 0.45f), new Vector2(1, 1), new Vector2(16, 0), new Vector2(-8, -6));
+            WorldUi.Stretch(_title.rectTransform, new Vector2(0.19f, 0.45f), new Vector2(1, 1), Vector2.zero, new Vector2(-8, -6));
             _subtitle = WorldUi.AddText(_fill.transform, "Detail", string.Empty, 16, _theme.Body);
             WorldUi.Stretch(_subtitle.rectTransform, new Vector2(0, 0), new Vector2(1, 0.45f), new Vector2(16, 4), new Vector2(-8, 0));
 
             // The whole card is a button: a ray, a tap or a click picks the place.
             var button = _fill.gameObject.AddComponent<Button>();
             button.targetGraphic = _fill;
+            button.transition = Selectable.Transition.None;
             button.onClick.AddListener(() => Clicked?.Invoke(this));
+            var outline = _fill.gameObject.AddComponent<Outline>();
+            outline.effectColor = new Color(_theme.Accent.r, _theme.Accent.g, _theme.Accent.b, 0f);
+            outline.effectDistance = Vector2.zero;
+            _feedback = _fill.gameObject.AddComponent<CompassButtonFeedback>();
+            _feedback.Initialize(_fill, icon, _title, outline, _theme.Panel, CategoryColour(Place.Category));
+            _feedback.SetSelected(_selected);
         }
 
         private void LateUpdate()

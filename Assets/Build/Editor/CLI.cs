@@ -511,8 +511,8 @@ namespace Companion.Build
                     yield return "PICO SDK licence forbids reproducing it; the APK ships PICO's compiled code. Owner to confirm.";
                     break;
                 case XrRoute.AndroidXR:
-                    yield return "Camera frames: Unity's Android XR camera feature has no image capture; the scanner needs another route.";
-                    yield return "HEAD_TRACKING and hand permissions are not requested at runtime yet.";
+                    if (profile.Product == CompanionProduct.Scan)
+                        yield return "Camera frames: Unity's Android XR camera feature has no image capture; the scanner needs another route.";
                     break;
                 case XrRoute.ARCore:
                 case XrRoute.ARKit:
@@ -524,7 +524,10 @@ namespace Companion.Build
             }
             if (profile.Target == UnityEditor.BuildTarget.iOS)
                 yield return "Unity writes an Xcode project; tools/build-matrix.sh compiles it with xcodebuild.";
-            yield return "Portal sign-in: client code only; the server needs a shell value and return scheme for each Unity app.";
+            if (profile.Product == CompanionProduct.Compass)
+                yield return "Compass: CI-Portal must deploy the companion-compass PKCE client; account sign-in has not been checked on a device and the access token is session-only.";
+            else
+                yield return "Portal sign-in: client code only; the server needs a shell value and return scheme for each Unity app.";
         }
     }
 }

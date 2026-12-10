@@ -158,6 +158,9 @@ namespace Companion.Apps.Compass
             _feed.Changed += () => Debug.Log("[Compass] Places refreshed: " + _feed.Describe() + "; " + _labels.Count + " labels.");
 
             _ui = CompassUi.Create(traits.Display, _rig.Camera);
+            // On a headset the left menu button and palm-up pinch put the panel away and bring it back, as its minimise
+            // button and Menu chip do anywhere.
+            if (_isHeadset) MenuToggle.Attach(gameObject, _ui, _rig);
             _media = new CompassMedia();
             _viewer = new PhotoViewer(_ui);
             // The ground under the viewer: a headset's tracked floor, a phone's lowest AR plane, else eye height.
@@ -615,7 +618,10 @@ namespace Companion.Apps.Compass
 
         private void OnLabelClicked(PlaceLabel label)
         {
-            if (_mode == Mode.PickPlace || _mode == Mode.AimPlace || _mode == Mode.Home) StartAimAtPlace(label.Place);
+            if (_mode != Mode.PickPlace && _mode != Mode.AimPlace && _mode != Mode.Home) return;
+            // What a press shows is on the panel: a minimised one comes back for it.
+            _ui.Minimised = false;
+            StartAimAtPlace(label.Place);
         }
 
         // ---- Screens ---------------------------------------------------------------------------------------------

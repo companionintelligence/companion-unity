@@ -218,6 +218,7 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             yield return new WaitForSecondsRealtime(0.7f);
             yield return CaptureWorld(device, "22-pins-near-mid-and-far", 0f, 6f);
             yield return CaptureWorld(device, "23-crowded-bearing-with-leader-lines", -30f, 2f);
+            yield return CaptureMinimised(device, "34-menu-minimised-to-a-chip");
 
             // A wall 8 m ahead, filling the view: the near pins behind it fade.
             Transform head = CompanionRig.Instance.Head;
@@ -339,6 +340,20 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             Texture2D picture = Render(device == "phone" ? 1080 : 1600, device == "phone" ? 2400 : 1200, device == "phone" ? 100f : 90f, head.position, look);
             Keep(device, name, picture, 2000);
             _app.Ui.Panel.SetContentVisible(true);
+        }
+
+        /// <summary>The viewer's view with the panel minimised: the horizon's labels in the clear, the Menu chip low in the view.</summary>
+        private IEnumerator CaptureMinimised(string device, string name)
+        {
+            yield return Press(_app.Ui.MinimiseButton);
+            yield return new WaitForSecondsRealtime(0.25f);
+            Transform head = CompanionRig.Instance.Head;
+            Vector3 forward = head.forward;
+            forward.y = 0f;
+            Quaternion look = Quaternion.LookRotation(forward.normalized, Vector3.up) * Quaternion.Euler(12f, 0f, 0f);
+            Texture2D picture = Render(device == "phone" ? 1080 : 1600, device == "phone" ? 2400 : 1200, device == "phone" ? 100f : 90f, head.position, look);
+            Keep(device, name, picture, 2000);
+            yield return Press(_app.Ui.Chip.Button);
         }
 
         /// <summary>The viewer's view with the panel out of the way: the guide arrow below the line of sight, the selected pin.</summary>

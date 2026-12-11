@@ -586,6 +586,112 @@ namespace Companion.Capture.Tests.PlayMode
         }
 
         [UnityTest]
+        [Category("iPhone")]
+        public IEnumerator WithdrawWhileANewScanAsksPermission_CancelsOnlyTheStart()
+        {
+            string session = null;
+            MockScanServer.Upload upload = null;
+            yield return FinishAScan((s, u) =>
+            {
+                session = s;
+                upload = u;
+            });
+            ScriptedPermissions permissions = ScriptedPermissions.InPlaceOfTheDevices();
+            _capture.Configure(CaptureProfile.ForDeviceId("android"), ClientFor(_server), _camera, null);
+
+            _capture.StartScan();
+            yield return Until(() => _capture.AwaitingPermission == CaptureProfile.AndroidCamera, 10f, "the wait for the prompt");
+            Assert.IsTrue(_capture.CanWithdraw);
+            _capture.WithdrawConsent();
+
+            Assert.AreEqual(ScanCapture.Phase.Idle, _capture.CurrentPhase, "the start is cancelled, and nothing is withdrawn");
+            Assert.IsTrue(_capture.StartCancelled);
+            Assert.AreEqual("the new scan was cancelled before it started; the scan before it is unchanged", _capture.Status);
+            Assert.IsNull(_capture.AwaitingPermission);
+            Assert.AreEqual(session, _capture.SessionId);
+            Assert.AreEqual(upload.StoredName, _capture.LastGlbFilename);
+            Assert.IsTrue(_capture.CanWithdraw, "the scan before it can still be withdrawn");
+            Assert.IsTrue(_capture.CancelledStartEnding, "and waits to be sent again until the start has ended");
+
+            _capture.StartScan(); // the cancelled start still waits for its prompt
+            Assert.AreEqual(ScanCapture.Phase.Idle, _capture.CurrentPhase);
+            StringAssert.Contains("still ending", _capture.Status);
+
+            permissions.Granted.Add(CaptureProfile.AndroidCamera);
+            permissions.Prompts[0].Settle(PromptAnswer.Allowed);
+            yield return Until(() => _capture.HasScanToResave, 10f, "the cancelled start to end");
+            Assert.IsFalse(_capture.CancelledStartEnding);
+            Assert.AreEqual(1, _server.Sessions.Length, "no session is opened for the cancelled start");
+            Assert.IsFalse(_server.Authorizations.Any(a => a.Key.StartsWith("DELETE ", StringComparison.Ordinal)), "and nothing is deleted");
+            Assert.IsEmpty(ScanCapture.Withdrawals.All());
+
+            _capture.StartScan();
+            Assert.IsFalse(_capture.StartCancelled);
+            yield return Until(() => _capture.CurrentPhase == ScanCapture.Phase.Recording, 10f, "the next session to open");
+        }
+
+        [UnityTest]
+        [Category("iPhone")]
+        public IEnumerator WithdrawWhileANewSessionOpens_DeletesOnlyThatSession()
+        {
+            string session = null;
+            MockScanServer.Upload upload = null;
+            yield return FinishAScan((s, u) =>
+            {
+                session = s;
+                upload = u;
+            });
+
+            _server.HoldSessions = true;
+            _capture.StartScan();
+            yield return Until(() => _server.HeldSessions == 1, 10f, "the next session to be opened");
+            Assert.AreEqual(ScanCapture.Phase.Opening, _capture.CurrentPhase);
+            var said = new List<string>();
+            _capture.Changed += () => said.Add(_capture.Status);
+            _capture.WithdrawConsent();
+            Assert.AreEqual(ScanCapture.Phase.Idle, _capture.CurrentPhase);
+
+            _server.HoldSessions = false;
+            yield return Until(() => _capture.HasScanToResave, 10f, "the cancelled start to end");
+            string opened = _server.Sessions[1];
+            CollectionAssert.AreEqual(new[] { opened }, _server.Deleted, "only the new session is deleted");
+            Assert.IsEmpty(_server.DeletedScans, "the scan before it stays");
+            Assert.AreEqual(session, _capture.SessionId);
+            Assert.AreEqual(upload.StoredName, _capture.LastGlbFilename);
+            Assert.IsEmpty(ScanCapture.Withdrawals.All());
+            Assert.IsNull(ScanCapture.Pending.Find(opened), "the new session is not to be finalized");
+            foreach (string line in said) StringAssert.DoesNotContain("withdrawn", line);
+        }
+
+        [UnityTest]
+        [Category("iPhone")]
+        public IEnumerator ACancelledStartsSessionDeletedLater_SaysNothingOfTheScanBefore()
+        {
+            yield return FinishAScan((s, u) => { });
+            _server.HoldSessions = true;
+            _capture.StartScan();
+            yield return Until(() => _server.HeldSessions == 1, 10f, "the next session to be opened");
+            // Refused once (409), so it is confirmed by a delete asked again; and by a server whose session delete says
+            // nothing of scans, which for a session that never had a frame is all of it.
+            _server.RefuseNextDeletes(1);
+            _server.SessionDeleteWithoutScans = true;
+            var said = new List<string>();
+            _capture.Changed += () => said.Add(_capture.Status);
+            _capture.WithdrawConsent();
+            _server.HoldSessions = false;
+
+            yield return Until(() => _capture.Status.Contains("confirms now"), 10f, "the delete asked again");
+            Assert.AreEqual("the server confirms now that the session opened for the cancelled scan is deleted", _capture.Status);
+            CollectionAssert.AreEqual(new[] { _server.Sessions[1] }, _server.Deleted);
+            Assert.IsEmpty(ScanCapture.Withdrawals.All());
+            foreach (string line in said)
+            {
+                StringAssert.DoesNotContain("withdrawn", line);
+                StringAssert.DoesNotContain("too old", line);
+            }
+        }
+
+        [UnityTest]
         public IEnumerator AFailingServer_IsRetried_ThenTheCaptureGoesOn()
         {
             _capture.StartScan();

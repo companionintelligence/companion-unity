@@ -11,6 +11,8 @@ namespace Companion.Apps.Scan
     /// server, as the web client keeps it (Companion-Scan src/capture/keyframe-consent.ts): the answer, when, the version
     /// of the words, and the server it named. A yes for one server is not a yes for another, and a yes to older words is
     /// not a yes to these.
+    /// Apart from that one answer, the servers the person withdrew from are kept (<see cref="IsHeld"/>): what waits on the
+    /// device for one of them is held until scanning is allowed for it again. Changing the server holds nothing.
     ///
     /// Each device has its own words (<see cref="For(CaptureProfile, bool, bool)"/>), and they say only what a scan does
     /// there: the frames and the depth its capture profile sends (CaptureProfile), the room's layout the app records
@@ -107,6 +109,10 @@ namespace Companion.Apps.Scan
             "This headset gives apps no camera frames, so a scan records only where the headset was, and keeps it on the headset. Nothing is sent.");
 
         private const string Key = "Companion.Scan.Consent";
+        /// The held servers: a <see cref="HeldHeader"/> line, then one address a line. Never written, the record of a
+        /// Withdraw an earlier version kept ("withdrawn" at Key) holds the server it names.
+        private const string HeldKey = "Companion.Scan.Consent.Held";
+        private const string HeldHeader = "v1";
 
         /// The words for the device a scan runs on, as its capture profile (null: the Editor's) says what the scan sends:
         /// on an iPhone or iPad with LiDAR, its depth images and room mesh too. Without <paramref name="sendsFrames"/> (a
@@ -172,14 +178,60 @@ namespace Companion.Apps.Scan
             return true;
         }
 
+        /// Whether the person withdrew from this server and has not allowed scanning for it since.
+        public static bool IsHeld(string server)
+        {
+            return !string.IsNullOrEmpty(server) && Held().Contains(server);
+        }
+
         public static void Grant(string server)
         {
+            List<string> held = Held();
+            held.Remove(server);
+            KeepHeld(held);
             Store("granted", server);
         }
 
+        /// The next scan asks again, and what waits on the device for this server is held.
         public static void Withdraw(string server)
         {
+            // Before the record is written over: it may be all that says what an earlier Withdraw holds.
+            KeepHeld(Held());
+            Hold(server);
             Store("withdrawn", server);
+        }
+
+        /// A Withdraw that only calls off a scan still starting: the next scan asks again, and nothing more is held, so
+        /// what an earlier scan has waiting is still sent.
+        public static void WithdrawNewScan(string server)
+        {
+            KeepHeld(Held());
+            Store("withdrawn", server);
+        }
+
+        /// Holds what waits on the device for <paramref name="server"/> (none: nothing).
+        public static void Hold(string server)
+        {
+            if (string.IsNullOrEmpty(server)) return;
+            List<string> held = Held();
+            if (!held.Contains(server)) held.Add(server);
+            KeepHeld(held);
+            ConfigOverrides.Store.Save();
+        }
+
+        private static List<string> Held()
+        {
+            ISettingsStore store = ConfigOverrides.Store;
+            string kept = store.GetString(HeldKey);
+            if (!string.IsNullOrEmpty(kept)) return kept.Split('\n').Skip(1).Where(a => a.Length > 0).ToList();
+            string[] parts = (store.GetString(Key) ?? "").Split('|');
+            bool withdrawn = parts.Length >= 4 && parts[0] == "withdrawn" && parts[3].Length > 0;
+            return withdrawn ? new List<string> { parts[3] } : new List<string>();
+        }
+
+        private static void KeepHeld(IEnumerable<string> servers)
+        {
+            ConfigOverrides.Store.SetString(HeldKey, string.Join("\n", new[] { HeldHeader }.Concat(servers)));
         }
 
         /// Kept in the settings store (PlayerPrefs on a device; memory in tests, so a test's yes or withdrawal never

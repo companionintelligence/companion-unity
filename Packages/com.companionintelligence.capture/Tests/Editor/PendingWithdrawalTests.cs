@@ -114,25 +114,48 @@ namespace Companion.Capture.Tests
             Assert.IsFalse(_store.HasSession(null, Server));
         }
 
-        [TestCase(true, 200L, ExpectedResult = DeleteVerdict.Done)]
-        [TestCase(true, 204L, ExpectedResult = DeleteVerdict.Done)]
-        [TestCase(false, 404L, ExpectedResult = DeleteVerdict.Done)]
-        [TestCase(true, 202L, ExpectedResult = DeleteVerdict.Accepted)]
-        [TestCase(false, 0L, ExpectedResult = DeleteVerdict.TryAgain)]
-        [TestCase(false, 408L, ExpectedResult = DeleteVerdict.TryAgain)]
-        [TestCase(false, 409L, ExpectedResult = DeleteVerdict.TryAgain)]
-        [TestCase(false, 429L, ExpectedResult = DeleteVerdict.TryAgain)]
-        [TestCase(false, 500L, ExpectedResult = DeleteVerdict.TryAgain)]
-        [TestCase(false, 503L, ExpectedResult = DeleteVerdict.TryAgain)]
-        [TestCase(false, 401L, ExpectedResult = DeleteVerdict.Waiting)]
-        [TestCase(false, 403L, ExpectedResult = DeleteVerdict.Waiting)]
-        [TestCase(false, 400L, ExpectedResult = DeleteVerdict.Refused)]
-        [TestCase(false, 405L, ExpectedResult = DeleteVerdict.Refused)]
-        public DeleteVerdict ADeleteAnswer_SaysWhetherItIsGone(bool ok, long status)
+        private const string ScanDeleted = @"{""ok"":true,""filename"":""a.glb"",""keyframes"":0}";
+        private const string ScanNotFound = @"{""error"":""Scan not found""}";
+        private const string SessionDeleted = @"{""ok"":true,""sessionId"":""sess-1"",""bytes"":9,""scans"":[]}";
+        private const string FramesDeleted = @"{""ok"":true,""sessionId"":""sess-1"",""bytes"":9}";
+        private const string SessionNotFound = @"{""error"":""Session not found""}";
+        private const string Pending = @"{""ok"":true,""pending"":true}";
+
+        [TestCase(WithdrawnKind.Scan, true, 200L, ScanDeleted, ExpectedResult = DeleteVerdict.Done)]
+        [TestCase(WithdrawnKind.Scan, false, 404L, ScanNotFound, ExpectedResult = DeleteVerdict.Done)]
+        [TestCase(WithdrawnKind.Session, true, 200L, SessionDeleted, ExpectedResult = DeleteVerdict.Done)]
+        [TestCase(WithdrawnKind.Session, false, 404L, SessionNotFound, ExpectedResult = DeleteVerdict.Done)]
+        // A session's delete answered without `scans` (a server from before they went with it): the frames only.
+        [TestCase(WithdrawnKind.Session, true, 200L, FramesDeleted, ExpectedResult = DeleteVerdict.FramesOnly)]
+        // Not the delete route's own answers: a server without the route, a web front, another route's 404.
+        [TestCase(WithdrawnKind.Scan, true, 200L, "", ExpectedResult = DeleteVerdict.Unconfirmed)]
+        [TestCase(WithdrawnKind.Scan, true, 200L, "<!doctype html><html></html>", ExpectedResult = DeleteVerdict.Unconfirmed)]
+        [TestCase(WithdrawnKind.Session, true, 204L, "", ExpectedResult = DeleteVerdict.Unconfirmed)]
+        [TestCase(WithdrawnKind.Session, true, 200L, null, ExpectedResult = DeleteVerdict.Unconfirmed)]
+        [TestCase(WithdrawnKind.Scan, false, 404L, "404 Not Found", ExpectedResult = DeleteVerdict.Unconfirmed)]
+        [TestCase(WithdrawnKind.Session, false, 404L, "404 Not Found", ExpectedResult = DeleteVerdict.Unconfirmed)]
+        [TestCase(WithdrawnKind.Scan, false, 404L, SessionNotFound, ExpectedResult = DeleteVerdict.Unconfirmed)]
+        [TestCase(WithdrawnKind.Session, false, 404L, ScanNotFound, ExpectedResult = DeleteVerdict.Unconfirmed)]
+        [TestCase(WithdrawnKind.Scan, true, 200L, @"{""ok"":true}", ExpectedResult = DeleteVerdict.Unconfirmed)]
+        [TestCase(WithdrawnKind.Scan, true, 200L, @"{""ok"":false,""filename"":""a.glb""}", ExpectedResult = DeleteVerdict.Unconfirmed)]
+        [TestCase(WithdrawnKind.Scan, true, 202L, Pending, ExpectedResult = DeleteVerdict.Accepted)]
+        [TestCase(WithdrawnKind.Session, true, 202L, "", ExpectedResult = DeleteVerdict.Accepted)]
+        [TestCase(WithdrawnKind.Scan, false, 0L, null, ExpectedResult = DeleteVerdict.TryAgain)]
+        [TestCase(WithdrawnKind.Session, false, 408L, "", ExpectedResult = DeleteVerdict.TryAgain)]
+        [TestCase(WithdrawnKind.Scan, false, 409L, "", ExpectedResult = DeleteVerdict.TryAgain)]
+        [TestCase(WithdrawnKind.Session, false, 429L, "", ExpectedResult = DeleteVerdict.TryAgain)]
+        [TestCase(WithdrawnKind.Scan, false, 500L, "", ExpectedResult = DeleteVerdict.TryAgain)]
+        [TestCase(WithdrawnKind.Session, false, 503L, "", ExpectedResult = DeleteVerdict.TryAgain)]
+        [TestCase(WithdrawnKind.Scan, false, 401L, "", ExpectedResult = DeleteVerdict.Waiting)]
+        [TestCase(WithdrawnKind.Session, false, 403L, "", ExpectedResult = DeleteVerdict.Waiting)]
+        [TestCase(WithdrawnKind.Scan, false, 400L, "", ExpectedResult = DeleteVerdict.Refused)]
+        [TestCase(WithdrawnKind.Session, false, 405L, "", ExpectedResult = DeleteVerdict.Refused)]
+        public DeleteVerdict ADeleteAnswer_SaysWhetherItIsGone(WithdrawnKind kind, bool ok, long status, string body)
         {
-            // 202 is a success to UnityWebRequest, but the scan is still on the server until its jobs end: only 200 or 404
-            // confirm it. A server from before 2026-12-02 answered 409 while a job ran on the scan: it goes through later.
-            return PendingWithdrawalStore.Verdict(ok, status);
+            // 202 is a success to UnityWebRequest, but the scan is still on the server until its jobs end: only the delete
+            // route's own 200 or 404 confirm it. A server from before 2026-12-02 answered 409 while a job ran on the scan:
+            // it goes through later.
+            return PendingWithdrawalStore.Verdict(kind, ok, status, body);
         }
 
         [TestCase(DeleteVerdict.Done)]
@@ -147,11 +170,40 @@ namespace Companion.Capture.Tests
             Assert.AreEqual("", _text, "nothing left: the setting is removed");
         }
 
+        [Test]
+        public void ASessionsFramesDeletedAlone_IsForgotten()
+        {
+            // Asked again, the same server would answer the same, so it is not kept to ask.
+            _store.Put(Session("sess-1"));
+            Assert.IsFalse(_store.Settle(Session("sess-1"), DeleteVerdict.FramesOnly, 200));
+            Assert.AreEqual("", _text);
+        }
+
+        [Test]
+        public void ThatAModelMayBeLeft_IsKeptWithTheSessionsOtherDeletes()
+        {
+            // The session's delete was answered without saying (FramesOnly): what is confirmed of the session later, at a
+            // later launch too, still says so.
+            _store.Put(Scan("a.glb"));
+            _store.Put(Scan("b.glb", sessionId: "sess-2"));
+            _store.Put(Scan("c.glb", Other));
+            _store.MarkModelMayBeLeft("sess-1", Server);
+
+            List<PendingDelete> kept = _store.All();
+            CollectionAssert.AreEqual(new[] { true, false, false }, kept.ConvertAll(d => d.ModelMayBeLeft),
+                                      "this session's, on this server");
+            _store.Settle(Scan("a.glb"), DeleteVerdict.TryAgain, 503);
+            Assert.IsTrue(_store.All()[0].ModelMayBeLeft, "and it stays through a later answer");
+        }
+
         [TestCase(DeleteVerdict.Accepted, 202L)]
         [TestCase(DeleteVerdict.TryAgain, 0L)]
         [TestCase(DeleteVerdict.TryAgain, 409L)]
         [TestCase(DeleteVerdict.TryAgain, 503L)]
         [TestCase(DeleteVerdict.Waiting, 401L)]
+        [TestCase(DeleteVerdict.Unconfirmed, 200L)]
+        [TestCase(DeleteVerdict.Unconfirmed, 204L)]
+        [TestCase(DeleteVerdict.Unconfirmed, 404L)]
         public void AnyOtherAnswer_KeepsTheDelete_WithItsStatus(DeleteVerdict verdict, long status)
         {
             // Never given up for the number of asks or its age: the withdrawal is a promise, and only the server ends it.
@@ -159,6 +211,7 @@ namespace Companion.Capture.Tests
             for (int i = 0; i < 50; i++) Assert.IsTrue(_store.Settle(Scan("a.glb"), verdict, status), "ask " + (i + 1));
             Assert.AreEqual(status, _store.All()[0].LastStatus);
             Assert.AreEqual(verdict == DeleteVerdict.Waiting, PendingWithdrawalStore.WaitsForSignIn(_store.All()[0]));
+            Assert.AreEqual(verdict == DeleteVerdict.Unconfirmed, PendingWithdrawalStore.IsUnconfirmed(_store.All()[0]));
             Assert.AreEqual(2, _writes, "kept, then its first answer: the same answer again writes nothing (PlayerPrefs on a device)");
         }
 
@@ -167,7 +220,7 @@ namespace Companion.Capture.Tests
         {
             // UnityWebRequest may give -1 for a request that got no answer.
             _store.Put(Scan("a.glb"));
-            Assert.AreEqual(DeleteVerdict.TryAgain, PendingWithdrawalStore.Verdict(false, -1));
+            Assert.AreEqual(DeleteVerdict.TryAgain, PendingWithdrawalStore.Verdict(WithdrawnKind.Scan, false, -1, null));
             Assert.IsTrue(_store.Settle(Scan("a.glb"), DeleteVerdict.TryAgain, -1));
             Assert.AreEqual(0L, _store.All()[0].LastStatus);
             StringAssert.Contains("(no answer from the server)", PendingWithdrawalStore.Describe(_store.All(), Server));
@@ -226,6 +279,11 @@ namespace Companion.Capture.Tests
             StringAssert.Contains("(no answer from the server)", PendingWithdrawalStore.Describe(new[] { scan, session }, Server));
             session.LastStatus = 401;
             StringAssert.Contains("(the server asks for a sign-in)", PendingWithdrawalStore.Describe(new[] { scan, session }, Server));
+            session.LastStatus = 404;
+            string unconfirmed = PendingWithdrawalStore.Describe(new[] { scan, session }, Server);
+            StringAssert.Contains("(the answer was not the delete's own: the server may be too old to delete it)", unconfirmed);
+            StringAssert.DoesNotContain("deleted", unconfirmed);
+            Assert.IsFalse(PendingWithdrawalStore.IsUnconfirmed(Session("sess-2")), "not asked yet");
             StringAssert.Contains("(not asked yet)", PendingWithdrawalStore.Describe(new[] { Session("sess-2") }, Server));
             PendingDelete busy = Scan("b.glb");
             busy.LastStatus = 409;

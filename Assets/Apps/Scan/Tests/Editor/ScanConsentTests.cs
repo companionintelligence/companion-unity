@@ -214,5 +214,90 @@ namespace Companion.Apps.Scan.Tests
             Assert.AreEqual(stored[1], agreedAt);
             Assert.IsFalse(ScanConsent.IsGranted("https://other.example.org:5173"), "a yes for one server is not a yes for another");
         }
+
+        private const string Other = "https://other.example.org:5173";
+
+        [Test]
+        public void AWithdraw_HoldsTheServerItNames_UntilScanningIsAllowedForItAgain()
+        {
+            ScanConsent.Grant(Server);
+            ScanConsent.Withdraw(Server);
+            Assert.IsTrue(ScanConsent.IsHeld(Server));
+            Assert.IsFalse(ScanConsent.IsGranted(Server), "and the next Start asks again");
+
+            ScanConsent.Grant(Other);
+            Assert.IsTrue(ScanConsent.IsHeld(Server), "allowing another server releases nothing");
+            Assert.IsFalse(ScanConsent.IsHeld(Other));
+
+            ScanConsent.Grant(Server);
+            Assert.IsFalse(ScanConsent.IsHeld(Server));
+        }
+
+        [Test]
+        public void ChangingTheServer_HoldsNothing()
+        {
+            ScanConsent.Grant(Server);
+            ScanConsent.Grant(Other);
+
+            Assert.IsFalse(ScanConsent.IsHeld(Server), "nobody withdrew from it, whatever server the one answer names now");
+            Assert.IsFalse(ScanConsent.IsHeld(Other));
+        }
+
+        [Test]
+        public void CallingOffAScanStillStarting_AsksAgain_AndHoldsNothing()
+        {
+            ScanConsent.Grant(Server);
+            ScanConsent.WithdrawNewScan(Server);
+
+            Assert.IsFalse(ScanConsent.IsGranted(Server), "the next Start asks again");
+            Assert.IsFalse(ScanConsent.IsHeld(Server), "what an earlier scan has waiting is still sent");
+        }
+
+        [Test]
+        public void AWithdrawalAnEarlierVersionKept_HoldsItsServer_AlsoAfterLaterAnswers()
+        {
+            // An earlier version kept the one answer alone.
+            _settings.SetString(Key, "withdrawn|2026-12-01T10:00:00.0000000Z|3|" + Server);
+            Assert.IsTrue(ScanConsent.IsHeld(Server));
+
+            // Each of these writes the one answer over.
+            ScanConsent.WithdrawNewScan(Other);
+            Assert.IsTrue(ScanConsent.IsHeld(Server));
+            ScanConsent.Grant(Other);
+            Assert.IsTrue(ScanConsent.IsHeld(Server));
+            ScanConsent.Withdraw(Other);
+            Assert.IsTrue(ScanConsent.IsHeld(Server));
+            Assert.IsTrue(ScanConsent.IsHeld(Other));
+        }
+
+        /// The first answer after the update writes the one record over, whichever answer it is: the hold has to be kept by
+        /// then.
+        [TestCase("Grant")]
+        [TestCase("Withdraw")]
+        [TestCase("WithdrawNewScan")]
+        public void AWithdrawalAnEarlierVersionKept_HoldsItsServer_WhicheverAnswerComesFirst(string answer)
+        {
+            _settings.SetString(Key, "withdrawn|2026-12-01T10:00:00.0000000Z|3|" + Server);
+
+            if (answer == "Grant") ScanConsent.Grant(Other);
+            else if (answer == "Withdraw") ScanConsent.Withdraw(Other);
+            else ScanConsent.WithdrawNewScan(Other);
+
+            Assert.IsTrue(ScanConsent.IsHeld(Server));
+        }
+
+        [Test]
+        public void HoldingNoServer_DoesNothing()
+        {
+            ScanConsent.Hold(null);
+            ScanConsent.Hold("");
+            Assert.IsFalse(ScanConsent.IsHeld(null));
+            Assert.IsFalse(ScanConsent.IsHeld(""));
+            Assert.AreEqual(0, _settings.Count, "nothing is written");
+
+            ScanConsent.Hold(Other);
+            Assert.IsTrue(ScanConsent.IsHeld(Other));
+            Assert.IsFalse(ScanConsent.IsHeld(Server));
+        }
     }
 }

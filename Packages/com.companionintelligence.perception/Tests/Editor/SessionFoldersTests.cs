@@ -238,6 +238,36 @@ namespace Companion.Perception.Tests
         }
 
         [Test]
+        public void WriteCopy_AFailedWriteLeavesTheEarlierFile()
+        {
+            string folder = Path.Combine(_root, "sess-a");
+            string[] first = SessionFolders.WriteCopy(folder, "ios-scan-2026-12-02T12-00-00.glb", new byte[] { 1 }, "{\"a\":1}", null);
+            Directory.CreateDirectory(first[0] + ".part"); // stands in the way of the new copy
+
+            Assert.Catch<Exception>(() => SessionFolders.WriteCopy(folder, "ios-scan-2026-12-02T12-00-00.glb", new byte[] { 2 }, "{}", first));
+
+            CollectionAssert.AreEqual(new byte[] { 1 }, File.ReadAllBytes(first[0]));
+            Assert.AreEqual("{\"a\":1}", File.ReadAllText(first[1]));
+            Assert.IsFalse(File.Exists(first[1] + ".part"));
+        }
+
+        [Test]
+        public void ACopy_IsReported_BeforeTheEarlierOneGoes()
+        {
+            string folder = Path.Combine(_root, "sess-a");
+            string[] first = SessionFolders.WriteCopy(folder, "ios-scan-2026-12-02T12-00-00.glb", new byte[] { 1 }, "{}", null);
+            bool both = false;
+
+            string[] second = SessionFolders.WriteCopy(folder, "ios-scan-2026-12-02T12-05-00.glb", new byte[] { 2 }, "{}", first,
+                () => both = File.Exists(Path.Combine(folder, "ios-scan-2026-12-02T12-05-00.glb")) &&
+                             File.Exists(Path.Combine(folder, "ios-scan-2026-12-02T12-05-00.json")) && File.Exists(first[0]));
+
+            Assert.IsTrue(both, "the new copy in place, the earlier one still there");
+            Assert.IsFalse(File.Exists(first[0]));
+            Assert.IsTrue(File.Exists(second[0]));
+        }
+
+        [Test]
         public void AnUploadedScansFolderAndFiles_AreKeptOutOfABackup()
         {
             string folder = Folder("sess-a", Now, ("extras.json", Now), ("ios-scan-2026-12-02T12-00-00.glb", Now),

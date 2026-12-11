@@ -1,9 +1,12 @@
 using System.Collections;
+using System.Collections.Generic;
 using System.Linq;
 using Companion.Core.Devices;
 using Companion.Core.Settings;
+using Companion.Core.UI;
 using Companion.Core.XR;
 using NUnit.Framework;
+using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.TestTools;
 using UnityEngine.UI;
@@ -14,7 +17,8 @@ namespace Companion.Apps.Scan.Tests.PlayMode
     /// The message under the main page's rows after Withdraw and Stop, in the scan app's own scene on a Quest 3. In the
     /// Meta XR Simulator run of 2026-12-01 a tag's notice ("deleted chair: it stays out of this scan") stayed after
     /// Withdraw and hid the withdrawal's confirmation. No scan runs here, so the capture has nothing to delete or upload
-    /// and both buttons are greyed: the test runs their handlers, which is where the notice was kept. Like the other
+    /// and both buttons are greyed: the test runs their handlers, which is where the notice was kept. Withdraw takes two
+    /// presses, so these tests press it twice, and the ones below hold the first press to arming it only. Like the other
     /// scene tests it runs on the input test fixture's own devices, so the Editor's input state is left as it was.
     /// </summary>
     public class ScanNoticeTests : InputTestFixture
@@ -38,10 +42,151 @@ namespace Companion.Apps.Scan.Tests.PlayMode
 
             Button withdraw = ScanTestScene.FindButton("Withdraw");
             withdraw.onClick.Invoke();
+            withdraw.onClick.Invoke();
             yield return null;
             StringAssert.DoesNotContain(TagNotice, app.Status.Notice, "the withdrawal's own message, not the tag's");
+            StringAssert.DoesNotContain(ScanApp.WithdrawArmedNotice, app.Status.Notice, "nor the arming's, once it is withdrawn");
             StringAssert.StartsWith("withdrawn|", ScanTestScene.Settings.GetString("Companion.Scan.Consent"),
                                     "the withdrawal is kept, in the test's settings rather than the Editor's PlayerPrefs");
+        }
+
+        /// The first press only arms Withdraw: the danger fill and ink, "Confirm withdraw", and a line that says what the
+        /// second press deletes; nothing is withdrawn until that press.
+        [UnityTest]
+        public IEnumerator Withdraw_TheFirstPressArmsIt_InTheDangerFill_AndTheSecondWithdraws()
+        {
+            yield return ScanTestScene.Load(CompanionDevice.Quest3, ScanTestScene.TestServer);
+            yield return ScanTestScene.WaitForButton("Withdraw");
+            ScanApp app = ScanTestScene.App();
+            Button withdraw = ScanTestScene.FindButton("Withdraw");
+            var icon = withdraw.GetComponent<IconButton>();
+            UiTheme theme = app.Panel.Theme;
+            Assert.AreEqual(theme.FillFor(ButtonTone.Caution), withdraw.colors.normalColor, "as built: the caution fill");
+
+            withdraw.onClick.Invoke();
+            yield return null;
+            Assert.IsTrue(app.WithdrawArmedForTests, "the first press arms it");
+            Assert.AreEqual(ScanApp.ConfirmWithdrawLabel, icon.Label.text);
+            Assert.AreEqual(theme.FillFor(ButtonTone.Danger), withdraw.colors.normalColor, "in the danger fill");
+            Assert.AreEqual(theme.InkFor(ButtonTone.Danger), icon.Label.color, "with the danger ink");
+            Assert.AreEqual(ButtonTone.Caution, icon.Tone, "its tone stays: only its colours and label change for the few seconds");
+            StringAssert.Contains("deletes what this device sent for this scan from the Scan server", app.Status.Notice,
+                                  "the panel says what the second press does, as the web means Withdraw");
+            Assert.IsNull(ScanTestScene.Settings.GetString(ConsentKey), "nothing is withdrawn yet");
+
+            withdraw.onClick.Invoke();
+            yield return null;
+            Assert.IsFalse(app.WithdrawArmedForTests);
+            StringAssert.StartsWith("withdrawn|", ScanTestScene.Settings.GetString(ConsentKey), "the second press withdraws");
+            Assert.AreEqual("Withdraw", icon.Label.text, "and the button is Withdraw again");
+            Assert.AreEqual(theme.FillFor(ButtonTone.Caution), withdraw.colors.normalColor);
+            Assert.AreEqual(theme.InkFor(ButtonTone.Caution), icon.Label.color);
+        }
+
+        /// Anything but the second press puts an armed Withdraw back, so a later press arms it again rather than withdraw:
+        /// another button, another page, and the time running out.
+        [UnityTest]
+        public IEnumerator AnArmedWithdraw_IsPutBack_ByAnotherButton_AnotherPage_AndTheTime()
+        {
+            yield return ScanTestScene.Load(CompanionDevice.Quest3, ScanTestScene.TestServer);
+            yield return ScanTestScene.WaitForButton("Withdraw");
+            ScanApp app = ScanTestScene.App();
+            IReadOnlyList<Button> main = app.ButtonsByPage()["Main"];
+            Button withdraw = main.Single(b => b.name == "Withdraw");
+            var icon = withdraw.GetComponent<IconButton>();
+
+            withdraw.onClick.Invoke();
+            Assert.IsTrue(app.WithdrawArmedForTests);
+            main.Single(b => b.name == "Detect").onClick.Invoke();
+            yield return null;
+            Assert.IsFalse(app.WithdrawArmedForTests, "another button puts it back");
+            Assert.AreEqual("Withdraw", icon.Label.text);
+            Assert.AreEqual(app.Panel.Theme.FillFor(ButtonTone.Caution), withdraw.colors.normalColor);
+            StringAssert.DoesNotContain(ScanApp.WithdrawArmedNotice, app.Status.Notice, "and the panel no longer asks for the second press");
+
+            withdraw.onClick.Invoke();
+            Assert.IsTrue(app.WithdrawArmedForTests, "so the next press arms it again");
+            main.Single(b => b.name == "Settings").onClick.Invoke();
+            Assert.IsFalse(app.WithdrawArmedForTests, "another page puts it back");
+            app.ButtonsByPage()["Settings"].Single(b => b.name == "Back").onClick.Invoke();
+            yield return null;
+            Assert.AreEqual("Withdraw", icon.Label.text);
+
+            withdraw.onClick.Invoke();
+            Assert.IsTrue(app.WithdrawArmedForTests);
+            yield return new WaitForSecondsRealtime(ScanApp.WithdrawConfirmSeconds + 0.5f);
+            Assert.IsFalse(app.WithdrawArmedForTests, "its time ran out");
+            Assert.AreEqual("Withdraw", icon.Label.text, "and the panel put it back by itself");
+            StringAssert.DoesNotContain(ScanApp.WithdrawArmedNotice, app.Status.Notice);
+            Assert.IsNull(ScanTestScene.Settings.GetString(ConsentKey), "none of those presses withdrew anything");
+        }
+
+        /// Armed while a new scan is starting, the second press would cancel only that start: the panel says so, and a start
+        /// that comes to nothing puts Withdraw back, so that a later press cannot reach the scan before it unasked.
+        [UnityTest]
+        public IEnumerator AnArmedWithdraw_IsPutBack_WhenAStartEndsWithoutAScan()
+        {
+            yield return ScanTestScene.Load(CompanionDevice.Quest3, ScanTestScene.TestServer);
+            yield return ScanTestScene.WaitForButton("Withdraw");
+            ScanApp app = ScanTestScene.App();
+            Button withdraw = ScanTestScene.FindButton("Withdraw");
+            app.SetPhaseForTests("Preparing");
+
+            withdraw.onClick.Invoke();
+            yield return null;
+            Assert.IsTrue(app.WithdrawArmedForTests);
+            StringAssert.Contains(ScanApp.WithdrawArmedStartNotice, app.Status.Notice, "it cancels only the new scan");
+            StringAssert.DoesNotContain(ScanApp.WithdrawArmedNotice, app.Status.Notice, "and deletes nothing sent before");
+
+            app.SetPhaseForTests("Idle");
+            Assert.IsFalse(app.WithdrawArmedForTests, "the start came to nothing");
+            Assert.AreEqual("Withdraw", withdraw.GetComponent<IconButton>().Label.text);
+            StringAssert.DoesNotContain(ScanApp.WithdrawArmedStartNotice, app.Status.Notice);
+            Assert.IsNull(ScanTestScene.Settings.GetString(ConsentKey), "nothing was withdrawn");
+        }
+
+        /// Armed while a new scan is starting, and the scan records before the second press: it then deletes what the new
+        /// scan sent, so the panel says that instead.
+        [UnityTest]
+        public IEnumerator AnArmedWithdraw_SaysWhatItDeletes_OnceTheNewScanRecords()
+        {
+            yield return ScanTestScene.Load(CompanionDevice.Quest3, ScanTestScene.TestServer);
+            yield return ScanTestScene.WaitForButton("Withdraw");
+            ScanApp app = ScanTestScene.App();
+            app.SetPhaseForTests("Opening");
+            ScanTestScene.FindButton("Withdraw").onClick.Invoke();
+
+            app.SetPhaseForTests("Recording");
+            Assert.IsTrue(app.WithdrawArmedForTests, "still armed, for the new scan");
+            StringAssert.Contains(ScanApp.WithdrawArmedNotice, app.Status.Notice);
+            StringAssert.DoesNotContain(ScanApp.WithdrawArmedStartNotice, app.Status.Notice);
+        }
+
+        /// The headsets' main page has Settings and Withdraw at the two ends of a row (they were side by side): a press
+        /// meant for Settings cannot land on Withdraw. Space Setup sits between them where the headset has it.
+        [UnityTest]
+        public IEnumerator OnAHeadset_SettingsAndWithdraw_AreAtTheEndsOfTheirRow()
+        {
+            yield return ScanTestScene.Load(CompanionDevice.Quest3, ScanTestScene.TestServer);
+            yield return ScanTestScene.WaitForButton("Withdraw");
+            IReadOnlyList<Button> main = ScanTestScene.App().ButtonsByPage()["Main"];
+            Rect settings = InContent(main.Single(b => b.name == "Settings"));
+            Rect spaceSetup = InContent(main.Single(b => b.name == "SpaceSetup"));
+            Rect withdraw = InContent(main.Single(b => b.name == "Withdraw"));
+            Assert.AreEqual(settings.center.y, withdraw.center.y, 1e-3f, "one row");
+            Assert.GreaterOrEqual(withdraw.xMin - settings.xMax, settings.width, "a button's width or more between them");
+            Assert.That(spaceSetup.center.x, Is.GreaterThan(settings.xMax).And.LessThan(withdraw.xMin), "Space Setup's place is between them");
+        }
+
+        private const string ConsentKey = "Companion.Scan.Consent";
+
+        /// A button's rect in the panel's content.
+        private static Rect InContent(Button button)
+        {
+            var rect = (RectTransform)button.transform;
+            Rect r = rect.rect;
+            r.position += (Vector2)rect.localPosition;
+            return r;
         }
 
         [UnityTest]
@@ -58,7 +203,12 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             yield return null;
             Assert.AreEqual("Settings", app.Page);
 
-            app.ButtonsByPage()["Settings"].Single(b => b.name == "Withdraw").onClick.Invoke();
+            Button withdraw = app.ButtonsByPage()["Settings"].Single(b => b.name == "Withdraw");
+            withdraw.onClick.Invoke();
+            yield return null;
+            Assert.AreEqual("Settings", app.Page, "the first press only arms it, on Settings");
+            StringAssert.Contains(ScanApp.WithdrawArmedNotice, app.Panel.Body.text, "and Settings says what the second does");
+            withdraw.onClick.Invoke();
             yield return null;
             Assert.AreEqual("Main", app.Page, "back on the dock, whose chip and message show the withdrawal");
             StringAssert.DoesNotContain(TagNotice, app.Dock.MessageText);

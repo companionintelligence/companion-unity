@@ -426,10 +426,28 @@ namespace Companion.Capture.Tests
         // ── Withdrawal: DELETE /scans/:filename, DELETE /sessions/:id ────────────────────────────────────────────────
 
         /// What ScanCapture makes of one answer to a withdrawal's delete: PendingWithdrawalStore.Verdict, given whether
-        /// UnityWebRequest took the answer for a success (a 2xx) and its status.
-        private static DeleteVerdict Verdict(long status)
+        /// UnityWebRequest took the answer for a success (a 2xx), its status and its body, as the delete route gives it.
+        private static DeleteVerdict Verdict(WithdrawnKind kind, long status)
         {
-            return PendingWithdrawalStore.Verdict(status >= 200 && status < 300, status);
+            return PendingWithdrawalStore.Verdict(kind, status >= 200 && status < 300, status, DeleteReply(kind, status));
+        }
+
+        /// The delete route's reply with <paramref name="status"/>, in the shape server/scan_deletion.ts and
+        /// server/session_deletion.ts give it.
+        private static string DeleteReply(WithdrawnKind kind, long status)
+        {
+            bool scan = kind == WithdrawnKind.Scan;
+            switch (status)
+            {
+                case 200:
+                    return scan ? "{\"ok\":true,\"filename\":\"" + ScanFile + "\"}" : "{\"ok\":true,\"sessionId\":\"" + Session + "\",\"scans\":[]}";
+                case 202:
+                    return "{\"ok\":true,\"pending\":true}";
+                case 404:
+                    return "{\"error\":\"" + (scan ? "Scan" : "Session") + " not found\"}";
+                default:
+                    return "";
+            }
         }
 
         [Test]
@@ -440,12 +458,20 @@ namespace Companion.Capture.Tests
                             ScanContract.Text(call, "call"));
             Assert.AreEqual("?withScans=" + ScanContract.Text(call, "request.query.withScans"), ScanServer.WithScansQuery,
                             "the query a withdrawal's DeleteSession adds");
-            foreach (object status in ScanContract.List(call, "reply.status")) Assert.AreEqual(DeleteVerdict.Done, Verdict(Status(status)), "gone: " + status);
-            foreach (object status in ScanContract.List(call, "reply.pending"))
+            foreach (WithdrawnKind kind in new[] { WithdrawnKind.Scan, WithdrawnKind.Session })
             {
-                Assert.AreEqual(DeleteVerdict.Accepted, Verdict(Status(status)), "taken on, and asked again until it is gone: " + status);
+                foreach (object status in ScanContract.List(call, "reply.status"))
+                {
+                    Assert.AreEqual(DeleteVerdict.Done, Verdict(kind, Status(status)), kind + " gone: " + status);
+                }
+                foreach (object status in ScanContract.List(call, "reply.pending"))
+                {
+                    Assert.AreEqual(DeleteVerdict.Accepted, Verdict(kind, Status(status)), kind + " taken on, and asked again until it is gone: " + status);
+                }
+                foreach (long status in new long[] { 0, 401, 409, 500, 503 }) Assert.AreNotEqual(DeleteVerdict.Done, Verdict(kind, status), "not gone: " + status);
+                // A 404 that does not say what is missing is not the delete route's: a server without the route, say.
+                Assert.AreNotEqual(DeleteVerdict.Done, PendingWithdrawalStore.Verdict(kind, false, 404, "404 Not Found"), kind + ": a bare 404");
             }
-            foreach (long status in new long[] { 0, 401, 409, 500, 503 }) Assert.AreNotEqual(DeleteVerdict.Done, Verdict(status), "not gone: " + status);
         }
     }
 }

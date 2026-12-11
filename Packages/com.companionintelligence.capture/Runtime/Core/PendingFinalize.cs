@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Text;
 
 namespace Companion.Capture
@@ -26,6 +27,9 @@ namespace Companion.Capture
         public PendingStage Stage { get; set; }
         /// The stored model the finalize names; null for none.
         public string GlbFilename { get; set; }
+        /// A model of the scan kept on the device that the server does not hold: its file name in the scan's folder, never
+        /// a path (IScanModels). The app sends it before the finalize names it. Null when none is owed.
+        public string ModelFile { get; set; }
         public int? DetectionCount { get; set; }
         public int? PoseCount { get; set; }
         /// When the session's state was last written (UTC).
@@ -62,12 +66,14 @@ namespace Companion.Capture
     /// finalized at the next launch. The text is read and written whole at each call, so the store keeps no copy of it.
     public sealed class PendingFinalizeStore
     {
-        /// The most sessions kept: past it, the one written longest ago is dropped.
+        /// The most sessions kept: past it, the one written longest ago with nothing waiting on the device (no model, no
+        /// keyframes) is dropped; the one written longest ago, when each of the others has something waiting.
         public const int MaxScans = 8;
         /// Finalizes the server may fail (TryAgain) before a session is given up. Launches away from the server, or before
-        /// a sign-in, use up none.
+        /// a sign-in, use up none. As many failed sends of an owed model give up the model alone (SettleModel).
         public const int MaxAttempts = 10;
-        /// Days after its last write that a session is given up.
+        /// Days after its last write that a session is given up; one that still owes its model gives up the model alone,
+        /// and has this long again (Prune).
         public const int MaxAgeDays = 14;
 
         private readonly Func<string> _read;
@@ -95,7 +101,13 @@ namespace Companion.Capture
             List<PendingFinalize> scans = All();
             scans.RemoveAll(s => s.SessionId == scan.SessionId);
             scans.Add(scan);
-            if (scans.Count > MaxScans) scans.RemoveRange(0, scans.Count - MaxScans);
+            while (scans.Count > MaxScans)
+            {
+                // A record with something still waiting on the device (its model, or keyframes) outlives one with nothing:
+                // without it, that is never sent. The one just put, the last, stays.
+                int at = scans.FindIndex(0, scans.Count - 1, s => string.IsNullOrEmpty(s.ModelFile) && s.QueuedFrames == 0);
+                scans.RemoveAt(at >= 0 ? at : 0);
+            }
             Write(scans);
         }
 
@@ -105,6 +117,16 @@ namespace Companion.Capture
         {
             List<PendingFinalize> scans = All();
             if (scans.RemoveAll(s => s.SessionId == sessionId && (server == null || s.Server == server)) == 0) return false;
+            Write(scans);
+            return true;
+        }
+
+        /// Forgets <paramref name="sessionId"/> on <paramref name="server"/> once a finalize of it has landed there, unless
+        /// its record owes a model: a copy kept while the finalize was on its way is still to be sent. True when forgotten.
+        public bool Finalized(string sessionId, string server)
+        {
+            List<PendingFinalize> scans = All();
+            if (scans.RemoveAll(s => s.SessionId == sessionId && s.Server == server && string.IsNullOrEmpty(s.ModelFile)) == 0) return false;
             Write(scans);
             return true;
         }
@@ -140,16 +162,55 @@ namespace Companion.Capture
             return keep;
         }
 
-        /// Drops the sessions that are given up: last written more than MaxAgeDays before <paramref name="utcNow"/>, or
-        /// tried MaxAttempts times. Returns them.
-        public List<PendingFinalize> Prune(DateTime utcNow)
+        /// Records a send of the model <paramref name="sessionId"/> owes that the server failed (TryAgain). After
+        /// MaxAttempts of them the model alone is given up (ForgetModel). True while it is still owed.
+        public bool SettleModel(string sessionId, DateTime utcNow)
+        {
+            List<PendingFinalize> scans = All();
+            PendingFinalize scan = scans.Find(s => s.SessionId == sessionId);
+            if (scan == null || string.IsNullOrEmpty(scan.ModelFile)) return false;
+            if (scan.Attempts + 1 < MaxAttempts) scan.Attempts++;
+            else Release(scan, utcNow);
+            Write(scans);
+            return !string.IsNullOrEmpty(scan.ModelFile);
+        }
+
+        /// Gives up the model <paramref name="sessionId"/> owes. The session is kept, to be finalized without it (naming
+        /// the earlier copy it had, if any), with a fresh count of tries and date. False when it owes none.
+        public bool ForgetModel(string sessionId, DateTime utcNow)
+        {
+            List<PendingFinalize> scans = All();
+            PendingFinalize scan = scans.Find(s => s.SessionId == sessionId);
+            if (scan == null || string.IsNullOrEmpty(scan.ModelFile)) return false;
+            Release(scan, utcNow);
+            Write(scans);
+            return true;
+        }
+
+        /// Gives up what has waited too long or been tried too often: last written more than MaxAgeDays before
+        /// <paramref name="utcNow"/>, or tried MaxAttempts times. A session that still owes its model gives up the model
+        /// alone (it joins <paramref name="modelsGivenUp"/>), as ForgetModel does; the others are dropped, and returned.
+        public List<PendingFinalize> Prune(DateTime utcNow, ICollection<PendingFinalize> modelsGivenUp = null)
         {
             List<PendingFinalize> scans = All();
             List<PendingFinalize> dropped = scans.FindAll(s => s.Attempts >= MaxAttempts || (utcNow - s.SavedAtUtc).TotalDays > MaxAgeDays);
             if (dropped.Count == 0) return dropped;
+            foreach (PendingFinalize scan in dropped.FindAll(s => !string.IsNullOrEmpty(s.ModelFile)))
+            {
+                dropped.Remove(scan);
+                Release(scan, utcNow);
+                modelsGivenUp?.Add(scan);
+            }
             scans.RemoveAll(dropped.Contains);
             Write(scans);
             return dropped;
+        }
+
+        private static void Release(PendingFinalize scan, DateTime utcNow)
+        {
+            scan.ModelFile = null;
+            scan.Attempts = 0;
+            scan.SavedAtUtc = utcNow;
         }
 
         /// What an answer to a finalize means: a success is Done and 404 is Gone; no answer (status 0) and a sign-in (401,
@@ -189,6 +250,11 @@ namespace Companion.Capture
                     sb.Append(",\"glbFilename\":");
                     JsonText.AppendString(sb, scan.GlbFilename);
                 }
+                if (!string.IsNullOrEmpty(scan.ModelFile))
+                {
+                    sb.Append(",\"model\":");
+                    JsonText.AppendString(sb, scan.ModelFile);
+                }
                 if (scan.DetectionCount.HasValue) sb.Append(",\"detectionCount\":").Append(scan.DetectionCount.Value.ToString(CultureInfo.InvariantCulture));
                 if (scan.PoseCount.HasValue) sb.Append(",\"poseCount\":").Append(scan.PoseCount.Value.ToString(CultureInfo.InvariantCulture));
                 sb.Append(",\"savedAt\":");
@@ -220,6 +286,7 @@ namespace Companion.Capture
                     Server = server,
                     Stage = StageFrom(Text(entry, "stage")),
                     GlbFilename = Text(entry, "glbFilename"),
+                    ModelFile = ModelName(Text(entry, "model")),
                     DetectionCount = Count(entry, "detectionCount"),
                     PoseCount = Count(entry, "poseCount"),
                     SavedAtUtc = When(Text(entry, "savedAt")),
@@ -252,6 +319,13 @@ namespace Companion.Capture
 
         private static string Text(Dictionary<string, object> entry, string name) =>
             entry.TryGetValue(name, out object value) ? value as string : null;
+
+        /// <paramref name="name"/> when it is a GLB's file name; null for a path or anything else.
+        private static string ModelName(string name)
+        {
+            if (string.IsNullOrEmpty(name) || name.IndexOf('/') >= 0 || name.IndexOf('\\') >= 0) return null;
+            return name == Path.GetFileName(name) && name.EndsWith(".glb", StringComparison.Ordinal) ? name : null;
+        }
 
         private static int? Count(Dictionary<string, object> entry, string name)
         {

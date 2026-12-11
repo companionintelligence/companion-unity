@@ -207,8 +207,15 @@ namespace Companion.Apps.Scan
         private Mode _mode = Mode.Main;
         private string _tagKey;
         private bool _confirmDelete;
+        /// While Withdraw is armed by a first press (OnWithdraw), the time by which the second must come; -1 when it is not.
+        private float _withdrawArmedUntil = -1f;
+        /// Withdraw was armed while a new scan was still starting, when it cancels only that start (ArmWithdraw, Refresh).
+        private bool _withdrawArmedWhileStarting;
         /// Tag changes were made while the scan was being sent again: they follow it (SendTagChanges).
         private bool _resendAfterSave;
+        /// The server whose hold the Allow of the start under way released (ScanConsent.Grant), held again when Withdraw
+        /// calls that start off; null when it released none.
+        private string _releasedByAllow;
         private string _notice = "";
         private TouchScreenKeyboard _keyboard;
         private Action<string> _keyboardDone;
@@ -301,6 +308,11 @@ namespace Companion.Apps.Scan
             _capture = gameObject.AddComponent<ScanCapture>();
             _capture.placeholderFrames = Application.isEditor && placeholderFramesInEditor;
             ScanServerClient client = NewScanClient();
+            // What waits on the device for a server the person withdrew from stays there until scanning is allowed for it again.
+            _capture.SendingAllowed = server => !ScanConsent.IsHeld(server);
+            // The pinner reads the models earlier runs left: set before Configure, whose retry pass then sends them.
+            _pinner = gameObject.AddComponent<DetectionPinner>();
+            _capture.Models = _pinner;
             _capture.Configure(_profile, client, _rig.Camera != null ? _rig.Camera.transform : null, _rig.CameraManager);
             _capture.AlsoAsk = RoomToAskAtStart;
             _capture.PermissionsAnswered += OnStartPermissions;
@@ -311,7 +323,6 @@ namespace Companion.Apps.Scan
 
             _scene = gameObject.AddComponent<SceneGraphRecorder>();
             _scene.Changed += RefreshSoon;
-            _pinner = gameObject.AddComponent<DetectionPinner>();
             _pinner.Configure(_capture, new InferClient(client), NewDetectionClient(), null, null, _scene, _rig.Camera, UiTheme.For(_traits.Display));
             _pinner.detect = _profile.UploadsKeyframes || _capture.placeholderFrames;
             _pinner.ReportedPermissions = _profile.Permissions.Concat(_profile.ScenePermissions).ToArray();
@@ -489,7 +500,9 @@ namespace Companion.Apps.Scan
         /// bottom (Meta's hands guidance puts the controls used most in the lower half, within easy reach), its text
         /// above, and a way back in the bottom-left corner:
         /// <list type="bullet">
-        /// <item>Main: Start or Stop (the same place), Add tag, Detect; above them Space Setup, Settings, Withdraw.</item>
+        /// <item>Main: Start or Stop (the same place), Add tag, Detect; above them Settings, Space Setup, Withdraw. Withdraw
+        /// is in the far corner from Settings, with Space Setup between them (an empty place where there is no Space
+        /// Setup): a press meant for Settings must not land on it. It takes two presses as well (OnWithdraw).</item>
         /// <item>Consent: Allow, Not now.</item>
         /// <item>Settings: Back, Type address, Use build's; above them the tagging service, across the panel (on /detect,
         /// beside Detection address and Clear); above that Companion Account.</item>
@@ -512,14 +525,20 @@ namespace Companion.Apps.Scan
             _panel.transform.SetParent(transform, false);
             _panel.distance = _traits.IsHeadset ? 1.2f : 0.8f;
             if (handheld) _anchor = HandPanelAnchor.Attach(_panel, _rig, PanelHand.Left, shown: true);
+            // Moving or hiding the hand panel is something else than the second press: an armed Withdraw is put back.
+            if (_anchor != null) _anchor.Toggled += (hand, shown) =>
+            {
+                if (DisarmWithdraw()) Refresh();
+            };
             UiTheme theme = _panel.Theme;
 
             _start = Add(Mode.Main, "Start", "Start scan", UiIcon.Record, ButtonTone.Primary, theme, 0, 0, 3, OnStart);
             _stop = Add(Mode.Main, "Stop", "Stop scan", UiIcon.Stop, ButtonTone.Danger, theme, 0, 0, 3, OnStop);
             _addTag = Add(Mode.Main, "AddTag", "Add tag", UiIcon.TagAdd, ButtonTone.Normal, theme, 0, 1, 3, OnAddTag);
             _detect = Add(Mode.Main, "Detect", "Detect: on", UiIcon.Detect, ButtonTone.Normal, theme, 0, 2, 3, ToggleDetect);
-            _spaceSetup = Add(Mode.Main, "SpaceSetup", "Space Setup", UiIcon.Room, ButtonTone.Normal, theme, 1, 0, 3, OnSpaceSetup);
-            Add(Mode.Main, "Settings", "Settings", UiIcon.Settings, ButtonTone.Normal, theme, 1, 1, 3, () => Show(Mode.Settings));
+            // Settings and Withdraw at the row's two ends.
+            Add(Mode.Main, "Settings", "Settings", UiIcon.Settings, ButtonTone.Normal, theme, 1, 0, 3, () => Show(Mode.Settings));
+            _spaceSetup = Add(Mode.Main, "SpaceSetup", "Space Setup", UiIcon.Room, ButtonTone.Normal, theme, 1, 1, 3, OnSpaceSetup);
             _withdraw = Add(Mode.Main, "Withdraw", "Withdraw", UiIcon.Withdraw, ButtonTone.Caution, theme, 1, 2, 3, OnWithdraw);
             _status = ScanStatusView.Create(_panel, ButtonsTop(Mode.Main));
 
@@ -649,7 +668,9 @@ namespace Companion.Apps.Scan
         {
             Add(Mode.Consent, "Allow", ScanConsent.Allow, UiIcon.Check, ButtonTone.Primary, theme, 0, 0, 2, () =>
             {
-                ScanConsent.Grant(_capture.ServerAddress);
+                string server = _capture.ServerAddress;
+                _releasedByAllow = ScanConsent.IsHeld(server) ? server : null;
+                ScanConsent.Grant(server);
                 Show(Mode.Main);
                 BeginScan();
             });
@@ -681,9 +702,20 @@ namespace Companion.Apps.Scan
         private Button AddToBar(string name, string text, UiIcon icon, ButtonTone tone, int column, UnityEngine.Events.UnityAction onClick)
         {
             Button button = _dock.AddButton(name, text, icon, tone, column);
+            DisarmsWithdraw(button);
             button.onClick.AddListener(onClick);
             Register(Mode.Main, button);
             return button;
+        }
+
+        /// A press of any button but Withdraw puts an armed Withdraw back (OnWithdraw), before the button's own action, so
+        /// what that action shows next is not the arming's notice.
+        private void DisarmsWithdraw(Button button)
+        {
+            button.onClick.AddListener(() =>
+            {
+                if (button != _withdraw) DisarmWithdraw();
+            });
         }
 
         private void Register(Mode mode, Button button)
@@ -704,6 +736,7 @@ namespace Companion.Apps.Scan
             Button button = WorldUi.AddButton(_panel.Content, name, text, theme, _layout.Font, icon, tone, iconSize, _layout.Corner);
             PlaceInGrid((RectTransform)button.transform, mode, row, column, columns, span);
             button.GetComponent<IconButton>().Layout();
+            DisarmsWithdraw(button);
             button.onClick.AddListener(onClick);
             Register(mode, button);
             return button;
@@ -742,6 +775,8 @@ namespace Companion.Apps.Scan
         /// scan's state, which would send the placing page back to the main one while no scan records.
         private void Show(Mode mode, bool refresh)
         {
+            // Another page (or the same one anew) is something else than Withdraw's second press.
+            DisarmWithdraw();
             _mode = mode;
             if (mode != Mode.Tag) _confirmDelete = false;
             _confirmRemove = null;
@@ -850,6 +885,7 @@ namespace Companion.Apps.Scan
 
         private void OnStart()
         {
+            _releasedByAllow = null;
             // No address is built in, and with none set there is nothing to ask about. One that is set but cannot be used is
             // asked about as before, and the consent page says so. A device that only keeps its poses needs no server.
             if (!PosesOnly && _endpoints.Resolve(CompanionService.ScanServer).Status == EndpointStatus.NotConfigured)
@@ -889,18 +925,122 @@ namespace Companion.Apps.Scan
             return problem != null ? "not tagging: " + problem + " (Settings > Detection address)" : "";
         }
 
-        /// Withdraw deletes the scan with one press, so what the panel says next is the withdrawal's own (deleting, then
-        /// deleted or why not), never an older notice: before 2026-12-01 a tag edit's notice stayed and hid the confirmation.
-        /// It says deleted only once the server confirms it; until then Settings says the withdrawal is not confirmed yet.
+        /// Seconds a first press of Withdraw stays armed: a second press within them withdraws (OnWithdraw).
+        internal const int WithdrawConfirmSeconds = 4;
+
+        /// What an armed Withdraw reads, and what the panel says while it is armed. Withdraw means what it means on the web:
+        /// it deletes what this device sent for the scan from the Scan server (and sends nothing more of it).
+        internal const string ConfirmWithdrawLabel = "Confirm withdraw";
+        internal static readonly string WithdrawArmedNotice =
+            "Withdraw deletes what this device sent for this scan from the Scan server, and sends no more of it. Press " +
+            ConfirmWithdrawLabel + " within " + WithdrawConfirmSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture) +
+            " seconds to go on.";
+
+        /// What an armed Withdraw says on a headset that sends nothing (PosesOnly: the PICO 4 Pro), where it deletes the
+        /// scan's recording kept on the headset (ScanCapture.WithdrawConsent).
+        internal static readonly string WithdrawArmedKeptNotice =
+            "Withdraw deletes this scan's recording on this headset. Press " + ConfirmWithdrawLabel + " within " +
+            WithdrawConfirmSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture) + " seconds to go on.";
+
+        /// What an armed Withdraw says while a new scan is still starting, when it cancels only that start
+        /// (ScanCapture.WithdrawConsent) and the scan before it stays.
+        internal static readonly string WithdrawArmedStartNotice =
+            "Withdraw cancels this new scan before it starts; nothing already saved is deleted. Press " + ConfirmWithdrawLabel +
+            " within " + WithdrawConfirmSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture) + " seconds to go on.";
+
+        /// <summary>
+        /// Withdraw deletes what this device sent for the scan, so it takes two presses. The first arms it: the danger fill,
+        /// "Confirm withdraw", and a notice that says what it does, for <see cref="WithdrawConfirmSeconds"/>. A second press
+        /// within them withdraws. Anything else puts it back (DisarmWithdraw): another button, another page, the hand panel
+        /// moved or hidden, or the time running out.
+        /// <para>Once withdrawn, what the panel says next is the withdrawal's own (deleting, then deleted or why not), never an
+        /// older notice: before 2026-12-01 a tag edit's notice stayed and hid the confirmation. It says deleted only once the
+        /// server confirms it; until then Settings says the withdrawal is not confirmed yet.</para>
+        /// </summary>
         private void OnWithdraw()
         {
+            if (!WithdrawArmed)
+            {
+                ArmWithdraw();
+                return;
+            }
+            DisarmWithdraw();
             _notice = "";
-            ScanConsent.Withdraw(_capture.ServerAddress);
+            if (_capture.CurrentPhase == ScanCapture.Phase.Preparing || _capture.CurrentPhase == ScanCapture.Phase.Opening)
+            {
+                // Only the new scan is called off: the next Start asks again, and an earlier scan's data still goes up,
+                // unless it was this start's Allow that released it from an earlier Withdraw.
+                ScanConsent.WithdrawNewScan(_capture.ServerAddress);
+                ScanConsent.Hold(_releasedByAllow);
+            }
+            else
+            {
+                // The scan being withdrawn may have gone to another server than the settings name now.
+                ScanConsent.Withdraw(_capture.ServerAddress);
+                ScanConsent.Hold(_capture.LastScanServer);
+            }
             _capture.WithdrawConsent();
             // A phone's Withdraw is on Settings, where nothing showed the withdrawal (phone emulator, 2026-12-01): back on
             // the main view the dock's chip and message say what happens.
             if (_dock != null && _mode != Mode.Main) Show(Mode.Main);
             else Refresh();
+        }
+
+        /// True between Withdraw's first press and the end of its time, unless something else came first.
+        private bool WithdrawArmed => _withdrawArmedUntil >= 0f && Time.unscaledTime < _withdrawArmedUntil;
+
+        /// Tests only: whether Withdraw waits for its second press.
+        internal bool WithdrawArmedForTests => WithdrawArmed;
+
+        private void ArmWithdraw()
+        {
+            _withdrawArmedUntil = Time.unscaledTime + WithdrawConfirmSeconds;
+            ShowWithdrawArmed(true);
+            _notice = PosesOnly ? WithdrawArmedKeptNotice : WithdrawArmedNotice;
+            _withdrawArmedWhileStarting = Phase == ScanCapture.Phase.Preparing || Phase == ScanCapture.Phase.Opening;
+            if (_withdrawArmedWhileStarting) _notice = WithdrawArmedStartNotice;
+            Refresh();
+        }
+
+        /// Puts an armed Withdraw back: its own fill and label, and no notice of the arming. True when it was armed (the
+        /// caller refreshes the panel if nothing else will).
+        private bool DisarmWithdraw()
+        {
+            if (_withdrawArmedUntil < 0f) return false;
+            _withdrawArmedUntil = -1f;
+            ShowWithdrawArmed(false);
+            if (_notice == WithdrawArmedNotice || _notice == WithdrawArmedKeptNotice) _notice = "";
+            if (_notice == WithdrawArmedStartNotice) _notice = "";
+            _withdrawArmedWhileStarting = false;
+            return true;
+        }
+
+        /// Withdraw in the danger fill and ink with "Confirm withdraw" while armed, else as built (caution ink, "Withdraw").
+        /// The button's tone stays Caution: only its colours and label change for the few seconds.
+        private void ShowWithdrawArmed(bool armed)
+        {
+            if (_withdraw == null || _panel == null) return;
+            UiTheme theme = _panel.Theme;
+            ButtonTone tone = armed ? ButtonTone.Danger : ButtonTone.Caution;
+            _withdraw.colors = WorldUi.Colors(theme.FillFor(tone));
+            IconButton icon = _withdraw.GetComponent<IconButton>();
+            if (icon != null)
+            {
+                Color ink = theme.InkFor(tone);
+                if (icon.Label != null) icon.Label.color = ink;
+                if (icon.Icon != null) icon.Icon.color = ink;
+            }
+            SetLabel(_withdraw, armed ? ConfirmWithdrawLabel : "Withdraw");
+        }
+
+        /// A Withdraw armed while a new scan was starting is put back when the start ends without a scan, so that its second
+        /// press cannot reach the scan before it. Once the new scan records, the notice says what a second press then does.
+        private void FollowArmedStart()
+        {
+            if (!_withdrawArmedWhileStarting || Phase == ScanCapture.Phase.Preparing || Phase == ScanCapture.Phase.Opening) return;
+            _withdrawArmedWhileStarting = false;
+            if (Phase == ScanCapture.Phase.Idle) DisarmWithdraw();
+            else if (_notice == WithdrawArmedStartNotice) _notice = PosesOnly ? WithdrawArmedKeptNotice : WithdrawArmedNotice;
         }
 
         /// Stop starts the upload, whose result ("finalized: …" or why not) is the next thing to say; an older notice (a
@@ -1028,7 +1168,8 @@ namespace Companion.Apps.Scan
 
         /// A tag changed after Stop is in the tablet's tag book and not yet in the uploaded scan: send the scan again, once
         /// the person is done with the tag (its page closes), so a run of changes is one upload. One already going finishes
-        /// first, and the changes made meanwhile follow it.
+        /// first, and the changes made meanwhile follow it. While what waits on the device goes up, the changed scan is kept
+        /// on the device at once, owed to its server, so that a new scan or the app ending does not lose it.
         private void SendTagChanges()
         {
             if (Recording || !_pinner.HasUnsavedEdits) return;
@@ -1038,6 +1179,12 @@ namespace Companion.Apps.Scan
                 _notice = "your changes will be sent when the scan has finished saving";
                 return;
             }
+            if (_capture.IsSendingKept && _pinner.KeepChanges())
+            {
+                _resendAfterSave = false;
+                _notice = "your changes are kept on this device, and go to the server once what waits on it has gone up";
+                return;
+            }
             if (_capture.CanResave)
             {
                 _notice = "";
@@ -1045,7 +1192,10 @@ namespace Companion.Apps.Scan
                 return;
             }
             _notice = "your changes are kept on this device, but the scan cannot be sent now: " +
-                      (Phase == ScanCapture.Phase.Idle ? _health.Describe() : "it is being saved");
+                      (Phase != ScanCapture.Phase.Idle ? "it is being saved"
+                       : _capture.ResaveWithheld ? "you have not allowed sending to its server"
+                       : _capture.IsSendingKept ? "what waits on this device is going up"
+                       : _health.Describe());
         }
 
         private void OnDeleteTag()
@@ -1147,9 +1297,13 @@ namespace Companion.Apps.Scan
         /// it with null, and points the capture and tagging at it. Only while no scan is running.
         private void SetServer(string url)
         {
-            if (_capture.CurrentPhase != ScanCapture.Phase.Idle)
+            // Asked before anything changes: where the capture would keep its server (SetClient), the setting, the sign-in
+            // and tagging must not move either.
+            if (!_capture.CanSetClient)
             {
-                _notice = "stop the scan before changing the server";
+                _notice = _capture.CancelledStartEnding
+                    ? "the cancelled start is still ending; try again in a moment"
+                    : "stop the scan before changing the server";
                 Refresh();
                 return;
             }
@@ -1445,6 +1599,8 @@ namespace Companion.Apps.Scan
         private void Update()
         {
             UpdateKeyboard();
+            // Withdraw's time for a second press ran out: it is put back.
+            if (_withdrawArmedUntil >= 0f && !WithdrawArmed && DisarmWithdraw()) Refresh();
             if (_mode == Mode.Placing) UpdatePlacing();
             RoomMeshFollowsTheScan();
             float now = Time.unscaledTime;
@@ -1467,6 +1623,7 @@ namespace Companion.Apps.Scan
         private void Refresh()
         {
             if (_panel == null || _capture == null || FrozenForTests) return;
+            FollowArmedStart();
             // The sign-in a phone's scan asked for while recording opens once it has stopped; showing it refreshed the panel.
             if (OpenSignInIfStopped()) return;
             _nextRefresh = Time.unscaledTime + 0.5f;
@@ -1569,6 +1726,7 @@ namespace Companion.Apps.Scan
                 ServerReachable = PosesOnly || _health.Current == ScanServerHealth.State.Unknown ? (bool?)null : _health.IsReachable,
                 DepthReady = _capture.DepthStep == DepthStepState.Ready,
                 HeldForSignIn = _capture.HeldForSignIn,
+                StartCancelled = _capture.StartCancelled,
             });
         }
 

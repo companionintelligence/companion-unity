@@ -188,7 +188,8 @@ namespace Companion.Capture
         /// POST /sessions/:id/finalize with a body (ScanServer.FinalizeJson): the GLB the session made and its counts. One
         /// that lands also forgets the session's pending record (ScanCapture.Pending), whichever code sent it: Stop, the
         /// next launch's retry, or a later finalize of the same session naming another copy of its scan. Otherwise a
-        /// record a failed finalize left would be sent at the next launch over the newer one.
+        /// record a failed finalize left would be sent at the next launch over the newer one. A record that owes a model
+        /// stays: it is still to be sent.
         public IEnumerator FinalizeSession(string sessionId, string bodyJson, Action<ApiResult> done)
         {
             if (!TryUrl(ScanServer.FinalizePath(sessionId), out string url, out ApiResult refused))
@@ -205,7 +206,7 @@ namespace Companion.Capture
                 Authorize(request);
                 yield return Send(request);
                 ApiResult result = Seen(ApiResult.From(request));
-                if (result.Ok) ScanCapture.Pending.Remove(sessionId, Address);
+                if (result.Ok) ScanCapture.Pending.Finalized(sessionId, Address);
                 done(result);
             }
         }

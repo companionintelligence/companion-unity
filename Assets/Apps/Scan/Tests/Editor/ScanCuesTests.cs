@@ -90,6 +90,18 @@ namespace Companion.Apps.Scan.Tests
         }
 
         [Test]
+        public void AStartThatWithdrawCancels_IsNotHeardAsAFailure()
+        {
+            var cues = new ScanCues();
+            cues.Observe(Idle());
+            cues.Observe(new ScanSnapshot { Phase = ScanCapture.Phase.Opening, ServerReachable = true });
+            var cancelled = Idle();
+            cancelled.StartCancelled = true;
+            CollectionAssert.AreEqual(new[] { ScanCue.Withdrawn }, cues.Observe(cancelled));
+            CollectionAssert.IsEmpty(cues.Observe(cancelled));
+        }
+
+        [Test]
         public void TheServer_LostAndBack()
         {
             var cues = new ScanCues();

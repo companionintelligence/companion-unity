@@ -294,6 +294,12 @@ namespace Companion.Capture
             return status == 404 && JsonText.TryGetString(body, "error", out string error) && error == SessionNotFoundError;
         }
 
+        /// Whether an answer has an `error` in JSON, as each refusal and each failure of the server's own does.
+        public static bool HasError(string body)
+        {
+            return JsonText.TryGetString(body, "error", out string error) && error.Length > 0;
+        }
+
         /// Whether an answer is the server itself refusing the request, so that sending it again would only repeat that: a 4xx
         /// with an `error` in JSON, and of the 404s only SessionNotFoundError's (a server that does not know the route answers
         /// 404 too). Never 405, which the server does not answer, nor 421, its answer to being called by a host name it does
@@ -302,17 +308,21 @@ namespace Companion.Capture
         {
             if (status < 400 || status >= 500 || status == 405 || status == 421) return false;
             if (status == 404) return IsSessionNotFound(status, body);
-            return JsonText.TryGetString(body, "error", out string error) && error.Length > 0;
+            return HasError(body);
         }
 
-        /// Whether an upload's answer refuses what was sent for good: the server's own refusal (IsOwnRefusal), or a 413 from
-        /// whatever gave it, which is about the body's size, and that does not change. Not a sign-in it needs (401, 403), nor
-        /// "later" (408, 429).
+        /// Whether an upload's answer is the server's own refusal of what was sent, for good (IsOwnRefusal): not a sign-in it
+        /// needs (401, 403), nor "later" (408, 429).
         public static bool RefusesUpload(long status, string body)
         {
             if (status == 401 || status == 403 || status == 408 || status == 429) return false;
-            return status == 413 || IsOwnRefusal(status, body);
+            return IsOwnRefusal(status, body);
         }
+
+        /// The status of an answer to a body larger than is taken. Without the server's own `error` (RefusesUpload) it may be
+        /// a proxy's in front of the server, which would refuse the same body each time, or that of something else at its
+        /// address. Only asking the server for the session tells the two apart, as ScanCapture does (AskAfterTooLarge).
+        public const long TooLarge = 413;
 
         private static string Escape(string sessionId)
         {

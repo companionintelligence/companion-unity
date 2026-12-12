@@ -10,7 +10,7 @@ are the Scan reticle with a UNITY or VIEW badge. Companion-Scan's README, "Build
 | Path | What |
 | --- | --- |
 | `Scripts/ScanApp.cs` | The app: reads the build's server address, asks for the room's scene permission, then adds the scene managers to the rig (planes and raycasts; on Quest also Space Setup's bounding boxes and room mesh; on an iPhone or iPad with LiDAR, ARKit's room mesh, built only while a scan records), the capture (`ScanCapture`), tagging and pins (`DetectionPinner`), the scene recorder, the Companion Account (core's `CompanionAccount`, whose token goes with each Scan-server request), and a panel (Start scan or Stop scan, Add tag, Detect, Space Setup, Settings, Withdraw), every button with an icon: above a hand on headsets, in front on the desktop, and docked to the screen on phones and tablets (`ScanPhoneDock`: Start or Stop, Add tag, Detect and Settings in a bar along the lower edge, the scan's state in a chip at the top that opens the Status page, the other pages full screen while open; Withdraw is on Settings, and there is no Space Setup) |
-| `Scripts/ScanStatusView.cs` | The panel's main page: a state badge (READY, CONNECTING, WAITING, REC 01:23, SAVING, SAVED, NOT FINALIZED, OFFLINE) and a row for the server, keyframes, tagging, the room and the scan's upload, each with its icon in the colour of its state |
+| `Scripts/ScanStatusView.cs` | The panel's main page: a state badge (READY, CONNECTING, WAITING, REC 01:23, SAVING, SAVED, CHANGES WAIT, NOT UPDATED, NOT FINALIZED, NOT SAVED, WITHDRAWING, OFFLINE) and a row for the server, keyframes, tagging, the room and the scan's upload, each with its icon in the colour of its state |
 | `Scripts/ScanFeedback.cs` | The scan's cues (`ScanCues`: started, stopped, keyframe sent or failed, objects found, uploaded, finalize failed, server lost or back) as sounds and controller pulses |
 | `Scripts/ScanConsent.cs` | The yes to sending camera frames and the room's layout, asked before the first scan and kept per server as the web client keeps it (`src/capture/keyframe-consent.ts`). Version 4 of the words is each device's own: a phone is asked about where the phone was, the flat surfaces it finds, no depth images and its device details (battery and temperature); an iPhone or iPad with LiDAR also about the depth images that go with its photos and the room mesh its LiDAR scanner builds, decided from what ARKit says it measures (`ArSensing`); a Quest 3 about Space Setup, its room mesh and the depth images that go with each keyframe; an Aura about the flat surfaces it finds and its depth images. `Tests/Editor/ScanConsentTests.cs` holds each device's words to the `CaptureProfile` flags the capture, the app and `DeviceStatus` act on (`UploadsKeyframes`, `Pose`, `ScenePermissions`, `RoomMesh`, `EnvironmentDepth`, `SendsArDepth`, `ThermalState`). On `/detect` the words also say that photos go to the detection service, and a scan's extras record the version as `4+detect`. A yes to an older version is asked again (version 3 did not name an iPhone's temperature) |
 | `Scripts/SessionViewer.cs` | The macOS build: the Scan server's sessions and four keyframes of the selected one |
@@ -254,11 +254,18 @@ the URP asset for the build only): before this the URP mobile asset's 0.8 and no
    uploaded as a new copy, the session is finalized naming it, and only then is the earlier copy deleted, so the server
    holds one (a copy that cannot be deleted then is kept in mind while the app runs, and a withdrawal deletes it too).
    If the scan cannot be sent, the change stays on the device and the panel says so: the app sends it by itself, in this
-   run or at a later launch, and the next Done sends it too. When only the finalize fails, the server holds both copies
-   until a later one lands, with the next change or when the app next starts, and the earlier copy goes. A change made
-   while the scan is being sent again waits and follows it. One made while the scan cannot be sent yet (what waits on the
-   device goes first, or scanning is not allowed for its server) is kept on the device at once, as owed to the server,
-   and goes by itself when it can, also at a later launch if the app ends first.
+   run or at a later launch, and the next Done sends it too. The badge reads OFFLINE while the server cannot be reached,
+   and CHANGES WAIT once it answers, as the scan itself is saved; after a restart the message at the launch says it. A
+   change the server will not take (the scan is too large, say) is not sent again by itself: the badge reads NOT UPDATED,
+   and the next change goes with it.
+   When only the finalize fails, the server holds both copies until a later one lands, with the next change or when the
+   app next starts. The earlier copy goes then if the change is less than 10 minutes old and the server has the changed
+   copy. Otherwise it stays, as what was done with it on the server since would go with it, or it is the last one there;
+   the panel says so. It also stays when a later change was kept for later and given up, as the app then no longer knows
+   when this one was made.
+   A change made while the scan is being sent again waits and follows it. One made while what waits on the device goes
+   first is kept on the device at once, as owed to the server, and goes by itself when it can, also at a later launch if
+   the app ends first. So is one on a tag's page whose place the sign-in page takes.
    Outside those times (a withdrawn scan, one kept only on the device, or while the scan is being saved) the panel
    shows the tags but does not change them, and says why. Space Setup objects stay from scan to scan and can be changed
    at any time; a change made while no scan can take it goes into the next scan.
@@ -324,9 +331,11 @@ cannot be reached, NOT FINALIZED once it answers or when only the sign-in is mis
 itself, in this run or at a later launch, and then finalizes the scan; it also sends the scan again when a tag changes
 before the next scan starts. The app stops trying after 14 days, after 10 failed tries (a model's failed
 upload counts once per run of the app), when the server will not take the model (too large or refused; at Stop the badge
-says NOT SAVED), or when the server no longer has the session. An answer that is not the Scan server's own (a network's
-sign-in page, another machine that has its address now) is none of these: what waits goes on waiting.
-Withdrawing the scan removes its folder; otherwise
+says NOT SAVED), when the server no longer has the session, or when eight newer scans wait to be sent too. An answer
+that is not the Scan server's own (a network's sign-in page, another machine that has its address now) is none of these:
+what waits goes on waiting. A proxy in front of a Scan server that answers is the exception: its 413 gives up the model,
+or a camera frame that waits, and its 5xx counts as one of the model's tries. Withdrawing the scan removes its folder;
+otherwise
 nothing in the app removes a folder still marked, so pull it off the device. A PICO's recordings (`local-…`) were never
 uploaded, so they stay too. On an iPhone the folders and files of scans the server has are kept out of iCloud and
 computer backups (iOS's no-backup flag), and a scan not yet sent stays in them.

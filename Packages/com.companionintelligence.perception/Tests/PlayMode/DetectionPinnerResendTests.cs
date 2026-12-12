@@ -200,6 +200,33 @@ namespace Companion.Perception.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator AChangeTheServerDoesNotKeep_StaysOnTheDevice([Values("no session", "no session, and no scan before", "refused")] string why)
+        {
+            ScanCapture.WaitingRetrySecondsForTests = 600f;
+            string session = null;
+            yield return Record(s => session = s);
+            string chair = _pinner.AddManualTag("chair", new Vector3(0f, 0f, 1f), Vector3.up);
+            yield return Walk(2);
+            if (why == "no session, and no scan before") _server.FailNextScanUploads(UploadPolicy.Attempts); // Stop's
+            _capture.StopScan();
+            yield return Until(() => _capture.CurrentPhase == ScanCapture.Phase.Idle, 20f, "the scan to be stopped");
+            if (why == "refused") _server.FailNextFinalizes(1, 400);
+            else yield return Client().DeleteSession(session, _ => { }); // deleted on the server since
+
+            Assert.IsTrue(_pinner.Delete(chair));
+            _capture.ResaveScan();
+            yield return Until(() => !_capture.IsResaving, 20f, "the change to be sent");
+            CollectionAssert.AreEqual(new[] { _server.Uploads.Last().StoredName }, _server.DeletedScans, "the changed copy, which nothing names");
+            StringAssert.StartsWith("your changes are kept on this device, but ", _capture.Status);
+
+            // Ten newer scans, or 30 days, take the folder of a scan the server has.
+            string folder = Path.Combine(_root, session);
+            Assert.IsTrue(SessionFolders.IsNotUploaded(folder), "the folder holds the only copy");
+            SessionFolders.Prune(_root, "sess-later", DateTime.UtcNow.AddDays(SessionFolders.MaxAgeDays + 1));
+            Assert.AreEqual(1, Directory.GetFiles(folder, "*.glb").Length);
+        }
+
+        [UnityTest]
         public IEnumerator AnEarlierScansModelLandingLater_LeavesTheLaterScansExportAlone()
         {
             string earlier = null;

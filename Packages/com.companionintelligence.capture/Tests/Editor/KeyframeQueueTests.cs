@@ -275,10 +275,13 @@ namespace Companion.Capture.Tests
         }
 
         [Test]
-        public void TooLarge_IsARefusal_WhoeverSaysIt()
+        public void TooLarge_IsARefusal_OnlyInTheServersOwnWords()
         {
-            // A proxy in front of the server says it of the same body every time.
-            Assert.IsFalse(KeyframeQueue.Keeps(413, "<h1>413 Request Entity Too Large</h1>"));
+            Assert.IsFalse(KeyframeQueue.Keeps(413, "{\"error\":\"Request body exceeds limit\"}"));
+            // A proxy in front of the server says it of the same body every time, but something else that has the server's
+            // address says it too: ScanCapture asks the server for the session before it drops the keyframe.
+            Assert.IsTrue(KeyframeQueue.Keeps(413, "<h1>413 Request Entity Too Large</h1>"));
+            Assert.IsTrue(KeyframeQueue.Keeps(413, null));
         }
 
         [Test]

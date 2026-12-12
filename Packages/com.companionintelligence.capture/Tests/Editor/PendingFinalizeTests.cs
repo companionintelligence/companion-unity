@@ -47,6 +47,8 @@ namespace Companion.Capture.Tests
                 SavedAtUtc = T0.AddTicks(1234567),
                 Attempts = 3,
                 Replaced = new List<string> { "1764323000_quest-scan.glb", "1764323500_quest-scan.glb" },
+                ChangedAtUtc = T0.AddTicks(7654321),
+                Named = "1764323000_quest-scan.glb",
             };
             List<PendingFinalize> read = PendingFinalizeStore.Parse(PendingFinalizeStore.ToJson(new[] { scan }));
             Assert.AreEqual(1, read.Count);
@@ -61,6 +63,8 @@ namespace Companion.Capture.Tests
             Assert.AreEqual(DateTimeKind.Utc, back.SavedAtUtc.Kind);
             Assert.AreEqual(3, back.Attempts);
             CollectionAssert.AreEqual(scan.Replaced, back.Replaced);
+            Assert.AreEqual(scan.ChangedAtUtc, back.ChangedAtUtc);
+            Assert.AreEqual(scan.Named, back.Named);
             Assert.AreEqual("{\"glbFilename\":\"1764324000_quest-scan.glb\",\"detectionCount\":2,\"poseCount\":7}", back.FinalizeJson,
                             "the finalize names the model and its counts, as Stop would have sent them");
         }
@@ -198,6 +202,90 @@ namespace Companion.Capture.Tests
             Assert.IsNull(PendingFinalizeStore.Parse("[{\"sessionId\":\"s\",\"server\":\"https://a/\"}]")[0].ModelFile);
         }
 
+        [Test]
+        public void WhatTheSessionNames_RoundTrips_AndNoneIsNotTheSameAsNeverFinalized()
+        {
+            PendingFinalize none = Scan("sess-1", PendingStage.Finalizing);
+            none.Named = "";
+            Assert.AreEqual("", PendingFinalizeStore.Parse(PendingFinalizeStore.ToJson(new[] { none }))[0].Named, "finalized, naming no copy");
+
+            PendingFinalize before = PendingFinalizeStore.Parse("[{\"sessionId\":\"s\",\"server\":\"https://a/\",\"glbFilename\":\"a.glb\"}]")[0];
+            Assert.IsNull(before.Named, "a record from before does not say");
+            Assert.IsNull(before.ChangedAtUtc);
+            Assert.IsFalse(before.NothingLeft, "so its finalize is still sent");
+            string damaged = "[{\"sessionId\":\"s\",\"server\":\"https://a/\",\"named\":\"../a.glb\",\"changedAt\":\"soon\"}]";
+            Assert.IsNull(PendingFinalizeStore.Parse(damaged)[0].Named, "only a GLB's file name is kept");
+            Assert.AreEqual(DateTime.MinValue, PendingFinalizeStore.Parse(damaged)[0].ChangedAtUtc, "long ago");
+        }
+
+        /// A finished scan, finalized naming <paramref name="named"/>, whose changed copy waits on the device.
+        private static PendingFinalize Changed(string sessionId, string named, string glbFilename)
+        {
+            PendingFinalize scan = Scan(sessionId, PendingStage.Finalizing);
+            scan.Named = named;
+            scan.GlbFilename = glbFilename;
+            scan.ModelFile = "quest-scan-changed.glb";
+            return scan;
+        }
+
+        [Test]
+        public void AChangedCopyGivenUp_LeavesAFinalizedSessionAsItIs()
+        {
+            // Finalizing it again would name the same copy with the counts of the one given up.
+            _store.Put(Changed("refused", "a.glb", "a.glb"));
+            Assert.IsTrue(_store.ForgetModel("refused", T0));
+            Assert.IsNull(_store.Find("refused"), "refused: nothing is left to do");
+
+            _store.Put(Changed("failed", "a.glb", "a.glb"));
+            for (int i = 1; i < PendingFinalizeStore.MaxAttempts; i++) Assert.IsTrue(_store.SettleModel("failed", T0), "send " + i);
+            Assert.IsFalse(_store.SettleModel("failed", T0));
+            Assert.IsNull(_store.Find("failed"), "failed too often");
+
+            _store.Put(Changed("old", "", null)); // finalized without a model
+            var given = new List<PendingFinalize>();
+            Assert.IsEmpty(_store.Prune(T0.AddDays(PendingFinalizeStore.MaxAgeDays + 1), given));
+            CollectionAssert.AreEqual(new[] { "old" }, given.ConvertAll(s => s.SessionId));
+            Assert.IsNull(_store.Find("old"), "waited too long");
+
+            _store.Put(Changed("uploaded", "a.glb", "b.glb"));
+            Assert.IsTrue(_store.ForgetModel("uploaded", T0));
+            Assert.AreEqual("{\"glbFilename\":\"b.glb\"}", _store.Find("uploaded").FinalizeJson,
+                            "an earlier change is on the server and the session does not name it yet: that is still to be done");
+        }
+
+        [TestCase(null)]
+        [TestCase("a.glb")]
+        public void TheObjectCountOfAModelGivenUp_IsNotSentWithAnEarlierCopy(string named)
+        {
+            // The record's count is of the newest model. How many objects the copy it still names has is not known here.
+            PendingFinalize scan = Changed("sess-1", named, "b.glb");
+            scan.DetectionCount = 9;
+            scan.PoseCount = 31;
+            _store.Put(scan);
+            Assert.IsTrue(_store.ForgetModel("sess-1", T0));
+            Assert.AreEqual("{\"glbFilename\":\"b.glb\",\"poseCount\":31}", _store.Find("sess-1").FinalizeJson);
+        }
+
+        [Test]
+        public void TheCountsOfAScanWithNoCopyOnTheServer_StayItsOwn()
+        {
+            PendingFinalize scan = Changed("sess-1", null, null);
+            scan.DetectionCount = 9;
+            scan.PoseCount = 31;
+            _store.Put(scan);
+            Assert.IsTrue(_store.ForgetModel("sess-1", T0));
+            Assert.AreEqual("{\"detectionCount\":9,\"poseCount\":31}", _store.Find("sess-1").FinalizeJson);
+        }
+
+        [TestCase(null, false)] // not finalized yet
+        [TestCase("", false)] // finalized without a model: the server has no scan to change
+        [TestCase("a.glb", true)]
+        public void OnlyASessionThatNamesACopy_HasChangesWaiting(string named, bool changes)
+        {
+            _store.Put(Changed("sess-1", named, named));
+            Assert.AreEqual(changes, _store.Find("sess-1").HasChanges);
+        }
+
         [TestCase("../quest-scan.glb")]
         [TestCase("scans/quest-scan.glb")]
         [TestCase("..\\quest-scan.glb")]
@@ -254,10 +342,13 @@ namespace Companion.Capture.Tests
             _store.Put(owing);
             _store.Put(Scan("sess-2", PendingStage.Finalizing));
 
-            Assert.IsFalse(_store.Finalized("sess-1", Server));
+            Assert.IsFalse(_store.Finalized("sess-1", Server, "a.glb"));
             Assert.AreEqual(owing.ModelFile, _store.Find("sess-1").ModelFile);
-            Assert.IsFalse(_store.Finalized("sess-2", "https://other.example.org/"), "the same id on another server is another session");
-            Assert.IsTrue(_store.Finalized("sess-2", Server));
+            Assert.AreEqual("a.glb", _store.Find("sess-1").Named, "the record knows that the session is finalized now");
+            Assert.IsFalse(_store.Finalized("sess-1", Server, null));
+            Assert.AreEqual("", _store.Find("sess-1").Named, "naming no copy");
+            Assert.IsFalse(_store.Finalized("sess-2", "https://other.example.org/", null), "the same id on another server is another session");
+            Assert.IsTrue(_store.Finalized("sess-2", Server, null));
             Assert.IsNull(_store.Find("sess-2"));
         }
 
@@ -269,8 +360,8 @@ namespace Companion.Capture.Tests
         [TestCase(false, 400L, Refusal, ExpectedResult = PendingVerdict.Refused)]
         [TestCase(false, 409L, Refusal, ExpectedResult = PendingVerdict.Refused)]
         [TestCase(false, 500L, Refusal, ExpectedResult = PendingVerdict.TryAgain)]
-        [TestCase(false, 503L, null, ExpectedResult = PendingVerdict.TryAgain)]
-        [TestCase(false, 408L, "", ExpectedResult = PendingVerdict.TryAgain)]
+        [TestCase(false, 503L, Refusal, ExpectedResult = PendingVerdict.TryAgain)]
+        [TestCase(false, 408L, Refusal, ExpectedResult = PendingVerdict.TryAgain)]
         [TestCase(false, 429L, Refusal, ExpectedResult = PendingVerdict.TryAgain)]
         [TestCase(false, 0L, null, ExpectedResult = PendingVerdict.Waiting)]
         [TestCase(false, 401L, Refusal, ExpectedResult = PendingVerdict.Waiting)]
@@ -282,6 +373,12 @@ namespace Companion.Capture.Tests
         [TestCase(false, 400L, "<h1>400 Bad Request</h1>", ExpectedResult = PendingVerdict.Waiting)]
         [TestCase(false, 405L, Refusal, ExpectedResult = PendingVerdict.Waiting)]
         [TestCase(false, 421L, Refusal, ExpectedResult = PendingVerdict.Waiting)]
+        // Its web front, or a proxy, while the server itself is down; a file server asked to POST.
+        [TestCase(false, 502L, "", ExpectedResult = PendingVerdict.Waiting)]
+        [TestCase(false, 503L, null, ExpectedResult = PendingVerdict.Waiting)]
+        [TestCase(false, 504L, "<h1>504 Gateway Time-out</h1>", ExpectedResult = PendingVerdict.Waiting)]
+        [TestCase(false, 501L, "<h1>Error response</h1>", ExpectedResult = PendingVerdict.Waiting)]
+        [TestCase(false, 408L, "", ExpectedResult = PendingVerdict.Waiting)]
         public PendingVerdict AFinalizeAnswer_SaysWhetherToTryAgain(bool ok, long status, string body)
         {
             return PendingFinalizeStore.Verdict(ok, status, body);
@@ -293,6 +390,7 @@ namespace Companion.Capture.Tests
         [TestCase(401L)]
         [TestCase(403L)]
         [TestCase(404L)]
+        [TestCase(502L)]
         public void NoAnswerOrASignInOrAStrangersAnswer_KeepsTheSession_WithoutUsingUpATry(long status)
         {
             // Every launch retries (review 2026-12-02), and so does every sign-in in the Scan app
@@ -316,16 +414,54 @@ namespace Companion.Capture.Tests
             PendingFinalize scan = Scan("sess-1", PendingStage.Finalizing);
             scan.GlbFilename = "c.glb";
             scan.Replaced = new List<string> { "a.glb", "b.glb", "c.glb" };
+            scan.ChangedAtUtc = T0;
             _store.Put(scan);
 
-            CollectionAssert.IsEmpty(_store.TakeReplaced("sess-1", Server, null), "a finalize naming no copy replaces none");
-            CollectionAssert.IsEmpty(_store.TakeReplaced("sess-1", "https://other.example.org/", "c.glb"), "another server's");
-            CollectionAssert.AreEqual(new[] { "a.glb", "b.glb" }, _store.TakeReplaced("sess-1", Server, "c.glb"));
-            CollectionAssert.IsEmpty(_store.TakeReplaced("sess-1", Server, "c.glb"), "taken");
+            CollectionAssert.IsEmpty(_store.TakeReplaced("sess-1", Server, null, out _), "a finalize naming no copy replaces none");
+            CollectionAssert.IsEmpty(_store.TakeReplaced("sess-1", "https://other.example.org/", "c.glb", out _), "another server's");
+            CollectionAssert.AreEqual(new[] { "a.glb", "b.glb" }, _store.TakeReplaced("sess-1", Server, "c.glb", out DateTime? changed));
+            Assert.AreEqual(T0, changed);
+            CollectionAssert.IsEmpty(_store.TakeReplaced("sess-1", Server, "c.glb", out _), "taken");
             Assert.IsNotNull(_store.Find("sess-1"), "forgetting the session is Finalized's to do");
 
             string damaged = "[{\"sessionId\":\"sess-2\",\"server\":\"" + Server + "\",\"replaced\":[\"../a.glb\",7]}]";
             Assert.IsNull(PendingFinalizeStore.Parse(damaged)[0].Replaced, "only a GLB's file name is kept");
+        }
+
+        [TestCase(0, true)]
+        [TestCase(PendingFinalizeStore.ReplaceMinutes, true)]
+        [TestCase(PendingFinalizeStore.ReplaceMinutes + 1, false)]
+        [TestCase(3 * 24 * 60, false)]
+        [TestCase(-(PendingFinalizeStore.ReplaceMinutes + 1), false)] // the device's clock was set back meanwhile
+        [TestCase(null, false)] // a record from before does not say when
+        public void AnEarlierCopy_IsDeletedOnlySoonAfterTheChangeThatReplacesIt(int? minutesAgo, bool deleted)
+        {
+            // Deleting it deletes what was done with it on the server since, and a change can wait on the device for days.
+            PendingFinalize scan = Scan("sess-1", PendingStage.Finalizing);
+            scan.GlbFilename = "b.glb";
+            scan.Replaced = new List<string> { "a.glb" };
+            scan.ChangedAtUtc = minutesAgo.HasValue ? T0.AddMinutes(-minutesAgo.Value) : (DateTime?)null;
+            _store.Put(scan);
+
+            CollectionAssert.AreEqual(new[] { "a.glb" }, _store.TakeReplaced("sess-1", Server, "b.glb", out DateTime? changed));
+            Assert.AreEqual(deleted, PendingFinalizeStore.MayReplace(changed, T0));
+            Assert.IsNull(_store.Find("sess-1").Replaced, "either way the record is done with it");
+        }
+
+        [Test]
+        public void AChangeGivenUp_LeavesNoWordOnWhenTheOneBeforeItWasMade()
+        {
+            PendingFinalize scan = Scan("sess-1", PendingStage.Finalizing);
+            scan.Named = "a.glb";
+            scan.GlbFilename = "b.glb"; // an earlier change, which the session does not name yet
+            scan.Replaced = new List<string> { "a.glb" };
+            scan.ModelFile = "quest-scan-3.glb";
+            scan.ChangedAtUtc = T0; // the later one's
+            _store.Put(scan);
+
+            Assert.IsTrue(_store.ForgetModel("sess-1", T0));
+            CollectionAssert.AreEqual(new[] { "a.glb" }, _store.TakeReplaced("sess-1", Server, "b.glb", out DateTime? changed));
+            Assert.IsFalse(PendingFinalizeStore.MayReplace(changed, T0), "so the copy that one replaced stays");
         }
 
         [Test]

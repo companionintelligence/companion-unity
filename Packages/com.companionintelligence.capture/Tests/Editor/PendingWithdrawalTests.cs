@@ -311,6 +311,40 @@ namespace Companion.Capture.Tests
             foreach (string text in new[] { line, two }) StringAssert.DoesNotContain("deleted", text);
         }
 
+        [TestCase(200L)]
+        [TestCase(404L)]
+        [TestCase(405L)]
+        [TestCase(421L)]
+        [TestCase(401L)]
+        public void Settings_SayWhenADeleteIsAskedAgain_ThatIsNotAskedOverAndOver(long status)
+        {
+            // A sign-in's refusal, or an answer that was not the delete's own: asked over and over, it would only come back.
+            PendingDelete session = Session("sess-1");
+            session.LastStatus = status;
+            Assert.IsTrue(PendingWithdrawalStore.AskedLater(session));
+            StringAssert.EndsWith("The app asks again when you come back to it, when you sign in, or when it next starts.",
+                                  PendingWithdrawalStore.Describe(new[] { session }, Server));
+
+            PendingDelete scan = Scan("a.glb");
+            scan.LastStatus = 202;
+            Assert.IsFalse(PendingWithdrawalStore.AskedLater(scan));
+            StringAssert.EndsWith("The app asks again until the server confirms, also after a restart.",
+                                  PendingWithdrawalStore.Describe(new[] { scan }, Server), "this one is asked for all the while");
+            foreach (PendingDelete[] both in new[] { new[] { session, scan }, new[] { scan, session } })
+            {
+                StringAssert.EndsWith("The app asks again when you come back to it, when you sign in, or when it next starts.",
+                                      PendingWithdrawalStore.Describe(both, Server), "the other is not, and only then are both asked for");
+            }
+            foreach (PendingDelete delete in new[] { session, scan })
+            {
+                StringAssert.EndsWith("The app asks again once it is pointed at that server.",
+                                      PendingWithdrawalStore.Describe(new[] { delete }, Other), "the app points at another server");
+                StringAssert.EndsWith(delete == session ? "The app asks again once it is pointed at that server."
+                                          : "The app asks again until the server confirms, and after a restart once it is pointed at that server.",
+                                      PendingWithdrawalStore.Describe(new[] { delete }, Other, server => server == Server), "and still asks this one");
+            }
+        }
+
         [TestCase(null)]
         [TestCase("")]
         [TestCase("not json")]

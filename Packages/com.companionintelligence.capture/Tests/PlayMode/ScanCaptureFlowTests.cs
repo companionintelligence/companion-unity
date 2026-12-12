@@ -383,6 +383,8 @@ namespace Companion.Capture.Tests.PlayMode
             PendingFinalize pending = ScanCapture.Pending.Find(session);
             Assert.AreEqual(second, pending.GlbFilename, "the next launch names the new copy");
             CollectionAssert.AreEqual(new[] { first.StoredName }, pending.Replaced);
+            Assert.IsTrue(_capture.LastChangesWait);
+            Assert.IsFalse(_capture.LastFinalizeFailed, "the scan is finalized still");
 
             // Another change before that goes up with them, and then both older copies go.
             Assert.IsTrue(_capture.CanResave);
@@ -393,6 +395,7 @@ namespace Companion.Capture.Tests.PlayMode
             CollectionAssert.AreEqual(new[] { first.StoredName, second }, _server.DeletedScans);
             Assert.AreEqual(third, _capture.LastGlbFilename);
             Assert.IsFalse(_capture.LastFinalizeFailed);
+            Assert.IsFalse(_capture.LastChangesWait);
             Assert.IsNull(ScanCapture.Pending.Find(session));
         }
 
@@ -416,7 +419,7 @@ namespace Companion.Capture.Tests.PlayMode
             CollectionAssert.AreEqual(new[] { _server.Uploads[1].StoredName }, _server.DeletedScans, "so the new copy, which nothing names, goes");
             Assert.IsNull(ScanCapture.Pending.Find(session), "and the next launch has nothing to finalize");
             Assert.IsFalse(_capture.LastFinalizeFailed);
-            StringAssert.Contains("kept on this device", _capture.Status);
+            StringAssert.StartsWith("your changes are not saved yet, and the session could not be updated: ", _capture.Status, "nor kept on the device");
             Assert.IsTrue(_capture.CanResave, "and the changes can be sent again");
         }
 

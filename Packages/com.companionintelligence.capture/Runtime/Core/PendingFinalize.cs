@@ -18,7 +18,8 @@ namespace Companion.Capture
         Finalizing,
     }
 
-    /// One session the app opened on a Scan server and has not finalized: what a later launch needs to finalize it.
+    /// One session the app opened on a Scan server that a finalize is still to be sent for: it has not been finalized, or
+    /// the scan has changed since (Named). What a later launch needs to send it.
     public sealed class PendingFinalize
     {
         public string SessionId { get; set; }
@@ -31,8 +32,17 @@ namespace Companion.Capture
         /// a path (IScanModels). The app sends it before the finalize names it. Null when none is owed.
         public string ModelFile { get; set; }
         /// Copies of the scan on the server that a newer one replaced as the record's (GlbFilename): once a finalize naming
-        /// a newer one lands nothing names them, and they are deleted (TakeReplaced). Null when none.
+        /// a newer one lands nothing names them (TakeReplaced). Null when none.
         public List<string> Replaced { get; set; }
+        /// When the person made the last change to the finished scan that is recorded here (UTC); null before one, and when
+        /// that is not known. The copies it replaces are deleted only for a while after it (PendingFinalizeStore.MayReplace).
+        public DateTime? ChangedAtUtc { get; set; }
+        /// The copy of the scan the session names on the server since its last finalize, "" for none. Null while it has not
+        /// been finalized.
+        public string Named { get; set; }
+        /// True when the session names a copy of the scan already, so that what waits here is a change to it. One finalized
+        /// with no copy waits for the scan itself, as one not finalized does.
+        public bool HasChanges => !string.IsNullOrEmpty(Named);
         public int? DetectionCount { get; set; }
         public int? PoseCount { get; set; }
         /// When the session's state was last written (UTC).
@@ -45,6 +55,11 @@ namespace Companion.Capture
 
         /// The finalize body, as ScanCapture sends it.
         public string FinalizeJson => ScanServer.FinalizeJson(GlbFilename, DetectionCount, PoseCount);
+
+        /// True when a finalize would only repeat the session's last one: it names this copy already, and nothing of the
+        /// scan waits on the device. A finished scan whose changed copy is given up is left so.
+        public bool NothingLeft =>
+            Named != null && Named == (GlbFilename ?? "") && string.IsNullOrEmpty(ModelFile) && QueuedFrames == 0;
     }
 
     /// What one answer to a finalize means for a pending session.
@@ -57,18 +72,20 @@ namespace Companion.Capture
         Gone,
         /// The server refuses the request itself (any other 4xx of its own): sending it again cannot help.
         Refused,
-        /// The server answered that the finalize failed for now (a 5xx, 408 or 429): it may go through later. Each one
-        /// uses up a try (PendingFinalizeStore.MaxAttempts).
+        /// The server itself answered that the finalize failed for now (a 5xx, 408 or 429 of its own): it may go through
+        /// later. Each one uses up a try (PendingFinalizeStore.MaxAttempts).
         TryAgain,
         /// The finalize was not judged: no answer (the server not reached: offline, or away from its network), a sign-in
-        /// it needs (401, 403), or an answer that is not the server's own (ScanServer.IsFinalizedRecord, IsOwnRefusal), as
-        /// something else at its address gives. Kept as it is, without using up a try, until it is MaxAgeDays old.
+        /// it needs (401, 403), or an answer that is not the server's own (ScanServer.IsFinalizedRecord, HasError), as
+        /// something else at its address gives, or its web front while the server itself is down. Kept as it is, without
+        /// using up a try, until it is MaxAgeDays old.
         Waiting,
     }
 
-    /// The sessions the app opened and has not finalized, kept as one JSON text in the settings store (PlayerPrefs on a
-    /// device, through ScanCapture). A scan the app could not finalize (suspended, ended by the system, offline) is
-    /// finalized at the next launch. The text is read and written whole at each call, so the store keeps no copy of it.
+    /// The sessions the app opened and has not finalized, and those whose scan has changed since, kept as one JSON text in
+    /// the settings store (PlayerPrefs on a device, through ScanCapture). A scan the app could not finalize (suspended,
+    /// ended by the system, offline) is finalized at the next launch. The text is read and written whole at each call, so
+    /// the store keeps no copy of it.
     public sealed class PendingFinalizeStore
     {
         /// The most sessions kept: past it, the one written longest ago with nothing waiting on the device (no model, no
@@ -80,6 +97,10 @@ namespace Companion.Capture
         /// Days after its last write that a session is given up; one that still owes its model gives up the model alone,
         /// and has this long again (Prune). A session held back from its server does not age (Defer).
         public const int MaxAgeDays = 14;
+        /// Minutes after the person's last change in which the copies it replaces are deleted from the server. A change can
+        /// wait for days, and deleting a scan there also deletes what was done with it since: where it was placed, what was
+        /// written about it. The server does not say whether anything was. So later than this, the earlier copy stays.
+        public const int ReplaceMinutes = 10;
 
         private readonly Func<string> _read;
         private readonly Action<string> _write;
@@ -126,31 +147,46 @@ namespace Companion.Capture
             return true;
         }
 
-        /// Forgets <paramref name="sessionId"/> on <paramref name="server"/> once a finalize of it has landed there, unless
-        /// its record owes a model: a copy kept while the finalize was on its way is still to be sent. True when forgotten.
-        public bool Finalized(string sessionId, string server)
+        /// Forgets <paramref name="sessionId"/> on <paramref name="server"/> once a finalize of it naming
+        /// <paramref name="named"/> (null for no copy) has landed there, unless its record owes a model: a copy kept while the
+        /// finalize was on its way is still to be sent, and the record notes what the session names now. True when forgotten.
+        public bool Finalized(string sessionId, string server, string named)
         {
             List<PendingFinalize> scans = All();
-            if (scans.RemoveAll(s => s.SessionId == sessionId && s.Server == server && string.IsNullOrEmpty(s.ModelFile)) == 0) return false;
+            PendingFinalize scan = scans.Find(s => s.SessionId == sessionId && s.Server == server);
+            if (scan == null) return false;
+            bool forget = string.IsNullOrEmpty(scan.ModelFile);
+            if (forget) scans.Remove(scan);
+            else scan.Named = named ?? "";
             Write(scans);
-            return true;
+            return forget;
         }
 
         /// The copies a finalize of <paramref name="sessionId"/> on <paramref name="server"/> naming <paramref name="named"/>
-        /// has replaced (PendingFinalize.Replaced), which the record forgets: they are the caller's to delete. None when the
-        /// finalize named no copy. Read before Finalized forgets the session.
-        public List<string> TakeReplaced(string sessionId, string server, string named)
+        /// has replaced (PendingFinalize.Replaced), which the record forgets. None when the finalize named no copy. They are
+        /// the caller's to delete while MayReplace says so of <paramref name="changedAtUtc"/>, the time of the person's last
+        /// change to the scan (null when nothing says), and stay on the server otherwise. Read before Finalized forgets the
+        /// session.
+        public List<string> TakeReplaced(string sessionId, string server, string named, out DateTime? changedAtUtc)
         {
+            changedAtUtc = null;
             var taken = new List<string>();
             if (string.IsNullOrEmpty(named)) return taken;
             List<PendingFinalize> scans = All();
             PendingFinalize scan = scans.Find(s => s.SessionId == sessionId && s.Server == server);
             if (scan?.Replaced == null) return taken;
             taken = scan.Replaced.FindAll(n => n != named && n != scan.GlbFilename);
+            changedAtUtc = scan.ChangedAtUtc;
             scan.Replaced = null;
             Write(scans);
             return taken;
         }
+
+        /// Whether the copies a change replaces may still be deleted at <paramref name="utcNow"/>: it was made no more than
+        /// ReplaceMinutes from then, either way (a clock set back since says as little as a long wait). Not when nothing says
+        /// when it was made (null).
+        public static bool MayReplace(DateTime? changedAtUtc, DateTime utcNow) =>
+            changedAtUtc is DateTime changed && (utcNow - changed).Duration() <= TimeSpan.FromMinutes(ReplaceMinutes);
 
         /// Notes that <paramref name="queued"/> keyframes of <paramref name="sessionId"/> on <paramref name="server"/> wait on
         /// the device. A change counts as a write of the session's state (SavedAtUtc moves to <paramref name="utcNow"/>), so
@@ -191,19 +227,20 @@ namespace Companion.Capture
             PendingFinalize scan = scans.Find(s => s.SessionId == sessionId);
             if (scan == null || string.IsNullOrEmpty(scan.ModelFile)) return false;
             if (scan.Attempts + 1 < MaxAttempts) scan.Attempts++;
-            else Release(scan, utcNow);
+            else Release(scans, scan, utcNow);
             Write(scans);
             return !string.IsNullOrEmpty(scan.ModelFile);
         }
 
         /// Gives up the model <paramref name="sessionId"/> owes. The session is kept, to be finalized without it (naming
-        /// the earlier copy it had, if any), with a fresh count of tries and date. False when it owes none.
+        /// the earlier copy it had, if any), with a fresh count of tries and date. One the server has finalized already,
+        /// naming that copy, has nothing left to do and is forgotten. False when it owes none.
         public bool ForgetModel(string sessionId, DateTime utcNow)
         {
             List<PendingFinalize> scans = All();
             PendingFinalize scan = scans.Find(s => s.SessionId == sessionId);
             if (scan == null || string.IsNullOrEmpty(scan.ModelFile)) return false;
-            Release(scan, utcNow);
+            Release(scans, scan, utcNow);
             Write(scans);
             return true;
         }
@@ -236,7 +273,7 @@ namespace Companion.Capture
             foreach (PendingFinalize scan in dropped.FindAll(s => !string.IsNullOrEmpty(s.ModelFile)))
             {
                 dropped.Remove(scan);
-                Release(scan, utcNow);
+                Release(scans, scan, utcNow);
                 modelsGivenUp?.Add(scan);
             }
             scans.RemoveAll(dropped.Contains);
@@ -244,29 +281,39 @@ namespace Companion.Capture
             return dropped;
         }
 
-        private static void Release(PendingFinalize scan, DateTime utcNow)
+        /// Gives up the model <paramref name="scan"/>, one of <paramref name="scans"/>, owes (ForgetModel). How many objects an
+        /// earlier copy it still names has is not known here: the count was that model's. The poses are the walk's, the same
+        /// for each copy.
+        private static void Release(List<PendingFinalize> scans, PendingFinalize scan, DateTime utcNow)
         {
+            if (!string.IsNullOrEmpty(scan.GlbFilename)) scan.DetectionCount = null;
+            // Nor when the change in that copy was made: the time was that model's change's (MayReplace).
+            scan.ChangedAtUtc = null;
             scan.ModelFile = null;
             scan.Attempts = 0;
             scan.SavedAtUtc = utcNow;
+            if (scan.NothingLeft) scans.Remove(scan);
         }
 
-        /// What an answer means for a finalize, or for the send of an owed model, read from its success
-        /// (ScanServerClient.FinalizeSession's, which only the session's own record is), its status and its
-        /// <paramref name="body"/>: the server's own "Session not found" is Gone and its other refusals are Refused; a 5xx,
-        /// 408 and 429 are tried again; and what did not judge the request is Waiting: no answer (status 0), a sign-in (401,
-        /// 403), and any other answer that is not the server's own. ScanCapture retries at every launch (Configure), on
-        /// another server (SetClient) and at a sign-in (RetryPendingNow, which the Scan app calls), so only an answer that
-        /// the finalize failed may use up a try: a phone opened ten times away from the server's network, where something
-        /// else may have the address, must not give its scan up.
+        /// What an answer means for a finalize, read from its success (ScanServerClient.FinalizeSession's, which only the
+        /// session's own record is), its status and its <paramref name="body"/>: the server's own "Session not found" is Gone
+        /// and its other refusals are Refused; a 5xx, 408 and 429 of its own are tried again; and what did not judge the
+        /// request is Waiting: no answer (status 0), a sign-in (401, 403), and any answer that is not the server's own.
+        /// ScanCapture retries at every launch (Configure), on another server (SetClient) and at a sign-in (RetryPendingNow,
+        /// which the Scan app calls), so only the server's own word that the finalize failed may use up a try: a phone
+        /// opened ten times away from the server's network, where something else may have the address, or while the server
+        /// is down behind its web front, must not give its scan up.
         public static PendingVerdict Verdict(bool ok, long status, string body)
         {
             if (ok) return PendingVerdict.Done;
             if (status == 401 || status == 403) return PendingVerdict.Waiting;
-            if (status >= 500 || status == 408 || status == 429) return PendingVerdict.TryAgain;
+            if (FailedForNow(status)) return ScanServer.HasError(body) ? PendingVerdict.TryAgain : PendingVerdict.Waiting;
             if (ScanServer.IsSessionNotFound(status, body)) return PendingVerdict.Gone;
             return ScanServer.IsOwnRefusal(status, body) ? PendingVerdict.Refused : PendingVerdict.Waiting;
         }
+
+        /// Whether <paramref name="status"/> says that a request failed for now and may go through later: a 5xx, 408 or 429.
+        public static bool FailedForNow(long status) => status >= 500 || status == 408 || status == 429;
 
         private void Write(List<PendingFinalize> scans) => _write(scans.Count == 0 ? "" : ToJson(scans));
 
@@ -307,6 +354,16 @@ namespace Companion.Capture
                     }
                     sb.Append(']');
                 }
+                if (scan.ChangedAtUtc.HasValue)
+                {
+                    sb.Append(",\"changedAt\":");
+                    JsonText.AppendString(sb, Utc(scan.ChangedAtUtc.Value).ToString("o", CultureInfo.InvariantCulture));
+                }
+                if (scan.Named != null)
+                {
+                    sb.Append(",\"named\":");
+                    JsonText.AppendString(sb, scan.Named);
+                }
                 if (scan.DetectionCount.HasValue) sb.Append(",\"detectionCount\":").Append(scan.DetectionCount.Value.ToString(CultureInfo.InvariantCulture));
                 if (scan.PoseCount.HasValue) sb.Append(",\"poseCount\":").Append(scan.PoseCount.Value.ToString(CultureInfo.InvariantCulture));
                 sb.Append(",\"savedAt\":");
@@ -331,6 +388,8 @@ namespace Companion.Capture
                 string sessionId = Text(entry, "sessionId");
                 string server = Text(entry, "server");
                 if (string.IsNullOrEmpty(sessionId) || string.IsNullOrEmpty(server)) continue;
+                string changed = Text(entry, "changedAt");
+                string named = Text(entry, "named");
                 scans.RemoveAll(s => s.SessionId == sessionId);
                 scans.Add(new PendingFinalize
                 {
@@ -340,6 +399,8 @@ namespace Companion.Capture
                     GlbFilename = Text(entry, "glbFilename"),
                     ModelFile = ModelName(Text(entry, "model")),
                     Replaced = ModelNames(entry, "replaced"),
+                    ChangedAtUtc = changed != null ? When(changed) : (DateTime?)null,
+                    Named = named == "" ? named : ModelName(named),
                     DetectionCount = Count(entry, "detectionCount"),
                     PoseCount = Count(entry, "poseCount"),
                     SavedAtUtc = When(Text(entry, "savedAt")),
@@ -400,7 +461,8 @@ namespace Companion.Capture
             return (int)number;
         }
 
-        /// A savedAt time; DateTime.MinValue when it is missing or unreadable, so the next Prune gives the session up.
+        /// A savedAt or changedAt time; DateTime.MinValue when it is missing or unreadable, so the next Prune gives the
+        /// session up, or an earlier copy stays (MayReplace).
         private static DateTime When(string text) =>
             text != null && DateTime.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out DateTime at)
                 ? at

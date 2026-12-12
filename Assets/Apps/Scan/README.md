@@ -336,8 +336,8 @@ take the model (too large or refused; at Stop the badge says NOT SAVED),
 when the server no longer has the session, or when eight newer scans wait to be sent too. Age alone ends nothing: what
 waits is tried first, however old, and one error of the Scan server's own never ends it. After 90 days a try that gets
 no answer ends it, and so does a web front that says the server is down. A missing sign-in never ends it. What waits
-for a server that Settings no longer name cannot be tried, and is given up after 90 days. What is given up is said on
-the status line, and on the Settings page, until the next scan starts. Any other answer that is not
+for a server that Settings no longer name cannot be tried, and is given up after 90 days. What a retry gives up is
+said on the status line, and on the Settings page, until the next scan starts. Any other answer that is not
 the Scan server's own (a network's sign-in page, another machine that has its address now) is none of these: what waits
 goes on waiting. A proxy in front of a Scan server that answers is the exception: its 413 gives up the model, or a
 camera frame that waits, and its 5xx counts as one of the model's tries. Withdrawing the scan removes its

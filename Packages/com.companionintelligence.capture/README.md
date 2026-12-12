@@ -324,10 +324,10 @@ a device that sends none is told that nothing is sent.
     record given up takes the keyframes it kept on the device with it. One still owing its model gives up the model
     alone, and has as long again to be finalized without it, unless its session names the copy it had already: then
     nothing is left to do. While its keyframes wait, the model is not sent again, as they go first; it is still the
-    first to go, and they have their days and tries again after it. The status says what is given up, and how many kept
-    keyframes of an earlier scan were refused or unreadable, and goes on saying it, before what follows, until the next
-    Start; what is given up while a scan runs is said once it has ended. The Scan app says it beside its own notices too
-    (`GivenUp`). At most 8 records are kept: past that,
+    first to go, and they have their days and tries again after it. The status says what a retry gives up, and how many
+    kept keyframes of an earlier scan were refused or unreadable, and goes on saying it, before what follows, until the
+    next Start (a refusal of Start itself comes first); what is given up while a scan runs is said once it has ended.
+    The Scan app says it beside its own notices too (`GivenUp`). At most 8 records are kept: past that,
     the oldest with nothing waiting on the device goes first, or the oldest of all when something waits for each.
     Tests: `PendingFinalizeTests`, in
     `ScanCaptureQueueTests` the `AScanThatWaited…` and `AScanTheServerFails…` ones, `AScanGivenUpAtItsTenthTry_…`,

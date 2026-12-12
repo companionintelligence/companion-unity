@@ -668,21 +668,29 @@ namespace Companion.Capture.Tests.PlayMode
         }
 
         [UnityTest]
-        public IEnumerator AModelGivenUpBesideAScan_IsCountedAsAModel_NotAsAScan()
+        public IEnumerator AModelGivenUpBesideAScan_IsCountedAsAModel_NotAsAScan([Values(1, 2)] int models)
         {
             UnityEngine.Object.DestroyImmediate(_capture.gameObject);
             string gone = LeftWaiting(0, PendingFinalizeStore.MaxUnansweredDays + 1, server: LeftBehind);
-            string stays = _server.PlantSession();
-            ScanCapture.Pending.Put(new PendingFinalize
+            var stays = new List<string>();
+            for (int i = 0; i < models; i++)
             {
-                SessionId = stays, Server = LeftBehind, Stage = PendingStage.Finalizing, ModelFile = "scan.glb",
-                SavedAtUtc = DateTime.UtcNow.AddDays(-PendingFinalizeStore.MaxUnansweredDays - 1),
-            });
+                stays.Add(_server.PlantSession());
+                ScanCapture.Pending.Put(new PendingFinalize
+                {
+                    SessionId = stays[i], Server = LeftBehind, Stage = PendingStage.Finalizing, ModelFile = "scan.glb",
+                    SavedAtUtc = DateTime.UtcNow.AddDays(-PendingFinalizeStore.MaxUnansweredDays - 1),
+                });
+            }
 
             ScanCapture next = NewCapture(ClientFor(_server));
             yield return Until(() => ScanCapture.Pending.Find(gone) == null, 20f, "the launch to give them up");
-            Assert.AreEqual(GivenUp(gone) + "; the model of 1 more scan is given up too", next.Status);
-            Assert.IsNull(ScanCapture.Pending.Find(stays).ModelFile, "its finalize goes on its server");
+            Assert.AreEqual(GivenUp(gone) + (models == 1 ? "; the model of 1 more scan is given up too"
+                                                         : "; the models of 2 more scans are given up too"), next.Status);
+            foreach (string session in stays)
+            {
+                Assert.IsNull(ScanCapture.Pending.Find(session).ModelFile, "its finalize goes on its server");
+            }
         }
 
         [UnityTest]
@@ -705,9 +713,15 @@ namespace Companion.Capture.Tests.PlayMode
         {
             yield return Recording();
             string session = LeftWaiting(2, PendingFinalizeStore.MaxUnansweredDays + 1, server: LeftBehind);
+            string recording = _capture.Status;
             _capture.RetryPendingNow(); // a sign-in, which brings the pass that gives it up
             yield return Until(() => ScanCapture.Pending.Find(session) == null, 20f, "it to be given up");
-            StringAssert.DoesNotContain("given up", _capture.Status, "the recording's own status stays");
+            Assert.AreEqual(recording, _capture.Status, "the recording's own status stays");
+
+            // A line written while it records goes without what was given up too.
+            _server.FailNextKeyframes(UploadPolicy.Attempts);
+            yield return WalkUntil(() => _capture.Status != recording, 30f, "a keyframe that fails");
+            StringAssert.StartsWith("keyframe ", _capture.Status);
 
             _capture.StopScan();
             yield return Until(() => _capture.CurrentPhase == ScanCapture.Phase.Idle, 40f, "the scan to be stopped");
@@ -759,6 +773,169 @@ namespace Companion.Capture.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator AScanGivenUpAtItsFinalize_AfterTheLastScansFinalizeFailed_IsSaidBeforeThat(
+            [Values("out of tries", "refused", "gone")] string why)
+        {
+            yield return Recording();
+            _server.FailNextFinalizes(1);
+            _capture.StopScan();
+            yield return Until(() => _capture.CurrentPhase == ScanCapture.Phase.Idle && _capture.LastFinalizeFailed, 20f,
+                               "the finalize to fail");
+            string failed = _capture.Status;
+
+            string session = why == "gone" ? "sess-gone"
+                             : LeftWaiting(0, 1, why == "refused" ? 0 : PendingFinalizeStore.MaxAttempts - 1);
+            if (why == "gone")
+            {
+                ScanCapture.Pending.Put(new PendingFinalize
+                {
+                    SessionId = session, Server = ClientFor(_server).Address, Stage = PendingStage.Finalizing, SavedAtUtc = DateTime.UtcNow,
+                });
+            }
+            else if (why == "refused")
+            {
+                _server.AnswerAs(new MockScanServer.Stranger(400, "{\"error\":\"bad finalize\"}", "application/json"),
+                                 call => call == "POST /sessions/" + session + "/finalize");
+            }
+            else _server.FailNextFinalizes(1);
+            _capture.RetryPendingNow();
+            yield return Until(() => ScanCapture.Pending.Find(session) == null, 20f, "it to be given up");
+            if (why == "out of tries") Assert.AreEqual(GivenUp(session) + "; " + failed, _capture.Status);
+            else
+            {
+                StringAssert.StartsWith("a scan from last time (session " + session + ") could not be finalized: " +
+                                        (why == "gone" ? "the session is no longer on the server; " : "HTTP 400"), _capture.Status);
+                StringAssert.EndsWith((why == "gone" ? "; " : "; given up; ") + failed, _capture.Status);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator AScanGivenUpAtItsFinalize_StaysSaid_WhenTheNextOneIsFinalized([Values("refused", "gone")] string why)
+        {
+            // Its line was replaced by the next record's at once, and no line or page had it after that.
+            UnityEngine.Object.DestroyImmediate(_capture.gameObject);
+            string given = why == "gone" ? "sess-gone" : LeftWaiting(0, 1);
+            if (why == "gone")
+            {
+                ScanCapture.Pending.Put(new PendingFinalize
+                {
+                    SessionId = given, Server = ClientFor(_server).Address, Stage = PendingStage.Finalizing, SavedAtUtc = DateTime.UtcNow,
+                });
+            }
+            else
+            {
+                _server.AnswerAs(new MockScanServer.Stranger(400, "{\"error\":\"bad finalize\"}", "application/json"),
+                                 call => call == "POST /sessions/" + given + "/finalize");
+            }
+            string sent = LeftWaiting(0, 1);
+
+            ScanCapture next = NewCapture(ClientFor(_server));
+            var said = new List<string>();
+            next.Changed += () => said.Add(next.Status);
+            yield return Until(() => ScanCapture.Pending.All().Count == 0, 20f, "one given up and the other finalized");
+            string given1 = "a scan from last time (session " + given + ") could not be finalized: " +
+                            (why == "gone" ? "the session is no longer on the server" : "HTTP 400");
+            Assert.IsEmpty(said.FindAll(t => t.IndexOf(given1, StringComparison.Ordinal) != t.LastIndexOf(given1, StringComparison.Ordinal)),
+                           "no line says it twice");
+            string then = "; a scan from last time is finalized now: session " + sent;
+            StringAssert.StartsWith(given1, next.Status);
+            StringAssert.EndsWith((why == "gone" ? "" : "; given up") + then, next.Status);
+            StringAssert.StartsWith(given1, next.GivenUp);
+        }
+
+        [UnityTest]
+        public IEnumerator WhatWasGivenUp_IsNotSaidAfterTheNextStart()
+        {
+            UnityEngine.Object.DestroyImmediate(_capture.gameObject);
+            string session = LeftWaiting(2, PendingFinalizeStore.MaxUnansweredDays + 1, server: LeftBehind);
+            _capture = NewCapture(ClientFor(_server));
+            yield return Until(() => ScanCapture.Pending.Find(session) == null, 20f, "it to be given up");
+            StringAssert.StartsWith(GivenUp(session), _capture.Status);
+
+            yield return Recording();
+            _capture.StopScan();
+            yield return Until(() => _capture.CurrentPhase == ScanCapture.Phase.Idle, 40f, "the scan to be stopped");
+            Assert.IsEmpty(_capture.GivenUp);
+            StringAssert.StartsWith("finalized: session ", _capture.Status);
+        }
+
+        [UnityTest]
+        public IEnumerator ARefusalOfStart_ComesBeforeWhatWasGivenUp([Values("an earlier scan lands", "a start is ending")] string why)
+        {
+            // It followed the give-up line, past what a phone's dock shows: Start seemed to do nothing.
+            yield return Recording();
+            string refusal, session;
+            if (why == "an earlier scan lands")
+            {
+                yield return LoseTheServer(2);
+                yield return StopOffline();
+                session = LeftWaiting(0, PendingFinalizeStore.MaxUnansweredDays + 1, server: LeftBehind);
+                _capture.RetryPendingNow();
+                yield return Until(() => ScanCapture.Pending.Find(session) == null, 20f, "it to be given up");
+                HoldAfterTheNextKeptKeyframe();
+                _server.Offline = false;
+                _capture.PauseForTests(true);
+                _capture.PauseForTests(false);
+                yield return Until(() => _server.HeldKeyframes >= 1, 10f, "a kept keyframe landed, and the next on its way");
+                refusal = "an earlier scan is still being sent to the server (";
+            }
+            else
+            {
+                _capture.StopScan();
+                yield return Until(() => _capture.CurrentPhase == ScanCapture.Phase.Idle, 40f, "the scan to be stopped");
+                _server.HoldSessions = true;
+                _capture.StartScan();
+                yield return Until(() => _server.HeldSessions >= 1, 10f, "the session to be asked for");
+                session = LeftWaiting(0, PendingFinalizeStore.MaxUnansweredDays + 1, server: LeftBehind);
+                _capture.RetryPendingNow();
+                yield return Until(() => ScanCapture.Pending.Find(session) == null, 20f, "it to be given up");
+                _capture.WithdrawConsent(); // which only calls off the new scan
+                refusal = "the cancelled start is still ending; try again in a moment; ";
+            }
+
+            _capture.StartScan();
+            StringAssert.StartsWith(refusal, _capture.Status);
+            StringAssert.EndsWith("; " + GivenUp(session), _capture.Status);
+            _server.HoldSessions = false;
+            _server.HoldKeyframes = false;
+        }
+
+        [UnityTest]
+        public IEnumerator KeyframesOfTwoEarlierScansTheServerRefuses_AreCounted()
+        {
+            UnityEngine.Object.DestroyImmediate(_capture.gameObject);
+            string first = LeftWaiting(1, 1);
+            string second = LeftWaiting(1, 1);
+            _server.AnswerAs(new MockScanServer.Stranger(400, "{\"error\":\"not a JPEG\"}", "application/json"),
+                             call => call == "POST /sessions/" + first + "/keyframes" || call == "POST /sessions/" + second + "/keyframes");
+
+            ScanCapture next = NewCapture(ClientFor(_server));
+            yield return Until(() => ScanCapture.Pending.All().Count == 0, 20f, "the launch to finalize both");
+            Assert.AreEqual("2 keyframes of 2 scans from last time could not be sent; a scan from last time is finalized now: session " + second,
+                            next.Status);
+        }
+
+        [UnityTest]
+        public IEnumerator LostKeyframes_AfterTheLastScansFinalizeFailed_AreSaidBeforeThat()
+        {
+            yield return Recording();
+            _server.FailNextFinalizes(1);
+            _capture.StopScan();
+            yield return Until(() => _capture.CurrentPhase == ScanCapture.Phase.Idle && _capture.LastFinalizeFailed, 20f,
+                               "the finalize to fail");
+            string failed = _capture.Status;
+
+            string session = LeftWaiting(2, 1);
+            string upload = "POST /sessions/" + session + "/keyframes";
+            int asked = 0;
+            _server.AnswerAs(new MockScanServer.Stranger(400, "{\"error\":\"not a JPEG\"}", "application/json"),
+                             call => call == upload && ++asked == 1);
+            _capture.RetryPendingNow();
+            yield return Until(() => ScanCapture.Pending.Find(session) == null, 20f, "the rest to go up, and the finalize");
+            Assert.AreEqual("1 keyframe of a scan from last time (session " + session + ") could not be sent; " + failed, _capture.Status);
+        }
+
+        [UnityTest]
         public IEnumerator AKeyframeOfAnEarlierScanTheServerRefuses_IsSaid()
         {
             // It was deleted with a line in the log only.
@@ -806,6 +983,23 @@ namespace Companion.Capture.Tests.PlayMode
 
             NewCapture(ClientFor(_server));
             yield return Until(() => ScanCapture.Pending.Find(session)?.ModelFile == null, 20f, "the model to be given up");
+        }
+
+        [UnityTest]
+        public IEnumerator AModelGivenUpForAWebFrontsAnswerToItsKeyframes_IsNotSaidToHaveHadATry()
+        {
+            // The log said "its last try got HTTP 502" of a model that had not been asked about or sent.
+            UnityEngine.Object.DestroyImmediate(_capture.gameObject);
+            string session = LeftWaiting(2, PendingFinalizeStore.MaxUnansweredDays + 1);
+            PendingFinalize record = ScanCapture.Pending.Find(session);
+            record.ModelFile = "scan.glb";
+            ScanCapture.Pending.Put(record);
+            _server.AnswerAs(MockScanServer.WebFront, call => call == "POST /sessions/" + session + "/keyframes");
+            LogAssert.Expect(LogType.Warning, new Regex("gave up sending the model of session " + session +
+                                                        " .*last try of its waiting keyframes got HTTP 502.*without a try of its own"));
+
+            NewCapture(ClientFor(_server));
+            yield return Until(() => ScanCapture.Pending.Find(session)?.ModelFile == null, 30f, "the model to be given up");
         }
 
         [UnityTest]

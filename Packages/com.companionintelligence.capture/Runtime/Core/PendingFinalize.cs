@@ -92,15 +92,17 @@ namespace Companion.Capture
         /// keyframes) is dropped; the one written longest ago, when each of the others has something waiting.
         public const int MaxScans = 8;
         /// Finalizes the server may fail (TryAgain) before a session is given up. Launches away from the server, or before
-        /// a sign-in, use up none. As many failed sends of an owed model give up the model alone (SettleModel).
+        /// a sign-in, use up none. As many failed sends of an owed model give up the model alone (SettleModel), and as many
+        /// runs of the app in which the server fails its waiting keyframes, past MaxAgeDays, give it up (SettleKeyframes).
         public const int MaxAttempts = 10;
-        /// Days after its last write that a session has one try left: the next failure the server itself reports of it
-        /// gives it up (GiveUpAfterTry). Age alone gives nothing up, so what waits is sent first.
+        /// Days after its last write from which a failed send of a session's waiting keyframes uses up a try
+        /// (SettleKeyframes), as a failed finalize does at any age. Before that it costs nothing. Neither age alone nor one
+        /// failure of the server's gives anything up, so what waits is sent, and sent again.
         public const int MaxAgeDays = 14;
-        /// Days after its last write that a session is given up even so, when its server is not reached: a try gets no
-        /// answer, or a web front says the server is not there (GiveUpAfterTry), or it is on a server the app does not point
-        /// at, which cannot be tried (Prune). What waits takes room from new scans (KeyframeQueue), so it does not wait for
-        /// ever. A session held back from its server does not age (Defer).
+        /// Days after its last write past which a session is given up when its server is not reached: a try gets no answer,
+        /// or a web front says the server is not there (GiveUpAfterTry), or it is on a server the app does not point at,
+        /// which cannot be tried (Prune). The server's own failure is not that: it uses up a try. What waits takes room from
+        /// new scans (KeyframeQueue), so it does not wait for ever. A session held back from its server does not age (Defer).
         public const int MaxUnansweredDays = 90;
         /// Minutes after the person's last change in which the copies it replaces are deleted from the server. A change can
         /// wait for days, and deleting a scan there also deletes what was done with it since: where it was placed, what was
@@ -195,7 +197,9 @@ namespace Companion.Capture
 
         /// Notes that <paramref name="queued"/> keyframes of <paramref name="sessionId"/> on <paramref name="server"/> wait on
         /// the device. A change counts as a write of the session's state (SavedAtUtc moves to <paramref name="utcNow"/>), so
-        /// a session whose keyframes still go up is not given up for its age. False when the session is not pending.
+        /// a session whose keyframes still go up is not given up for its age. When fewer wait than before, they are getting
+        /// somewhere, and the count of failed tries starts again: the finalize and the model have all of theirs after them.
+        /// False when the session is not pending.
         public bool SetQueued(string sessionId, string server, int queued, DateTime utcNow)
         {
             List<PendingFinalize> scans = All();
@@ -203,6 +207,7 @@ namespace Companion.Capture
             if (scan == null) return false;
             queued = Math.Max(0, queued);
             if (scan.QueuedFrames == queued) return true;
+            if (queued < scan.QueuedFrames) scan.Attempts = 0;
             scan.QueuedFrames = queued;
             scan.SavedAtUtc = utcNow;
             Write(scans);
@@ -235,6 +240,26 @@ namespace Companion.Capture
             else Release(scans, scan, utcNow);
             Write(scans);
             return !string.IsNullOrEmpty(scan.ModelFile);
+        }
+
+        /// Records that the server failed (TryAgain, from <paramref name="ok"/>, <paramref name="status"/> and
+        /// <paramref name="body"/> as Verdict reads them) to take the keyframes <paramref name="sessionId"/> has waiting.
+        /// Past MaxAgeDays that uses up a try, and the MaxAttempts-th (<paramref name="last"/>) gives the session up: the
+        /// model alone while it owes one, as Prune does, else the session. The caller counts at most one of a session's
+        /// failures in each run of the app, as an idle capture tries again every few seconds. True when a try was used up.
+        public bool SettleKeyframes(string sessionId, bool ok, long status, string body, DateTime utcNow, out bool last)
+        {
+            last = false;
+            if (Verdict(ok, status, body) != PendingVerdict.TryAgain) return false;
+            List<PendingFinalize> scans = All();
+            PendingFinalize scan = scans.Find(s => s.SessionId == sessionId);
+            if (scan == null || (utcNow - scan.SavedAtUtc).TotalDays <= MaxAgeDays) return false;
+            last = scan.Attempts + 1 >= MaxAttempts;
+            if (!last) scan.Attempts++;
+            else if (!string.IsNullOrEmpty(scan.ModelFile)) Release(scans, scan, utcNow);
+            else scans.Remove(scan);
+            Write(scans);
+            return true;
         }
 
         /// Gives up the model <paramref name="sessionId"/> owes. The session is kept, to be finalized without it (naming
@@ -289,28 +314,23 @@ namespace Companion.Capture
             return dropped;
         }
 
-        /// Gives up for its age what <paramref name="sessionId"/> still has to send, after a try of it that did not get
-        /// through, from the answer that stopped it (<paramref name="ok"/>, <paramref name="status"/> and
-        /// <paramref name="body"/>, as Verdict reads them). Past MaxAgeDays, the server's own failure of the try
-        /// (PendingVerdict.TryAgain) ends it: that was the one try it had left. Past MaxUnansweredDays, so does no answer,
-        /// and a 5xx, 408 or 429 in words not the server's (its web front, while the server is down). Nothing else that
-        /// something in its place answers does, such as a network's sign-in page (200, or its 511), nor a sign-in the server
-        /// needs (401, 403), which the person can give. A session that owes its model gives up the model alone, as Prune
-        /// does, but not before MaxUnansweredDays while its keyframes wait: the model goes only after them, so it has had no
-        /// try. True when something was given up.
+        /// Gives up for its age what <paramref name="sessionId"/> still has to send, after a try of it that did not reach its
+        /// server, from the answer that stopped it (<paramref name="ok"/>, <paramref name="status"/> and
+        /// <paramref name="body"/>, as Verdict reads them). Past MaxUnansweredDays, no answer ends it, and so does a 5xx, 408
+        /// or 429 in words not the server's (its web front, while the server is down). The server's own failure does not: it
+        /// uses up a try (Settle, SettleModel, SettleKeyframes). Nor does anything else that something in its place answers,
+        /// such as a network's sign-in page (200, or its 511), nor a sign-in the server needs (401, 403), which the person can
+        /// give. A session that owes its model gives up the model alone, as Prune does. True when something was given up.
         public bool GiveUpAfterTry(string sessionId, bool ok, long status, string body, DateTime utcNow)
         {
+            // No answer, or a web front's word that the server is not there. A 511 is a network asking to be signed in to.
+            bool unreached = (status == 0 || (FailedForNow(status) && status != 511)) &&
+                             Verdict(ok, status, body) == PendingVerdict.Waiting;
+            if (!unreached) return false;
             List<PendingFinalize> scans = All();
             PendingFinalize scan = scans.Find(s => s.SessionId == sessionId);
-            if (scan == null || ok) return false;
-            double days = (utcNow - scan.SavedAtUtc).TotalDays;
-            bool failed = Verdict(false, status, body) == PendingVerdict.TryAgain;
-            // No answer, or a web front's word that the server is not there. A 511 is a network asking to be signed in to.
-            bool unreached = status == 0 || (FailedForNow(status) && status != 511);
-            if (!(failed && days > MaxAgeDays) && !(unreached && days > MaxUnansweredDays)) return false;
-            bool owes = !string.IsNullOrEmpty(scan.ModelFile);
-            if (owes && scan.QueuedFrames > 0 && days <= MaxUnansweredDays) return false;
-            if (owes) Release(scans, scan, utcNow);
+            if (scan == null || (utcNow - scan.SavedAtUtc).TotalDays <= MaxUnansweredDays) return false;
+            if (!string.IsNullOrEmpty(scan.ModelFile)) Release(scans, scan, utcNow);
             else scans.Remove(scan);
             Write(scans);
             return true;
@@ -335,9 +355,9 @@ namespace Companion.Capture
         /// and its other refusals are Refused; a 5xx, 408 and 429 of its own are tried again; and what did not judge the
         /// request is Waiting: no answer (status 0), a sign-in (401, 403), and any answer that is not the server's own.
         /// ScanCapture retries at every launch (Configure), on another server (SetClient) and at a sign-in (RetryPendingNow,
-        /// which the Scan app calls), so only the server's own word that the finalize failed may use up a try, or end a
-        /// session past MaxAgeDays (GiveUpAfterTry): a phone opened ten times away from the server's network, where
-        /// something else may have the address, or while the server is down behind its web front, must not give its scan up.
+        /// which the Scan app calls), so only the server's own word that the finalize failed may use up a try: a phone opened
+        /// ten times away from the server's network, where something else may have the address, or while the server is down
+        /// behind its web front, must not give its scan up.
         public static PendingVerdict Verdict(bool ok, long status, string body)
         {
             if (ok) return PendingVerdict.Done;

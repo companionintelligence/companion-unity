@@ -756,6 +756,23 @@ namespace Companion.Capture.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator AModelTheServerFails_IsNotGivenUpForItsAge()
+        {
+            string session = _server.PlantSession();
+            PutOwed(session, _models.Keep(session));
+            PendingFinalize owed = ScanCapture.Pending.Find(session);
+            owed.SavedAtUtc = DateTime.UtcNow.AddDays(-PendingFinalizeStore.MaxUnansweredDays - 1);
+            ScanCapture.Pending.Put(owed);
+            _server.ScanUploadStatus = 503;
+
+            _capture = NewCapture(ClientFor(_server));
+            yield return Until(() => _capture.Status.StartsWith("the model of a scan from last time (session " + session + ") still waits"), 20f,
+                               "the launch's try to fail; it says " + _capture.Status);
+            Assert.IsNotNull(ScanCapture.Pending.Find(session).ModelFile);
+            Assert.AreEqual(1, ScanCapture.Pending.Find(session).Attempts);
+        }
+
+        [UnityTest]
         public IEnumerator WhatWaitedTooLong_IsSaidToBeGivenUp([Values] bool finalized)
         {
             string session = null;
@@ -770,9 +787,10 @@ namespace Companion.Capture.Tests.PlayMode
                 PutOwed(session, _models.Keep(session));
             }
             PendingFinalize owed = ScanCapture.Pending.Find(session);
-            owed.SavedAtUtc = DateTime.UtcNow.AddDays(-PendingFinalizeStore.MaxAgeDays - 1);
+            owed.SavedAtUtc = DateTime.UtcNow.AddDays(-PendingFinalizeStore.MaxUnansweredDays - 1);
             ScanCapture.Pending.Put(owed);
-            _server.ScanUploadStatus = 503; // the server itself fails its one try
+            // Its web front answers in the server's place when the model arrives.
+            _server.AnswerAs(MockScanServer.WebFront, call => call == "POST /upload-scan");
 
             _capture = NewCapture(ClientFor(_server));
             yield return Until(() => ScanCapture.Pending.Find(session) == null && !_capture.IsSendingKept, 20f, "the launch to give it up");
@@ -802,7 +820,7 @@ namespace Companion.Capture.Tests.PlayMode
 
             PendingFinalize owed = ScanCapture.Pending.Find(session);
             Assert.IsNull(owed.ModelFile);
-            owed.SavedAtUtc = DateTime.UtcNow.AddDays(-PendingFinalizeStore.MaxAgeDays - 1);
+            owed.SavedAtUtc = DateTime.UtcNow.AddDays(-PendingFinalizeStore.MaxUnansweredDays - 1);
             for (int i = 1; i <= others; i++) // finished scans whose changes wait on the device as long
             {
                 string other = _server.PlantSession();
@@ -813,8 +831,8 @@ namespace Companion.Capture.Tests.PlayMode
                 });
             }
             ScanCapture.Pending.Put(owed);
-            _server.ScanUploadStatus = 503; // the server itself fails the one try of each
-            _server.FailNextFinalizes(1);
+            // The server's web front answers in its place.
+            _server.AnswerAs(MockScanServer.WebFront, call => call == "POST /upload-scan" || call.EndsWith("/finalize", StringComparison.Ordinal));
 
             _capture = NewCapture(ClientFor(_server));
             yield return Until(() => ScanCapture.Pending.All().Count == 0, 20f, "the launch to give them up");
@@ -1466,10 +1484,11 @@ namespace Companion.Capture.Tests.PlayMode
             UnityEngine.Object.DestroyImmediate(_capture.gameObject);
             PendingFinalize owed = ScanCapture.Pending.Find(session);
             Assert.IsNotNull(owed.ModelFile);
-            // A model behind keyframes that do not go has had no try, and one for another server cannot have one: those
-            // wait three months. One the server fails is given up after MaxAgeDays.
-            owed.SavedAtUtc = DateTime.UtcNow.AddDays(-(then == "no finalize lands" ? PendingFinalizeStore.MaxAgeDays
-                                                                                    : PendingFinalizeStore.MaxUnansweredDays) - 1);
+            // For another server no try can be made: it waits three months. The others are on their last try, of the
+            // keyframes or of the model.
+            owed.SavedAtUtc = DateTime.UtcNow.AddDays(-(then == "another server" ? PendingFinalizeStore.MaxUnansweredDays
+                                                                                 : PendingFinalizeStore.MaxAgeDays) - 1);
+            if (then != "another server") owed.Attempts = PendingFinalizeStore.MaxAttempts - 1;
             ScanCapture.Pending.Put(owed);
             if (then == "no finalize lands")
             {
@@ -1519,8 +1538,9 @@ namespace Companion.Capture.Tests.PlayMode
             Assert.AreEqual(_server.Uploads.Last().StoredName, owed.GlbFilename, "the server has a copy of the scan");
             owed.ModelFile = _models.Keep(session); // the next change, which waited too long
             owed.SavedAtUtc = DateTime.UtcNow.AddDays(-(elsewhere ? PendingFinalizeStore.MaxUnansweredDays : PendingFinalizeStore.MaxAgeDays) - 1);
+            if (!elsewhere) owed.Attempts = PendingFinalizeStore.MaxAttempts - 1;
             ScanCapture.Pending.Put(owed);
-            if (!elsewhere) _server.ScanUploadStatus = 503; // the server itself fails its one try
+            if (!elsewhere) _server.ScanUploadStatus = 503; // the server itself fails its last try
 
             var other = new MockScanServer();
             try

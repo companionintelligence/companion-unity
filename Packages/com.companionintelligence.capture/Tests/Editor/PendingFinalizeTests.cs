@@ -398,8 +398,8 @@ namespace Companion.Capture.Tests
         {
             // Every launch retries (review 2026-12-02), and so does every sign-in in the Scan app
             // (ScanCapture.RetryPendingNow, review of #44): a phone opened again and again away from the server's
-            // network, or before its person signs in, must not use up the tries. Only age gives the session up, and
-            // after MaxAgeDays not even that: these say nothing of it.
+            // network, or before its person signs in, must not use up the tries. Only age gives the session up, and only
+            // past MaxUnansweredDays: these say nothing of it.
             _store.Put(Scan("sess-1"));
             int writes = _writes;
             for (int i = 0; i < PendingFinalizeStore.MaxAttempts + 2; i++)
@@ -556,17 +556,96 @@ namespace Companion.Capture.Tests
             Assert.AreEqual(writes, _writes);
         }
 
-        [TestCase(500L, OwnFailure)]
-        [TestCase(503L, OwnFailure)]
-        [TestCase(408L, OwnFailure)]
-        [TestCase(429L, OwnFailure)]
-        public void PastMaxAgeDays_TheServersOwnFailureOfItsTry_GivesUpTheSession(long status, string body)
+        [TestCase(500L)]
+        [TestCase(503L)]
+        [TestCase(408L)]
+        [TestCase(429L)]
+        public void TheServersOwnFailure_GivesUpNoSessionForItsAge(long status)
+        {
+            // It uses up a try instead: one failure of a full disk must not delete what waited.
+            _store.Put(Scan("sess-1", PendingStage.Finalizing, T0.AddDays(-10 * PendingFinalizeStore.MaxUnansweredDays)));
+            int writes = _writes;
+            Assert.IsFalse(_store.GiveUpAfterTry("sess-1", false, status, OwnFailure, T0));
+            Assert.AreEqual(writes, _writes);
+        }
+
+        [TestCase(500L)]
+        [TestCase(503L)]
+        [TestCase(408L)]
+        [TestCase(429L)]
+        public void PastMaxAgeDays_TheServersFailureOfItsKeyframes_UsesUpATry(long status)
         {
             _store.Put(Scan("sess-1", PendingStage.Finalizing, T0.AddDays(-PendingFinalizeStore.MaxAgeDays)));
             _store.Put(Scan("sess-2", PendingStage.Finalizing, T0.AddDays(-(PendingFinalizeStore.MaxAgeDays + 1))));
-            Assert.IsFalse(_store.GiveUpAfterTry("sess-1", false, status, body, T0), "not more than MaxAgeDays yet");
-            Assert.IsTrue(_store.GiveUpAfterTry("sess-2", false, status, body, T0));
-            CollectionAssert.AreEqual(new[] { "sess-1" }, _store.All().ConvertAll(s => s.SessionId));
+            int writes = _writes;
+            Assert.IsFalse(_store.SettleKeyframes("sess-1", false, status, OwnFailure, T0, out bool last), "not more than MaxAgeDays yet");
+            Assert.IsFalse(last);
+            Assert.AreEqual(writes, _writes);
+            Assert.IsTrue(_store.SettleKeyframes("sess-2", false, status, OwnFailure, T0, out last));
+            Assert.IsFalse(last, "the first of its tries");
+            Assert.AreEqual(1, _store.Find("sess-2").Attempts);
+            Assert.AreEqual(T0.AddDays(-(PendingFinalizeStore.MaxAgeDays + 1)), _store.Find("sess-2").SavedAtUtc, "it is as old as before");
+        }
+
+        [Test]
+        public void TheLastFailureOfItsKeyframes_GivesUpTheSession_OrTheModelAloneWhileItOwesOne()
+        {
+            DateTime old = T0.AddDays(-(PendingFinalizeStore.MaxAgeDays + 1));
+            PendingFinalize plain = Scan("sess-1", PendingStage.Finalizing, old);
+            plain.Attempts = PendingFinalizeStore.MaxAttempts - 1;
+            plain.QueuedFrames = 2;
+            _store.Put(plain);
+            PendingFinalize owing = Scan("sess-2", PendingStage.Finalizing, old);
+            owing.ModelFile = "quest-scan.glb";
+            owing.Attempts = PendingFinalizeStore.MaxAttempts - 1;
+            owing.QueuedFrames = 2;
+            _store.Put(owing);
+
+            Assert.IsTrue(_store.SettleKeyframes("sess-1", false, 500, OwnFailure, T0, out bool last));
+            Assert.IsTrue(last);
+            Assert.IsNull(_store.Find("sess-1"));
+            Assert.IsTrue(_store.SettleKeyframes("sess-2", false, 500, OwnFailure, T0, out last));
+            Assert.IsTrue(last);
+            PendingFinalize kept = _store.Find("sess-2");
+            Assert.IsNull(kept.ModelFile, "the model alone, as at a launch");
+            Assert.AreEqual(2, kept.QueuedFrames);
+            Assert.AreEqual(0, kept.Attempts, "its keyframes have their tries again");
+            Assert.AreEqual(T0, kept.SavedAtUtc, "and as long again");
+            Assert.IsFalse(_store.SettleKeyframes("sess-9", false, 500, OwnFailure, T0, out last), "not pending");
+        }
+
+        [TestCase(0L, null)]
+        [TestCase(200L, "<!doctype html><title>Sign in</title>")]
+        [TestCase(401L, OwnFailure)]
+        [TestCase(400L, "{\"error\":\"Missing image field\"}")]
+        [TestCase(502L, "")]
+        [TestCase(511L, "<title>Network Authentication Required</title>")]
+        public void OnlyTheServersOwnFailureOfItsKeyframes_UsesUpATry(long status, string body)
+        {
+            PendingFinalize worn = Scan("sess-1", PendingStage.Finalizing, T0.AddDays(-10 * PendingFinalizeStore.MaxUnansweredDays));
+            worn.Attempts = PendingFinalizeStore.MaxAttempts - 1;
+            _store.Put(worn);
+            int writes = _writes;
+            Assert.IsFalse(_store.SettleKeyframes("sess-1", false, status, body, T0, out bool last));
+            Assert.IsFalse(last);
+            Assert.IsFalse(_store.SettleKeyframes("sess-1", true, 200, "{}", T0, out last), "nor does a send that got through");
+            Assert.AreEqual(writes, _writes);
+        }
+
+        [Test]
+        public void SetQueued_StartsTheTriesAgain_WhenFewerWait()
+        {
+            PendingFinalize scan = Scan("sess-1", PendingStage.Finalizing);
+            scan.Attempts = PendingFinalizeStore.MaxAttempts - 1;
+            scan.QueuedFrames = 3;
+            _store.Put(scan);
+            _store.SetQueued("sess-1", Server, 3, T0.AddDays(1));
+            _store.SetQueued("sess-1", Server, 4, T0.AddDays(1));
+            Assert.AreEqual(PendingFinalizeStore.MaxAttempts - 1, _store.Find("sess-1").Attempts, "no fewer wait: nothing got anywhere");
+
+            _store.SetQueued("sess-1", Server, 0, T0.AddDays(1));
+            Assert.AreEqual(0, _store.Find("sess-1").Attempts);
+            Assert.IsTrue(_store.Settle("sess-1", PendingVerdict.TryAgain), "so the finalize has all its tries");
         }
 
         [TestCase(0L, null)]
@@ -616,9 +695,9 @@ namespace Companion.Capture.Tests
         }
 
         [Test]
-        public void AfterItsTry_AnOwedModelIsGivenUpAlone_AndNotWhileItsFramesWait()
+        public void PastMaxUnansweredDays_NoAnswerGivesUpAnOwedModelAlone()
         {
-            DateTime old = T0.AddDays(-(PendingFinalizeStore.MaxAgeDays + 1));
+            DateTime old = T0.AddDays(-(PendingFinalizeStore.MaxUnansweredDays + 1));
             PendingFinalize owing = Scan("sess-1", PendingStage.Finalizing, old);
             owing.ModelFile = "quest-scan.glb";
             owing.Attempts = 3;
@@ -628,16 +707,13 @@ namespace Companion.Capture.Tests
             behind.QueuedFrames = 2;
             _store.Put(behind);
 
-            Assert.IsTrue(_store.GiveUpAfterTry("sess-1", false, 503, OwnFailure, T0));
+            Assert.IsTrue(_store.GiveUpAfterTry("sess-1", false, 0, null, T0));
             PendingFinalize kept = _store.Find("sess-1");
             Assert.IsNull(kept.ModelFile);
             Assert.AreEqual(0, kept.Attempts, "the finalize has tries of its own");
             Assert.AreEqual(T0, kept.SavedAtUtc, "and as long again");
 
-            int writes = _writes;
-            Assert.IsFalse(_store.GiveUpAfterTry("sess-2", false, 503, OwnFailure, T0), "its model has had no try");
-            Assert.AreEqual(writes, _writes);
-            Assert.IsTrue(_store.GiveUpAfterTry("sess-2", false, 0, null, T0.AddDays(PendingFinalizeStore.MaxUnansweredDays)));
+            Assert.IsTrue(_store.GiveUpAfterTry("sess-2", false, 502, "", T0));
             Assert.IsNull(_store.Find("sess-2").ModelFile, "the model alone, as before");
             Assert.AreEqual(2, _store.Find("sess-2").QueuedFrames);
 
@@ -646,7 +722,7 @@ namespace Companion.Capture.Tests
             changed.GlbFilename = "a.glb";
             changed.ModelFile = "quest-scan-changed.glb";
             _store.Put(changed);
-            Assert.IsTrue(_store.GiveUpAfterTry("sess-3", false, 503, OwnFailure, T0));
+            Assert.IsTrue(_store.GiveUpAfterTry("sess-3", false, 0, null, T0));
             Assert.IsNull(_store.Find("sess-3"), "a finalized session with its change given up has nothing left to do");
         }
 
@@ -702,8 +778,8 @@ namespace Companion.Capture.Tests
             PendingFinalize scan = _store.Find("sess-1");
             Assert.AreEqual(5, scan.QueuedFrames);
             Assert.AreEqual(later, scan.SavedAtUtc, "keyframes going up count as the session's own work");
-            Assert.IsFalse(_store.GiveUpAfterTry("sess-1", false, 503, OwnFailure, later), "so it is not given up while they go");
-            Assert.IsTrue(_store.GiveUpAfterTry("sess-2", false, 503, OwnFailure, later), "one that got nowhere is");
+            Assert.IsFalse(_store.SettleKeyframes("sess-1", false, 503, OwnFailure, later, out _), "so no try is used up while they go");
+            Assert.IsTrue(_store.SettleKeyframes("sess-2", false, 503, OwnFailure, later, out _), "one that got nowhere uses one");
 
             int writes = _writes;
             Assert.IsTrue(_store.SetQueued("sess-1", Server, 5, later.AddHours(1)));

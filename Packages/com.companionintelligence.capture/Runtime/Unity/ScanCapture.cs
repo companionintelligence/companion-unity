@@ -138,10 +138,11 @@ namespace Companion.Capture
         private readonly HashSet<string> _withdrawnThisRun = new HashSet<string>();
         /// Reads the models kept on the device (Models).
         private IScanModels _models;
-        /// The sessions whose model is being sent (SendModel), and those a failed send has counted a try against in this
-        /// run.
+        /// The sessions whose model is being sent (SendModel), and those a failed send of the model, or of the keyframes
+        /// waiting on the device, has counted a try against in this run.
         private readonly HashSet<string> _sendingModels = new HashSet<string>();
         private readonly HashSet<string> _countedModelTries = new HashSet<string>();
+        private readonly HashSet<string> _countedKeyframeTries = new HashSet<string>();
         /// The models whose send failed in this run: how often, and when each goes next (ActiveNow). A try sends the whole
         /// model, so one that keeps failing goes less and less often. A sign-in (RetryPendingNow), another server
         /// (SetClient), a new copy of it (KeepModel) and the next launch send it at once.
@@ -2805,7 +2806,7 @@ namespace Companion.Capture
 
         /// A new scan (StartScan) stops the keyframes' uploads (StopTries): those left wait for a later idle try. The
         /// finalizes go on, each one short request, so a session whose keyframes are all on the server is finalized now.
-        /// What waits for this server is sent before any of it is given up for its age (GaveUpWaiting).
+        /// What waits for this server is sent before any of it is given up (GaveUpWaiting, GaveUpAfterKeyframeTries).
         private IEnumerator RetryPending(ScanServerClient client, bool onlyWaiting)
         {
             TryStarted(client);
@@ -2889,7 +2890,8 @@ namespace Companion.Capture
                     {
                         // As it is now: it is not as old once some of its keyframes have gone up (SetQueued).
                         PendingFinalize still = Pending.Find(scan.SessionId);
-                        if (run == _run && still != null && GaveUpWaiting(still, last, givenUp))
+                        if (run == _run && still != null &&
+                            (GaveUpAfterKeyframeTries(still, last, givenUp) || GaveUpWaiting(still, last, givenUp)))
                         {
                             if (string.IsNullOrEmpty(still.ModelFile))
                             {
@@ -3000,26 +3002,49 @@ namespace Companion.Capture
             (scan.HasChanges ? "the changes to" : "the model of") + " a scan from last time (session " + scan.SessionId + ")";
 
         /// Gives up what <paramref name="scan"/>, as its record was just before, has waited too long to send, after a try
-        /// that <paramref name="answer"/> stopped (PendingFinalizeStore.GiveUpAfterTry): its model alone while it owes one,
-        /// else the scan whole, its keyframes kept on this device with it. It joins <paramref name="givenUp"/>. False when
-        /// the answer gives up nothing, as one made on this device does: nothing went out, so it was no try.
+        /// that <paramref name="answer"/> stopped short of its server (PendingFinalizeStore.GiveUpAfterTry). False when the
+        /// answer gives up nothing, as one made on this device does: nothing went out, so it was no try.
         private bool GaveUpWaiting(PendingFinalize scan, ApiResult answer, GivenUpLines givenUp)
         {
             if (answer.Unsent) return false;
             if (!Pending.GiveUpAfterTry(scan.SessionId, answer.Ok, answer.Status, answer.Body, DateTime.UtcNow)) return false;
-            string why = " on " + scan.Server + ": it waited too long, and its last try got " + answer.Describe();
+            GiveUp(scan, "it waited too long, and its last try got " + answer.Describe(), givenUp);
+            return true;
+        }
+
+        /// Counts a try against <paramref name="scan"/> for a send of its waiting keyframes that the server itself failed
+        /// (PendingFinalizeStore.SettleKeyframes), one in a run of the app at most. True when that was its last one, and it
+        /// is given up.
+        private bool GaveUpAfterKeyframeTries(PendingFinalize scan, ApiResult answer, GivenUpLines givenUp)
+        {
+            if (_countedKeyframeTries.Contains(scan.SessionId) ||
+                !Pending.SettleKeyframes(scan.SessionId, answer.Ok, answer.Status, answer.Body, DateTime.UtcNow, out bool last))
+            {
+                return false;
+            }
+            _countedKeyframeTries.Add(scan.SessionId);
+            if (!last) return false;
+            GiveUp(scan, "the server failed " + PendingFinalizeStore.MaxAttempts + " tries, the last with " + answer.Describe(), givenUp);
+            return true;
+        }
+
+        /// What a try has given up of <paramref name="scan"/>, as its record was just before: its model alone when it owed
+        /// one, else the scan whole, whose keyframes kept on this device are deleted here. It joins <paramref name="givenUp"/>,
+        /// and <paramref name="why"/> goes to the log.
+        private void GiveUp(PendingFinalize scan, string why, GivenUpLines givenUp)
+        {
+            why = " on " + scan.Server + ": " + why;
             if (!string.IsNullOrEmpty(scan.ModelFile))
             {
                 Debug.LogWarning("[scan] gave up sending the model of session " + scan.SessionId + why + "; it stays on this device");
                 givenUp.Model(GivenUpModel(scan));
-                return true;
+                return;
             }
             int deleted = Queue.RemoveSession(scan.Server, scan.SessionId);
             _waitingOnDevice = Queue.Count();
             Debug.LogWarning("[scan] gave up finalizing session " + scan.SessionId + why +
                              (deleted > 0 ? "; the " + deleted + " keyframes it kept on this device are deleted" : ""));
             givenUp.Whole(GivenUpWhole(scan, deleted), scan.HasChanges);
-            return true;
         }
 
         /// What the status says of <paramref name="scan"/> given up whole, with the <paramref name="deleted"/> keyframes it
@@ -3073,8 +3098,8 @@ namespace Companion.Capture
         /// Why nothing of a session is sent or finalized that the server answers "Session not found" for.
         private const string NoLongerThere = "the session is no longer on the server";
 
-        /// Why what is left to its age or its tries is given up (PendingFinalizeStore.Prune, GiveUpAfterTry), as
-        /// RetryPending reports it.
+        /// Why what is left to its age or its tries is given up (PendingFinalizeStore.Prune, GiveUpAfterTry,
+        /// SettleKeyframes), as RetryPending reports it.
         private const string WaitedTooLong = "waited too long, or failed too often";
 
         /// Runs the retry asked for while a try of the keyframes kept on the device ran (RetryPendingNow while the last

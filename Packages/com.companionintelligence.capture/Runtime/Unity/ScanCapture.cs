@@ -1621,8 +1621,10 @@ namespace Companion.Capture
                 // given up is still kept and said, naming the scan, as nothing says it later.
                 if (finalizeGivenUp)
                 {
-                    _givenUp.Whole(pending, verdict == PendingVerdict.TryAgain ? GivenUpWhole(pending, 0)
-                                                                              : NotFinalized(pending, result, verdict, false));
+                    // With its model, if that was given up too: this line takes the model's place (GivenUpLines.Whole).
+                    _givenUp.Whole(pending, (verdict == PendingVerdict.TryAgain ? GivenUpWhole(pending, 0)
+                                                                               : NotFinalized(pending, result, verdict, false)) +
+                                            WithoutIt(model, pending));
                     ShowStatus();
                 }
                 Debug.Log("[scan] session " + sessionId + (result.Ok ? " is finalized, what it kept on this device all on the server" + earlier
@@ -3079,7 +3081,7 @@ namespace Companion.Capture
                 {
                     // Its record is gone (out of its tries, refused, or no session to finalize): kept, as the next record's
                     // line replaces this one at once.
-                    _givenUp.Whole(now, verdict == PendingVerdict.TryAgain ? GivenUpWhole(now, 0) : failed);
+                    _givenUp.Whole(now, (verdict == PendingVerdict.TryAgain ? GivenUpWhole(now, 0) : failed) + WithoutIt(model, now));
                     SayGivenUp();
                 }
                 ReportRetry(failed + WithoutIt(model, now), !kept || GaveUp(model) ? scan.SessionId : null);

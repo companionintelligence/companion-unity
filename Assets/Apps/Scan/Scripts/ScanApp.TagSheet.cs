@@ -1560,9 +1560,12 @@ namespace Companion.Apps.Scan
             if (!string.IsNullOrEmpty(_notice)) sb.AppendLine(_notice);
             if (!editable)
             {
+                // A start Withdraw cancelled leaves the scan before it as it was, so its tags are not said to be withdrawn.
                 sb.AppendLine(Phase == ScanCapture.Phase.Finalizing
                     ? "The scan is being saved: you can change its tags when it has finished."
-                    : "This scan's tags are fixed (it was withdrawn, or is kept only on this device): start a scan to tag again.");
+                    : _capture.CancelledStartEnding && !_capture.IsLocal
+                        ? "The cancelled start is still ending: you can change this scan's tags in a moment."
+                        : "This scan's tags are fixed (it was withdrawn, or is kept only on this device): start a scan to tag again.");
             }
             // A move marks the object as a person's (the export's reviewedByUser), but says nothing about its label.
             bool movedByYou = item.Moved && item.Origin != ObjectOrigin.User;

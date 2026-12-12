@@ -2,14 +2,16 @@
 
 Companion Scan asks for a yes before a scan sends camera photos, where the device was, the room's layout and the
 device's details to the person's Scan server. The app keeps one answer, a yes or a withdrawal, with the version of the
-words and the server it was given for (`Assets/Apps/Scan/Scripts/ScanConsent.cs`). `ScanApp.cs` asks at Start and
-records Allow and Withdraw. The capture package's `ScanCapture.cs` takes a scan through its phases: preparing, opening
-a session, recording, finalizing and withdrawing.
+words and the server it was given for (`Assets/Apps/Scan/Scripts/ScanConsent.cs`). It also keeps the servers the person
+withdrew from: what waits on the device for one of them is not sent until scanning is allowed for it again. `ScanApp.cs`
+asks at Start and records Allow and Withdraw. The capture package's `ScanCapture.cs` takes a scan through its phases:
+preparing, opening a session, recording, finalizing and withdrawing.
 
 The model follows one run of the app on a device that sends camera frames. A device that gives no camera frames keeps
 its poses on the device, and is left out. So is what the capture sends for a scan after Stop, once the capture is idle
-again: keyframes kept on the device after a failed upload, a finalize that waits for them or did not land (later in the
-run or at a later launch), and a scan sent again with changes. These go to the server the scan ran on. The model starts
+again: keyframes kept on the device after a failed upload, a model kept after a failed upload, a walk's last model when
+the app was ended before Stop, a finalize that waits for them or did not land (later in the run or at a later launch),
+and a scan sent again with changes. These go to the server the scan ran on, and wait while it is held. The model starts
 where an older build left the app: server A is set, and the person said yes to version 3 of the words for it. The words
 are at version 4. The model's `Main` page stands for every page but the consent page, Settings included: the Scan server
 and Tagging are set there, and a phone's Withdraw is there.
@@ -205,19 +207,25 @@ pure def sometimesRecordingOnDetect(s: Scan): bool = s.phase == Recording and s.
 
 ### Withdraw keeps a withdrawal in place of the yes
 
-Withdraw can be pressed while a session opens, records or is finalized, and after a scan until a withdrawal of it ends
-or the next scan starts recording. It keeps a withdrawal for the server the capture points at, in place of the answer
-kept before. Then the capture stops the scan and asks the server it ran on to delete the scan's frames and model. The
-model leaves those deletes out.
+Withdraw can be pressed while a scan prepares, a session opens, records or is finalized, and after a scan until a
+withdrawal of it ends or the next scan starts recording. The app takes two presses within 4 seconds; the model starts at
+the second. It keeps a withdrawal for the server the capture points at, in place of the answer kept before. Pressed
+while a scan prepares or a session opens, it calls that start off: the capture goes idle, deleting only what that start
+opened, the earlier scan is left as it was and can still be withdrawn, and the next Start asks again. Pressed at any
+other time, the capture stops the scan and asks the server it ran on to delete the scan's frames and model, and what
+earlier scans keep on the device is held until scanning is allowed for that server again. The model leaves those
+deletes and that hold out.
 
 ```quint
+pure def starting(s: Scan): bool = s.phase == Preparing or s.phase == Opening
+
 pure def canWithdraw(s: Scan): bool =
-  s.page == Main and (s.phase == Opening or s.phase == Recording or s.phase == Finalizing or s.hasLast)
+  s.page == Main and (starting(s) or s.phase == Recording or s.phase == Finalizing or s.hasLast)
 
 pure def withdraw(s: Scan): Scan = {
   ...s,
   kept: { answer: Withdrawn, version: WORDS_VERSION, server: s.server },
-  phase: Withdrawing,
+  phase: if (starting(s)) Idle else Withdrawing,
   hasLast: s.hasLast or s.phase == Recording or s.phase == Finalizing,
 }
 

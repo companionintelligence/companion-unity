@@ -132,8 +132,13 @@ a device that sends none is told that nothing is sent.
   (`HasScanToResave`, `CanResave`, `IsResaving`). The `Finisher` builds and uploads the scan anew, the session is
   finalized again naming the new copy, and only then is the earlier copy deleted (`DELETE /scans/:filename`: the server
   keeps a session another scan still names), so the server holds one copy and a step that fails leaves the scan as it
-  was. A copy that cannot be deleted is remembered and deleted by a withdrawal too. Start waits for it; a withdrawal
-  during it deletes the copy it was sending.
+  was. While the session still waits to be finalized (below), a finalize that fails keeps the new copy, unless the
+  server refuses it for good: the next launch finalizes the session with it, and then deletes the earlier one. A copy
+  the resave itself cannot delete is remembered while the app runs, and a withdrawal of the scan deletes it too (no
+  other scan's); one a later launch replaces is asked to go once, and stays on the server if that fails or the app ends
+  first. Start waits for a resave; a withdrawal during it deletes the copy it was sending. It waits while kept keyframes
+  or models go up (`IsSendingKept`).
+  For a session the server no longer has, the new copy is deleted again.
 
 - **`ScanCapture`** runs one scan: Start (after the app's consent step) opens a Scan server session, each frame asks
   `KeyframeGate` whether to take a keyframe, the frame source encodes it off the main thread, and `ScanServerClient`
@@ -145,7 +150,10 @@ a device that sends none is told that nothing is sent.
   whose first reply was lost gets that reply and is not stored twice (`ScanServerTokenTests`, `ScanContractTests`).
   Stop lets its `Finisher`
   (`IScanFinisher`, the perception package's `DetectionPinner`) build and upload the scan's GLB and sidecar
-  (`POST /upload-scan`), then finalizes the session with `{glbFilename, detectionCount, poseCount}`; Withdraw cancels the
+  (`POST /upload-scan`), then finalizes the session with `{glbFilename, detectionCount, poseCount}` (a model that did not
+  get there is sent later, below, and the finalize follows it). Withdraw while a Start is still under way (Preparing or
+  Opening) cancels only that start: no scan records, a session it had opened is deleted, and the stopped scan before it,
+  with what it keeps on the device, is left as it is. Otherwise Withdraw cancels the
   keyframe upload in flight and deletes the uploaded scan (`DELETE /scans/:filename`) and the session's frames with
   every scan made from the session (`DELETE /sessions/:id?withScans=1`) on the server the session ran on, even when
   `SetClient` has since pointed the capture at another one (that one takes the next scan). A scan upload whose body is
@@ -190,6 +198,7 @@ a device that sends none is told that nothing is sent.
     (`ScanCaptureArDepthTests.AKeptKeyframe_GoesUpAsItWasToGo_WithItsIntrinsicsAndDepth`). It waits for an answer that
     may change: no answer, a 5xx, 408 or 429, or a sign-in (401, 403). A keyframe the server refuses (404, 413) is not
     kept. The queue holds at most 300 keyframes or 128 MB across scans; past that a failed keyframe is lost, as before.
+    A server held back (`SendingAllowed`, below) counts only against itself.
     Kept keyframes go up oldest first: between later keyframes, in the upload's slot; at Stop, before the scan's model;
     while the capture is idle, 30 s after the last try ended (a server that does not answer holds each keyframe of a
     try for about a minute), and at once when the app is back; and at the next launch (`Configure`). Kept for a sign-in
@@ -232,16 +241,50 @@ a device that sends none is told that nothing is sent.
     (`Plugins/iOS/CompanionCapture.mm`, listed in `ProductPlugins.ProductOnly`) until the app is back or iOS's time
     runs out. Elsewhere it does nothing (`ARequestInFlight_GetsBackgroundTime_WhileTheAppIsAway`,
     `ARequestOnTheCapturesClient_GetsBackgroundTime_WhicheverCodeSentIt`).
+  - A scan's model that the server does not have is kept on the device and sent by the app (`IScanModels`, which the
+    perception package's `DetectionPinner` implements; `Models`). Before it uploads a model, the finisher records it as
+    owed in the session's pending record (`KeepModel`, the record's `model`), and the perception package does the same
+    for a walk as it records. So an upload that fails, an app ended meanwhile, or a walk cut off before Stop sends it
+    later: while the capture is idle (30 s after the last try ended, and at once when the app is back, though a model
+    whose sends keep failing waits out its backoff, below), after a sign-in, and at the next launch, after the session's
+    kept keyframes. The finalize naming it follows, and until then the
+    session stays pending (`LastFinalizeFailed`, "not finalized yet: ..."). Before it sends, it asks
+    `GET /sessions/:id`: a session the server no longer has gets no model, and an answer that is not the session's record
+    waits. A failed send counts one of the model's tries once per run of the app; no answer or a sign-in counts none.
+    Each failed send also puts the next one off for twice as long, up to 30 minutes; a sign-in, a change of server, a
+    newer copy or the next launch sends it at once. A model the server will not take (a 4xx other than 401, 403, 404,
+    408 and 429), one that cannot be read, or one out of its 10 tries or its 14 days is given up: the session is
+    finalized without it, and the files stay on the device. A model that lands takes the place of an earlier copy the
+    record named, which is deleted once a finalize names the new one. No model of a withdrawn session is sent, and one
+    that lands while the withdrawal runs is deleted; a Withdraw also cuts off an earlier scan's model going up with
+    another client. None goes while a resave uploads. A resave while a model is owed records the newer copy in its place,
+    and one the server refuses for good releases both, and finalizes the session then. A change made to the last scan
+    while what waits goes up, when no resave can run, is kept as a newer copy owed (`KeepChangedModel`, which
+    `DetectionPinner.KeepChanges` calls) and goes right after it; a session already finalized is pending again, naming
+    the copy it replaces. A newer copy kept while an older one goes up is sent after it, and the finalize waits for the
+    newer one; the older one is deleted once that finalize lands.
+    Tests: `ScanCaptureModelTests`, in the perception package `DetectionPinnerResendTests`, and in the Scan app
+    `ScanKeptDataTests`.
+  - `SendingAllowed` says which servers what is kept on the device may go to. While it says no (the Scan app: a server
+    the person withdrew from, until scanning is allowed for it again), the kept keyframes and models wait on the device,
+    no earlier scan is finalized there, and `CanResave` is false (`ResaveWithheld`). What waits for such a server does not
+    age meanwhile, and has its whole time to go up once it may (`SendingResumes`); its keyframes take none of another
+    server's room in the queue.
   - Each session it opens is kept in the settings store (`PendingFinalizeStore`, PlayerPrefs on a device) with what is
-    left to do: its id, its server, and the GLB name and counts once the finisher gave them. A finalize of the session
-    that lands clears it, whichever code sent it (`ScanServerClient.FinalizeSession`), so a later finalize naming
-    another copy of the scan is not overwritten at the next launch; a 404 or a withdrawal clears it too. A session the
-    system cut off, or whose finalize failed in a way worth trying again, is finalized at the next launch
+    left to do: its id, its server, the model owed for it, the GLB name and counts once the finisher gave them, and any
+    earlier copy a newer one replaced, which is deleted once a finalize lands. A
+    finalize of the session that lands clears it, unless it still owes a model, whichever code sent it
+    (`ScanServerClient.FinalizeSession`), so a later finalize naming another copy of the scan is not overwritten at the
+    next launch. A withdrawal clears it too, and so does the server's own "Session not found"; any other 404 may come
+    from something else at the address, and is waited out as no answer is.
+    A session the system cut off, or whose finalize failed in a way worth trying again, is finalized at the next launch
     (`Configure`, or `SetClient` for a session on another server), or once the person signs in (`RetryPendingNow`,
     which the Scan app calls when its Companion Account signs in). A retry asked for while one runs follows it. This
-    run's own scans are left to Stop. A server error (5xx, 408, 429) uses one of 10 tries; no answer or a sign-in
-    (401, 403) uses none, as the server may be out of reach or the person signed out for a while. Either way a record
-    is kept at most 14 days. Tests: `PendingFinalizeTests`, and in `ScanCaptureLifecycleTests`
+    run's own scans are left to Stop. A server error (5xx, 408, 429) uses one of 10 tries; no answer, such a 404 or a
+    sign-in (401, 403) uses none, as the server may be out of reach or the person signed out for a while. Either way a record
+    is given up 14 days after its last write, except that one still owing its model gives up the model alone, and has 14
+    days more to be finalized without it. At most 8 records are kept: past that, the oldest with nothing waiting on the
+    device goes first. Tests: `PendingFinalizeTests`, and in `ScanCaptureLifecycleTests`
     `AScanCutOffByTheSystem_IsFinalizedAtTheNextLaunch`, `AFinalizeThatFails_IsSentAgainAtTheNextLaunch_NamingItsModel`,
     `AFinalizeThatLandsLater_LeavesNothingForTheNextLaunch_WhicheverCodeSentIt`,
     `AResaveAfterAFinalizeRefusedForASignIn_LeavesNoFinalizeForTheNextLaunch`,
@@ -256,7 +299,13 @@ a device that sends none is told that nothing is sent.
     PlayMode tests: `tools/gate.sh` runs the first, which is in the iPhone category, and both with `GATE_PLAYMODE=all`
     (Running the tests, below).
   - A withdrawal keeps each delete in the settings store (`PendingWithdrawalStore`, PlayerPrefs on a device) before it
-    sends it, and asks again until the server confirms it with 200 or 404 (review 2026-12-02, C-01). A delete may take
+    sends it, and asks again until the delete route's own answer confirms it: 200 with `ok` and what it deleted, or 404
+    naming what is not there ("Scan not found", "Session not found"). Any other 2xx or 404 (a server without the route,
+    or one older than that answer's shape, the web front's page, something else at the address) confirms nothing: the
+    delete is kept and asked again only at a launch, a change of server or a sign-in, and the status says the server may
+    be too old to delete it. A session's delete answered without the list of the scans made from the session (a server
+    from before that list) deleted the frames only: it is not asked again, and the status says the server is too old to
+    say whether a model made from them is left, also when that scan's other deletes confirm later. A delete may take
     30 s (`UploadPolicy.DeleteTimeoutSeconds`): the Scan server first asks the jobs working on the scan to stop and
     waits 5 s for them. A 202 means the server took the delete and deletes once those jobs have ended, so it is asked
     again until the answer is 404. No answer, 408, 409 (a server from before 2026-12-02 refused while a job ran), 429

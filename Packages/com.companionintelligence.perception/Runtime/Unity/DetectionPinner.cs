@@ -30,10 +30,13 @@ namespace Companion.Perception
     /// every object: the tracks with the model's facts, the room's Space Setup volumes with their measured sizes, and
     /// the tags a person places; a person can rename, confirm or delete any of them through its pin, and, with
     /// <see cref="holdToMove"/>, hold a pin for a second and drag it to move the object (<see cref="PinDrag"/>). When the
-    /// session ends it is the scan's <see cref="IScanFinisher"/>: it builds the GLB and its sidecar (<see cref="ScanExport"/>)
-    /// and uploads them, and writes the session's extras v2 document beside the session's files on the device.
+    /// session ends it is the scan's <see cref="IScanFinisher"/>: it builds the GLB and its sidecar (<see cref="ScanExport"/>),
+    /// keeps them on the device and uploads them, and writes the session's extras v2 document beside the session's files.
+    /// It is the capture's <see cref="IScanModels"/> too: a model the server has not taken is read back from the device
+    /// when the capture sends it again. While a walk records, the scan so far is kept on the device now and then and as
+    /// the app goes to the background, so a walk cut off before Stop is sent at the next launch.
     /// </summary>
-    public sealed class DetectionPinner : MonoBehaviour, IScanFinisher, IPinMover
+    public sealed class DetectionPinner : MonoBehaviour, IScanFinisher, IScanModels, IPinMover
     {
         /// <summary>Where keyframes go to be tagged.</summary>
         public enum Backend
@@ -95,6 +98,18 @@ namespace Companion.Perception
         private int _editsBuilt;
         // The device copy of the last built scan (its GLB and sidecar), so a scan sent again leaves one copy there.
         private string[] _localCopy = new string[0];
+        // The GLB of the last build once it is on the device: the model whose edits _editsBuilt counts.
+        private string _builtFile;
+        // When the last built scan was captured, which names its files: a copy built later gets a later name.
+        private DateTimeOffset _builtAt;
+        // The walk recording, as kept on the device (KeepWalk): when it began (every copy of it is named by that), when
+        // the next copy is due, and what the last one held (the tag book's version, the room's, the camera path's length).
+        private DateTimeOffset _startedAt;
+        private float _nextKeep;
+        private (int Book, int Room, int Path) _keptState;
+        /// <summary>Seconds into a walk until its first copy is kept, and between the copies after that.</summary>
+        private const float FirstKeepSeconds = 10f;
+        private const float KeepSeconds = 30f;
         private readonly Dictionary<string, PinView> _pins = new Dictionary<string, PinView>(StringComparer.Ordinal);
         private readonly HashSet<int> _lostTracks = new HashSet<int>();
         private readonly List<ScanFrame> _frames = new List<ScanFrame>();
@@ -214,6 +229,7 @@ namespace Companion.Perception
             {
                 _capture.KeyframeCaptured -= OnKeyframe;
                 _capture.Changed -= OnCaptureChanged;
+                if (ReferenceEquals(_capture.Models, this)) _capture.Models = null;
             }
             if (_scene != null)
             {
@@ -243,6 +259,9 @@ namespace Companion.Perception
             }
             if (_pinRoot == null) _pinRoot = new GameObject("Pins").transform;
             Status = BackendUsable ? "ready: " + BackendAddress : "tagging off: " + BackendProblem();
+            // Last: the capture reads here the models an earlier run left, and sends them. The Scan app sets this already
+            // before the capture's Configure, whose pass at launch then sends them.
+            if (_capture != null) _capture.Models = this;
         }
 
         /// <summary>The probe and planes once the scene managers run (they start after the scene permission).</summary>
@@ -287,6 +306,7 @@ namespace Companion.Perception
                 _capture.KeyframeCaptured -= OnKeyframe;
                 _capture.Changed -= OnCaptureChanged;
                 if (ReferenceEquals(_capture.Finisher, this)) _capture.Finisher = null;
+                if (ReferenceEquals(_capture.Models, this)) _capture.Models = null;
             }
             if (_scene != null)
             {
@@ -573,6 +593,17 @@ namespace Companion.Perception
                 }
             }
             if (_book.Version != _shownVersion) RefreshPins();
+            if (_capture != null && _capture.CurrentPhase == ScanCapture.Phase.Recording && Time.realtimeSinceStartup >= _nextKeep)
+            {
+                _nextKeep = Time.realtimeSinceStartup + (KeepSecondsForTests ?? KeepSeconds);
+                KeepWalk();
+            }
+        }
+
+        // In the background the system may end the app: the walk is kept first.
+        private void OnApplicationPause(bool paused)
+        {
+            if (paused) KeepWalk();
         }
 
         // ── Scene volumes ────────────────────────────────────────────────────────────────────────────────────────────
@@ -820,11 +851,16 @@ namespace Companion.Perception
                 _editsExported = 0;
                 _editsBuilt = 0;
                 _localCopy = new string[0];
+                _builtFile = null;
                 ExportStatus = "";
                 Export = ExportStep.None;
                 UploadedFile = null;
             }
+            bool stopped = _lastPhase == ScanCapture.Phase.Recording && phase == ScanCapture.Phase.Finalizing;
             _lastPhase = phase;
+            // At Stop the walk is kept before anything waits (the last keyframe, a vision reply), so an app that ends
+            // before the model is built still has it to send.
+            if (stopped) KeepWalk();
         }
 
         private void BeginSession(string sessionId)
@@ -834,10 +870,14 @@ namespace Companion.Perception
             _frames.Clear();
             _lostTracks.Clear();
             _sessionId = sessionId;
-            _sessionStartedUtc = Iso(DateTimeOffset.UtcNow);
+            _startedAt = DateTimeOffset.UtcNow;
+            _sessionStartedUtc = Iso(_startedAt);
+            _nextKeep = Time.realtimeSinceStartup + (KeepSecondsForTests ?? FirstKeepSeconds);
+            _keptState = (-1, -1, -1);
             _editsExported = 0;
             _editsBuilt = 0;
             _localCopy = new string[0];
+            _builtFile = null;
             _captureIndex = 0;
             _depthWait.Reset();
             Requests = 0;
@@ -850,6 +890,84 @@ namespace Companion.Perception
             Export = ExportStep.None;
             UploadedFile = null;
             Changed?.Invoke();
+        }
+
+        /// <summary>
+        /// Keeps the walk being recorded on the device as the scan it would be if it stopped now, and records its model
+        /// as owed to the server: an app ended before the model is built at Stop (heat, the system, a crash) leaves a scan
+        /// the next launch sends. Nothing when no walk records and none is being saved with its model still to build, or
+        /// nothing changed since the last copy. Stop's model takes its place.
+        /// </summary>
+        private void KeepWalk()
+        {
+            if (_capture == null || _sessionId == null || _sessionId != _capture.SessionId || _capture.IsLocal) return;
+            ScanCapture.Phase phase = _capture.CurrentPhase;
+            if (phase != ScanCapture.Phase.Recording && (phase != ScanCapture.Phase.Finalizing || _finishedSession == _sessionId))
+            {
+                return;
+            }
+            (int, int, int) state = (_book.Version, _scene != null ? _scene.Graph.Version : 0, _capture.CameraPath.Count);
+            if (state == _keptState) return;
+            string sessionId = _sessionId;
+            try
+            {
+                System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
+                ScanExportResult export = BuildExport(sessionId, _startedAt, out string fileName, out string sidecar);
+                if (!SaveLocalCopy(sessionId, fileName, export.Glb, sidecar,
+                                   () => _capture.KeepModel(sessionId, fileName, export.DetectionCount, export.PoseCount)))
+                {
+                    return;
+                }
+                _keptState = state;
+                Debug.Log("[scan] the walk so far is kept on the device: " + export.Glb.Length + " bytes, " + export.DetectionCount +
+                          " objects, in " + clock.ElapsedMilliseconds + " ms");
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning("[scan] the walk so far could not be kept on the device: " + e.Message);
+            }
+        }
+
+        /// <summary>Tests only: the walk kept now, as Update and a pause keep it.</summary>
+        internal void KeepWalkForTests() => KeepWalk();
+
+        /// <summary>Tests only: the app going to the background, or coming back.</summary>
+        internal void PauseForTests(bool paused) => OnApplicationPause(paused);
+
+        /// <summary>Tests only: both intervals, in place of FirstKeepSeconds and KeepSeconds.</summary>
+        internal static float? KeepSecondsForTests;
+
+        /// <summary>The scan of the session as it is now: the GLB and sidecar built from the tag book, the room's scene
+        /// and the camera path, captured at <paramref name="at"/>, which names them.</summary>
+        private ScanExportResult BuildExport(string sessionId, DateTimeOffset at, out string fileName, out string sidecar)
+        {
+            fileName = ScanExport.FileName(at, _capture != null && _capture.Profile != null ? _capture.Profile.DeviceId : null);
+            var path = new List<PoseF>();
+            if (_capture != null)
+            {
+                foreach (PoseF pose in _capture.CameraPath) path.Add(ScanCoordinates.Pose(pose));
+            }
+            float floorY = 0f;
+            if (_probe != null && _probe.TryFloorHeight(out float y)) floorY = y;
+            var input = new ScanExportInput
+            {
+                SessionId = sessionId,
+                CapturedAt = Iso(at),
+                ExportedAt = Iso(DateTimeOffset.UtcNow),
+                ScanName = fileName.Substring(0, fileName.Length - ".glb".Length),
+                Objects = ScanExport.FromBook(_book),
+                DeletedVolumeIds = ScanExport.DeletedVolumeIds(_book),
+                Scene = _scene != null ? _scene.Graph : null,
+                CameraPath = path,
+                Device = DeviceSnapshot.Capture(ReportedPermissions),
+                EnabledFeatures = DeviceSnapshot.EnabledExtensions(),
+                RoomSetupOffered = RoomSetupOffered,
+                RoomSetupStarted = RoomSetupStarted,
+                OriginFloorY = floorY,
+            };
+            ScanExportResult export = ScanExport.Build(input);
+            sidecar = export.Sidecar.ToString(Formatting.None);
+            return export;
         }
 
         /// <summary>
@@ -883,41 +1001,23 @@ namespace Companion.Perception
             string fileName = null;
             string sidecar = null;
             string problem = null;
+            bool saved = false;
             try
             {
-                DateTimeOffset now = DateTimeOffset.UtcNow;
-                fileName = ScanExport.FileName(now, _capture != null && _capture.Profile != null ? _capture.Profile.DeviceId : null);
-                var path = new List<PoseF>();
-                if (_capture != null)
-                {
-                    foreach (PoseF pose in _capture.CameraPath) path.Add(ScanCoordinates.Pose(pose));
-                }
-                float floorY = 0f;
-                if (_probe != null && _probe.TryFloorHeight(out float y)) floorY = y;
-                var input = new ScanExportInput
-                {
-                    SessionId = sessionId,
-                    CapturedAt = Iso(now),
-                    ExportedAt = Iso(now),
-                    ScanName = fileName.Substring(0, fileName.Length - ".glb".Length),
-                    Objects = ScanExport.FromBook(_book),
-                    DeletedVolumeIds = ScanExport.DeletedVolumeIds(_book),
-                    Scene = _scene != null ? _scene.Graph : null,
-                    CameraPath = path,
-                    Device = DeviceSnapshot.Capture(ReportedPermissions),
-                    EnabledFeatures = DeviceSnapshot.EnabledExtensions(),
-                    RoomSetupOffered = RoomSetupOffered,
-                    RoomSetupStarted = RoomSetupStarted,
-                    OriginFloorY = floorY,
-                };
-                export = ScanExport.Build(input);
+                _builtAt = DateTimeOffset.UtcNow;
+                export = BuildExport(sessionId, _builtAt, out fileName, out sidecar);
                 _editsBuilt = _book.Edits.Count;
-                sidecar = export.Sidecar.ToString(Formatting.None);
                 Debug.Log("[scan] built " + fileName + ": " + export.Glb.Length + " bytes, " + export.DetectionCount + " objects, " +
                           export.PlaneCount + " planes, " + export.MeshesWritten + " meshes (" + export.MeshVerticesWritten + " vertices" +
                           (export.MeshesLeftOut > 0 ? ", " + export.MeshesLeftOut + " left out by the cap" : "") + "), sidecar " + sidecar.Length + " chars");
                 WriteExtras(sessionId);
-                if (keepLocalCopy) SaveLocalCopy(sessionId, fileName, export.Glb, sidecar);
+                // Kept on the device, and recorded as owed to the server, before it goes up: an upload that fails, or an
+                // app that ends meanwhile, sends it later.
+                saved = SaveLocalCopy(sessionId, fileName, export.Glb, sidecar, () =>
+                {
+                    if (_capture != null) _capture.KeepModel(sessionId, fileName, export.DetectionCount, export.PoseCount);
+                });
+                _builtFile = saved ? fileName : null;
             }
             catch (Exception e)
             {
@@ -951,7 +1051,8 @@ namespace Companion.Perception
                 PoseCount = export.PoseCount,
                 Status = result.Ok
                     ? "scan uploaded as " + stored + ": " + export.DetectionCount + " objects, " + export.PlaneCount + " planes, " + export.MeshesWritten + " meshes"
-                    : "the scan's model was not uploaded: " + result.Describe() + (keepLocalCopy ? " (a copy is on the device)" : ""),
+                    : "the scan's model was not uploaded: " + result.Describe() + (saved ? " (a copy is on the device)" : ""),
+                UploadStatus = result.Ok ? 0 : result.Status,
             };
             ExportStatus = finish.Status;
             Export = result.Ok ? ExportStep.Uploaded : ExportStep.Failed;
@@ -960,9 +1061,101 @@ namespace Companion.Perception
             {
                 _editsExported = _editsBuilt;
                 MarkUploaded(sessionId);
+                if (!keepLocalCopy)
+                {
+                    DeleteCopy(_localCopy);
+                    _localCopy = new string[0];
+                }
             }
             Changed?.Invoke();
             done(finish);
+        }
+
+        /// <summary>
+        /// Keeps the last finished scan, with the changes made since the server took it, as a model owed to its server,
+        /// which the capture sends when it can (<see cref="ScanCapture.KeepChangedModel"/>): for a change made while what
+        /// waits on the device goes up, when <see cref="ScanCapture.ResaveScan"/> cannot run. False when nothing was kept.
+        /// </summary>
+        public bool KeepChanges()
+        {
+            if (_capture == null || !HasUnsavedEdits || !_capture.CanKeepChangedModel(_sessionId)) return false;
+            // Kept already, with nothing changed since.
+            if (_builtFile != null && _editsBuilt == _book.Edits.Count && _capture.OwedModel(_sessionId) == _builtFile) return true;
+            string sessionId = _sessionId;
+            // A name of its own: the one of a copy on its way would be taken for that copy as it lands.
+            DateTimeOffset at = DateTimeOffset.UtcNow;
+            if (at.ToUnixTimeSeconds() <= _builtAt.ToUnixTimeSeconds()) at = _builtAt.AddSeconds(1);
+            try
+            {
+                int edits = _book.Edits.Count;
+                ScanExportResult export = BuildExport(sessionId, at, out string fileName, out string sidecar);
+                WriteExtras(sessionId);
+                // Recorded as owed before the earlier copy goes: when it cannot be, the earlier one stays.
+                bool saved = SaveLocalCopy(sessionId, fileName, export.Glb, sidecar, () =>
+                {
+                    if (!_capture.KeepChangedModel(sessionId, fileName, export.DetectionCount, export.PoseCount))
+                    {
+                        throw new InvalidOperationException("the changed scan could not be recorded for its server");
+                    }
+                });
+                if (!saved) return false;
+                _builtAt = at;
+                _builtFile = fileName;
+                _editsBuilt = edits;
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning("[scan] the changed scan could not be kept on the device: " + e.Message);
+                return false;
+            }
+            ExportStatus = "your changes are kept on this device, and go to the server later";
+            Changed?.Invoke();
+            return true;
+        }
+
+        /// <summary>The model kept on the device for a session (<see cref="IScanModels"/>): the GLB named
+        /// <paramref name="modelFile"/> in its folder, and the sidecar beside it.</summary>
+        public bool TryRead(string sessionId, string modelFile, out byte[] glb, out string sidecar)
+        {
+            glb = null;
+            sidecar = null;
+            try
+            {
+                string path = Path.Combine(SessionFolder(sessionId), modelFile);
+                string beside = Path.ChangeExtension(path, ".json");
+                if (!File.Exists(path) || !File.Exists(beside)) return false;
+                sidecar = File.ReadAllText(beside);
+                glb = File.ReadAllBytes(path);
+                return true;
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning("[scan] the scan's model on the device could not be read: " + e.Message);
+                return false;
+            }
+        }
+
+        /// <summary>The server stored a model it had not taken before (<see cref="IScanModels"/>): its folder loses the
+        /// not-uploaded mark, and, when it is the scan shown, its export is uploaded.</summary>
+        public void Uploaded(string sessionId, string modelFile, string storedFilename)
+        {
+            // A newer copy still owed (KeepChanges) keeps the folder's mark and the export shown: until the server has it,
+            // the device may hold its only copy.
+            bool newer = _capture != null && _capture.OwedModel(sessionId) != null;
+            if (!newer) MarkUploaded(sessionId);
+            if (!keepLocalCopy && ScanServer.IsFolderName(sessionId))
+            {
+                string path = Path.Combine(SessionFolder(sessionId), modelFile);
+                DeleteCopy(new[] { path, Path.ChangeExtension(path, ".json") });
+            }
+            // Not once a later scan has begun: the export shown is that one's.
+            if (newer || sessionId != _finishedSession || sessionId != _sessionId) return;
+            // A model the last build did not write (one it could not) holds fewer of the person's changes.
+            if (modelFile == _builtFile) _editsExported = _editsBuilt;
+            Export = ExportStep.Uploaded;
+            UploadedFile = storedFilename;
+            ExportStatus = "scan uploaded as " + storedFilename;
+            Changed?.Invoke();
         }
 
         /// <summary>True while the capture is finalizing the scan Finish builds: a withdrawal takes it out of Finalizing.</summary>
@@ -1048,20 +1241,41 @@ namespace Companion.Perception
             return new JObject { ["x"] = p.X, ["y"] = p.Y, ["z"] = p.Z };
         }
 
-        private void SaveLocalCopy(string sessionId, string fileName, byte[] glb, string sidecar)
+        private bool SaveLocalCopy(string sessionId, string fileName, byte[] glb, string sidecar, Action written)
         {
             try
             {
                 string folder = SessionFolder(sessionId);
+                // Stamped before this version writes a copy: the first prune takes each unmarked folder that holds a model
+                // for an earlier version's, and this version's folders are unmarked once their upload succeeds.
+                Directory.CreateDirectory(SessionsRoot);
+                SessionFolders.MarkEarlierCopies(SessionsRoot);
                 // Marked before the copy is written, and unmarked only once an upload of it succeeds (MarkUploaded): until
                 // then the copy may be the only one, so the folder is not pruned and stays in the phone's backups. A scan
                 // sent again with changes leaves only its latest copy on the device.
-                _localCopy = SessionFolders.WriteCopy(folder, fileName, glb, sidecar, _localCopy);
+                _localCopy = SessionFolders.WriteCopy(folder, fileName, glb, sidecar, _localCopy, written);
                 SetBackup(folder);
+                return true;
             }
             catch (Exception e)
             {
                 Debug.LogWarning("[scan] the scan's local copy could not be written: " + e.Message);
+                return false;
+            }
+        }
+
+        private static void DeleteCopy(IEnumerable<string> files)
+        {
+            foreach (string file in files)
+            {
+                try
+                {
+                    File.Delete(file);
+                }
+                catch (Exception e)
+                {
+                    Debug.LogWarning("[scan] the scan's local copy could not be deleted: " + e.Message);
+                }
             }
         }
 

@@ -116,7 +116,8 @@ Keep `adb logcat -v time -s Unity:V` running throughout. The app's lines start w
 11. **Tags.** "Add tag here" puts a tag where the hand ray meets a surface. Its placement is `depth` or `plane`.
 12. **Stop and Withdraw.**
     - Stop uploads the GLB and finalizes the session.
-    - Withdraw deletes the session.
+    - Withdraw takes two presses within 4 s: the first arms it (the button reads "Confirm withdraw"), the second deletes
+      the session.
 13. **After 5 minutes.** Record the frame rate and the puck's warmth.
 
 ## First run on an Android phone or tablet

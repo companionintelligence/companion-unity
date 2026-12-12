@@ -1,5 +1,5 @@
 // The Scan server's session routes on a loopback port, for PlayMode tests of ScanCapture: POST /sessions,
-// POST /sessions/:id/keyframes (multipart image and meta, and depth when there is one), POST /sessions/:id/finalize and
+// GET /sessions/:id, POST /sessions/:id/keyframes (multipart image and meta, and depth when there is one), POST /sessions/:id/finalize and
 // DELETE /sessions/:id (with ?withScans=1, the scans whose sidecar names the session too), and the scan's POST
 // /upload-scan and DELETE /scans/:name, with the replies Companion-Scan's server/main.ts gives, and GET
 // /authenticate/status and /authenticate/whoami. It records what it receives; nothing leaves this Mac.
@@ -48,6 +48,7 @@ namespace Companion.Capture.Tests.PlayMode
         private readonly List<string> _deletedScans = new List<string>();
         private int _failKeyframes;
         private int _failFinalizes;
+        private int _failFinalizeStatus;
         private bool _holdJobs;
         private readonly List<string> _scanDeletesWaiting = new List<string>();
         private readonly List<string> _sessionDeletesWaiting = new List<string>();
@@ -76,6 +77,11 @@ namespace Companion.Capture.Tests.PlayMode
         private int _heldUploadReplies;
         private bool _holdSignInChecks;
         private int _heldSignInChecks;
+        private bool _holdSessions;
+        private int _heldSessions;
+        private bool _noSessionDeleteRoute;
+        private bool _sessionDeleteWithoutScans;
+        private int _scanUploadStatus;
         private volatile bool _running = true;
         private static int s_sessionCount;
 
@@ -121,10 +127,14 @@ namespace Companion.Capture.Tests.PlayMode
             lock (_lock) _failKeyframes = count;
         }
 
-        /// The next `count` finalize calls answer 503, and are not recorded as finalized.
-        public void FailNextFinalizes(int count)
+        /// The next `count` finalize calls answer `status` (503 by default), and are not recorded as finalized.
+        public void FailNextFinalizes(int count, int status = 503)
         {
-            lock (_lock) _failFinalizes = count;
+            lock (_lock)
+            {
+                _failFinalizes = count;
+                _failFinalizeStatus = status;
+            }
         }
 
         /// The next `count` scan deletions answer 503, and delete nothing.
@@ -176,6 +186,40 @@ namespace Companion.Capture.Tests.PlayMode
             lock (_lock) _refuseDeletes = count;
         }
 
+        /// While set, DELETE /sessions/:id answers 404 with the plain text a server without that route answers (Hono's
+        /// default for a route it does not have), and deletes nothing.
+        public bool NoSessionDeleteRoute
+        {
+            get { lock (_lock) return _noSessionDeleteRoute; }
+            set { lock (_lock) _noSessionDeleteRoute = value; }
+        }
+
+        /// While set, DELETE /sessions/:id ignores ?withScans=1 and answers without `scans`, as a server from before that
+        /// query did: the session's frames go, and the scans made from the session stay.
+        public bool SessionDeleteWithoutScans
+        {
+            get { lock (_lock) return _sessionDeleteWithoutScans; }
+            set { lock (_lock) _sessionDeleteWithoutScans = value; }
+        }
+
+        /// While set, POST /sessions opens a session (Sessions) but holds the reply until this is cleared (disposing the
+        /// server drops it). The server answers one request at a time, so others wait too.
+        public bool HoldSessions
+        {
+            get { lock (_lock) return _holdSessions; }
+            set
+            {
+                lock (_lock)
+                {
+                    _holdSessions = value;
+                    Monitor.PulseAll(_lock);
+                }
+            }
+        }
+
+        /// How many session replies HoldSessions has held so far.
+        public int HeldSessions { get { lock (_lock) return _heldSessions; } }
+
         /// While set, the server cannot be reached: the relay closes the connections it has open, and each new one before
         /// reading a byte of it, so a request gets no response (status 0) and nothing is recorded but the count of them
         /// (Unanswered). Only for a server made with canGoOffline: HttpListener's own Response.Abort sends an empty 200 under
@@ -205,6 +249,25 @@ namespace Companion.Capture.Tests.PlayMode
         public void FailNextScanUploads(int count)
         {
             lock (_lock) _failScanUploads = count;
+        }
+
+        /// While set (not 0), scan uploads are read, answer with this status and store nothing, as a server that will not
+        /// take the scan (413: too large) would.
+        public int ScanUploadStatus
+        {
+            get { lock (_lock) return _scanUploadStatus; }
+            set { lock (_lock) _scanUploadStatus = value; }
+        }
+
+        /// A session the server has with no request for it, as one an earlier run of the app opened: its id.
+        public string PlantSession()
+        {
+            lock (_lock)
+            {
+                string id = "sess-test-" + Interlocked.Increment(ref s_sessionCount);
+                _sessions.Add(id);
+                return id;
+            }
         }
 
         /// Every request's "METHOD /path" and its Authorization header (null when it had none), in order.
@@ -493,6 +556,9 @@ namespace Companion.Capture.Tests.PlayMode
                     // pass for one of a later test's sessions, whatever port that server gets.
                     id = "sess-test-" + Interlocked.Increment(ref s_sessionCount);
                     _sessions.Add(id);
+                    if (_holdSessions) _heldSessions++;
+                    while (_holdSessions && _running) Monitor.Wait(_lock);
+                    if (!_running) return; // disposed while held: the listener closes the connection
                 }
                 Reply(context, 201, "{\"sessionId\":\"" + id + "\",\"startedAt\":\"2026-11-25T00:00:00.000Z\",\"keyframeCount\":0}");
                 return;
@@ -517,13 +583,20 @@ namespace Companion.Capture.Tests.PlayMode
                 Dictionary<string, Part> form = Multipart(ReadAll(request.InputStream), request.ContentType);
                 if (!form.TryGetValue("file", out Part file) || file.FileName == null) { Reply(context, 400, "{\"error\":\"Missing file field (expected .glb)\"}"); return; }
                 bool refuse = false;
+                int status;
                 lock (_lock)
                 {
-                    if (_failScanUploads > 0)
+                    status = _scanUploadStatus;
+                    if (status == 0 && _failScanUploads > 0)
                     {
                         _failScanUploads--;
                         refuse = true;
                     }
+                }
+                if (status != 0)
+                {
+                    Reply(context, status, "{\"error\":\"refused\"}");
+                    return;
                 }
                 if (refuse)
                 {
@@ -567,7 +640,7 @@ namespace Companion.Capture.Tests.PlayMode
                     }
                     else status = DeleteScanLocked(name);
                 }
-                Reply(context, status, DeleteReply(status, "Scan not found"));
+                Reply(context, status, DeleteReply(status, "Scan not found", "{\"ok\":true,\"filename\":" + JsonText.Quote(name) + "}"));
                 return;
             }
             if (parts.Length >= 2 && parts[0] == "sessions")
@@ -581,6 +654,12 @@ namespace Companion.Capture.Tests.PlayMode
                     // sidecar names it), each as DELETE /scans/:name takes it. The answer is 202 while any of it waits, else 200
                     // when any of it went, else 404.
                     bool withScans = request.QueryString["withScans"] == "1";
+                    if (NoSessionDeleteRoute)
+                    {
+                        Reply(context, 404, "404 Not Found", "text/plain; charset=UTF-8");
+                        return;
+                    }
+                    if (SessionDeleteWithoutScans) withScans = false;
                     int status;
                     lock (_lock)
                     {
@@ -614,13 +693,30 @@ namespace Companion.Capture.Tests.PlayMode
                             }
                         }
                     }
-                    Reply(context, status, DeleteReply(status, "Session not found"));
+                    string rest = withScans ? "\"scans\":[]" : "\"bytes\":1";
+                    Reply(context, status, DeleteReply(status, "Session not found",
+                                                       "{\"ok\":true,\"sessionId\":" + JsonText.Quote(id) + "," + rest + "}"));
                     return;
                 }
                 if (!known)
                 {
                     ReadAll(request.InputStream); // a keyframe's upload whole, so the client sees the 404 and not a reset
                     Reply(context, 404, "{\"error\":\"Session not found\"}");
+                    return;
+                }
+                if (method == "GET" && parts.Length == 2)
+                {
+                    // The session's record and the indices of the keyframes it holds.
+                    var indices = new List<int>();
+                    lock (_lock)
+                    {
+                        foreach (Keyframe keyframe in _keyframes)
+                        {
+                            if (keyframe.SessionId == id) indices.Add(IndexOfKeyframe(keyframe.Meta));
+                        }
+                    }
+                    Reply(context, 200, "{\"sessionId\":" + JsonText.Quote(id) + ",\"keyframeCount\":" + indices.Count +
+                                        ",\"keyframeIndices\":[" + string.Join(",", indices) + "]}");
                     return;
                 }
                 if (method == "POST" && parts.Length == 3 && parts[2] == "keyframes")
@@ -639,8 +735,7 @@ namespace Companion.Capture.Tests.PlayMode
                     if (!form.TryGetValue("image", out Part image) || image.FileName == null) { Reply(context, 400, "{\"error\":\"Missing image field\"}"); return; }
                     if (!form.TryGetValue("meta", out Part meta)) { Reply(context, 400, "{\"error\":\"Missing meta field\"}"); return; }
                     string metaText = Encoding.UTF8.GetString(meta.Data);
-                    int index = JsonText.TryParse(metaText, out object parsed, out _) && parsed is Dictionary<string, object> m &&
-                                m.TryGetValue("index", out object i) && i is double d ? (int)d : -1;
+                    int index = IndexOfKeyframe(metaText);
                     if (index < 0 || index >= ScanServer.MaxKeyframesPerSession) { Reply(context, 400, "{\"error\":\"index must be 0…1999\"}"); return; }
                     lock (_lock)
                     {
@@ -666,14 +761,14 @@ namespace Companion.Capture.Tests.PlayMode
                 if (method == "POST" && parts.Length == 3 && parts[2] == "finalize")
                 {
                     int count = 0;
-                    bool refuse = false;
+                    int refuse = 0;
                     string body = Encoding.UTF8.GetString(ReadAll(request.InputStream));
                     lock (_lock)
                     {
                         if (_failFinalizes > 0)
                         {
                             _failFinalizes--;
-                            refuse = true;
+                            refuse = _failFinalizeStatus;
                         }
                         else
                         {
@@ -682,9 +777,9 @@ namespace Companion.Capture.Tests.PlayMode
                             count = _keyframes.FindAll(k => k.SessionId == id).Count;
                         }
                     }
-                    if (refuse)
+                    if (refuse != 0)
                     {
-                        Reply(context, 503, "{\"error\":\"down for a moment\"}");
+                        Reply(context, refuse, refuse < 500 ? "{\"error\":\"refused\"}" : "{\"error\":\"down for a moment\"}");
                         return;
                     }
                     Reply(context, 200, "{\"sessionId\":\"" + id + "\",\"keyframeCount\":" + count + ",\"finalizedAt\":\"2026-11-25T00:00:01.000Z\"}");
@@ -693,6 +788,10 @@ namespace Companion.Capture.Tests.PlayMode
             }
             Reply(context, 404, "{\"error\":\"not found\"}");
         }
+
+        private static int IndexOfKeyframe(string meta) =>
+            JsonText.TryParse(meta, out object parsed, out _) && parsed is Dictionary<string, object> m &&
+            m.TryGetValue("index", out object i) && i is double d ? (int)d : -1;
 
         /// Deletes the scan stored as <paramref name="name"/>, as DELETE /scans/:name does, and says how: 202 while the jobs
         /// hold it (HoldJobs), 404 when there is no such scan or it is gone, else 200. Called under the lock.
@@ -838,24 +937,24 @@ namespace Companion.Capture.Tests.PlayMode
             }
         }
 
-        private static void Reply(HttpListenerContext context, int status, string json)
+        private static void Reply(HttpListenerContext context, int status, string json, string contentType = "application/json")
         {
             byte[] data = Encoding.UTF8.GetBytes(json);
             context.Response.StatusCode = status;
-            context.Response.ContentType = "application/json";
+            context.Response.ContentType = contentType;
             context.Response.ContentLength64 = data.Length;
             context.Response.OutputStream.Write(data, 0, data.Length);
             context.Response.OutputStream.Close();
         }
 
         /// The body of a delete's answer, in the shape server/scan_deletion.ts and server/session_deletion.ts give it, the
-        /// messages shortened (the app reads only the status).
-        private static string DeleteReply(int status, string notFound)
+        /// messages shortened: <paramref name="deleted"/> is the 200's, which names what went.
+        private static string DeleteReply(int status, string notFound, string deleted)
         {
             switch (status)
             {
                 case 200:
-                    return "{\"deleted\":true}";
+                    return deleted;
                 case 202:
                     return "{\"ok\":true,\"pending\":true,\"message\":\"A job was still working on this scan. It has been asked to stop, " +
                            "and it will be deleted as soon as it has ended. Ask again to see when it is gone: the answer is then 404.\"}";

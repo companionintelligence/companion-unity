@@ -382,6 +382,35 @@ namespace Companion.Capture.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator AFinalizeAnsweredByA404ThatIsNotTheServers_IsSentAgain()
+        {
+            // Something else at the address answers 404: only the server's own "Session not found" says it is gone.
+            _server.FailNextFinalizes(1, 404);
+            yield return Recording();
+            string session = _capture.SessionId;
+            yield return Walk(1);
+            _capture.StopScan();
+            yield return Idle("the finalize to fail");
+            StringAssert.EndsWith("; the app tries again when it next starts", _capture.Status);
+            Assert.IsNotNull(ScanCapture.Pending.Find(session));
+
+            // The next launch meets the same.
+            string finalize = "POST /sessions/" + session + "/finalize";
+            _server.FailNextFinalizes(1, 404);
+            UnityEngine.Object.DestroyImmediate(_capture.gameObject);
+            ScanCapture next = NewCapture(ClientFor(_server));
+            yield return Until(() => _server.Authorizations.Count(a => a.Key == finalize) == 2 && !next.IsSendingKept, 10f,
+                               "the finalize at the next launch");
+            Assert.IsNotNull(ScanCapture.Pending.Find(session), "still to be finalized");
+
+            // The one after that meets the server.
+            UnityEngine.Object.DestroyImmediate(next.gameObject);
+            NewCapture(ClientFor(_server));
+            yield return Until(() => ScanCapture.Pending.Find(session) == null, 10f, "the finalize at the launch after");
+            CollectionAssert.AreEqual(new[] { session }, _server.Finalized);
+        }
+
+        [UnityTest]
         public IEnumerator AFinalizeThatFails_IsSentAgainAtTheNextLaunch_NamingItsModel()
         {
             var finisher = new HeldFinisher();
@@ -525,7 +554,7 @@ namespace Companion.Capture.Tests.PlayMode
 
             string token = "";
             ScanCapture next = NewCapture(ClientFor(_server, () => token));
-            yield return Until(() => next.Status.Contains("(session " + earlier + ") is not finalized"), 10f, "the launch's retry to be refused");
+            yield return Until(() => next.Status.Contains("(session " + earlier + ") could not be finalized"), 10f, "the launch's retry to be refused");
             StringAssert.Contains("the app tries again at its next launch or sign-in", next.Status);
             Assert.IsEmpty(_server.Finalized);
             Assert.AreEqual(0, ScanCapture.Pending.Find(earlier).Attempts, "waiting for a sign-in uses none of its tries");
@@ -688,6 +717,81 @@ namespace Companion.Capture.Tests.PlayMode
                             "both refused, then the scan refused and the frames deleted with the scan made from them, then the scan found gone");
             yield return Until(() => _capture.Status.Contains("confirms now"), 5f, "the status to say so");
             StringAssert.Contains("the withdrawn scan's frames and model are deleted", _capture.Status);
+        }
+
+        [UnityTest]
+        public IEnumerator AServerWithoutTheSessionDeleteRoute_IsNotReportedAsDeleted()
+        {
+            // A server from before DELETE /sessions/:id answers it 404, as any route it does not have, and deletes nothing:
+            // nothing is said to be deleted, and the delete is kept for a server that can.
+            var finisher = new HeldFinisher { Release = true };
+            _capture.Finisher = finisher;
+            yield return Recording();
+            string session = _capture.SessionId;
+            yield return Walk(1);
+            _capture.StopScan();
+            yield return Idle("the scan to upload and finalize");
+
+            _server.NoSessionDeleteRoute = true;
+            var said = new List<string>();
+            _capture.Changed += () => said.Add(_capture.Status);
+            _capture.WithdrawConsent();
+            yield return Idle("the withdrawal");
+            CollectionAssert.AreEqual(new[] { finisher.Stored }, _server.DeletedScans, "the scan goes by its name");
+            Assert.IsEmpty(_server.Deleted, "and no frames");
+
+            // Not asked again and again meanwhile: the same server would only answer the same.
+            yield return new WaitForSecondsRealtime(3f);
+            Assert.AreEqual(1, _server.Authorizations.Count(a => a.Key == "DELETE /sessions/" + session));
+            Assert.AreEqual(session, ScanCapture.Withdrawals.All().Single().Name, "kept");
+            StringAssert.Contains("has not confirmed the delete yet", _capture.Status);
+            StringAssert.Contains("not the delete's own", _capture.Status);
+            StringAssert.Contains("a session's frames (the answer was not the delete's own", _capture.WithdrawalStatus);
+            foreach (string line in said) StringAssert.DoesNotContain("deleted", line);
+            StringAssert.DoesNotContain("deleted", _capture.WithdrawalStatus);
+
+            // The server updated, and the app started again: asked once more, and confirmed.
+            _server.NoSessionDeleteRoute = false;
+            UnityEngine.Object.DestroyImmediate(_capture.gameObject);
+            ScanCapture next = NewCapture(ClientFor(_server));
+            yield return Until(() => ScanCapture.Withdrawals.All().Count == 0, 10f, "the delete at the next launch");
+            CollectionAssert.AreEqual(new[] { session }, _server.Deleted);
+            yield return Until(() => next.Status.Contains("confirms now"), 5f, "the status to say so");
+        }
+
+        [UnityTest]
+        public IEnumerator ASessionDeleteThatSaysNothingOfScans_SaysOnlyTheFramesAreGone()
+        {
+            // A server from before ?withScans=1 deletes a session's frames and keeps the scans made from it, and its answer
+            // names none: the frames are said to be gone, a model is not, and the delete is not asked again.
+            yield return Recording();
+            string session = _capture.SessionId;
+            yield return Walk(1);
+            _server.SessionDeleteWithoutScans = true;
+            _capture.WithdrawConsent();
+            yield return Idle("the withdrawal");
+            CollectionAssert.AreEqual(new[] { session }, _server.Deleted);
+            StringAssert.Contains("the session's frames are deleted on the server", _capture.Status);
+            StringAssert.Contains("too old to say whether a model made from them is left", _capture.Status);
+            Assert.IsEmpty(ScanCapture.Withdrawals.All(), "the same server would answer the same again");
+            Assert.IsNull(_capture.WithdrawalStatus);
+        }
+
+        [UnityTest]
+        public IEnumerator ASessionDeleteThatSaysNothingOfScans_AskedAgain_SaysTheSame()
+        {
+            yield return Recording();
+            string session = _capture.SessionId;
+            yield return Walk(1);
+            _server.SessionDeleteWithoutScans = true;
+            _server.RefuseNextDeletes(1);
+            _capture.WithdrawConsent();
+            yield return Idle("the withdrawal");
+            StringAssert.Contains("HTTP 409", _capture.Status);
+            yield return Until(() => _capture.Status.Contains("too old to say"), 10f, "the delete asked again");
+            CollectionAssert.AreEqual(new[] { session }, _server.Deleted);
+            StringAssert.DoesNotContain("model are deleted", _capture.Status);
+            Assert.IsEmpty(ScanCapture.Withdrawals.All());
         }
 
         [UnityTest]

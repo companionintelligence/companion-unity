@@ -140,10 +140,18 @@ pinner wrote AR Foundation's pose and a centre of (0, 0) instead. The objects of
 the `consent` they gave.
 
 When it is the capture's finisher, `DetectionPinner` builds the scan with `ScanExport` from the tag book, the scene and
-the camera path, writes `extras.json` in `scan-sessions/<session>/`, keeps a copy of the scan there, and uploads it.
-From before the copy is written until an upload of the scan succeeds (the first, or one the Scan app sends again when
-a tag changes before the next scan starts), the folder holds a `not-uploaded` file
-(`SessionFolders.NotUploadedMarker`): after a failed upload the copy is the only one. Each time it writes a session's
+the camera path, writes `extras.json` in `scan-sessions/<session>/`, keeps a copy of the scan there, records it as owed
+to the server (`ScanCapture.KeepModel`), and uploads it. It is the capture's `IScanModels` too: when an upload fails, or
+the app ends before it lands, the capture reads the copy back and sends it, in this run or at a later launch (the
+capture package's README). A change made after Stop while what waits on the device goes up, when the scan cannot be sent
+again yet, is kept the same way as a newer copy owed (`KeepChanges`). While a scan records, the pinner also keeps the
+scan as it stands, 10 s in, then every 30 s, when the app goes to the background and at Stop, unless nothing changed (the
+tags, the room, the camera path): a walk cut off before its model is built at Stop is sent at the next launch with what
+it had then. The model Stop builds replaces it. The copy is written beside its files and moved into place
+(`SessionFolders.WriteCopy`), so an app ended meanwhile leaves no part of a model under its name.
+From before the copy is written until an upload of the scan succeeds (the first, one the capture sends later, or one the
+Scan app sends again when a tag changes before the next scan starts), the folder holds a `not-uploaded` file
+(`SessionFolders.NotUploadedMarker`): until then the copy may be the only one. Each time it writes a session's
 `extras.json`, `SessionFolders` deletes the folders of older scans past the newest `MaxSessions` (10) or last written
 more than `MaxAgeDays` (30) days ago. It never deletes the current session's folder, a PICO's `local-…` recording or a
 folder marked not uploaded, and a marked folder takes none of the 10 places. An app from before 2026-12-02 marked
@@ -152,7 +160,8 @@ folder it left that holds a `.glb` (its copy may be the only one) and writes `.n
 `scan-sessions/`; until every such folder is marked, nothing is deleted. On an iPhone a scan's folder and files are
 kept out of iCloud and computer backups (iOS's no-backup flag) once the server has the scan, and kept in them while
 the folder is marked. `SessionFoldersTests` checks these rules, and `DetectionPinnerFolderTests` the order a scan
-takes them in, with its upload refused and taken. A pin's card is a button: pressing it raises `PinSelected`, and
+takes them in, with its upload refused and taken; `DetectionPinnerResendTests` a model sent again after a failed upload
+or a walk cut off, in this run and at the next launch. A pin's card is a button: pressing it raises `PinSelected`, and
 the Scan app's panel renames, confirms or deletes the object. With
 `holdToMove` (the Scan app sets it on phones and tablets), holding the card for a second (`PinDrag`) moves the pin: it
 follows the ray through the finger, with the finger's offset from the point kept, wherever `SceneProbe` meets the room,

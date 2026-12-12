@@ -252,7 +252,8 @@ the URP asset for the build only): before this the URP mobile asset's 0.8 and no
    and after Stop, until the next Start or a withdrawal: a change after Stop reaches the server by sending the scan
    again, when the person taps Done on the tag (or confirms or deletes it). The scan is built anew from the tag book,
    uploaded as a new copy, the session is finalized naming it, and only then is the earlier copy deleted, so the server
-   holds one (a copy that cannot be deleted is kept in mind, and a withdrawal deletes it too). If the scan cannot be
+   holds one (a copy that cannot be deleted then is kept in mind while the app runs, and a withdrawal deletes it too).
+   If the scan cannot be
    sent, the change stays on the tablet and the panel says so; the next Done tries again (when the server was already
    owed a copy, the scan's first upload or a change kept as below, the app also sends the newest one by itself). A
    change made while the scan is being sent again waits and follows it. One made while what waits on the device is going
@@ -275,11 +276,12 @@ the URP asset for the build only): before this the URP mobile asset's 0.8 and no
    (`ScanCapture.WithdrawalStatus`; `ScanWithdrawalTests`). A server too old to say whether a model made from the
    deleted frames is left is reported in the status line, also when the scan's own delete confirms later. A Withdraw
    also holds what waits on the device for the server Settings name and for the one the withdrawn scan ran on: nothing of
-   an earlier scan goes there until scanning is allowed for that server again, at the consent page of a later Start.
+   an earlier scan goes there until scanning is allowed for that server again, at the consent page of a later Start, and
+   it is kept meanwhile.
    Pressed while a new scan is still starting (a permission's prompt, or its session opening), Withdraw cancels that
    start only: nothing already saved is deleted, what waits is still sent, and the next Start asks for consent again.
-   What an earlier Withdraw holds stays held, also when this start's Allow had just released it. Changing the server in
-   Settings holds nothing (`ScanConsentTests`, `ScanKeptDataTests`).
+   What an earlier Withdraw holds stays held, also when an Allow released it and no scan has recorded since. Changing the
+   server in Settings holds nothing (`ScanConsentTests`, `ScanKeptDataTests`).
 6. Space Setup (only while idle: it pauses the app for longer than a scan waits, which would end the scan) runs
    Meta's scene capture; the scene managers restart when the app comes back, so the new layout loads.
 

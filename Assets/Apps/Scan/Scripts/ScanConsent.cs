@@ -12,7 +12,8 @@ namespace Companion.Apps.Scan
     /// of the words, and the server it named. A yes for one server is not a yes for another, and a yes to older words is
     /// not a yes to these.
     /// Apart from that one answer, the servers the person withdrew from are kept (<see cref="IsHeld"/>): what waits on the
-    /// device for one of them is held until scanning is allowed for it again. Changing the server holds nothing.
+    /// device for one of them is held until scanning is allowed for it again. Calling off a start undoes an Allow that
+    /// ended a hold, until a scan records there (<see cref="Recorded"/>). Changing the server holds nothing.
     ///
     /// Each device has its own words (<see cref="For(CaptureProfile, bool, bool)"/>), and they say only what a scan does
     /// there: the frames and the depth its capture profile sends (CaptureProfile), the room's layout the app records
@@ -112,6 +113,8 @@ namespace Companion.Apps.Scan
         /// The held servers: a <see cref="HeldHeader"/> line, then one address a line. Never written, the record of a
         /// Withdraw an earlier version kept ("withdrawn" at Key) holds the server it names.
         private const string HeldKey = "Companion.Scan.Consent.Held";
+        /// The servers whose hold an Allow ended with no scan recorded there since, listed as the held ones are.
+        private const string ReleasedKey = "Companion.Scan.Consent.Released";
         private const string HeldHeader = "v1";
 
         /// The words for the device a scan runs on, as its capture profile (null: the Editor's) says what the scan sends:
@@ -187,25 +190,41 @@ namespace Companion.Apps.Scan
         public static void Grant(string server)
         {
             List<string> held = Held();
-            held.Remove(server);
-            KeepHeld(held);
+            if (held.Remove(server))
+            {
+                List<string> released = Released();
+                if (!released.Contains(server)) released.Add(server);
+                Keep(ReleasedKey, released);
+            }
+            Keep(HeldKey, held);
             Store("granted", server);
+        }
+
+        /// A scan records on <paramref name="server"/> (none: nothing): an Allow that ended its hold stands.
+        public static void Recorded(string server)
+        {
+            List<string> released = Released();
+            if (string.IsNullOrEmpty(server) || !released.Remove(server)) return;
+            Keep(ReleasedKey, released);
+            ConfigOverrides.Store.Save();
         }
 
         /// The next scan asks again, and what waits on the device for this server is held.
         public static void Withdraw(string server)
         {
             // Before the record is written over: it may be all that says what an earlier Withdraw holds.
-            KeepHeld(Held());
+            Keep(HeldKey, Held());
             Hold(server);
             Store("withdrawn", server);
         }
 
-        /// A Withdraw that only calls off a scan still starting: the next scan asks again, and nothing more is held, so
-        /// what an earlier scan has waiting is still sent.
+        /// A Withdraw that only calls off a scan still starting: the next scan asks again. It holds nothing more, so what an
+        /// earlier scan has waiting is still sent, unless an Allow ended the server's hold and no scan has recorded there
+        /// since: then the server is held again.
         public static void WithdrawNewScan(string server)
         {
-            KeepHeld(Held());
+            Keep(HeldKey, Held());
+            if (Released().Contains(server)) Hold(server);
             Store("withdrawn", server);
         }
 
@@ -215,23 +234,30 @@ namespace Companion.Apps.Scan
             if (string.IsNullOrEmpty(server)) return;
             List<string> held = Held();
             if (!held.Contains(server)) held.Add(server);
-            KeepHeld(held);
+            Keep(HeldKey, held);
+            List<string> released = Released();
+            if (released.Remove(server)) Keep(ReleasedKey, released);
             ConfigOverrides.Store.Save();
         }
 
         private static List<string> Held()
         {
             ISettingsStore store = ConfigOverrides.Store;
-            string kept = store.GetString(HeldKey);
-            if (!string.IsNullOrEmpty(kept)) return kept.Split('\n').Skip(1).Where(a => a.Length > 0).ToList();
+            if (!string.IsNullOrEmpty(store.GetString(HeldKey))) return Listed(HeldKey);
             string[] parts = (store.GetString(Key) ?? "").Split('|');
             bool withdrawn = parts.Length >= 4 && parts[0] == "withdrawn" && parts[3].Length > 0;
             return withdrawn ? new List<string> { parts[3] } : new List<string>();
         }
 
-        private static void KeepHeld(IEnumerable<string> servers)
+        private static List<string> Released() => Listed(ReleasedKey);
+
+        /// The addresses listed at <paramref name="key"/>, as Keep writes them.
+        private static List<string> Listed(string key) =>
+            (ConfigOverrides.Store.GetString(key) ?? "").Split('\n').Skip(1).Where(a => a.Length > 0).ToList();
+
+        private static void Keep(string key, IEnumerable<string> servers)
         {
-            ConfigOverrides.Store.SetString(HeldKey, string.Join("\n", new[] { HeldHeader }.Concat(servers)));
+            ConfigOverrides.Store.SetString(key, string.Join("\n", new[] { HeldHeader }.Concat(servers)));
         }
 
         /// Kept in the settings store (PlayerPrefs on a device; memory in tests, so a test's yes or withdrawal never

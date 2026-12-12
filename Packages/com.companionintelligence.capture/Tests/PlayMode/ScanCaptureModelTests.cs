@@ -363,7 +363,7 @@ namespace Companion.Capture.Tests.PlayMode
         }
 
         [UnityTest]
-        public IEnumerator AResaveThatCannotBeFinalized_AfterAFailedFinalize_LeavesTheRecordNamingTheFirstCopy()
+        public IEnumerator AResaveThatCannotBeFinalized_AfterAFailedFinalize_GoesUpAtTheNextLaunch()
         {
             ScanCapture.WaitingRetrySecondsForTests = 600f;
             _server.FailNextFinalizes(2); // Stop's, and the resave's
@@ -375,11 +375,50 @@ namespace Companion.Capture.Tests.PlayMode
             _capture.ResaveScan();
             yield return Until(() => !_capture.IsResaving, 20f, "the changes to be sent");
 
-            CollectionAssert.AreEqual(new[] { _server.Uploads[1].StoredName }, _server.DeletedScans, "the new copy goes");
-            Assert.AreEqual(first, _capture.LastGlbFilename);
+            string second = _server.Uploads[1].StoredName;
+            Assert.IsEmpty(_server.DeletedScans, "the changed copy stays to be named, and the first until then");
+            Assert.AreEqual(second, _capture.LastGlbFilename);
             PendingFinalize pending = ScanCapture.Pending.Find(session);
-            Assert.AreEqual(first, pending.GlbFilename, "and a later finalize names the first");
-            Assert.IsNull(pending.ModelFile);
+            Assert.AreEqual(second, pending.GlbFilename);
+            CollectionAssert.AreEqual(new[] { first }, pending.Replaced);
+
+            // The next launch names the changed copy, and then the first one goes.
+            UnityEngine.Object.DestroyImmediate(_capture.gameObject);
+            _capture = NewCapture(ClientFor(_server));
+            yield return Until(() => _server.DeletedScans.Contains(first), 20f, "the finalize, then the first copy's delete");
+            AssertNames(_server.FinalizeBodies.Single(), second);
+            Assert.IsNull(ScanCapture.Pending.Find(session));
+            Assert.AreEqual(2, _server.Uploads.Length);
+        }
+
+        [UnityTest]
+        public IEnumerator AResaveWhoseFinalizeSomethingElseAnswers404_IsKeptForTheNextLaunch()
+        {
+            ScanCapture.WaitingRetrySecondsForTests = 600f;
+            _server.FailNextFinalizes(1); // Stop's
+            _capture = NewCapture(ClientFor(_server));
+            string session = null;
+            yield return RecordAndStop(s => session = s);
+
+            _server.FailNextFinalizes(1, 404); // not the route's "Session not found"
+            _capture.ResaveScan();
+            yield return Until(() => !_capture.IsResaving, 20f, "the changes to be sent");
+
+            PendingFinalize pending = ScanCapture.Pending.Find(session);
+            Assert.IsNotNull(pending, "the session is still to be finalized");
+            Assert.AreEqual(_server.Uploads[1].StoredName, pending.GlbFilename);
+            StringAssert.EndsWith("; the app tries again when it next starts", _capture.Status);
+        }
+
+        [UnityTest]
+        public IEnumerator AHeldServersKeyframes_TakeNoneOfAnothersRoom()
+        {
+            const string held = "https://held.example.org:5173";
+            _capture = NewCapture(ClientFor(_server), sendingAllowed: server => server != held);
+
+            Assert.IsTrue(_capture.QueueForTests.SetAside(held));
+            Assert.IsFalse(_capture.QueueForTests.SetAside(ClientFor(_server).Address));
+            yield break;
         }
 
         [UnityTest]
@@ -534,10 +573,57 @@ namespace Companion.Capture.Tests.PlayMode
         }
 
         [UnityTest]
-        public IEnumerator AChangeStillOwed_WhenAResaveCannotFinalizeIt_IsSentAgain()
+        public IEnumerator AModelSentWhoseFinalizeFails_LeavesTheEarlierCopyUntilOneLands()
+        {
+            ScanCapture.WaitingRetrySecondsForTests = 600f;
+            _capture = NewCapture(ClientFor(_server));
+            string session = null;
+            yield return RecordAndStop(s => session = s);
+            string first = _server.Uploads.Single().StoredName;
+
+            _server.FailNextFinalizes(1);
+            Assert.IsTrue(_capture.KeepChangedModel(session, _models.Keep(session), 3, 8));
+            yield return Until(() => _server.Uploads.Length == 2 && !_capture.IsSendingKept, 20f,
+                               "the change to go up, and its finalize to fail");
+
+            string second = _server.Uploads[1].StoredName;
+            Assert.IsEmpty(_server.DeletedScans, "the copy the session still names stays");
+            PendingFinalize pending = ScanCapture.Pending.Find(session);
+            Assert.AreEqual(second, pending.GlbFilename);
+            CollectionAssert.AreEqual(new[] { first }, pending.Replaced);
+
+            // The next launch names the change, and then the first copy goes.
+            UnityEngine.Object.DestroyImmediate(_capture.gameObject);
+            _capture = NewCapture(ClientFor(_server));
+            yield return Until(() => _server.DeletedScans.Contains(first), 20f, "the finalize, then the first copy's delete");
+            AssertNames(_server.FinalizeBodies.Last(), second);
+            Assert.IsNull(ScanCapture.Pending.Find(session));
+            CollectionAssert.AreEqual(new[] { first }, _server.DeletedScans);
+        }
+
+        [UnityTest]
+        public IEnumerator AResaveThatCannotUpload_LeavesAFinalizedScanFinalized()
+        {
+            yield return KeepAChangeThatCannotBeSentYet((s, f) => { });
+
+            _server.FailNextScanUploads(2 * UploadPolicy.Attempts); // the resave's, and the next try's
+            _capture.ResaveScan();
+            yield return Until(() => !_capture.IsResaving, 20f, "the changes to be tried");
+            Assert.IsFalse(_capture.LastFinalizeFailed, "nothing was finalized again, so the scan still is");
+
+            _capture.RetryPendingNow();
+            yield return Until(() => _server.UploadKeys.Length == 1 + 3 * UploadPolicy.Attempts && !_capture.IsSendingKept, 20f,
+                               "the next try to fail");
+            StringAssert.StartsWith("your changes wait on this device for the server", _capture.Status);
+        }
+
+        [UnityTest]
+        public IEnumerator AChangeStillOwed_WhenAResaveCannotFinalizeIt_IsKeptOnTheServer()
         {
             string session = null, first = null;
             yield return KeepAChangeThatCannotBeSentYet((s, f) => (session, first) = (s, f));
+            StringAssert.StartsWith("your changes wait on this device for the server", _capture.Status,
+                                    "the scan is finalized: only the change waits");
             Assert.IsTrue(_capture.CanResave, "the person taps Done again");
 
             _server.FailNextFinalizes(1);
@@ -545,26 +631,85 @@ namespace Companion.Capture.Tests.PlayMode
             yield return Until(() => !_capture.IsResaving, 20f, "the changes to be sent");
 
             string uploaded = _server.Uploads.Last().StoredName;
-            Assert.IsEmpty(_server.DeletedScans, "the new copy stays: a server still deleting it would answer it sent again");
-            PendingFinalize owed = ScanCapture.Pending.Find(session);
-            Assert.AreEqual(first, owed.GlbFilename);
-            Assert.IsNotNull(owed.ModelFile, "the change is still owed");
+            Assert.IsEmpty(_server.DeletedScans, "the new copy stays, and so does the one the session names");
+            PendingFinalize kept = ScanCapture.Pending.Find(session);
+            Assert.AreEqual(uploaded, kept.GlbFilename);
+            Assert.IsNull(kept.ModelFile, "the server has the change: only the session has to name it");
+            Assert.AreEqual(uploaded, _capture.LastGlbFilename);
             Assert.IsTrue(_capture.LastFinalizeFailed);
-            StringAssert.EndsWith("; the app sends them when the server answers again", _capture.Status);
+            StringAssert.EndsWith("; the app tries again when it next starts", _capture.Status);
 
-            _capture.RetryPendingNow();
-            yield return Until(() => ScanCapture.Pending.Find(session) == null, 20f, "the change, then the finalize");
-            string sent = _server.Uploads.Last().StoredName;
-            AssertNames(_server.FinalizeBodies.Last(), sent);
-            Assert.AreEqual(sent, _capture.LastGlbFilename);
-            Assert.IsFalse(_capture.LastFinalizeFailed);
-            CollectionAssert.AreEqual(new[] { first }, _server.DeletedScans, "the copy it replaces goes");
-
-            // A withdrawal deletes by name the copy the failed finalize left: an old server's session delete leaves scans.
+            // A withdrawal deletes both by name: an old server's session delete leaves scans.
             _server.SessionDeleteWithoutScans = true;
             _capture.WithdrawConsent();
-            yield return Until(() => _server.DeletedScans.Contains(uploaded) && _server.DeletedScans.Contains(sent), 20f,
+            yield return Until(() => _server.DeletedScans.Contains(uploaded) && _server.DeletedScans.Contains(first), 20f,
                                "the withdrawal");
+        }
+
+        [UnityTest]
+        public IEnumerator AChangeKeptByAFailedFinalize_IsNamedAtTheNextLaunch()
+        {
+            string session = null, first = null;
+            yield return KeepAChangeThatCannotBeSentYet((s, f) => (session, first) = (s, f));
+            _server.FailNextFinalizes(1);
+            _capture.ResaveScan();
+            yield return Until(() => !_capture.IsResaving, 20f, "the changes to be sent");
+            string uploaded = _server.Uploads.Last().StoredName;
+            int uploads = _server.Uploads.Length;
+
+            UnityEngine.Object.DestroyImmediate(_capture.gameObject);
+            _capture = NewCapture(ClientFor(_server));
+            yield return Until(() => _server.DeletedScans.Contains(first), 20f, "the finalize at the next launch, then the delete");
+
+            AssertNames(_server.FinalizeBodies.Last(), uploaded);
+            Assert.IsNull(ScanCapture.Pending.Find(session));
+            Assert.AreEqual(uploads, _server.Uploads.Length, "nothing is uploaded again");
+            CollectionAssert.AreEqual(new[] { first }, _server.DeletedScans, "the copy it replaced");
+        }
+
+        [UnityTest]
+        public IEnumerator WithdrawingALaterScan_DeletesNothingOfAnEarlierOne()
+        {
+            ScanCapture.WaitingRetrySecondsForTests = 600f;
+            _capture = NewCapture(ClientFor(_server));
+            yield return RecordAndStop(_ => { });
+            string first = _server.Uploads.Single().StoredName;
+            _server.FailNextScanDeletes(1); // the earlier scan's resave cannot delete the copy it replaced
+            _capture.ResaveScan();
+            yield return Until(() => !_capture.IsResaving, 20f, "the changes to be sent");
+            StringAssert.Contains("the earlier copy is still on the server", _capture.Status);
+
+            string later = null;
+            yield return RecordAndStop(s => later = s);
+            string laterCopy = _server.Uploads.Last().StoredName;
+            _capture.WithdrawConsent();
+            yield return Until(() => _capture.CurrentPhase == ScanCapture.Phase.Idle && _server.Deleted.Contains(later), 20f,
+                               "the withdrawal");
+
+            CollectionAssert.Contains(_server.DeletedScans, laterCopy);
+            CollectionAssert.DoesNotContain(_server.DeletedScans, first, "the earlier scan's copy is not this one's to delete");
+        }
+
+        [UnityTest]
+        public IEnumerator AModelHeldFromItsServer_DoesNotAgeMeanwhile()
+        {
+            ScanCapture.WaitingRetrySecondsForTests = 600f;
+            string session = _server.PlantSession();
+            PutOwed(session, _models.Keep(session));
+            PendingFinalize owed = ScanCapture.Pending.Find(session);
+            owed.SavedAtUtc = DateTime.UtcNow.AddDays(-PendingFinalizeStore.MaxAgeDays - 6);
+            ScanCapture.Pending.Put(owed);
+
+            bool allowed = false;
+            _capture = NewCapture(ClientFor(_server), sendingAllowed: _ => allowed);
+            yield return Until(() => (DateTime.UtcNow - ScanCapture.Pending.Find(session).SavedAtUtc).TotalDays < 1, 10f,
+                               "the launch's pass");
+            Assert.IsNotNull(ScanCapture.Pending.Find(session).ModelFile, "held, it is not given up for its age");
+
+            allowed = true;
+            _capture.RetryPendingNow();
+            yield return Until(() => ScanCapture.Pending.Find(session) == null, 20f, "the model, then the finalize");
+            Assert.AreEqual(1, _models.SentByApp.Count);
         }
 
         [UnityTest]
@@ -659,7 +804,7 @@ namespace Companion.Capture.Tests.PlayMode
             _capture.ResaveScan();
             yield return Until(() => !_capture.IsResaving, 20f, "the changes to be tried");
             _capture.RetryPendingNow();
-            yield return Until(() => ScanCapture.Pending.Find(session) == null, 20f, "the changed copy, then the finalize");
+            yield return Until(() => _server.DeletedScans.Length > 0, 20f, "the changed copy, the finalize, then the delete");
 
             string second = _server.Uploads[1].StoredName;
             CollectionAssert.AreEqual(new[] { first }, _server.DeletedScans, "the copy it replaces goes");

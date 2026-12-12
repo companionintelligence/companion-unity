@@ -30,6 +30,9 @@ namespace Companion.Capture
         /// A model of the scan kept on the device that the server does not hold: its file name in the scan's folder, never
         /// a path (IScanModels). The app sends it before the finalize names it. Null when none is owed.
         public string ModelFile { get; set; }
+        /// Copies of the scan on the server that a newer one replaced as the record's (GlbFilename): once a finalize naming
+        /// a newer one lands nothing names them, and they are deleted (TakeReplaced). Null when none.
+        public List<string> Replaced { get; set; }
         public int? DetectionCount { get; set; }
         public int? PoseCount { get; set; }
         /// When the session's state was last written (UTC).
@@ -49,15 +52,17 @@ namespace Companion.Capture
     {
         /// Finalized.
         Done,
-        /// The server has no such session (404): withdrawn, deleted, or a server that never had it.
+        /// The server has no such session (404): withdrawn, deleted, or a server that never had it. ScanCapture takes only
+        /// the server's own 404 for it ("Session not found").
         Gone,
         /// The server refuses the request itself (any other 4xx): sending it again cannot help.
         Refused,
         /// The server answered that the finalize failed for now (a 5xx, 408 or 429): it may go through later. Each one
         /// uses up a try (PendingFinalizeStore.MaxAttempts).
         TryAgain,
-        /// The finalize was not judged: no answer (the server not reached: offline, or away from its network) or a sign-in
-        /// it needs (401, 403). Kept as it is, without using up a try, until it is MaxAgeDays old.
+        /// The finalize was not judged: no answer (the server not reached: offline, or away from its network), a sign-in
+        /// it needs (401, 403), or a 404 that is not the server's own. Kept as it is, without using up a try, until it is
+        /// MaxAgeDays old.
         Waiting,
     }
 
@@ -73,7 +78,7 @@ namespace Companion.Capture
         /// a sign-in, use up none. As many failed sends of an owed model give up the model alone (SettleModel).
         public const int MaxAttempts = 10;
         /// Days after its last write that a session is given up; one that still owes its model gives up the model alone,
-        /// and has this long again (Prune).
+        /// and has this long again (Prune). A session held back from its server does not age (Defer).
         public const int MaxAgeDays = 14;
 
         private readonly Func<string> _read;
@@ -129,6 +134,22 @@ namespace Companion.Capture
             if (scans.RemoveAll(s => s.SessionId == sessionId && s.Server == server && string.IsNullOrEmpty(s.ModelFile)) == 0) return false;
             Write(scans);
             return true;
+        }
+
+        /// The copies a finalize of <paramref name="sessionId"/> on <paramref name="server"/> naming <paramref name="named"/>
+        /// has replaced (PendingFinalize.Replaced), which the record forgets: they are the caller's to delete. None when the
+        /// finalize named no copy. Read before Finalized forgets the session.
+        public List<string> TakeReplaced(string sessionId, string server, string named)
+        {
+            var taken = new List<string>();
+            if (string.IsNullOrEmpty(named)) return taken;
+            List<PendingFinalize> scans = All();
+            PendingFinalize scan = scans.Find(s => s.SessionId == sessionId && s.Server == server);
+            if (scan?.Replaced == null) return taken;
+            taken = scan.Replaced.FindAll(n => n != named && n != scan.GlbFilename);
+            scan.Replaced = null;
+            Write(scans);
+            return taken;
         }
 
         /// Notes that <paramref name="queued"/> keyframes of <paramref name="sessionId"/> on <paramref name="server"/> wait on
@@ -187,6 +208,23 @@ namespace Companion.Capture
             return true;
         }
 
+        /// Counts the age of each session whose server <paramref name="held"/> names, which may not be sent to for now
+        /// (ScanCapture.SendingAllowed), from <paramref name="utcNow"/>, so that Prune does not give it up while it is held,
+        /// and it has the whole time to go up once it may. The list keeps its order. A session is written at most once a day
+        /// this way.
+        public void Defer(Func<string, bool> held, DateTime utcNow)
+        {
+            List<PendingFinalize> scans = All();
+            bool changed = false;
+            foreach (PendingFinalize scan in scans)
+            {
+                if ((utcNow - scan.SavedAtUtc).TotalDays < 1 || !held(scan.Server)) continue;
+                scan.SavedAtUtc = utcNow;
+                changed = true;
+            }
+            if (changed) Write(scans);
+        }
+
         /// Gives up what has waited too long or been tried too often: last written more than MaxAgeDays before
         /// <paramref name="utcNow"/>, or tried MaxAttempts times. A session that still owes its model gives up the model
         /// alone (it joins <paramref name="modelsGivenUp"/>), as ForgetModel does; the others are dropped, and returned.
@@ -213,11 +251,12 @@ namespace Companion.Capture
             scan.SavedAtUtc = utcNow;
         }
 
-        /// What an answer to a finalize means: a success is Done and 404 is Gone; no answer (status 0) and a sign-in (401,
-        /// 403) are Waiting, since the server did not judge the finalize; any other failure is tried again when the keyframe
-        /// upload's rule (UploadPolicy.IsRetryable) would try it again. ScanCapture retries at every launch (Configure), on
-        /// another server (SetClient) and at a sign-in (RetryPendingNow, which the Scan app calls), so only an answer from
-        /// the server may use up a try: a phone opened ten times away from the server's network must not give its scan up.
+        /// What an answer's status means for a finalize: a success is Done and 404 is Gone (ScanCapture waits out a 404 that
+        /// is not the server's own); no answer (status 0) and a sign-in (401, 403) are Waiting, since the server did not
+        /// judge the finalize; any other failure is tried again when the keyframe upload's rule (UploadPolicy.IsRetryable)
+        /// would try it again. ScanCapture retries at every launch (Configure), on another server (SetClient) and at a
+        /// sign-in (RetryPendingNow, which the Scan app calls), so only an answer from the server may use up a try: a phone
+        /// opened ten times away from the server's network must not give its scan up.
         public static PendingVerdict Verdict(bool ok, long status)
         {
             if (ok) return PendingVerdict.Done;
@@ -255,6 +294,16 @@ namespace Companion.Capture
                     sb.Append(",\"model\":");
                     JsonText.AppendString(sb, scan.ModelFile);
                 }
+                if (scan.Replaced != null && scan.Replaced.Count > 0)
+                {
+                    sb.Append(",\"replaced\":[");
+                    for (int i = 0; i < scan.Replaced.Count; i++)
+                    {
+                        if (i > 0) sb.Append(',');
+                        JsonText.AppendString(sb, scan.Replaced[i]);
+                    }
+                    sb.Append(']');
+                }
                 if (scan.DetectionCount.HasValue) sb.Append(",\"detectionCount\":").Append(scan.DetectionCount.Value.ToString(CultureInfo.InvariantCulture));
                 if (scan.PoseCount.HasValue) sb.Append(",\"poseCount\":").Append(scan.PoseCount.Value.ToString(CultureInfo.InvariantCulture));
                 sb.Append(",\"savedAt\":");
@@ -287,6 +336,7 @@ namespace Companion.Capture
                     Stage = StageFrom(Text(entry, "stage")),
                     GlbFilename = Text(entry, "glbFilename"),
                     ModelFile = ModelName(Text(entry, "model")),
+                    Replaced = ModelNames(entry, "replaced"),
                     DetectionCount = Count(entry, "detectionCount"),
                     PoseCount = Count(entry, "poseCount"),
                     SavedAtUtc = When(Text(entry, "savedAt")),
@@ -325,6 +375,19 @@ namespace Companion.Capture
         {
             if (string.IsNullOrEmpty(name) || name.IndexOf('/') >= 0 || name.IndexOf('\\') >= 0) return null;
             return name == Path.GetFileName(name) && name.EndsWith(".glb", StringComparison.Ordinal) ? name : null;
+        }
+
+        /// The GLB file names listed at <paramref name="name"/> (ModelName); null when it lists none.
+        private static List<string> ModelNames(Dictionary<string, object> entry, string name)
+        {
+            if (!entry.TryGetValue(name, out object value) || !(value is List<object> items)) return null;
+            var names = new List<string>();
+            foreach (object item in items)
+            {
+                string glb = ModelName(item as string);
+                if (glb != null) names.Add(glb);
+            }
+            return names.Count > 0 ? names : null;
         }
 
         private static int? Count(Dictionary<string, object> entry, string name)

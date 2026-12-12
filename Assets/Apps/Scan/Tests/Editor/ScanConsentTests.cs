@@ -254,6 +254,33 @@ namespace Companion.Apps.Scan.Tests
         }
 
         [Test]
+        public void CallingOffAScan_HoldsAgainTheServerItsAllowReleased()
+        {
+            ScanConsent.Withdraw(Server);
+            ScanConsent.Grant(Server);
+            Assert.IsFalse(ScanConsent.IsHeld(Server), "allowed again");
+
+            // Kept in the settings, so the app may have restarted since the Allow.
+            ScanConsent.WithdrawNewScan(Other);
+            Assert.IsFalse(ScanConsent.IsHeld(Server), "a start on another server");
+            Assert.IsFalse(ScanConsent.IsHeld(Other));
+            ScanConsent.WithdrawNewScan(Server);
+
+            Assert.IsTrue(ScanConsent.IsHeld(Server), "no scan recorded under that Allow");
+        }
+
+        [Test]
+        public void AnAllowAScanHasRecordedUnder_IsNotUndone()
+        {
+            ScanConsent.Withdraw(Server);
+            ScanConsent.Grant(Server);
+            ScanConsent.Recorded(Server);
+            ScanConsent.WithdrawNewScan(Server);
+
+            Assert.IsFalse(ScanConsent.IsHeld(Server));
+        }
+
+        [Test]
         public void AWithdrawalAnEarlierVersionKept_HoldsItsServer_AlsoAfterLaterAnswers()
         {
             // An earlier version kept the one answer alone.

@@ -189,7 +189,8 @@ namespace Companion.Capture
         /// that lands also forgets the session's pending record (ScanCapture.Pending), whichever code sent it: Stop, the
         /// next launch's retry, or a later finalize of the same session naming another copy of its scan. Otherwise a
         /// record a failed finalize left would be sent at the next launch over the newer one. A record that owes a model
-        /// stays: it is still to be sent.
+        /// stays: it is still to be sent. The copies of the scan the named one replaced (PendingFinalize.Replaced) are
+        /// then deleted, after <paramref name="done"/> and before this ends.
         public IEnumerator FinalizeSession(string sessionId, string bodyJson, Action<ApiResult> done)
         {
             if (!TryUrl(ScanServer.FinalizePath(sessionId), out string url, out ApiResult refused))
@@ -197,6 +198,7 @@ namespace Companion.Capture
                 done(refused);
                 yield break;
             }
+            var replaced = new List<string>();
             using (var request = new UnityWebRequest(url, UnityWebRequest.kHttpVerbPOST))
             {
                 request.uploadHandler = new UploadHandlerRaw(Encoding.UTF8.GetBytes(string.IsNullOrEmpty(bodyJson) ? "{}" : bodyJson));
@@ -206,8 +208,23 @@ namespace Companion.Capture
                 Authorize(request);
                 yield return Send(request);
                 ApiResult result = Seen(ApiResult.From(request));
-                if (result.Ok) ScanCapture.Pending.Finalized(sessionId, Address);
+                if (result.Ok)
+                {
+                    JsonText.TryGetString(bodyJson ?? "", "glbFilename", out string named);
+                    replaced = ScanCapture.Pending.TakeReplaced(sessionId, Address, named);
+                    ScanCapture.Pending.Finalized(sessionId, Address);
+                }
                 done(result);
+            }
+            // Nothing names a replaced copy now. One that stays is left on the server.
+            foreach (string copy in replaced)
+            {
+                ApiResult removed = default;
+                yield return DeleteScan(copy, r => removed = r);
+                if (PendingWithdrawalStore.Verdict(WithdrawnKind.Scan, removed.Ok, removed.Status, removed.Body) != DeleteVerdict.Done)
+                {
+                    Debug.LogWarning("[scan] an earlier copy of session " + sessionId + " is still on the server (" + removed.Describe() + ")");
+                }
             }
         }
 

@@ -213,9 +213,6 @@ namespace Companion.Apps.Scan
         private bool _withdrawArmedWhileStarting;
         /// Tag changes were made while the scan was being sent again: they follow it (SendTagChanges).
         private bool _resendAfterSave;
-        /// The server whose hold the Allow of the start under way released (ScanConsent.Grant), held again when Withdraw
-        /// calls that start off; null when it released none.
-        private string _releasedByAllow;
         private string _notice = "";
         private TouchScreenKeyboard _keyboard;
         private Action<string> _keyboardDone;
@@ -336,6 +333,7 @@ namespace Companion.Apps.Scan
 
             BuildPanel();
             _feedback = new ScanFeedback(_rig, this);
+            _capture.Changed += NoteRecording;
             _capture.Changed += Refresh;
             Refresh();
             StartCoroutine(WatchServerHealth());
@@ -669,7 +667,8 @@ namespace Companion.Apps.Scan
             Add(Mode.Consent, "Allow", ScanConsent.Allow, UiIcon.Check, ButtonTone.Primary, theme, 0, 0, 2, () =>
             {
                 string server = _capture.ServerAddress;
-                _releasedByAllow = ScanConsent.IsHeld(server) ? server : null;
+                // What was held has its time to go up from now, however long it was held.
+                if (ScanConsent.IsHeld(server)) _capture.SendingResumes(server);
                 ScanConsent.Grant(server);
                 Show(Mode.Main);
                 BeginScan();
@@ -885,7 +884,6 @@ namespace Companion.Apps.Scan
 
         private void OnStart()
         {
-            _releasedByAllow = null;
             // No address is built in, and with none set there is nothing to ask about. One that is set but cannot be used is
             // asked about as before, and the consent page says so. A device that only keeps its poses needs no server.
             if (!PosesOnly && _endpoints.Resolve(CompanionService.ScanServer).Status == EndpointStatus.NotConfigured)
@@ -969,9 +967,8 @@ namespace Companion.Apps.Scan
             if (_capture.CurrentPhase == ScanCapture.Phase.Preparing || _capture.CurrentPhase == ScanCapture.Phase.Opening)
             {
                 // Only the new scan is called off: the next Start asks again, and an earlier scan's data still goes up,
-                // unless it was this start's Allow that released it from an earlier Withdraw.
+                // unless it was an Allow with no scan since that released it from an earlier Withdraw.
                 ScanConsent.WithdrawNewScan(_capture.ServerAddress);
-                ScanConsent.Hold(_releasedByAllow);
             }
             else
             {
@@ -1619,6 +1616,12 @@ namespace Companion.Apps.Scan
 
         /// Tests only: the panel keeps the page and buttons as a test set them (no refresh from the scan's state or events).
         internal bool FrozenForTests { get; set; }
+
+        /// A scan recording on a server settles an Allow that ended its hold (ScanConsent.Recorded).
+        private void NoteRecording()
+        {
+            if (_capture.CurrentPhase == ScanCapture.Phase.Recording) ScanConsent.Recorded(_capture.LastScanServer);
+        }
 
         private void Refresh()
         {

@@ -382,6 +382,35 @@ namespace Companion.Capture.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator AFinalizeAnsweredByA404ThatIsNotTheServers_IsSentAgain()
+        {
+            // Something else at the address answers 404: only the server's own "Session not found" says it is gone.
+            _server.FailNextFinalizes(1, 404);
+            yield return Recording();
+            string session = _capture.SessionId;
+            yield return Walk(1);
+            _capture.StopScan();
+            yield return Idle("the finalize to fail");
+            StringAssert.EndsWith("; the app tries again when it next starts", _capture.Status);
+            Assert.IsNotNull(ScanCapture.Pending.Find(session));
+
+            // The next launch meets the same.
+            string finalize = "POST /sessions/" + session + "/finalize";
+            _server.FailNextFinalizes(1, 404);
+            UnityEngine.Object.DestroyImmediate(_capture.gameObject);
+            ScanCapture next = NewCapture(ClientFor(_server));
+            yield return Until(() => _server.Authorizations.Count(a => a.Key == finalize) == 2 && !next.IsSendingKept, 10f,
+                               "the finalize at the next launch");
+            Assert.IsNotNull(ScanCapture.Pending.Find(session), "still to be finalized");
+
+            // The one after that meets the server.
+            UnityEngine.Object.DestroyImmediate(next.gameObject);
+            NewCapture(ClientFor(_server));
+            yield return Until(() => ScanCapture.Pending.Find(session) == null, 10f, "the finalize at the launch after");
+            CollectionAssert.AreEqual(new[] { session }, _server.Finalized);
+        }
+
+        [UnityTest]
         public IEnumerator AFinalizeThatFails_IsSentAgainAtTheNextLaunch_NamingItsModel()
         {
             var finisher = new HeldFinisher();
@@ -525,7 +554,7 @@ namespace Companion.Capture.Tests.PlayMode
 
             string token = "";
             ScanCapture next = NewCapture(ClientFor(_server, () => token));
-            yield return Until(() => next.Status.Contains("(session " + earlier + ") is not finalized"), 10f, "the launch's retry to be refused");
+            yield return Until(() => next.Status.Contains("(session " + earlier + ") could not be finalized"), 10f, "the launch's retry to be refused");
             StringAssert.Contains("the app tries again at its next launch or sign-in", next.Status);
             Assert.IsEmpty(_server.Finalized);
             Assert.AreEqual(0, ScanCapture.Pending.Find(earlier).Attempts, "waiting for a sign-in uses none of its tries");

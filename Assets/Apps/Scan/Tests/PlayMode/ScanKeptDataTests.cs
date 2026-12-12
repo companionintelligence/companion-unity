@@ -174,6 +174,57 @@ namespace Companion.Apps.Scan.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator Withdraw_AfterTheAllowedScanRecorded_HoldsNothingAgain()
+        {
+            yield return LoadWithTheServerTyped();
+            ScanApp app = ScanTestScene.App();
+            app.Pinner.detect = false;
+            string server = app.Capture.ServerAddress;
+            ScanConsent.Withdraw(server); // held
+
+            Tap(app, "Main", "Start");
+            Tap(app, "Consent", "Allow");
+            yield return Until(() => app.Capture.CurrentPhase == ScanCapture.Phase.Recording, "the allowed scan to record");
+            app.Capture.StopScan();
+            yield return Until(() => app.Capture.CurrentPhase == ScanCapture.Phase.Idle, "the scan to be stopped", 30f);
+
+            _server.HoldSessions = true; // the next session does not open yet
+            Tap(app, "Main", "Start");
+            yield return Until(() => _server.HeldSessions == 1, "the next session to be opened");
+            PressWithdraw(app);
+            _server.HoldSessions = false;
+            yield return Until(() => app.Capture.CurrentPhase == ScanCapture.Phase.Idle && !app.Capture.CancelledStartEnding,
+                               "the cancelled start to end");
+
+            Assert.IsFalse(ScanConsent.IsHeld(server), "the Allow was used by the scan it recorded");
+        }
+
+        [UnityTest]
+        public IEnumerator Allow_GivesWhatWasHeldItsWholeTimeAgain()
+        {
+            yield return LoadWithTheServerTyped();
+            ScanApp app = ScanTestScene.App();
+            app.Pinner.detect = false;
+            string server = app.Capture.ServerAddress;
+            ScanConsent.Grant(server);
+            _server.FailNextScanUploads(UploadPolicy.Attempts); // Stop's upload fails
+            string earlier = null;
+            yield return RecordAndStop(app, s => earlier = s);
+            ScanConsent.Withdraw(server);
+            PendingFinalize held = ScanCapture.Pending.Find(earlier);
+            held.SavedAtUtc = DateTime.UtcNow.AddDays(-20); // held for longer than a record is kept
+            ScanCapture.Pending.Put(held);
+
+            _server.HoldSessions = true; // the scan the Allow starts records nothing yet
+            Tap(app, "Main", "Start");
+            Tap(app, "Consent", "Allow");
+
+            Assert.Less((DateTime.UtcNow - ScanCapture.Pending.Find(earlier).SavedAtUtc).TotalDays, 1.0);
+            _server.HoldSessions = false;
+            yield return Until(() => app.Capture.CurrentPhase == ScanCapture.Phase.Recording, "the allowed scan to record");
+        }
+
+        [UnityTest]
         public IEnumerator ATagDeletedWhileTheModelIsSentAgain_IsTakenOutOfTheScanAfterIt()
         {
             yield return LoadScanner();
@@ -222,7 +273,8 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             yield return Walk(app, later);
             app.Capture.StopScan();
 
-            yield return Until(() => app.Capture.CurrentPhase == ScanCapture.Phase.Idle && ScanCapture.Pending.Find(first) == null,
+            yield return Until(() => app.Capture.CurrentPhase == ScanCapture.Phase.Idle && ScanCapture.Pending.Find(first) == null &&
+                                     _server.DeletedScans.Length > 0,
                                "the new scan, then the first one's change", 30f);
             MockScanServer.Upload[] ofFirst = UploadsOf(first);
             Assert.AreEqual(2, ofFirst.Length);

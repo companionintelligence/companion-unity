@@ -132,11 +132,12 @@ a device that sends none is told that nothing is sent.
   (`HasScanToResave`, `CanResave`, `IsResaving`). The `Finisher` builds and uploads the scan anew, the session is
   finalized again naming the new copy, and only then is the earlier copy deleted (`DELETE /scans/:filename`: the server
   keeps a session another scan still names), so the server holds one copy and a step that fails leaves the scan as it
-  was. A change the session already owed the server (below) is not lost to a finalize that fails, unless the server
-  refuses it for good: it stays owed and is sent again, and the copy just uploaded stays on the server until a
-  withdrawal (a server still deleting it would answer the same copy sent again as it answered the first, and delete it
-  afterwards). A copy that cannot be deleted is remembered and deleted by a withdrawal too. Start waits for it; a
-  withdrawal during it deletes the copy it was sending. It waits while kept keyframes or models go up (`IsSendingKept`).
+  was. While the session still waits to be finalized (below), a finalize that fails keeps the new copy, unless the
+  server refuses it for good: the next launch finalizes the session with it, and then deletes the earlier one. A copy
+  the resave itself cannot delete is remembered while the app runs, and a withdrawal of the scan deletes it too (no
+  other scan's); one a later launch replaces is asked to go once, and stays on the server if that fails or the app ends
+  first. Start waits for a resave; a withdrawal during it deletes the copy it was sending. It waits while kept keyframes
+  or models go up (`IsSendingKept`).
   For a session the server no longer has, the new copy is deleted again.
 
 - **`ScanCapture`** runs one scan: Start (after the app's consent step) opens a Scan server session, each frame asks
@@ -197,6 +198,7 @@ a device that sends none is told that nothing is sent.
     (`ScanCaptureArDepthTests.AKeptKeyframe_GoesUpAsItWasToGo_WithItsIntrinsicsAndDepth`). It waits for an answer that
     may change: no answer, a 5xx, 408 or 429, or a sign-in (401, 403). A keyframe the server refuses (404, 413) is not
     kept. The queue holds at most 300 keyframes or 128 MB across scans; past that a failed keyframe is lost, as before.
+    A server held back (`SendingAllowed`, below) counts only against itself.
     Kept keyframes go up oldest first: between later keyframes, in the upload's slot; at Stop, before the scan's model;
     while the capture is idle, 30 s after the last try ended (a server that does not answer holds each keyframe of a
     try for about a minute), and at once when the app is back; and at the next launch (`Configure`). Kept for a sign-in
@@ -253,28 +255,33 @@ a device that sends none is told that nothing is sent.
     newer copy or the next launch sends it at once. A model the server will not take (a 4xx other than 401, 403, 404,
     408 and 429), one that cannot be read, or one out of its 10 tries or its 14 days is given up: the session is
     finalized without it, and the files stay on the device. A model that lands takes the place of an earlier copy the
-    record named, which is deleted. No model of a withdrawn session is sent, and one that lands while the withdrawal
-    runs is deleted; a Withdraw also cuts off an earlier scan's model going up with another client. None goes while a
-    resave uploads. A resave while a model is owed records the newer copy in its place, and one the server refuses for
-    good releases both, and finalizes the session then. A change made to the last scan while what waits goes up, when no
-    resave can run, is kept as a newer copy owed (`KeepChangedModel`, which `DetectionPinner.KeepChanges` calls) and
-    goes right after it; a session already finalized is pending again, naming the copy it replaces. A newer copy kept
-    while an older one goes up is sent after it, which deletes the older one, and the finalize waits for the newer one.
+    record named, which is deleted once a finalize names the new one. No model of a withdrawn session is sent, and one
+    that lands while the withdrawal runs is deleted; a Withdraw also cuts off an earlier scan's model going up with
+    another client. None goes while a resave uploads. A resave while a model is owed records the newer copy in its place,
+    and one the server refuses for good releases both, and finalizes the session then. A change made to the last scan
+    while what waits goes up, when no resave can run, is kept as a newer copy owed (`KeepChangedModel`, which
+    `DetectionPinner.KeepChanges` calls) and goes right after it; a session already finalized is pending again, naming
+    the copy it replaces. A newer copy kept while an older one goes up is sent after it, and the finalize waits for the
+    newer one; the older one is deleted once that finalize lands.
     Tests: `ScanCaptureModelTests`, in the perception package `DetectionPinnerResendTests`, and in the Scan app
     `ScanKeptDataTests`.
   - `SendingAllowed` says which servers what is kept on the device may go to. While it says no (the Scan app: a server
     the person withdrew from, until scanning is allowed for it again), the kept keyframes and models wait on the device,
-    no earlier scan is finalized there, and `CanResave` is false (`ResaveWithheld`).
+    no earlier scan is finalized there, and `CanResave` is false (`ResaveWithheld`). What waits for such a server does not
+    age meanwhile, and has its whole time to go up once it may (`SendingResumes`); its keyframes take none of another
+    server's room in the queue.
   - Each session it opens is kept in the settings store (`PendingFinalizeStore`, PlayerPrefs on a device) with what is
-    left to do: its id, its server, the model owed for it, and the GLB name and counts once the finisher gave them. A
+    left to do: its id, its server, the model owed for it, the GLB name and counts once the finisher gave them, and any
+    earlier copy a newer one replaced, which is deleted once a finalize lands. A
     finalize of the session that lands clears it, unless it still owes a model, whichever code sent it
     (`ScanServerClient.FinalizeSession`), so a later finalize naming another copy of the scan is not overwritten at the
-    next launch; a 404 or a withdrawal clears it too.
+    next launch. A withdrawal clears it too, and so does the server's own "Session not found"; any other 404 may come
+    from something else at the address, and is waited out as no answer is.
     A session the system cut off, or whose finalize failed in a way worth trying again, is finalized at the next launch
     (`Configure`, or `SetClient` for a session on another server), or once the person signs in (`RetryPendingNow`,
     which the Scan app calls when its Companion Account signs in). A retry asked for while one runs follows it. This
-    run's own scans are left to Stop. A server error (5xx, 408, 429) uses one of 10 tries; no answer or a sign-in
-    (401, 403) uses none, as the server may be out of reach or the person signed out for a while. Either way a record
+    run's own scans are left to Stop. A server error (5xx, 408, 429) uses one of 10 tries; no answer, such a 404 or a
+    sign-in (401, 403) uses none, as the server may be out of reach or the person signed out for a while. Either way a record
     is given up 14 days after its last write, except that one still owing its model gives up the model alone, and has 14
     days more to be finalized without it. At most 8 records are kept: past that, the oldest with nothing waiting on the
     device goes first. Tests: `PendingFinalizeTests`, and in `ScanCaptureLifecycleTests`

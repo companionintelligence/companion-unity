@@ -457,6 +457,44 @@ namespace Companion.Capture.Tests.PlayMode
             Assert.IsNull(ScanCapture.Pending.Find(session));
         }
 
+        /// A headset reads the depth map between the picture and its upload (UploadWithDepth), and a Withdraw can land
+        /// there. UploadForTests is that upload, arriving after it.
+        [UnityTest]
+        public IEnumerator AKeyframeThatReachesItsUploadAfterAWithdraw_IsNotSent()
+        {
+            yield return Recording();
+            string session = _capture.SessionId;
+            yield return WalkUntil(() => _server.Keyframes.Length >= 1, 20f, "a keyframe");
+            yield return Until(() => !_capture.KeyframeInFlightForTests, 10f, "its upload to end");
+            _capture.WithdrawConsent();
+            string upload = "POST /sessions/" + session + "/keyframes";
+            int sent = _server.Authorizations.Count(a => a.Key == upload);
+
+            yield return _capture.UploadForTests(session, 99, new byte[] { 0xFF, 0xD8, 0xFF, 0xD9 }, "{\"index\":99}");
+
+            Assert.AreEqual(sent, _server.Authorizations.Count(a => a.Key == upload), "the picture stays on the device");
+        }
+
+        [UnityTest]
+        public IEnumerator AKeyframeThatReachesItsUploadAfterAWithdraw_IsNotKeptForASignInEither()
+        {
+            UnityEngine.Object.DestroyImmediate(_capture.gameObject);
+            string token = "a-session-token";
+            _server.RequiredToken = token;
+            ScanServerClient client = ClientFor(_server, () => token);
+            _capture = NewCapture(client);
+            yield return Recording();
+            string session = _capture.SessionId;
+            _server.RequiredToken = "the-next-session-token";
+            yield return WalkUntil(() => _capture.HeldForSignIn, 20f, "a keyframe refused for want of a sign-in");
+            yield return Until(() => !_capture.KeyframeInFlightForTests, 10f, "its upload to end");
+            _capture.WithdrawConsent();
+
+            yield return _capture.UploadForTests(session, 99, new byte[] { 0xFF, 0xD8, 0xFF, 0xD9 }, "{\"index\":99}");
+
+            Assert.AreEqual(0, _capture.QueueForTests.Count(client.Address, session), "nothing of the withdrawn scan is kept");
+        }
+
         [UnityTest]
         [Category("iPhone")]
         public IEnumerator KeyframesRefusedForWantOfASignIn_WhileRecording_AreKeptWithNoTryAndNoPause_UntilSignedIn()

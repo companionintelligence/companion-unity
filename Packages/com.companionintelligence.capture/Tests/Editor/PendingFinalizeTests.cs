@@ -46,6 +46,7 @@ namespace Companion.Capture.Tests
                 PoseCount = 7,
                 SavedAtUtc = T0.AddTicks(1234567),
                 Attempts = 3,
+                Replaced = new List<string> { "1764323000_quest-scan.glb", "1764323500_quest-scan.glb" },
             };
             List<PendingFinalize> read = PendingFinalizeStore.Parse(PendingFinalizeStore.ToJson(new[] { scan }));
             Assert.AreEqual(1, read.Count);
@@ -59,6 +60,7 @@ namespace Companion.Capture.Tests
             Assert.AreEqual(scan.SavedAtUtc, back.SavedAtUtc);
             Assert.AreEqual(DateTimeKind.Utc, back.SavedAtUtc.Kind);
             Assert.AreEqual(3, back.Attempts);
+            CollectionAssert.AreEqual(scan.Replaced, back.Replaced);
             Assert.AreEqual("{\"glbFilename\":\"1764324000_quest-scan.glb\",\"detectionCount\":2,\"poseCount\":7}", back.FinalizeJson,
                             "the finalize names the model and its counts, as Stop would have sent them");
         }
@@ -293,6 +295,43 @@ namespace Companion.Capture.Tests
             Assert.AreEqual(writes, _writes, "kept as it was");
             Assert.IsEmpty(_store.Prune(T0.AddDays(PendingFinalizeStore.MaxAgeDays)));
             CollectionAssert.AreEqual(new[] { "sess-1" }, _store.Prune(T0.AddDays(PendingFinalizeStore.MaxAgeDays + 1)).ConvertAll(s => s.SessionId));
+        }
+
+        [Test]
+        public void TheCopiesAFinalizeReplaced_AreTakenOnce_AndNeverTheOneItNamed()
+        {
+            PendingFinalize scan = Scan("sess-1", PendingStage.Finalizing);
+            scan.GlbFilename = "c.glb";
+            scan.Replaced = new List<string> { "a.glb", "b.glb", "c.glb" };
+            _store.Put(scan);
+
+            CollectionAssert.IsEmpty(_store.TakeReplaced("sess-1", Server, null), "a finalize naming no copy replaces none");
+            CollectionAssert.IsEmpty(_store.TakeReplaced("sess-1", "https://other.example.org/", "c.glb"), "another server's");
+            CollectionAssert.AreEqual(new[] { "a.glb", "b.glb" }, _store.TakeReplaced("sess-1", Server, "c.glb"));
+            CollectionAssert.IsEmpty(_store.TakeReplaced("sess-1", Server, "c.glb"), "taken");
+            Assert.IsNotNull(_store.Find("sess-1"), "forgetting the session is Finalized's to do");
+
+            string damaged = "[{\"sessionId\":\"sess-2\",\"server\":\"" + Server + "\",\"replaced\":[\"../a.glb\",7]}]";
+            Assert.IsNull(PendingFinalizeStore.Parse(damaged)[0].Replaced, "only a GLB's file name is kept");
+        }
+
+        [Test]
+        public void ASessionHeldFromItsServer_DoesNotAge()
+        {
+            DateTime old = T0.AddDays(-PendingFinalizeStore.MaxAgeDays - 6);
+            _store.Put(Scan("sess-held", savedAt: old));
+            PendingFinalize elsewhere = Scan("sess-other", savedAt: old);
+            elsewhere.Server = "https://other.example.org/";
+            _store.Put(elsewhere);
+
+            _store.Defer(server => server == Server, T0);
+
+            Assert.AreEqual(T0, _store.Find("sess-held").SavedAtUtc);
+            CollectionAssert.AreEqual(new[] { "sess-other" }, _store.Prune(T0).ConvertAll(s => s.SessionId));
+            Assert.IsNotNull(_store.Find("sess-held"), "its time to go up starts when it may");
+            int writes = _writes;
+            _store.Defer(server => server == Server, T0.AddHours(23));
+            Assert.AreEqual(writes, _writes, "written at most once a day");
         }
 
         [Test]

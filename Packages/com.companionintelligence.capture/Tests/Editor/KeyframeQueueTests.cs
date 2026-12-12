@@ -128,6 +128,18 @@ namespace Companion.Capture.Tests
         }
 
         [Test]
+        public void AServerSetAside_TakesNoneOfAnothersRoom()
+        {
+            var queue = new KeyframeQueue(_folder, maxFrames: 2) { SetAside = server => server == Server };
+            Add(queue, "sess-a", 0);
+            Add(queue, "sess-a", 1);
+
+            Add(queue, "sess-b", 0, server: OtherServer);
+            Add(queue, "sess-b", 1, server: OtherServer);
+            Assert.IsFalse(queue.TryAdd(OtherServer, "sess-b", 2, Jpeg(100), Meta(2), null, out _), "its own bound holds");
+        }
+
+        [Test]
         public void TheQueue_IsBounded_ByBytes()
         {
             int meta = Encoding.UTF8.GetByteCount(Meta(0));

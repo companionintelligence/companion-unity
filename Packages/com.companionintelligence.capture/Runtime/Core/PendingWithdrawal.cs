@@ -29,8 +29,8 @@ namespace Companion.Capture
         /// When consent was withdrawn (UTC).
         public DateTime SavedAtUtc { get; set; }
         /// The status of the last answer, which did not confirm it: 0 when none came, 202 when the server took the delete
-        /// and runs it once the jobs using the scan have ended, 404 or another 2xx when the answer was not the delete's own
-        /// (DeleteVerdict.Unconfirmed). Null until the server is first asked.
+        /// and runs it once the jobs using the scan have ended, 404 or another 2xx or 4xx when the answer was not the
+        /// delete's own (PendingWithdrawalStore.IsUnconfirmed). Null until the server is first asked.
         public long? LastStatus { get; set; }
         /// The server answered the delete of this one's session without saying whether a model made from it is left
         /// (DeleteVerdict.FramesOnly): whoever hears this one confirmed, at a later launch too, still says so.
@@ -51,11 +51,12 @@ namespace Companion.Capture
         TryAgain,
         /// A sign-in is missing (401, 403). Asked again at the next launch, or when the capture is pointed at the server.
         Waiting,
-        /// The server refuses the request itself (any other 4xx): asking again cannot help. Forgotten, and said.
+        /// The server itself refuses the request (any other 4xx of its own: ScanServer.IsOwnRefusal): asking again cannot
+        /// help. Forgotten, and said.
         Refused,
-        /// A 2xx or a 404 that is not the delete route's own answer: a server without the route (or one older than its
-        /// answer's shape), the web front's index.html, or something else at the address. Kept, and asked again only at a
-        /// launch, a server change or a sign-in.
+        /// Any other answer, which is not the server's own to a delete: a server without the route (or one older than its
+        /// answer's shape), the web front's index.html, or something else at the address, such as a file server's 405.
+        /// Kept, and asked again only at a launch, a server change or a sign-in.
         Unconfirmed,
         /// A session's delete answered without the list of the scans made from the session: the server (one from before
         /// that) deleted the frames and looked for no model made from them. Forgotten, as asking again could not say either.
@@ -159,14 +160,16 @@ namespace Companion.Capture
         /// What an answer to a delete of <paramref name="kind"/> means, read from the request's success (a 2xx), its status
         /// and its <paramref name="body"/>. Only the delete route's own answer confirms it: 200 with `ok` and what it
         /// deleted, or 404 naming what is not there. 202 says the server deletes it once its jobs have ended, so it is asked
-        /// again until 404. Any other 2xx or 404 confirms nothing. No answer, 408, 409, 429 and a 5xx may go through later;
-        /// 401 and 403 wait for a sign-in; any other 4xx cannot.
+        /// again until 404. No answer, 408, 409, 429 and a 5xx may go through later; 401 and 403 wait for a sign-in; any
+        /// other 4xx of the server's own cannot. Any other answer says nothing of the delete: something else may have the
+        /// server's address.
         public static DeleteVerdict Verdict(WithdrawnKind kind, bool ok, long status, string body)
         {
             if (status == 202) return DeleteVerdict.Accepted;
             if (ok || status == 404) return Answer(kind, status, body);
             if (status == 401 || status == 403) return DeleteVerdict.Waiting;
-            return status == 409 || UploadPolicy.IsRetryable(status) ? DeleteVerdict.TryAgain : DeleteVerdict.Refused;
+            if (status == 409 || UploadPolicy.IsRetryable(status)) return DeleteVerdict.TryAgain;
+            return ScanServer.IsOwnRefusal(status, body) ? DeleteVerdict.Refused : DeleteVerdict.Unconfirmed;
         }
 
         /// What a 2xx or 404 answer says, in the shape Companion-Scan's server gives it (server/scan_deletion.ts and
@@ -197,12 +200,15 @@ namespace Companion.Capture
         public static bool WaitsForSignIn(PendingDelete delete) =>
             delete != null && (delete.LastStatus == 401 || delete.LastStatus == 403);
 
-        /// True when the last answer to <paramref name="delete"/> was not the delete's own (DeleteVerdict.Unconfirmed): a
-        /// 2xx other than 202, or a 404. A delete the route confirmed with either is forgotten, so one still kept with such a
-        /// status was answered by something else. While the app runs it is not asked again: only the next launch, a server
-        /// change or a sign-in asks, as the same answer would only come back.
+        /// True when the last answer to <paramref name="delete"/> was not the delete's own (DeleteVerdict.Unconfirmed): a 2xx
+        /// other than 202, or a 4xx that is neither "later" (408, 409, 429) nor a sign-in's. A delete the server confirmed or
+        /// refused with such a status is forgotten, so one still kept was answered by something else. While the app runs it
+        /// is not asked again: only the next launch, a server change or a sign-in asks, as the same answer would only come
+        /// back.
         public static bool IsUnconfirmed(PendingDelete delete) =>
-            delete?.LastStatus is long status && (status == 404 || (status >= 200 && status < 300 && status != 202));
+            delete?.LastStatus is long status &&
+            ((status >= 200 && status < 300 && status != 202) ||
+             (status != 409 && !WaitsForSignIn(delete) && !UploadPolicy.IsRetryable(status)));
 
         /// The wait before ask <paramref name="round"/> + 1 (0-based) while the app runs: the keyframe upload's doubling from
         /// half a second (UploadPolicy.BackoffSeconds), at most MaxRetrySeconds.
@@ -252,7 +258,7 @@ namespace Companion.Capture
         private static string Why(List<PendingDelete> deletes)
         {
             if (deletes.Exists(WaitsForSignIn)) return "the server asks for a sign-in";
-            if (deletes.Exists(IsUnconfirmed)) return "the answer was not the delete's own: the server may be too old to delete it";
+            if (deletes.Exists(IsUnconfirmed)) return "the answer was not the delete's own: an old server, or something else at its address";
             if (deletes.Exists(d => d.LastStatus == 202)) return "the server deletes them once the jobs using them have ended";
             PendingDelete answered = deletes.FindLast(d => d.LastStatus.HasValue);
             if (answered == null) return "not asked yet";

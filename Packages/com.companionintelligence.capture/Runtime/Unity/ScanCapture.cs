@@ -2366,7 +2366,8 @@ namespace Companion.Capture
         private static string NotYet(ApiResult result)
         {
             if (result.Status == 202) return "HTTP 202: it deletes them once the jobs using them have ended";
-            if (result.Ok || result.Status == 404)
+            if (result.Ok || result.Status == 404 ||
+                PendingWithdrawalStore.Verdict(WithdrawnKind.Scan, false, result.Status, result.Body) == DeleteVerdict.Unconfirmed)
             {
                 return "an answer that was not the delete's own (HTTP " + result.Status + "): the server may be too old to delete " +
                        "it, or something else answers at its address";

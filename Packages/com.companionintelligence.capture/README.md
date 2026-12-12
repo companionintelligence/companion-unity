@@ -307,10 +307,10 @@ a device that sends none is told that nothing is sent.
     (Running the tests, below).
   - A withdrawal keeps each delete in the settings store (`PendingWithdrawalStore`, PlayerPrefs on a device) before it
     sends it, and asks again until the delete route's own answer confirms it: 200 with `ok` and what it deleted, or 404
-    naming what is not there ("Scan not found", "Session not found"). Any other 2xx or 404 (a server without the route,
-    or one older than that answer's shape, the web front's page, something else at the address) confirms nothing: the
-    delete is kept and asked again only at a launch, a change of server or a sign-in, and the status says the server may
-    be too old to delete it. A session's delete answered without the list of the scans made from the session (a server
+    naming what is not there ("Scan not found", "Session not found"). Any other 2xx or 404, and a 4xx without the
+    server's `error` in JSON (a server without the route, or one older than that answer's shape, the web front's page,
+    something else at the address) confirm nothing: the delete is kept and asked again only at a launch, a change of
+    server or a sign-in, and the status says so. A session's delete answered without the list of its scans (a server
     from before that list) deleted the frames only: it is not asked again, and the status says the server is too old to
     say whether a model made from them is left, also when that scan's other deletes confirm later. A delete may take
     30 s (`UploadPolicy.DeleteTimeoutSeconds`): the Scan server first asks the jobs working on the scan to stop and
@@ -319,13 +319,14 @@ a device that sends none is told that nothing is sent.
     and a 5xx are asked again too: after 0.5 s, the wait doubling up to a minute, while the app runs, and at the next
     launch (`Configure`, or `SetClient` for a delete on another server). A delete waiting for a sign-in (401, 403) is
     asked only then, and once the person signs in (`RetryPendingNow`, which also ends the wait of a loop asking that
-    server's other deletes), as each 401 may open the sign-in page; any other 4xx is not asked again, and the status
-    says so.
+    server's other deletes), as each 401 may open the sign-in page; any other 4xx of the server's own is not asked
+    again, and the status says so.
     None is given up for its age or its number of asks; past 64 kept, the oldest is dropped and the log says so. A
     finalize left for a withdrawn session is never sent. Until its server confirms, `WithdrawalStatus` (on the Scan
     app's Settings) says what waits and why, and no status says the scan is deleted. Tests: `PendingWithdrawalTests`,
     and in `ScanCaptureLifecycleTests` `AWithdrawalRightAfterStop_IsConfirmedOnlyOnceTheUploadsJobsHaveEnded`,
     `AWithdrawalRefusedWhileAJobRuns_IsAskedAgainUntilItGoesThrough`,
+    `AWithdrawalSomethingElseAnswers_IsKept_UntilTheServerConfirmsIt`,
     `AWithdrawalAsTheScansReplyComes_DeletesTheScanTheServerStored`,
     `AWithdrawalWhileOffline_GoesThrough_WhenTheServerAnswersAgain`, `AWithdrawalWhileOffline_IsSentAtTheNextLaunch`,
     `AWithdrawalWhoseScansReplyIsLost_DeletesTheScanWithTheSession`, `ADeleteOnAnotherServer_WaitsForThatServer`,

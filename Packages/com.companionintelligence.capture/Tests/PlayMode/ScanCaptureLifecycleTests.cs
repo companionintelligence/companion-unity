@@ -799,6 +799,47 @@ namespace Companion.Capture.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator AWithdrawalSomethingElseAnswers_IsKept_UntilTheServerConfirmsIt()
+        {
+            // A file server with the address answers a delete 405, another server 400. Either was taken for the Scan server's
+            // refusal, and the withdrawal forgotten with the scan still on the server.
+            var finisher = new HeldFinisher { Release = true };
+            _capture.Finisher = finisher;
+            yield return Recording();
+            string session = _capture.SessionId;
+            yield return Walk(1);
+            _capture.StopScan();
+            yield return Idle("the scan to upload and finalize");
+
+            _server.AnswerAs(MockScanServer.FileServer);
+            _capture.WithdrawConsent();
+            yield return Idle("the withdrawal");
+            StringAssert.Contains("has not confirmed the delete yet", _capture.Status);
+            StringAssert.Contains("not the delete's own (HTTP 405)", _capture.Status);
+            int first = Deletes();
+            yield return new WaitForSecondsRealtime(1.2f); // longer than the wait before a delete is asked again
+            Assert.AreEqual(first, Deletes(), "while the app runs, the same answer would only come back");
+            foreach (MockScanServer.Stranger stranger in MockScanServer.Strangers)
+            {
+                _server.AnswerAs(stranger);
+                int asked = Deletes();
+                _capture.RetryPendingNow(); // a sign-in asks again
+                yield return Until(() => Deletes() == asked + 2, 10f, "the scan's delete and the session's, answered " + stranger);
+                yield return new WaitForSecondsRealtime(0.2f); // the answer back
+                Assert.AreEqual(2, ScanCapture.Withdrawals.All().Count, "both kept after " + stranger);
+            }
+
+            _server.AnswerAs(null);
+            UnityEngine.Object.DestroyImmediate(_capture.gameObject);
+            NewCapture(ClientFor(_server));
+            yield return Until(() => ScanCapture.Withdrawals.All().Count == 0, 10f, "the deletes at the next launch");
+            CollectionAssert.AreEqual(new[] { finisher.Stored }, _server.DeletedScans);
+            CollectionAssert.AreEqual(new[] { session }, _server.Deleted);
+        }
+
+        private int Deletes() => _server.Authorizations.Count(a => a.Key.StartsWith("DELETE ", StringComparison.Ordinal));
+
+        [UnityTest]
         public IEnumerator ASessionDeleteThatSaysNothingOfScans_SaysOnlyTheFramesAreGone()
         {
             // A server from before ?withScans=1 deletes a session's frames and keeps the scans made from it, and its answer

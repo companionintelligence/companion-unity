@@ -78,7 +78,7 @@ namespace Companion.Capture
         /// The finalize was not judged: no answer (the server not reached: offline, or away from its network), a sign-in
         /// it needs (401, 403), or an answer that is not the server's own (ScanServer.IsFinalizedRecord, HasError), as
         /// something else at its address gives, or its web front while the server itself is down. Kept as it is, without
-        /// using up a try, until it is MaxAgeDays old.
+        /// using up a try; only MaxUnansweredDays end it, and only while the server is not reached (GiveUpAfterTry).
         Waiting,
     }
 
@@ -94,9 +94,14 @@ namespace Companion.Capture
         /// Finalizes the server may fail (TryAgain) before a session is given up. Launches away from the server, or before
         /// a sign-in, use up none. As many failed sends of an owed model give up the model alone (SettleModel).
         public const int MaxAttempts = 10;
-        /// Days after its last write that a session is given up; one that still owes its model gives up the model alone,
-        /// and has this long again (Prune). A session held back from its server does not age (Defer).
+        /// Days after its last write that a session has one try left: the next failure the server itself reports of it
+        /// gives it up (GiveUpAfterTry). Age alone gives nothing up, so what waits is sent first.
         public const int MaxAgeDays = 14;
+        /// Days after its last write that a session is given up even so, when its server is not reached: a try gets no
+        /// answer, or a web front says the server is not there (GiveUpAfterTry), or it is on a server the app does not point
+        /// at, which cannot be tried (Prune). What waits takes room from new scans (KeyframeQueue), so it does not wait for
+        /// ever. A session held back from its server does not age (Defer).
+        public const int MaxUnansweredDays = 90;
         /// Minutes after the person's last change in which the copies it replaces are deleted from the server. A change can
         /// wait for days, and deleting a scan there also deletes what was done with it since: where it was placed, what was
         /// written about it. The server does not say whether anything was. So later than this, the earlier copy stays.
@@ -262,13 +267,16 @@ namespace Companion.Capture
             if (changed) Write(scans);
         }
 
-        /// Gives up what has waited too long or been tried too often: last written more than MaxAgeDays before
-        /// <paramref name="utcNow"/>, or tried MaxAttempts times. A session that still owes its model gives up the model
-        /// alone (it joins <paramref name="modelsGivenUp"/>), as ForgetModel does; the others are dropped, and returned.
-        public List<PendingFinalize> Prune(DateTime utcNow, ICollection<PendingFinalize> modelsGivenUp = null)
+        /// Gives up, before a try, what has been tried MaxAttempts times, and what was last written more than
+        /// MaxUnansweredDays before <paramref name="utcNow"/> on another server than <paramref name="server"/>, where the
+        /// try goes: it cannot be tried. What waits for <paramref name="server"/> is not given up for its age here, but
+        /// after its try (GiveUpAfterTry); null for none. A session that still owes its model gives up the model alone (it
+        /// joins <paramref name="modelsGivenUp"/>), as ForgetModel does; the others are dropped, and returned.
+        public List<PendingFinalize> Prune(DateTime utcNow, string server, ICollection<PendingFinalize> modelsGivenUp = null)
         {
             List<PendingFinalize> scans = All();
-            List<PendingFinalize> dropped = scans.FindAll(s => s.Attempts >= MaxAttempts || (utcNow - s.SavedAtUtc).TotalDays > MaxAgeDays);
+            List<PendingFinalize> dropped = scans.FindAll(s => s.Attempts >= MaxAttempts ||
+                                                               (s.Server != server && (utcNow - s.SavedAtUtc).TotalDays > MaxUnansweredDays));
             if (dropped.Count == 0) return dropped;
             foreach (PendingFinalize scan in dropped.FindAll(s => !string.IsNullOrEmpty(s.ModelFile)))
             {
@@ -279,6 +287,33 @@ namespace Companion.Capture
             scans.RemoveAll(dropped.Contains);
             Write(scans);
             return dropped;
+        }
+
+        /// Gives up for its age what <paramref name="sessionId"/> still has to send, after a try of it that did not get
+        /// through, from the answer that stopped it (<paramref name="ok"/>, <paramref name="status"/> and
+        /// <paramref name="body"/>, as Verdict reads them). Past MaxAgeDays, the server's own failure of the try
+        /// (PendingVerdict.TryAgain) ends it: that was the one try it had left. Past MaxUnansweredDays, so does no answer,
+        /// and a 5xx, 408 or 429 in words not the server's (its web front, while the server is down). Nothing else that
+        /// something in its place answers does, such as a network's sign-in page (200, or its 511), nor a sign-in the server
+        /// needs (401, 403), which the person can give. A session that owes its model gives up the model alone, as Prune
+        /// does, but not before MaxUnansweredDays while its keyframes wait: the model goes only after them, so it has had no
+        /// try. True when something was given up.
+        public bool GiveUpAfterTry(string sessionId, bool ok, long status, string body, DateTime utcNow)
+        {
+            List<PendingFinalize> scans = All();
+            PendingFinalize scan = scans.Find(s => s.SessionId == sessionId);
+            if (scan == null || ok) return false;
+            double days = (utcNow - scan.SavedAtUtc).TotalDays;
+            bool failed = Verdict(false, status, body) == PendingVerdict.TryAgain;
+            // No answer, or a web front's word that the server is not there. A 511 is a network asking to be signed in to.
+            bool unreached = status == 0 || (FailedForNow(status) && status != 511);
+            if (!(failed && days > MaxAgeDays) && !(unreached && days > MaxUnansweredDays)) return false;
+            bool owes = !string.IsNullOrEmpty(scan.ModelFile);
+            if (owes && scan.QueuedFrames > 0 && days <= MaxUnansweredDays) return false;
+            if (owes) Release(scans, scan, utcNow);
+            else scans.Remove(scan);
+            Write(scans);
+            return true;
         }
 
         /// Gives up the model <paramref name="scan"/>, one of <paramref name="scans"/>, owes (ForgetModel). How many objects an
@@ -300,9 +335,9 @@ namespace Companion.Capture
         /// and its other refusals are Refused; a 5xx, 408 and 429 of its own are tried again; and what did not judge the
         /// request is Waiting: no answer (status 0), a sign-in (401, 403), and any answer that is not the server's own.
         /// ScanCapture retries at every launch (Configure), on another server (SetClient) and at a sign-in (RetryPendingNow,
-        /// which the Scan app calls), so only the server's own word that the finalize failed may use up a try: a phone
-        /// opened ten times away from the server's network, where something else may have the address, or while the server
-        /// is down behind its web front, must not give its scan up.
+        /// which the Scan app calls), so only the server's own word that the finalize failed may use up a try, or end a
+        /// session past MaxAgeDays (GiveUpAfterTry): a phone opened ten times away from the server's network, where
+        /// something else may have the address, or while the server is down behind its web front, must not give its scan up.
         public static PendingVerdict Verdict(bool ok, long status, string body)
         {
             if (ok) return PendingVerdict.Done;
@@ -461,8 +496,8 @@ namespace Companion.Capture
             return (int)number;
         }
 
-        /// A savedAt or changedAt time; DateTime.MinValue when it is missing or unreadable, so the next Prune gives the
-        /// session up, or an earlier copy stays (MayReplace).
+        /// A savedAt or changedAt time; DateTime.MinValue when it is missing or unreadable, so the session counts as past
+        /// its days (Prune, GiveUpAfterTry), or an earlier copy stays (MayReplace).
         private static DateTime When(string text) =>
             text != null && DateTime.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out DateTime at)
                 ? at

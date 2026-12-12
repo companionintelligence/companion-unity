@@ -724,6 +724,38 @@ namespace Companion.Capture.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator AModelThatWaitedTooLong_IsSentWhenTheServerAnswers([Values] bool pastTheLongestWait)
+        {
+            // It was given up at the launch before it was sent even once.
+            string session = _server.PlantSession();
+            PutOwed(session, _models.Keep(session));
+            PendingFinalize owed = ScanCapture.Pending.Find(session);
+            owed.SavedAtUtc = DateTime.UtcNow.AddDays(-(pastTheLongestWait ? PendingFinalizeStore.MaxUnansweredDays : PendingFinalizeStore.MaxAgeDays) - 1);
+            ScanCapture.Pending.Put(owed);
+
+            _capture = NewCapture(ClientFor(_server));
+            yield return Until(() => ScanCapture.Pending.Find(session) == null && !_capture.IsSendingKept, 20f, "the model, then the finalize");
+            Assert.AreEqual(1, _models.SentByApp.Count);
+            AssertNames(_server.FinalizeBodies.Single(), _server.Uploads.Single().StoredName);
+        }
+
+        [UnityTest]
+        public IEnumerator AModelThatWaitedTooLong_WaitsOnWhileTheServerIsOutOfReach()
+        {
+            string session = _server.PlantSession();
+            PutOwed(session, _models.Keep(session));
+            PendingFinalize owed = ScanCapture.Pending.Find(session);
+            owed.SavedAtUtc = DateTime.UtcNow.AddDays(-PendingFinalizeStore.MaxAgeDays - 1);
+            ScanCapture.Pending.Put(owed);
+            _server.AnswerAs(MockScanServer.SignInPage);
+
+            _capture = NewCapture(ClientFor(_server));
+            yield return Until(() => _capture.Status.StartsWith("the model of a scan from last time (session " + session + ") still waits"), 20f,
+                               "the launch's try to be answered; it says " + _capture.Status);
+            Assert.IsNotNull(ScanCapture.Pending.Find(session).ModelFile, "something else's answer is not the server's");
+        }
+
+        [UnityTest]
         public IEnumerator WhatWaitedTooLong_IsSaidToBeGivenUp([Values] bool finalized)
         {
             string session = null;
@@ -740,6 +772,7 @@ namespace Companion.Capture.Tests.PlayMode
             PendingFinalize owed = ScanCapture.Pending.Find(session);
             owed.SavedAtUtc = DateTime.UtcNow.AddDays(-PendingFinalizeStore.MaxAgeDays - 1);
             ScanCapture.Pending.Put(owed);
+            _server.ScanUploadStatus = 503; // the server itself fails its one try
 
             _capture = NewCapture(ClientFor(_server));
             yield return Until(() => ScanCapture.Pending.Find(session) == null && !_capture.IsSendingKept, 20f, "the launch to give it up");
@@ -772,13 +805,16 @@ namespace Companion.Capture.Tests.PlayMode
             owed.SavedAtUtc = DateTime.UtcNow.AddDays(-PendingFinalizeStore.MaxAgeDays - 1);
             for (int i = 1; i <= others; i++) // finished scans whose changes wait on the device as long
             {
+                string other = _server.PlantSession();
                 ScanCapture.Pending.Put(new PendingFinalize
                 {
-                    SessionId = "sess-other-" + i, Server = owed.Server, Stage = PendingStage.Finalizing, Named = i + ".glb", GlbFilename = i + ".glb",
-                    ModelFile = _models.Keep("sess-other-" + i), SavedAtUtc = owed.SavedAtUtc,
+                    SessionId = other, Server = owed.Server, Stage = PendingStage.Finalizing, Named = i + ".glb", GlbFilename = i + ".glb",
+                    ModelFile = _models.Keep(other), SavedAtUtc = owed.SavedAtUtc,
                 });
             }
             ScanCapture.Pending.Put(owed);
+            _server.ScanUploadStatus = 503; // the server itself fails the one try of each
+            _server.FailNextFinalizes(1);
 
             _capture = NewCapture(ClientFor(_server));
             yield return Until(() => ScanCapture.Pending.All().Count == 0, 20f, "the launch to give them up");
@@ -786,7 +822,9 @@ namespace Companion.Capture.Tests.PlayMode
                             "(waited too long, or failed too often); given up" +
                             (others == 0 ? "" : others == 1 ? "; what 1 more scan still had to send is given up too"
                                                             : "; what 2 more scans still had to send is given up too"), _capture.Status);
-            Assert.AreEqual(1, _server.Finalized.Count(id => id == session), "Stop's alone: the change is not tried again");
+            Assert.AreEqual(1, _server.Finalized.Count(id => id == session), "Stop's alone");
+            Assert.AreEqual(3, _server.Authorizations.Count(a => a.Key == "POST /sessions/" + session + "/finalize"),
+                            "Stop's, the change's, and the one try before it is given up");
         }
 
         [UnityTest]
@@ -1412,12 +1450,15 @@ namespace Companion.Capture.Tests.PlayMode
             yield return Until(() => _capture.CurrentPhase == ScanCapture.Phase.Recording, 10f, "the session to open");
             string session = _capture.SessionId;
             yield return Walk(1);
-            _server.FailNextKeyframes(1000);
-            yield return Until(() =>
+            if (then != "no finalize lands") // there the keyframes go, and give the scan its time again
             {
-                _camera.position += new Vector3(0f, 0f, 0.1f);
-                return _capture.WaitingKeyframes > 0;
-            }, 20f, "a keyframe kept on the device");
+                _server.FailNextKeyframes(1000);
+                yield return Until(() =>
+                {
+                    _camera.position += new Vector3(0f, 0f, 0.1f);
+                    return _capture.WaitingKeyframes > 0;
+                }, 20f, "a keyframe kept on the device");
+            }
             _server.FailNextScanUploads(UploadPolicy.Attempts); // Stop's upload fails
             _capture.StopScan();
             yield return Until(() => _capture.CurrentPhase == ScanCapture.Phase.Idle, 40f, "the scan to be stopped");
@@ -1425,11 +1466,14 @@ namespace Companion.Capture.Tests.PlayMode
             UnityEngine.Object.DestroyImmediate(_capture.gameObject);
             PendingFinalize owed = ScanCapture.Pending.Find(session);
             Assert.IsNotNull(owed.ModelFile);
-            owed.SavedAtUtc = DateTime.UtcNow.AddDays(-PendingFinalizeStore.MaxAgeDays - 1);
+            // A model behind keyframes that do not go has had no try, and one for another server cannot have one: those
+            // wait three months. One the server fails is given up after MaxAgeDays.
+            owed.SavedAtUtc = DateTime.UtcNow.AddDays(-(then == "no finalize lands" ? PendingFinalizeStore.MaxAgeDays
+                                                                                    : PendingFinalizeStore.MaxUnansweredDays) - 1);
             ScanCapture.Pending.Put(owed);
             if (then == "no finalize lands")
             {
-                _server.FailNextKeyframes(0);
+                _server.ScanUploadStatus = 503;
                 _server.FailNextFinalizes(1);
             }
             var other = new MockScanServer();
@@ -1444,6 +1488,8 @@ namespace Companion.Capture.Tests.PlayMode
                 StringAssert.EndsWith(then == "another server" ? ") and stays on this device" : "; its model could not be sent, and stays on this device",
                                       _capture.Status);
                 Assert.IsNotNull(ScanCapture.Pending.Find(session), "its finalize goes later");
+                Assert.IsNull(ScanCapture.Pending.Find(session).ModelFile, "without its model");
+                if (then != "no finalize lands") Assert.Greater(_capture.QueueForTests.Count(), 0, "its keyframes wait on");
                 Assert.AreEqual(then == "another server", answered == _server.Authorizations.Length);
             }
             finally
@@ -1472,8 +1518,9 @@ namespace Companion.Capture.Tests.PlayMode
             Assert.AreEqual(finalized, owed.HasChanges);
             Assert.AreEqual(_server.Uploads.Last().StoredName, owed.GlbFilename, "the server has a copy of the scan");
             owed.ModelFile = _models.Keep(session); // the next change, which waited too long
-            owed.SavedAtUtc = DateTime.UtcNow.AddDays(-PendingFinalizeStore.MaxAgeDays - 1);
+            owed.SavedAtUtc = DateTime.UtcNow.AddDays(-(elsewhere ? PendingFinalizeStore.MaxUnansweredDays : PendingFinalizeStore.MaxAgeDays) - 1);
             ScanCapture.Pending.Put(owed);
+            if (!elsewhere) _server.ScanUploadStatus = 503; // the server itself fails its one try
 
             var other = new MockScanServer();
             try

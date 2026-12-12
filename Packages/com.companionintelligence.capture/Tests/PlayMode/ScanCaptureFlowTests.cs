@@ -362,18 +362,60 @@ namespace Companion.Capture.Tests.PlayMode
         }
 
         [UnityTest]
-        public IEnumerator AChangedScanThatCannotBeFinalized_LeavesTheScanAsItWas()
+        public IEnumerator AChangedScanThatCannotBeFinalized_StaysBesideTheFirst_UntilAFinalizeNamesIt()
         {
+            string session = null;
             MockScanServer.Upload first = null;
-            yield return FinishAScan((s, u) => first = u);
+            yield return FinishAScan((s, u) =>
+            {
+                session = s;
+                first = u;
+            });
 
             _server.FailNextFinalizes(1);
+            _capture.ResaveScan();
+            yield return Until(() => !_capture.IsResaving, 20f, "the attempt to end");
+
+            string second = _server.Uploads[1].StoredName;
+            Assert.IsEmpty(_server.DeletedScans, "the changes are in the new copy, and the session still names the first");
+            Assert.AreEqual(second, _capture.LastGlbFilename);
+            StringAssert.StartsWith("your changes are uploaded, but the session could not be updated", _capture.Status);
+            PendingFinalize pending = ScanCapture.Pending.Find(session);
+            Assert.AreEqual(second, pending.GlbFilename, "the next launch names the new copy");
+            CollectionAssert.AreEqual(new[] { first.StoredName }, pending.Replaced);
+
+            // Another change before that goes up with them, and then both older copies go.
+            Assert.IsTrue(_capture.CanResave);
+            _capture.ResaveScan();
+            yield return Until(() => !_capture.IsResaving, 20f, "the scan to be sent again");
+            string third = _server.Uploads[2].StoredName;
+            StringAssert.Contains(third, _server.FinalizeBodies.Last());
+            CollectionAssert.AreEqual(new[] { first.StoredName, second }, _server.DeletedScans);
+            Assert.AreEqual(third, _capture.LastGlbFilename);
+            Assert.IsFalse(_capture.LastFinalizeFailed);
+            Assert.IsNull(ScanCapture.Pending.Find(session));
+        }
+
+        [UnityTest]
+        public IEnumerator AChangedScanTheServerRefusesToFinalize_LeavesTheScanAsItWas()
+        {
+            string session = null;
+            MockScanServer.Upload first = null;
+            yield return FinishAScan((s, u) =>
+            {
+                session = s;
+                first = u;
+            });
+
+            _server.FailNextFinalizes(1, 400); // it would refuse the same again
             _capture.ResaveScan();
             yield return Until(() => !_capture.IsResaving, 20f, "the attempt to end");
 
             Assert.AreEqual(2, _server.Uploads.Length, "the new copy was uploaded");
             Assert.AreEqual(first.StoredName, _capture.LastGlbFilename, "but the session still names the first");
             CollectionAssert.AreEqual(new[] { _server.Uploads[1].StoredName }, _server.DeletedScans, "so the new copy, which nothing names, goes");
+            Assert.IsNull(ScanCapture.Pending.Find(session), "and the next launch has nothing to finalize");
+            Assert.IsFalse(_capture.LastFinalizeFailed);
             StringAssert.Contains("kept on this device", _capture.Status);
             Assert.IsTrue(_capture.CanResave, "and the changes can be sent again");
         }

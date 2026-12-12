@@ -261,26 +261,39 @@ namespace Companion.Capture.Tests
             Assert.IsNull(_store.Find("sess-2"));
         }
 
-        [TestCase(true, 200L, ExpectedResult = PendingVerdict.Done)]
-        [TestCase(false, 404L, ExpectedResult = PendingVerdict.Gone)]
-        [TestCase(false, 400L, ExpectedResult = PendingVerdict.Refused)]
-        [TestCase(false, 409L, ExpectedResult = PendingVerdict.Refused)]
-        [TestCase(false, 500L, ExpectedResult = PendingVerdict.TryAgain)]
-        [TestCase(false, 503L, ExpectedResult = PendingVerdict.TryAgain)]
-        [TestCase(false, 408L, ExpectedResult = PendingVerdict.TryAgain)]
-        [TestCase(false, 429L, ExpectedResult = PendingVerdict.TryAgain)]
-        [TestCase(false, 0L, ExpectedResult = PendingVerdict.Waiting)]
-        [TestCase(false, 401L, ExpectedResult = PendingVerdict.Waiting)]
-        [TestCase(false, 403L, ExpectedResult = PendingVerdict.Waiting)]
-        public PendingVerdict AFinalizeAnswer_SaysWhetherToTryAgain(bool ok, long status)
+        private const string Refusal = "{\"error\":\"Invalid session id\"}";
+        private const string SessionNotFound = "{\"error\":\"Session not found\"}";
+
+        [TestCase(true, 200L, "{}", ExpectedResult = PendingVerdict.Done)]
+        [TestCase(false, 404L, SessionNotFound, ExpectedResult = PendingVerdict.Gone)]
+        [TestCase(false, 400L, Refusal, ExpectedResult = PendingVerdict.Refused)]
+        [TestCase(false, 409L, Refusal, ExpectedResult = PendingVerdict.Refused)]
+        [TestCase(false, 500L, Refusal, ExpectedResult = PendingVerdict.TryAgain)]
+        [TestCase(false, 503L, null, ExpectedResult = PendingVerdict.TryAgain)]
+        [TestCase(false, 408L, "", ExpectedResult = PendingVerdict.TryAgain)]
+        [TestCase(false, 429L, Refusal, ExpectedResult = PendingVerdict.TryAgain)]
+        [TestCase(false, 0L, null, ExpectedResult = PendingVerdict.Waiting)]
+        [TestCase(false, 401L, Refusal, ExpectedResult = PendingVerdict.Waiting)]
+        [TestCase(false, 403L, Refusal, ExpectedResult = PendingVerdict.Waiting)]
+        // Not the server's own: a sign-in page's 200 (the client says it is not ok), a proxy's or another server's refusal.
+        [TestCase(false, 200L, "<!doctype html><html></html>", ExpectedResult = PendingVerdict.Waiting)]
+        [TestCase(false, 404L, "404 page not found", ExpectedResult = PendingVerdict.Waiting)]
+        [TestCase(false, 404L, "{\"error\":\"Not Found\",\"statusCode\":404}", ExpectedResult = PendingVerdict.Waiting)]
+        [TestCase(false, 400L, "<h1>400 Bad Request</h1>", ExpectedResult = PendingVerdict.Waiting)]
+        [TestCase(false, 405L, Refusal, ExpectedResult = PendingVerdict.Waiting)]
+        [TestCase(false, 421L, Refusal, ExpectedResult = PendingVerdict.Waiting)]
+        public PendingVerdict AFinalizeAnswer_SaysWhetherToTryAgain(bool ok, long status, string body)
         {
-            return PendingFinalizeStore.Verdict(ok, status);
+            return PendingFinalizeStore.Verdict(ok, status, body);
         }
 
         [TestCase(0L)]
+        [TestCase(-1L)]
+        [TestCase(200L)]
         [TestCase(401L)]
         [TestCase(403L)]
-        public void NoAnswerOrASignIn_KeepsTheSession_WithoutUsingUpATry(long status)
+        [TestCase(404L)]
+        public void NoAnswerOrASignInOrAStrangersAnswer_KeepsTheSession_WithoutUsingUpATry(long status)
         {
             // Every launch retries (review 2026-12-02), and so does every sign-in in the Scan app
             // (ScanCapture.RetryPendingNow, review of #44): a phone opened again and again away from the server's
@@ -289,7 +302,7 @@ namespace Companion.Capture.Tests
             int writes = _writes;
             for (int i = 0; i < PendingFinalizeStore.MaxAttempts + 2; i++)
             {
-                Assert.IsTrue(_store.Settle("sess-1", PendingFinalizeStore.Verdict(false, status)), "launch " + (i + 1));
+                Assert.IsTrue(_store.Settle("sess-1", PendingFinalizeStore.Verdict(false, status, "<html></html>")), "launch " + (i + 1));
             }
             Assert.AreEqual(0, _store.Find("sess-1").Attempts);
             Assert.AreEqual(writes, _writes, "kept as it was");

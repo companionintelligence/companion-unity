@@ -143,8 +143,8 @@ When it is the capture's finisher, `DetectionPinner` builds the scan with `ScanE
 the camera path, writes `extras.json` in `scan-sessions/<session>/`, keeps a copy of the scan there, records it as owed
 to the server (`ScanCapture.KeepModel`), and uploads it. It is the capture's `IScanModels` too: when an upload fails, or
 the app ends before it lands, the capture reads the copy back and sends it, in this run or at a later launch (the
-capture package's README). A change made after Stop while what waits on the device goes up, when the scan cannot be sent
-again yet, is kept the same way as a newer copy owed (`KeepChanges`). While a scan records, the pinner also keeps the
+capture package's README). A change made after Stop while the scan cannot be sent again yet (`ScanCapture.CanResave`)
+is kept the same way as a newer copy owed (`KeepChanges`). While a scan records, the pinner also keeps the
 scan as it stands, 10 s in, then every 30 s, when the app goes to the background and at Stop, unless nothing changed (the
 tags, the room, the camera path): a walk cut off before its model is built at Stop is sent at the next launch with what
 it had then. The model Stop builds replaces it. The copy is written beside its files and moved into place

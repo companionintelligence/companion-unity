@@ -411,6 +411,45 @@ namespace Companion.Capture.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator AFinalizeSomethingElseAnswers_IsSentAgain_WithoutUsingUpATry()
+        {
+            // A sign-in page's 200 counted as finalized, and the server never was asked again.
+            yield return Recording();
+            string session = _capture.SessionId;
+            yield return Walk(1);
+            string finalize = "POST /sessions/" + session + "/finalize";
+            _server.AnswerAs(MockScanServer.SignInPage, call => call == finalize);
+            _capture.StopScan();
+            yield return Idle("the finalize to be answered");
+            Assert.IsTrue(_capture.LastFinalizeFailed);
+            StringAssert.Contains("is this the Scan server's address?", _capture.Status);
+            StringAssert.EndsWith("; the app tries again when it next starts", _capture.Status);
+            Assert.IsNotNull(ScanCapture.Pending.Find(session), "the session is still to be finalized");
+
+            // Each launch meets another such answer.
+            ScanCapture next = _capture;
+            foreach (MockScanServer.Stranger stranger in MockScanServer.Strangers)
+            {
+                _server.AnswerAs(stranger, call => call == finalize);
+                int before = _server.Authorizations.Count(a => a.Key == finalize);
+                UnityEngine.Object.DestroyImmediate(next.gameObject);
+                next = NewCapture(ClientFor(_server));
+                yield return Until(() => _server.Authorizations.Count(a => a.Key == finalize) == before + 1 && !next.IsSendingKept, 10f,
+                                   "the finalize at a launch");
+                PendingFinalize pending = ScanCapture.Pending.Find(session);
+                Assert.IsNotNull(pending, "still to be finalized, answered " + stranger);
+                Assert.AreEqual(0, pending.Attempts, "and no try is used up, answered " + stranger);
+            }
+
+            // The one after that meets the server.
+            _server.AnswerAs(null);
+            UnityEngine.Object.DestroyImmediate(next.gameObject);
+            NewCapture(ClientFor(_server));
+            yield return Until(() => ScanCapture.Pending.Find(session) == null, 10f, "the finalize at the launch after");
+            CollectionAssert.AreEqual(new[] { session }, _server.Finalized);
+        }
+
+        [UnityTest]
         public IEnumerator AFinalizeThatFails_IsSentAgainAtTheNextLaunch_NamingItsModel()
         {
             var finisher = new HeldFinisher();

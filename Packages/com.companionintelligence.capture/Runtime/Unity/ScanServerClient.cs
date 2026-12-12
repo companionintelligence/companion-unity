@@ -128,7 +128,8 @@ namespace Companion.Capture
 
         /// POST /sessions/:id/keyframes as multipart { image, meta }, with the depth map as `depth` when there is one
         /// (`meta.depth` describes it; Companion-Scan docs/pipelines/keyframe-depth.md). A failed attempt is retried only
-        /// when UploadPolicy allows it, with the web client's back-off. Calls back once, with the last attempt's result.
+        /// when UploadPolicy allows it, with the web client's back-off. Calls back once, with the last attempt's result: Ok
+        /// only when the reply is the server's own for this keyframe (ScanServer.IsKeyframeReply), whatever the status.
         public IEnumerator UploadKeyframe(string sessionId, int index, byte[] jpeg, string metaJson, Action<ApiResult> done,
                                           byte[] depthPng = null)
         {
@@ -176,6 +177,13 @@ namespace Companion.Capture
                 yield return new WaitForSecondsRealtime(UploadPolicy.BackoffSeconds(attempt));
                 if (generation != _cancelGeneration) break;
             }
+            if (result.Ok && !ScanServer.IsKeyframeReply(result.Body, index))
+            {
+                // Something else answers at the address (the server's web front, a network's sign-in page): the server does
+                // not have the keyframe.
+                result.Ok = false;
+                result.Error = "the reply is not the keyframe's: is this the Scan server's address?";
+            }
             done(result);
         }
 
@@ -190,8 +198,10 @@ namespace Companion.Capture
         /// next launch's retry, or a later finalize of the same session naming another copy of its scan. Otherwise a
         /// record a failed finalize left would be sent at the next launch over the newer one. A record that owes a model
         /// stays: it is still to be sent. The copies of the scan the named one replaced (PendingFinalize.Replaced) are
-        /// then deleted, after <paramref name="done"/> and before this ends.
-        public IEnumerator FinalizeSession(string sessionId, string bodyJson, Action<ApiResult> done)
+        /// then deleted, after <paramref name="done"/> and before this ends; <paramref name="deleted"/> gets the name of each
+        /// and the answer to its delete. Only the session's own record in the reply says that the finalize landed
+        /// (ScanServer.IsFinalizedRecord): something else may answer 200 at the address.
+        public IEnumerator FinalizeSession(string sessionId, string bodyJson, Action<ApiResult> done, Action<string, ApiResult> deleted = null)
         {
             if (!TryUrl(ScanServer.FinalizePath(sessionId), out string url, out ApiResult refused))
             {
@@ -208,6 +218,11 @@ namespace Companion.Capture
                 Authorize(request);
                 yield return Send(request);
                 ApiResult result = Seen(ApiResult.From(request));
+                if (result.Ok && !ScanServer.IsFinalizedRecord(result.Body, sessionId))
+                {
+                    result.Ok = false;
+                    result.Error = "the reply is not the finalized session's record: is this the Scan server's address?";
+                }
                 if (result.Ok)
                 {
                     JsonText.TryGetString(bodyJson ?? "", "glbFilename", out string named);
@@ -225,6 +240,7 @@ namespace Companion.Capture
                 {
                     Debug.LogWarning("[scan] an earlier copy of session " + sessionId + " is still on the server (" + removed.Describe() + ")");
                 }
+                deleted?.Invoke(copy, removed);
             }
         }
 

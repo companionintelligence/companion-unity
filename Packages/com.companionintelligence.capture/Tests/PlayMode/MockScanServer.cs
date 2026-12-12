@@ -36,6 +36,41 @@ namespace Companion.Capture.Tests.PlayMode
             public string Metadata;
         }
 
+        /// What something that is not the Scan server answers a request with that was meant for it (AnswerAs).
+        internal sealed class Stranger
+        {
+            public readonly int Status;
+            public readonly string Body;
+            public readonly string ContentType;
+
+            public Stranger(int status, string body, string contentType)
+            {
+                Status = status;
+                Body = body;
+                ContentType = contentType;
+            }
+
+            public override string ToString() => Status + " " + Body.Trim();
+        }
+
+        /// A network's sign-in page, or the Scan server's web front while its API is down: 200, whatever is asked.
+        internal static readonly Stranger SignInPage = new Stranger(200, "<!doctype html><title>Sign in</title>", "text/html; charset=utf-8");
+
+        /// A file server that has the address now.
+        internal static readonly Stranger FileServer = new Stranger(405, "<h1>405 Not Allowed</h1>", "text/html");
+
+        /// Those two; a proxy while the server's app restarts; another API, whose 404 names no session; a server that cannot
+        /// read the request; and the Scan server itself, called by a host name it does not take.
+        internal static readonly Stranger[] Strangers =
+        {
+            SignInPage,
+            FileServer,
+            new Stranger(404, "404 page not found\n", "text/plain; charset=utf-8"),
+            new Stranger(404, "{\"message\":\"Cannot POST\",\"error\":\"Not Found\",\"statusCode\":404}", "application/json"),
+            new Stranger(400, "<h1>400 Bad Request</h1>", "text/html"),
+            new Stranger(421, "{\"error\":\"This server does not answer to that name\"}", "application/json"),
+        };
+
         private readonly HttpListener _listener = new HttpListener();
         private readonly Thread _thread;
         private readonly object _lock = new object();
@@ -82,6 +117,8 @@ namespace Companion.Capture.Tests.PlayMode
         private bool _noSessionDeleteRoute;
         private bool _sessionDeleteWithoutScans;
         private int _scanUploadStatus;
+        private Stranger _stranger;
+        private Func<string, bool> _strangerTakes;
         private volatile bool _running = true;
         private static int s_sessionCount;
 
@@ -257,6 +294,18 @@ namespace Companion.Capture.Tests.PlayMode
         {
             get { lock (_lock) return _scanUploadStatus; }
             set { lock (_lock) _scanUploadStatus = value; }
+        }
+
+        /// From now on <paramref name="stranger"/> has the server's address, and answers the requests
+        /// <paramref name="which"/> takes by their "METHOD /path" (null: every one). Each is read whole and answered so, and
+        /// the server records nothing of it but Authorizations and UploadKeys. Null: the server has its address back.
+        public void AnswerAs(Stranger stranger, Func<string, bool> which = null)
+        {
+            lock (_lock)
+            {
+                _stranger = stranger;
+                _strangerTakes = which;
+            }
         }
 
         /// A session the server has with no request for it, as one an earlier run of the app opened: its id.
@@ -505,13 +554,22 @@ namespace Companion.Capture.Tests.PlayMode
             string required;
             string notAllowed;
             Refusal refusal;
+            Stranger stranger;
             lock (_lock)
             {
-                _authorizations.Add(new KeyValuePair<string, string>(method + " " + request.Url.AbsolutePath, authorization));
+                string call = method + " " + request.Url.AbsolutePath;
+                _authorizations.Add(new KeyValuePair<string, string>(call, authorization));
+                stranger = _strangerTakes == null || _strangerTakes(call) ? _stranger : null;
                 if (method == "POST" && request.Url.AbsolutePath == ScanServer.UploadScanPath) _uploadKeys.Add(request.Headers[ScanServer.UploadKeyHeader]);
                 required = _requiredToken;
                 notAllowed = _notAllowedToken;
                 refusal = _refuseWith;
+            }
+            if (stranger != null)
+            {
+                ReadAll(request.InputStream); // an upload whole, so the client sees the answer and not a reset
+                Reply(context, stranger.Status, stranger.Body, stranger.ContentType);
+                return;
             }
             // server/main.ts: both are open, and whoami reads the token itself.
             if (method == "GET" && request.Url.AbsolutePath == ScanServer.SignInStatusPath)

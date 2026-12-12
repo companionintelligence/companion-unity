@@ -401,6 +401,69 @@ namespace Companion.Capture.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator WhileSomethingElseAnswers_KeyframesAreKept_AndGoUpOnceTheServerIsBack()
+        {
+            // A network's sign-in page answers 200 to anything. A keyframe it answered counted as sent, and was gone.
+            yield return Recording();
+            string session = _capture.SessionId;
+            yield return Until(() => !_capture.KeyframeInFlightForTests, 10f, "the keyframe on its way to land");
+            int onServer = Held(session).Length;
+            _server.AnswerAs(MockScanServer.SignInPage);
+            string upload = "POST /sessions/" + session + "/keyframes";
+            int sent = _server.Authorizations.Count(a => a.Key == upload);
+            yield return WalkUntil(() => _capture.Gate.Waiting >= 1, 20f, "a keyframe kept on the device");
+            Assert.AreEqual(sent + 1, _server.Authorizations.Count(a => a.Key == upload), "asked once: it would only answer the same again");
+            yield return WalkUntil(() => _capture.Gate.Waiting >= 2, 20f, "another, so the walk goes on");
+            StringAssert.Contains("is this the Scan server's address?", _capture.Status);
+            StringAssert.Contains("kept on this device", _capture.Status);
+            Assert.AreEqual(onServer, _capture.Gate.Sent, "none of them counts as sent");
+            Assert.AreEqual(_capture.Gate.Waiting, _capture.Gate.Failed, "nor as lost");
+
+            _server.AnswerAs(null);
+            _capture.StopScan();
+            yield return Until(() => _capture.CurrentPhase == ScanCapture.Phase.Idle, 30f, "the stop");
+            CollectionAssert.AreEqual(new[] { session }, _server.Finalized);
+            CollectionAssert.AreEqual(Enumerable.Range(0, _capture.Gate.NextIndex).ToArray(), Held(session), "every keyframe taken is on the server");
+            Assert.AreEqual(0, _capture.QueueForTests.Count(), "nothing is left on the device");
+        }
+
+        [UnityTest]
+        public IEnumerator KeyframesWaitingOnTheDevice_OutlastEveryAnswerThatIsNotTheServers()
+        {
+            // A stopped scan's keyframes are tried again now and then. One answered 404, 405 or 400 by something else at the
+            // address was deleted as refused, and one answered 200 as sent, though the server never saw it.
+            ScanCapture.WaitingRetrySecondsForTests = 0.1f;
+            yield return Recording();
+            string session = _capture.SessionId;
+            string server = _capture.Client.Address;
+            yield return LoseTheServer(2);
+            _server.AnswerAs(MockScanServer.Strangers[0]);
+            yield return StopOffline();
+            int taken = _capture.Gate.NextIndex;
+            int waiting = _capture.QueueForTests.Count(server, session);
+            Assert.GreaterOrEqual(waiting, 2);
+
+            string upload = "POST /sessions/" + session + "/keyframes";
+            _server.Offline = false;
+            foreach (MockScanServer.Stranger stranger in MockScanServer.Strangers)
+            {
+                _server.AnswerAs(stranger);
+                int before = _server.Authorizations.Count(a => a.Key == upload);
+                // A try ends with the first keyframe that fails, so the third request is sent after two such answers.
+                yield return Until(() => _server.Authorizations.Count(a => a.Key == upload) >= before + 3, 20f, "two tries answered " + stranger);
+                Assert.AreEqual(waiting, _capture.QueueForTests.Count(server, session), "all kept, answered " + stranger);
+                Assert.IsNotNull(ScanCapture.Pending.Find(session), "and the scan is still to be finalized, answered " + stranger);
+            }
+
+            _server.AnswerAs(null);
+            yield return Until(() => !_capture.LastFinalizeFailed, 20f, "the keyframes and the finalize, once the server is back");
+            CollectionAssert.AreEqual(new[] { session }, _server.Finalized);
+            CollectionAssert.AreEqual(Enumerable.Range(0, taken).ToArray(), Held(session), "every keyframe taken is on the server");
+            Assert.AreEqual(0, _capture.WaitingKeyframes);
+            Assert.AreEqual(0, _capture.Gate.Failed, "none was lost");
+        }
+
+        [UnityTest]
         public IEnumerator StoppedAsTheServerAnswersAgain_TheKeptKeyframesGoUpBeforeTheFinalize()
         {
             // Stop with keyframes still kept on the device and the server reachable again: they go up first and the

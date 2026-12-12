@@ -254,6 +254,29 @@ namespace Companion.Capture.Tests
                             "the indices the server takes");
         }
 
+        [Test]
+        public void OnlyTheContractsReply_SaysAKeyframeIsOnTheServer()
+        {
+            // A kept keyframe is deleted from the device once its upload lands, so nothing else may pass for that.
+            Dictionary<string, object> example = ScanContract.Object(ScanContract.Load("keyframe-upload.json"), "reply.example");
+            int index = (int)ScanContract.Number(example, "index");
+            string reply = ScanContract.Show(example);
+            Assert.IsTrue(ScanServer.IsKeyframeReply(reply, index));
+            Assert.IsFalse(ScanServer.IsKeyframeReply(reply, index + 1), "another keyframe's");
+            foreach (string field in new[] { "ok", "index" })
+            {
+                var without = new Dictionary<string, object>(example);
+                without.Remove(field);
+                Assert.IsFalse(ScanServer.IsKeyframeReply(ScanContract.Show(without), index), "without " + field);
+            }
+            var refused = new Dictionary<string, object>(example) { ["ok"] = false };
+            Assert.IsFalse(ScanServer.IsKeyframeReply(ScanContract.Show(refused), index), "not taken");
+            foreach (string other in new[] { null, "", "ok", "[]", "true", "<!doctype html><html></html>", "{\"ok\":\"true\",\"index\":\"0\"}" })
+            {
+                Assert.IsFalse(ScanServer.IsKeyframeReply(other, index), other ?? "no body");
+            }
+        }
+
         // ── POST /upload-scan ────────────────────────────────────────────────────────────────────────────────────────
 
         [Test]
@@ -345,6 +368,24 @@ namespace Companion.Capture.Tests
             ScanContract.AssertFits(ScanContract.At(call, "reply.example"), ScanContract.Fields(call, "reply.fields"), false, "the reply's example");
         }
 
+        [Test]
+        public void OnlyTheSessionsOwnRecord_SaysItIsFinalized()
+        {
+            // A finalize that lands ends the session's wait, and has the copies of its scan it replaced deleted.
+            Dictionary<string, object> example = ScanContract.Object(ScanContract.Load("session-finalize.json"), "reply.example");
+            string session = ScanContract.Text(example, "sessionId");
+            string reply = ScanContract.Show(example);
+            Assert.IsTrue(ScanServer.IsFinalizedRecord(reply, session));
+            Assert.IsFalse(ScanServer.IsFinalizedRecord(reply, session + "0"), "another session's");
+            var open = new Dictionary<string, object>(example);
+            open.Remove("finalizedAt");
+            Assert.IsFalse(ScanServer.IsFinalizedRecord(ScanContract.Show(open), session), "its record before it was finalized");
+            foreach (string other in new[] { null, "", "{}", "{\"ok\":true}", "<!doctype html><html></html>" })
+            {
+                Assert.IsFalse(ScanServer.IsFinalizedRecord(other, session), other ?? "no body");
+            }
+        }
+
         // ── GET /sessions/:id and its keyframes ──────────────────────────────────────────────────────────────────────
 
         [Test]
@@ -356,6 +397,10 @@ namespace Companion.Capture.Tests
             ScanContract.AssertFits(example, ScanContract.Fields(call, "reply.fields"), false, "the reply's example");
 
             string reply = ScanContract.Show(example);
+            string session = ScanContract.Text(example, "sessionId");
+            Assert.IsTrue(ScanServer.IsSessionRecord(reply, session), "what a model's send asks for first");
+            Assert.IsFalse(ScanServer.IsSessionRecord(reply, session + "0"), "another session's");
+            Assert.IsFalse(ScanServer.IsSessionRecord("<!doctype html><html></html>", session));
             int[] listed = ScanContract.List(example, "keyframeIndices").Select(i => (int)(double)i).ToArray();
             Assert.IsTrue(ScanServer.TryParseKeyframeIndices(reply, out int[] indices));
             CollectionAssert.AreEqual(listed, indices);

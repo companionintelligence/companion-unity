@@ -52,17 +52,17 @@ namespace Companion.Capture
     {
         /// Finalized.
         Done,
-        /// The server has no such session (404): withdrawn, deleted, or a server that never had it. ScanCapture takes only
-        /// the server's own 404 for it ("Session not found").
+        /// The server has no such session (its own 404, "Session not found"): withdrawn, deleted, or a server that never had
+        /// it.
         Gone,
-        /// The server refuses the request itself (any other 4xx): sending it again cannot help.
+        /// The server refuses the request itself (any other 4xx of its own): sending it again cannot help.
         Refused,
         /// The server answered that the finalize failed for now (a 5xx, 408 or 429): it may go through later. Each one
         /// uses up a try (PendingFinalizeStore.MaxAttempts).
         TryAgain,
         /// The finalize was not judged: no answer (the server not reached: offline, or away from its network), a sign-in
-        /// it needs (401, 403), or a 404 that is not the server's own. Kept as it is, without using up a try, until it is
-        /// MaxAgeDays old.
+        /// it needs (401, 403), or an answer that is not the server's own (ScanServer.IsFinalizedRecord, IsOwnRefusal), as
+        /// something else at its address gives. Kept as it is, without using up a try, until it is MaxAgeDays old.
         Waiting,
     }
 
@@ -251,18 +251,21 @@ namespace Companion.Capture
             scan.SavedAtUtc = utcNow;
         }
 
-        /// What an answer's status means for a finalize: a success is Done and 404 is Gone (ScanCapture waits out a 404 that
-        /// is not the server's own); no answer (status 0) and a sign-in (401, 403) are Waiting, since the server did not
-        /// judge the finalize; any other failure is tried again when the keyframe upload's rule (UploadPolicy.IsRetryable)
-        /// would try it again. ScanCapture retries at every launch (Configure), on another server (SetClient) and at a
-        /// sign-in (RetryPendingNow, which the Scan app calls), so only an answer from the server may use up a try: a phone
-        /// opened ten times away from the server's network must not give its scan up.
-        public static PendingVerdict Verdict(bool ok, long status)
+        /// What an answer means for a finalize, or for the send of an owed model, read from its success
+        /// (ScanServerClient.FinalizeSession's, which only the session's own record is), its status and its
+        /// <paramref name="body"/>: the server's own "Session not found" is Gone and its other refusals are Refused; a 5xx,
+        /// 408 and 429 are tried again; and what did not judge the request is Waiting: no answer (status 0), a sign-in (401,
+        /// 403), and any other answer that is not the server's own. ScanCapture retries at every launch (Configure), on
+        /// another server (SetClient) and at a sign-in (RetryPendingNow, which the Scan app calls), so only an answer that
+        /// the finalize failed may use up a try: a phone opened ten times away from the server's network, where something
+        /// else may have the address, must not give its scan up.
+        public static PendingVerdict Verdict(bool ok, long status, string body)
         {
             if (ok) return PendingVerdict.Done;
-            if (status == 404) return PendingVerdict.Gone;
-            if (status == 0 || status == 401 || status == 403) return PendingVerdict.Waiting;
-            return UploadPolicy.IsRetryable(status) ? PendingVerdict.TryAgain : PendingVerdict.Refused;
+            if (status == 401 || status == 403) return PendingVerdict.Waiting;
+            if (status >= 500 || status == 408 || status == 429) return PendingVerdict.TryAgain;
+            if (ScanServer.IsSessionNotFound(status, body)) return PendingVerdict.Gone;
+            return ScanServer.IsOwnRefusal(status, body) ? PendingVerdict.Refused : PendingVerdict.Waiting;
         }
 
         private void Write(List<PendingFinalize> scans) => _write(scans.Count == 0 ? "" : ToJson(scans));

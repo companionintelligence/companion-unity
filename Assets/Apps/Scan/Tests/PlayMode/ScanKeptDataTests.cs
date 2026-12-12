@@ -298,18 +298,114 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             app.Capture.RetryPendingNow();
             yield return Until(() => _server.HeldUploadReplies == 1, "the model to land");
             DeleteTag(app, chair);
-            Dictionary<string, string> settings = ScanTestScene.Settings.Keys.ToDictionary(k => k, k => ScanTestScene.Settings.GetString(k));
-            ScanTestScene.Unload(); // the app ends, its upload's reply not yet back
+            Action<MemorySettingsStore> settings = EndTheApp(); // its upload's reply not yet back
             _server.HoldUploadReplies = false;
 
-            yield return LoadScanner(store =>
-            {
-                foreach (KeyValuePair<string, string> pair in settings) store.SetString(pair.Key, pair.Value);
-            });
+            yield return LoadScanner(settings);
             yield return Until(() => ScanCapture.Pending.Find(session) == null, "the change, then the finalize", 30f);
             MockScanServer.Upload changed = UploadsOf(session).Last();
             StringAssert.DoesNotContain("\"chair\"", changed.Metadata);
             AssertNames(FinalizeBodyOf(session), changed.StoredName);
+        }
+
+        [UnityTest]
+        public IEnumerator ATagDeletedWhileKeyframesWait_ThenTheAppEnds_IsSentAtTheNextLaunch()
+        {
+            // Between two tries nothing is going up, and the scan is not sent again before its keyframes: the change was in
+            // memory only.
+            yield return LoadScanner();
+            ScanApp app = ScanTestScene.App();
+            string session = null, chair = null;
+            yield return StopWithAKeyframeWaiting(app, s => session = s,
+                                                  () => chair = app.Pinner.AddManualTag("chair", new Vector3(0f, 0f, 1f), Vector3.up));
+            string first = UploadsOf(session).Single().StoredName;
+            Assert.IsFalse(app.Capture.IsSendingKept);
+            Assert.IsFalse(app.Capture.CanResave);
+
+            DeleteTag(app, chair);
+            Assert.IsNotNull(ScanCapture.Pending.Find(session).ModelFile, "the changed scan is owed to the server");
+            Action<MemorySettingsStore> settings = EndTheApp();
+            _server.FailNextKeyframes(0); // the server takes them again
+
+            yield return LoadScanner(settings);
+            yield return Until(() => _server.DeletedScans.Length > 0, "the keyframe, the change, the finalize, then the first copy's delete", 30f);
+            MockScanServer.Upload changed = UploadsOf(session).Last();
+            StringAssert.DoesNotContain("\"chair\"", changed.Metadata);
+            AssertNames(FinalizeBodyOf(session), changed.StoredName);
+            CollectionAssert.AreEqual(new[] { first }, _server.DeletedScans);
+            Assert.IsNull(ScanCapture.Pending.Find(session));
+        }
+
+        [UnityTest]
+        public IEnumerator ATagDeletedWhileKeyframesWait_SaysWhenTheChangeGoes_AndGoesWithThem()
+        {
+            yield return LoadScanner();
+            ScanApp app = ScanTestScene.App();
+            string session = null, chair = null;
+            yield return StopWithAKeyframeWaiting(app, s => session = s,
+                                                  () => chair = app.Pinner.AddManualTag("chair", new Vector3(0f, 0f, 1f), Vector3.up));
+
+            DeleteTag(app, chair);
+            yield return Until(() => app.Status.Notice.Contains("go to the server once what waits on it has gone up"),
+                               "the panel to say the change goes later");
+            yield return Until(() => !app.Capture.IsSendingKept, "the try the change brings to fail");
+            _server.FailNextKeyframes(0);
+            app.Capture.RetryPendingNow();
+
+            yield return Until(() => ScanCapture.Pending.Find(session) == null, "the keyframe, the change, then the finalize", 30f);
+            MockScanServer.Upload changed = UploadsOf(session).Last();
+            StringAssert.DoesNotContain("\"chair\"", changed.Metadata);
+            AssertNames(FinalizeBodyOf(session), changed.StoredName);
+            Assert.IsFalse(app.Pinner.HasUnsavedEdits, "nothing is left for the person to send");
+        }
+
+        [UnityTest]
+        public IEnumerator ATagDeletedWhileItsServerIsHeld_GoesOnceSendingIsAllowedAgain()
+        {
+            yield return LoadScanner();
+            ScanApp app = ScanTestScene.App();
+            string session = null, chair = null;
+            yield return RecordAndStop(app, s => session = s, () => chair = app.Pinner.AddManualTag("chair", new Vector3(0f, 0f, 1f), Vector3.up));
+            string first = UploadsOf(session).Single().StoredName;
+
+            ScanConsent.Hold(app.Capture.ServerAddress);
+            DeleteTag(app, chair);
+            yield return Until(() => app.Status.Notice.Contains("go to the server once you allow sending to it again"),
+                               "the panel to say the change waits for the person");
+            Assert.IsNotNull(ScanCapture.Pending.Find(session)?.ModelFile, "the changed scan is owed to the server");
+            yield return new WaitForSecondsRealtime(1.5f); // longer than an idle capture takes to look for what waits
+            Assert.AreEqual(1, _server.UploadKeys.Length, "and stays on the device meanwhile");
+
+            ScanConsent.Grant(app.Capture.ServerAddress);
+            yield return Until(() => _server.DeletedScans.Length > 0, "the change, its finalize, then the first copy's delete", 30f);
+            MockScanServer.Upload changed = UploadsOf(session).Last();
+            StringAssert.DoesNotContain("\"chair\"", changed.Metadata);
+            AssertNames(_server.FinalizeBodies.Last(), changed.StoredName);
+            CollectionAssert.AreEqual(new[] { first }, _server.DeletedScans);
+        }
+
+        [UnityTest]
+        public IEnumerator ATagDeletedFromAFinishedScan_WhoseFinalizeFails_IsInTheScanAfterTheNextLaunch()
+        {
+            yield return LoadScanner();
+            ScanApp app = ScanTestScene.App();
+            string session = null, chair = null;
+            yield return RecordAndStop(app, s => session = s, () => chair = app.Pinner.AddManualTag("chair", new Vector3(0f, 0f, 1f), Vector3.up));
+            string first = UploadsOf(session).Single().StoredName;
+
+            _server.FailNextFinalizes(1);
+            DeleteTag(app, chair);
+            yield return Until(() => UploadsOf(session).Length == 2 && !app.Capture.IsResaving, "the change to go up, and its finalize to fail");
+            Action<MemorySettingsStore> settings = EndTheApp();
+
+            yield return LoadScanner(settings);
+            yield return Until(() => _server.DeletedScans.Length > 0, "the finalize, then the first copy's delete", 30f);
+            MockScanServer.Upload changed = UploadsOf(session).Last();
+            StringAssert.DoesNotContain("\"chair\"", changed.Metadata);
+            AssertNames(_server.FinalizeBodies.Last(), changed.StoredName);
+            CollectionAssert.AreEqual(new[] { first }, _server.DeletedScans);
+            Assert.AreEqual(2, UploadsOf(session).Length, "nothing is uploaded again");
+            Assert.IsNull(ScanCapture.Pending.Find(session));
         }
 
         [UnityTest]
@@ -387,6 +483,39 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             app.Capture.StopScan();
             yield return Until(() => app.Capture.CurrentPhase == ScanCapture.Phase.Idle, "the scan to be stopped", 30f);
             done(session);
+        }
+
+        /// Records a short walk, runs <paramref name="during"/> while it records, and stops it once the server has stopped
+        /// taking keyframes: at least one waits on the device, and the scan's model is up. Its session id.
+        private IEnumerator StopWithAKeyframeWaiting(ScanApp app, Action<string> done, Action during)
+        {
+            app.Capture.StartScan();
+            yield return Until(() => app.Capture.CurrentPhase == ScanCapture.Phase.Recording, "the session to open");
+            string session = app.Capture.SessionId;
+            during();
+            yield return Walk(app, session);
+            _server.FailNextKeyframes(1000);
+            Transform camera = CompanionRig.Instance.Camera.transform;
+            yield return Until(() =>
+            {
+                camera.position += new Vector3(0f, 0f, 0.1f);
+                return app.Capture.WaitingKeyframes > 0;
+            }, "a keyframe kept on the device");
+            app.Capture.StopScan();
+            yield return Until(() => app.Capture.CurrentPhase == ScanCapture.Phase.Idle, "the scan to be stopped", 40f);
+            Assert.Greater(app.Capture.WaitingKeyframes, 0);
+            done(session);
+        }
+
+        /// The app ends, wherever it is: what its settings hold, to give the next launch (LoadScanner).
+        private static Action<MemorySettingsStore> EndTheApp()
+        {
+            Dictionary<string, string> settings = ScanTestScene.Settings.Keys.ToDictionary(k => k, k => ScanTestScene.Settings.GetString(k));
+            ScanTestScene.Unload();
+            return store =>
+            {
+                foreach (KeyValuePair<string, string> pair in settings) store.SetString(pair.Key, pair.Value);
+            };
         }
 
         /// Moves the camera until the server holds a keyframe of <paramref name="session"/>.

@@ -14,6 +14,9 @@ namespace Companion.Capture
         public string Status;
         /// The HTTP status of the model's upload when it failed; 0 when none failed, or the server gave no answer.
         public long UploadStatus;
+        /// The body of that answer. Without it a refusal does not count as the Scan server's own (ScanServer.RefusesUpload),
+        /// and the model stays to be sent again.
+        public string UploadBody;
     }
 
     /// The step between the last keyframe and finalize: the perception package's DetectionPinner builds the scan's GLB

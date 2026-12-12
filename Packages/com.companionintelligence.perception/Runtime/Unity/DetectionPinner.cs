@@ -1053,6 +1053,7 @@ namespace Companion.Perception
                     ? "scan uploaded as " + stored + ": " + export.DetectionCount + " objects, " + export.PlaneCount + " planes, " + export.MeshesWritten + " meshes"
                     : "the scan's model was not uploaded: " + result.Describe() + (saved ? " (a copy is on the device)" : ""),
                 UploadStatus = result.Ok ? 0 : result.Status,
+                UploadBody = result.Ok ? null : result.Body,
             };
             ExportStatus = finish.Status;
             Export = result.Ok ? ExportStep.Uploaded : ExportStep.Failed;
@@ -1073,8 +1074,9 @@ namespace Companion.Perception
 
         /// <summary>
         /// Keeps the last finished scan, with the changes made since the server took it, as a model owed to its server,
-        /// which the capture sends when it can (<see cref="ScanCapture.KeepChangedModel"/>): for a change made while what
-        /// waits on the device goes up, when <see cref="ScanCapture.ResaveScan"/> cannot run. False when nothing was kept.
+        /// which the capture sends when it can (<see cref="ScanCapture.KeepChangedModel"/>): for a change made while
+        /// <see cref="ScanCapture.ResaveScan"/> cannot run, as what waits on the device goes first or the server may not be
+        /// sent to. False when nothing was kept.
         /// </summary>
         public bool KeepChanges()
         {

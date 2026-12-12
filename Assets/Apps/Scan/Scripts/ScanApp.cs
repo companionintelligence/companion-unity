@@ -1165,8 +1165,9 @@ namespace Companion.Apps.Scan
 
         /// A tag changed after Stop is in the tablet's tag book and not yet in the uploaded scan: send the scan again, once
         /// the person is done with the tag (its page closes), so a run of changes is one upload. One already going finishes
-        /// first, and the changes made meanwhile follow it. While what waits on the device goes up, the changed scan is kept
-        /// on the device at once, owed to its server, so that a new scan or the app ending does not lose it.
+        /// first, and the changes made meanwhile follow it. While the scan cannot be sent (what waits on the device goes
+        /// first, or its server may not be sent to), the changed scan is kept on the device at once, owed to its server, so
+        /// that a new scan or the app ending does not lose it.
         private void SendTagChanges()
         {
             if (Recording || !_pinner.HasUnsavedEdits) return;
@@ -1176,22 +1177,24 @@ namespace Companion.Apps.Scan
                 _notice = "your changes will be sent when the scan has finished saving";
                 return;
             }
-            if (_capture.IsSendingKept && _pinner.KeepChanges())
-            {
-                _resendAfterSave = false;
-                _notice = "your changes are kept on this device, and go to the server once what waits on it has gone up";
-                return;
-            }
             if (_capture.CanResave)
             {
                 _notice = "";
                 _capture.ResaveScan();
                 return;
             }
-            _notice = "your changes are kept on this device, but the scan cannot be sent now: " +
+            bool withheld = _capture.ResaveWithheld;
+            if (_pinner.KeepChanges())
+            {
+                _resendAfterSave = false;
+                _notice = "your changes are kept on this device, and go to the server once " +
+                          (withheld ? "you allow sending to it again" : "what waits on it has gone up");
+                return;
+            }
+            _notice = "your changes are not saved yet, and the scan cannot be sent now: " +
                       (Phase != ScanCapture.Phase.Idle ? "it is being saved"
-                       : _capture.ResaveWithheld ? "you have not allowed sending to its server"
-                       : _capture.IsSendingKept ? "what waits on this device is going up"
+                       : withheld ? "you have not allowed sending to its server"
+                       : _capture.IsSendingKept || _capture.WaitingKeyframes > 0 ? "what waits on this device goes first"
                        : _health.Describe());
         }
 

@@ -253,12 +253,13 @@ the URP asset for the build only): before this the URP mobile asset's 0.8 and no
    again, when the person taps Done on the tag (or confirms or deletes it). The scan is built anew from the tag book,
    uploaded as a new copy, the session is finalized naming it, and only then is the earlier copy deleted, so the server
    holds one (a copy that cannot be deleted then is kept in mind while the app runs, and a withdrawal deletes it too).
-   If the scan cannot be
-   sent, the change stays on the tablet and the panel says so; the next Done tries again (when the server was already
-   owed a copy, the scan's first upload or a change kept as below, the app also sends the newest one by itself). A
-   change made while the scan is being sent again waits and follows it. One made while what waits on the device is going
-   up is kept on the device at once, as owed to the server, and goes after it, also at a later launch if the app ends
-   first. Outside those times (a withdrawn scan, one kept only on the device, or while the scan is being saved) the panel
+   If the scan cannot be sent, the change stays on the device and the panel says so: the app sends it by itself, in this
+   run or at a later launch, and the next Done sends it too. When only the finalize fails, the server holds both copies
+   until a later one lands, with the next change or when the app next starts, and the earlier copy goes. A change made
+   while the scan is being sent again waits and follows it. One made while the scan cannot be sent yet (what waits on the
+   device goes first, or scanning is not allowed for its server) is kept on the device at once, as owed to the server,
+   and goes by itself when it can, also at a later launch if the app ends first.
+   Outside those times (a withdrawn scan, one kept only on the device, or while the scan is being saved) the panel
    shows the tags but does not change them, and says why. Space Setup objects stay from scan to scan and can be changed
    at any time; a change made while no scan can take it goes into the next scan.
 5. Stop waits for the vision model's reply still in flight (at most its 90 s timeout), then builds the scan's GLB and
@@ -323,7 +324,9 @@ cannot be reached, NOT FINALIZED once it answers or when only the sign-in is mis
 itself, in this run or at a later launch, and then finalizes the scan; it also sends the scan again when a tag changes
 before the next scan starts. The app stops trying after 14 days, after 10 failed tries (a model's failed
 upload counts once per run of the app), when the server will not take the model (too large or refused; at Stop the badge
-says NOT SAVED), or when the server no longer has the session. Withdrawing the scan removes its folder; otherwise
+says NOT SAVED), or when the server no longer has the session. An answer that is not the Scan server's own (a network's
+sign-in page, another machine that has its address now) is none of these: what waits goes on waiting.
+Withdrawing the scan removes its folder; otherwise
 nothing in the app removes a folder still marked, so pull it off the device. A PICO's recordings (`local-…`) were never
 uploaded, so they stay too. On an iPhone the folders and files of scans the server has are kept out of iCloud and
 computer backups (iOS's no-backup flag), and a scan not yet sent stays in them.

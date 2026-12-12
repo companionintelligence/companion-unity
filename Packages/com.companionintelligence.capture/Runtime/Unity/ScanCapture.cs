@@ -1532,7 +1532,8 @@ namespace Companion.Capture
             ModelSend model = ModelSend.Nothing;
             ApiResult modelAnswer = default;
             // The session names a copy of the scan already: only changes to it wait here (LastChangesWait).
-            bool changes = Pending.Find(sessionId)?.HasChanges == true;
+            PendingFinalize before = Pending.Find(sessionId);
+            bool changes = before?.HasChanges == true;
             if (left == 0 && Owed(sessionId, client) != null)
             {
                 yield return SendModel(client, sessionId, (m, r) =>
@@ -1560,11 +1561,16 @@ namespace Companion.Capture
             {
                 // Beside Stop's copy on the server, what is given up is a change to it.
                 bool toCopy = changes || !string.IsNullOrEmpty(pending?.GlbFilename);
-                string line = GivenUpLine(toCopy ? "your changes" : "the scan's model", toCopy, model, modelAnswer.Describe());
+                // After a new Start "the scan's" would be read as the new one's, so the line names the scan.
+                string line = run != _run && before != null
+                    ? GivenUpModel(before, model, modelAnswer.Describe())
+                    : GivenUpLine(toCopy ? "your changes" : "the scan's model", toCopy, model, modelAnswer.Describe());
                 _givenUp.Model(sessionId, line);
                 // Said before the finalize, which may take its whole time: a Start meanwhile would leave it unsaid.
                 if (run == _run) SetStatus(line, sessionId);
             }
+            // After a new Start that was cancelled, nothing else would draw what was just given up.
+            if (run != _run && (GaveUp(model) || model == ModelSend.SessionGone)) ShowStatus();
             if (left > 0 || pending == null || model == ModelSend.Later || newer || !MaySend(client))
             {
                 _sendingWaiting = false;
@@ -1600,13 +1606,25 @@ namespace Companion.Capture
             RetryIfAsked();
             // A copy kept while the finalize, or the earlier copy's delete, was on its way stays owed, whatever the answer.
             bool more = Owed(sessionId, client) != null;
-            bool tryAgain = !more && Settle(sessionId, result, out _);
+            // Refused, out of its tries or its session gone, the finalize is given up. Not once a withdrawal has taken the
+            // record: it speaks of the scan then.
+            bool recorded = !more && Pending.Find(sessionId) != null;
+            PendingVerdict verdict = PendingVerdict.Done;
+            bool tryAgain = !more && Settle(sessionId, result, out verdict);
+            bool finalizeGivenUp = recorded && !tryAgain && !result.Ok;
             // A session that names a copy of the scan already goes on doing so.
             if (IsLastScan(sessionId)) LastFinalizeFailed = !result.Ok && !changes;
             string again = AtTheNextStart(client, tryAgain);
             if (run != _run)
             {
-                // A new scan has started (or the scan is being withdrawn): its status line is not this one's.
+                // A new scan has started (or the scan is being withdrawn): its status line is not this one's. A finalize
+                // given up is still kept and said, naming the scan, as nothing says it later.
+                if (finalizeGivenUp)
+                {
+                    _givenUp.Whole(pending, verdict == PendingVerdict.TryAgain ? GivenUpWhole(pending, 0)
+                                                                              : NotFinalized(pending, result, verdict, false));
+                    ShowStatus();
+                }
                 Debug.Log("[scan] session " + sessionId + (result.Ok ? " is finalized, what it kept on this device all on the server" + earlier
                                                                      : " is not finalized: " + result.Describe() + again));
                 yield break;
@@ -1616,20 +1634,25 @@ namespace Companion.Capture
                            : changes ? "; the last of them " + NotSent(model, "stay")
                            : string.IsNullOrEmpty(pending.GlbFilename) ? "; the scan's model " + NotSent(model, "stays")
                            : "; your changes to it " + NotSent(model, "stay"); // Stop's copy is there
-            string saidOf = givenUp.Length > 0 ? sessionId : null; // the line states it
+            string said;
             if (changes)
             {
                 string these = more ? MoreWait : YourChanges;
-                SetStatus((result.Ok ? ChangesLine(these, earlier) : NotUpdated(these, result, again)) + givenUp + earlier, saidOf);
-                yield break;
+                said = (result.Ok ? ChangesLine(these, earlier) : NotUpdated(these, result, again)) + givenUp + earlier;
             }
-            int lost = _gate.Failed; // none of the scan's keyframes waits any more
-            string waited = (_gate.Sent > sentBefore ? ", the last of them after waiting on this device" : "") +
-                            (lost > 0 ? "; " + lost + (lost == 1 ? " keyframe" : " keyframes") + " could not be sent" : "") +
-                            (model == ModelSend.Sent ? "; the scan's model went up after waiting on this device" : "");
-            SetStatus((result.Ok
-                ? "finalized: session " + sessionId + ", " + _gate.Sent + " keyframes sent" + waited
-                : "finalize failed: " + result.Describe() + again) + givenUp + earlier, saidOf);
+            else
+            {
+                int lost = _gate.Failed; // none of the scan's keyframes waits any more
+                string waited = (_gate.Sent > sentBefore ? ", the last of them after waiting on this device" : "") +
+                                (lost > 0 ? "; " + lost + (lost == 1 ? " keyframe" : " keyframes") + " could not be sent" : "") +
+                                (model == ModelSend.Sent ? "; the scan's model went up after waiting on this device" : "");
+                said = (result.Ok
+                    ? "finalized: session " + sessionId + ", " + _gate.Sent + " keyframes sent" + waited
+                    : "finalize failed: " + result.Describe() + again) + givenUp + earlier;
+            }
+            // Kept as other give-ups are: a later retry's line replaces the one for changes.
+            if (finalizeGivenUp) _givenUp.Whole(pending, said);
+            SetStatus(said, finalizeGivenUp || givenUp.Length > 0 ? sessionId : null); // the line states it
         }
 
         private const string YourChanges = "your changes";
@@ -2218,6 +2241,9 @@ namespace Companion.Capture
             PendingFinalize again = PendingAgain(sessionId, client, _resaveChangedUtc);
             Pending.Put(again);
             Remember(sessionId, client, PendingStage.Finalizing, finish);
+            // As Owe does, also for a copy the device could not keep: the newer one is up, so what was said given up of the
+            // session no longer holds.
+            _givenUp.Forget(sessionId);
             stamp = client.TokenStamp;
             ApiResult result = default;
             bool named = false;
@@ -3048,11 +3074,7 @@ namespace Companion.Capture
                     SayGivenUp();
                     continue;
                 }
-                bool gone = verdict == PendingVerdict.Gone;
-                string failed = (!changes ? "a scan from last time (session " + scan.SessionId + ") could not be finalized: "
-                                 : gone ? LastTime(now) + " were uploaded, but " // that copy may have been deleted with the session, or not
-                                 : LastTime(now) + " are uploaded, but the session could not be updated: ") +
-                                (gone ? NoLongerThere : result.Describe() + (kept ? "; the app tries again at its next launch or sign-in" : "; given up"));
+                string failed = NotFinalized(now, result, verdict, kept);
                 if (!kept)
                 {
                     // Its record is gone (out of its tries, refused, or no session to finalize): kept, as the next record's
@@ -3073,6 +3095,17 @@ namespace Companion.Capture
         /// What the model owed for <paramref name="scan"/>, which an earlier run left, is, as RetryPending reports it.
         private static string LastTime(PendingFinalize scan) =>
             (scan.HasChanges ? "the changes to" : "the model of") + " a scan from last time (session " + scan.SessionId + ")";
+
+        /// What the status says of a failed finalize of <paramref name="scan"/>, an earlier scan by now, with
+        /// <paramref name="result"/> and its <paramref name="verdict"/>; <paramref name="kept"/> when it is sent again.
+        private static string NotFinalized(PendingFinalize scan, ApiResult result, PendingVerdict verdict, bool kept)
+        {
+            bool gone = verdict == PendingVerdict.Gone;
+            return (!scan.HasChanges ? "a scan from last time (session " + scan.SessionId + ") could not be finalized: "
+                    : gone ? LastTime(scan) + " were uploaded, but " // that copy may have been deleted with the session, or not
+                    : LastTime(scan) + " are uploaded, but the session could not be updated: ") +
+                   (gone ? NoLongerThere : result.Describe() + (kept ? "; the app tries again at its next launch or sign-in" : "; given up"));
+        }
 
         /// Gives up what <paramref name="scan"/>, as its record was just before, has waited too long to send, after a try
         /// that <paramref name="answer"/> stopped short of its server (PendingFinalizeStore.GiveUpAfterTry). False when the
@@ -3272,8 +3305,11 @@ namespace Companion.Capture
         private void SayGivenUp()
         {
             if (_phase != Phase.Idle) return;
-            if (!LastFinalizeFailed) _line = "";
-            _saidOf = null;
+            if (!LastFinalizeFailed)
+            {
+                _line = "";
+                _saidOf = null; // it goes with its line: a line that stays still states that scan
+            }
             _refusesStart = false; // what is given up now is the news
             ShowStatus();
         }

@@ -453,8 +453,8 @@ namespace Companion.Capture.Tests.PlayMode
         public int HeldKeyframes { get { lock (_lock) return _heldKeyframes; } }
 
         /// While set, a scan upload is stored (Uploads), but the reply that names it is held until this is cleared: the
-        /// reply is on its way. Gone Offline meanwhile, the reply is lost (disposing the server drops it too). The server
-        /// answers one request at a time, so others wait too.
+        /// reply is on its way, as is a refusal for ScanUploadStatus. Gone Offline meanwhile, the reply is lost (disposing
+        /// the server drops it too). The server answers one request at a time, so others wait too.
         public bool HoldUploadReplies
         {
             get { lock (_lock) return _holdUploadReplies; }
@@ -708,6 +708,12 @@ namespace Companion.Capture.Tests.PlayMode
                 }
                 if (status != 0)
                 {
+                    lock (_lock)
+                    {
+                        if (_holdUploadReplies) _heldUploadReplies++;
+                        while (_holdUploadReplies && _running) Monitor.Wait(_lock);
+                        if (!_running) return; // disposed while held: the listener closes the connection
+                    }
                     Reply(context, status, "{\"error\":\"refused\"}");
                     return;
                 }

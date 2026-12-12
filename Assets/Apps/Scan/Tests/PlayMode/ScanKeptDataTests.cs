@@ -935,6 +935,42 @@ namespace Companion.Apps.Scan.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator AGiveUp_LeavesWhyAnAddressIsRefused_OnAHandPanelsSettings()
+        {
+            // The give-up, above the notice, pushed it off the page.
+            yield return ScanTestScene.Load(CompanionDevice.Quest3, ScanTestScene.TestServer);
+            yield return ScanTestScene.WaitForButton("Start");
+            ScanApp app = ScanTestScene.App();
+            string session = "sess-" + Guid.NewGuid(); // as long as the Scan server's ids
+            const string left = "http://127.0.0.1:9/";
+            var queue = new KeyframeQueue(ScanCapture.QueueFolderForTests);
+            for (int index = 0; index < 12; index++)
+            {
+                Assert.IsTrue(queue.TryAdd(left, session, index, new byte[] { 0xFF, 0xD8, 0xFF, 0xD9 }, "{\"index\":" + index + "}", null,
+                                           out string why), why);
+            }
+            // For a server the app does not point at, and past the longest wait.
+            ScanCapture.Pending.Put(new PendingFinalize
+            {
+                SessionId = session, Server = left, Stage = PendingStage.Finalizing, QueuedFrames = 12,
+                SavedAtUtc = DateTime.UtcNow.AddDays(-PendingFinalizeStore.MaxUnansweredDays - 1),
+            });
+            app.Capture.RetryPendingNow();
+            yield return Until(() => ScanCapture.Pending.Find(session) == null, "the record to be given up");
+
+            app.ShowForTests("Settings");
+            app.KeyboardStandInForTests = true;
+            ScanTestScene.FindButton("EditServer").onClick.Invoke();
+            app.TypeForTests("http://example.org:5173");
+            yield return null;
+
+            StringAssert.Contains("uses plain http://", app.Panel.Body.text);
+            ScanTestScene.AssertAllShown(app.Panel.Body);
+            // Last on the page: were it still too long, it is the give-up that would be cut.
+            StringAssert.EndsWith("and the 12 keyframes it kept on this device are deleted", app.Panel.Body.text.TrimEnd());
+        }
+
+        [UnityTest]
         public IEnumerator AFinalizeAnEarlierRunLeft_IsSentOnce_AtLaunch()
         {
             string session = _server.PlantSession();

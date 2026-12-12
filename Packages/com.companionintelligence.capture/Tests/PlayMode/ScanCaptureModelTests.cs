@@ -884,6 +884,172 @@ namespace Companion.Capture.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator AGivenUpModel_IsNotSaid_OnceANewerCopyIsSent_ThatTheDeviceCouldNotKeep()
+        {
+            ScanCapture.WaitingRetrySecondsForTests = 600f;
+            _capture = NewCapture(ClientFor(_server));
+            _server.FailNextScanUploads(UploadPolicy.Attempts); // Stop's upload fails
+            yield return RecordAndStop(_ => { });
+            _server.ScanUploadStatus = 422;
+            _capture.RetryPendingNow();
+            yield return Until(() => !_capture.LastFinalizeFailed && !_capture.IsSendingKept, 20f, "the finalize without it");
+            Assert.IsNotEmpty(_capture.GivenUp);
+
+            // A tag changes. The device has no room for the newer copy, and the server takes it.
+            _server.ScanUploadStatus = 0;
+            _models.HasRoom = false;
+            _capture.ResaveScan();
+            yield return Until(() => !_capture.IsResaving, 20f, "the changes to be sent");
+            Assert.IsEmpty(_capture.GivenUp);
+            Assert.AreEqual("your changes are saved in the scan", _capture.Status);
+        }
+
+        [UnityTest]
+        public IEnumerator AModelRefusedAfterTheNextStart_IsSaidOfItsOwnScan([Values] bool cancelled)
+        {
+            // It read as the new scan's model, and after a cancelled start the status line never had it.
+            ScanCapture.WaitingRetrySecondsForTests = 600f;
+            ScanServerClient client = ClientFor(_server);
+            _capture = NewCapture(client);
+            _server.FailNextScanUploads(UploadPolicy.Attempts); // Stop's upload fails
+            string session = null;
+            yield return RecordAndStop(s => session = s);
+            _server.ScanUploadStatus = 422;
+            _server.HoldUploadReplies = true;
+            _capture.RetryPendingNow();
+            yield return Until(() => _server.HeldUploadReplies == 1 && client.ScanUploadLanding, 10f, "the model to land");
+            _capture.StartScan();
+            if (cancelled) _capture.WithdrawConsent(); // which only calls off the new scan
+            _server.ScanUploadStatus = 0;
+            _server.HoldUploadReplies = false;
+
+            string line = "the model of a scan from last time (session " + session + ") could not be sent (HTTP 422";
+            if (cancelled)
+            {
+                yield return Until(() => ScanCapture.Pending.Find(session) == null && !_capture.IsSendingKept, 20f,
+                                   "the finalize without it");
+                StringAssert.StartsWith(line, _capture.Status);
+                StringAssert.EndsWith("; the new scan was cancelled before it started; the scan before it is unchanged", _capture.Status);
+            }
+            else
+            {
+                yield return Until(() => _capture.CurrentPhase == ScanCapture.Phase.Recording && ScanCapture.Pending.Find(session) == null,
+                                   20f, "the new scan, and the earlier one's finalize");
+                string later = _capture.SessionId;
+                yield return Walk(1);
+                _capture.StopScan();
+                yield return Until(() => _capture.CurrentPhase == ScanCapture.Phase.Idle, 20f, "the new scan to be finalized");
+                StringAssert.StartsWith(line, _capture.Status);
+                StringAssert.Contains("; finalized: session " + later, _capture.Status);
+            }
+            StringAssert.StartsWith(line, _capture.GivenUp);
+        }
+
+        [UnityTest]
+        public IEnumerator ASessionFoundGoneAfterACancelledStart_IsSaid()
+        {
+            ScanCapture.WaitingRetrySecondsForTests = 600f;
+            _capture = NewCapture(ClientFor(_server));
+            _server.FailNextScanUploads(UploadPolicy.Attempts); // Stop's upload fails
+            string session = null;
+            yield return RecordAndStop(s => session = s);
+            ApiResult deleted = default;
+            yield return ClientFor(_server).DeleteSession(session, r => deleted = r);
+            Assert.IsTrue(deleted.Ok, deleted.Describe());
+            _capture.RetryPendingNow(); // the server is asked about the session
+            _capture.StartScan();
+            _capture.WithdrawConsent(); // and the new start called off before the answer is in
+            yield return Until(() => ScanCapture.Pending.Find(session) == null && !_capture.IsSendingKept, 20f, "the answer");
+            StringAssert.StartsWith("session " + session + " is no longer on the server", _capture.Status);
+            StringAssert.EndsWith("; the new scan was cancelled before it started; the scan before it is unchanged", _capture.Status);
+        }
+
+        [UnityTest]
+        public IEnumerator AFinalizeRefusedAfterTheNextStart_IsStillSaid([Values] bool cancelled)
+        {
+            // The record went, and only the log said so.
+            ScanCapture.WaitingRetrySecondsForTests = 600f;
+            _capture = NewCapture(ClientFor(_server));
+            _server.FailNextScanUploads(UploadPolicy.Attempts); // Stop's upload fails
+            string session = null;
+            yield return RecordAndStop(s => session = s);
+            _server.FailNextFinalizes(1, 422);
+            _server.HoldFinalizeReplies = true;
+            _capture.RetryPendingNow(); // the model goes up, then the finalize
+            yield return Until(() => _server.HeldFinalizeReplies >= 1, 20f, "the finalize");
+            _capture.StartScan();
+            if (cancelled) _capture.WithdrawConsent(); // which only calls off the new scan
+            _server.HoldFinalizeReplies = false;
+
+            string line = "a scan from last time (session " + session + ") could not be finalized: HTTP 422";
+            if (cancelled)
+            {
+                yield return Until(() => ScanCapture.Pending.Find(session) == null && !_capture.IsSendingKept, 20f, "the refusal");
+                StringAssert.StartsWith(line, _capture.Status);
+                StringAssert.EndsWith("; given up; the new scan was cancelled before it started; the scan before it is unchanged",
+                                      _capture.Status);
+            }
+            else
+            {
+                yield return Until(() => _capture.CurrentPhase == ScanCapture.Phase.Recording && ScanCapture.Pending.Find(session) == null,
+                                   20f, "the new scan, and the refusal");
+                string later = _capture.SessionId;
+                yield return Walk(1);
+                _capture.StopScan();
+                yield return Until(() => _capture.CurrentPhase == ScanCapture.Phase.Idle, 20f, "the new scan to be finalized");
+                StringAssert.StartsWith(line, _capture.Status);
+                StringAssert.Contains("; given up; finalized: session " + later, _capture.Status);
+            }
+            StringAssert.StartsWith(line, _capture.GivenUp);
+        }
+
+        [UnityTest]
+        public IEnumerator TheLastChanges_TheSessionRefuses_StaySaid_WhenAnotherScanIsFinalized()
+        {
+            ScanCapture.WaitingRetrySecondsForTests = 600f;
+            _capture = NewCapture(ClientFor(_server));
+            string session = null;
+            yield return RecordAndStop(s => session = s);
+            _server.FailNextFinalizes(1, 422);
+            Assert.IsTrue(_capture.KeepChangedModel(session, _models.Keep(session), 3, 8));
+            yield return Until(() => _server.Uploads.Length == 2 && ScanCapture.Pending.Find(session) == null && !_capture.IsSendingKept,
+                               20f, "the change to go up, and its finalize to be refused");
+            string refused = _capture.Status;
+            StringAssert.StartsWith("your changes are uploaded, but the session could not be updated: HTTP 422", refused);
+            Assert.AreEqual(refused, _capture.GivenUp);
+
+            string earlier = _server.PlantSession();
+            PutFinalize(earlier);
+            _capture.RetryPendingNow();
+            yield return Until(() => ScanCapture.Pending.Find(earlier) == null, 20f, "the earlier scan's finalize");
+            Assert.AreEqual(refused + "; a scan from last time is finalized now: session " + earlier, _capture.Status);
+        }
+
+        [UnityTest]
+        public IEnumerator AnEarlierScanGivenUp_WhileTheLastFinalizeStaysFailed_CountsNothingTwice()
+        {
+            // The last scan's model, which its line states, was listed again in front and counted as one more scan.
+            ScanCapture.WaitingRetrySecondsForTests = 600f;
+            _capture = NewCapture(ClientFor(_server));
+            _server.FailNextScanUploads(UploadPolicy.Attempts); // Stop's upload fails
+            yield return RecordAndStop(_ => { });
+            _server.ScanUploadStatus = 422;
+            _server.FailNextFinalizes(1);
+            _capture.RetryPendingNow();
+            yield return Until(() => !_capture.IsSendingKept && _capture.Status.StartsWith("finalize failed: ", StringComparison.Ordinal),
+                               20f, "the model to be given up, and the finalize to fail");
+            string failed = _capture.Status;
+
+            string earlier = _server.PlantSession();
+            PutFinalize(earlier, PendingFinalizeStore.MaxAttempts - 1);
+            _server.FailNextFinalizes(1);
+            _capture.RetryPendingNow();
+            yield return Until(() => ScanCapture.Pending.Find(earlier) == null, 20f, "the earlier scan to be given up");
+            Assert.AreEqual("a scan from last time (session " + earlier + ") could not be finalized (waited too long, or failed too " +
+                            "often); given up; " + failed, _capture.Status);
+        }
+
+        [UnityTest]
         public IEnumerator AModelWhoseSessionIsGone_StaysSaid([Values] bool afterAFailedFinalize)
         {
             const string gone = "sess-gone";

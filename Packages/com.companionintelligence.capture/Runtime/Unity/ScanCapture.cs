@@ -2805,6 +2805,7 @@ namespace Companion.Capture
 
         /// A new scan (StartScan) stops the keyframes' uploads (StopTries): those left wait for a later idle try. The
         /// finalizes go on, each one short request, so a session whose keyframes are all on the server is finalized now.
+        /// What waits for this server is sent before any of it is given up for its age (GaveUpWaiting).
         private IEnumerator RetryPending(ScanServerClient client, bool onlyWaiting)
         {
             TryStarted(client);
@@ -2821,40 +2822,25 @@ namespace Companion.Capture
             var modelsGivenUp = new List<PendingFinalize>();
             // What the status says of each, as this try may not come to it and no later one knows of it. It is one line: the
             // scans given up whole come first.
-            var givenUp = new List<string>();
-            int whole = 0;
-            foreach (PendingFinalize dropped in Pending.Prune(DateTime.UtcNow, modelsGivenUp))
+            var givenUp = new GivenUpLines();
+            foreach (PendingFinalize dropped in Pending.Prune(DateTime.UtcNow, client.Address, modelsGivenUp))
             {
                 int deleted = Queue.RemoveSession(dropped.Server, dropped.SessionId);
                 Debug.LogWarning("[scan] gave up finalizing session " + dropped.SessionId + " on " + dropped.Server + ": " +
                                  (dropped.Attempts >= PendingFinalizeStore.MaxAttempts
                                      ? "the server failed " + dropped.Attempts + " tries"
-                                     : "it waited " + PendingFinalizeStore.MaxAgeDays + " days for that server to take it") +
+                                     : "it waited " + PendingFinalizeStore.MaxUnansweredDays + " days for a server the app does not point at") +
                                  (deleted > 0 ? "; the " + deleted + " keyframes it kept on this device are deleted" : ""));
-                givenUp.Insert(dropped.HasChanges ? givenUp.Count : whole++,
-                               (dropped.HasChanges ? LastTime(dropped) + " are uploaded, but the session could not be updated ("
-                                                   : "a scan from last time (session " + dropped.SessionId + ") could not be finalized (") +
-                               WaitedTooLong + "); given up" +
-                               (deleted == 0 ? "" : deleted == 1 ? ", and the keyframe it kept on this device is deleted"
-                                                                 : ", and the " + deleted + " keyframes it kept on this device are deleted"));
+                givenUp.Whole(GivenUpWhole(dropped, deleted), dropped.HasChanges);
             }
             foreach (PendingFinalize scan in modelsGivenUp)
             {
                 Debug.LogWarning("[scan] gave up sending the model of session " + scan.SessionId + " on " + scan.Server +
                                  " (it waited too long or failed too often): it stays on this device, and the session is finalized " +
                                  "without it unless it is already");
-                // With a copy on the server that is still to be named, what is given up is a change to that one.
-                givenUp.Add(!string.IsNullOrEmpty(scan.GlbFilename) && Pending.Find(scan.SessionId) != null
-                    ? "the last changes to a scan from last time (session " + scan.SessionId + ") could not be sent (" + WaitedTooLong +
-                      ") and stay on this device"
-                    : GivenUpLine(LastTime(scan), scan.HasChanges, ModelSend.GivenUp, WaitedTooLong));
+                givenUp.Model(GivenUpModel(scan));
             }
-            if (givenUp.Count > 0)
-            {
-                int others = givenUp.Count - 1;
-                ReportRetry(givenUp[0] + (others == 0 ? "" : "; what " + others + " more " + (others == 1 ? "scan" : "scans") +
-                                                             " still had to send is given up too"));
-            }
+            if (givenUp.Any) ReportRetry(givenUp.ToString());
             // The keyframes of a scan on this server that nothing waits to finalize any more (withdrawn, finalized from
             // elsewhere, or dropped from the record) can never count: they are deleted.
             List<PendingFinalize> pending = Pending.All();
@@ -2901,6 +2887,17 @@ namespace Companion.Capture
                     });
                     if (left > 0)
                     {
+                        // As it is now: it is not as old once some of its keyframes have gone up (SetQueued).
+                        PendingFinalize still = Pending.Find(scan.SessionId);
+                        if (run == _run && still != null && GaveUpWaiting(still, last, givenUp))
+                        {
+                            if (string.IsNullOrEmpty(still.ModelFile))
+                            {
+                                ReportRetry(givenUp.ToString());
+                                continue;
+                            }
+                            model = ModelSend.GivenUp; // its keyframes wait on
+                        }
                         ReportRetry("a scan from last time (session " + scan.SessionId + ") is not finalized yet: " + left +
                                     (left == 1 ? " keyframe waits" : " keyframes wait") + " on this device for the server (" +
                                     (run != _run ? "left for later" : last.Describe()) + ")" + WithoutIt(model, now));
@@ -2934,17 +2931,24 @@ namespace Companion.Capture
                                     (changes ? "they stay" : "it stays") + " on this device");
                         continue;
                     }
+                    bool waitedTooLong = false;
                     if (model == ModelSend.Later)
                     {
-                        ReportRetry(LastTime(now) + (changes ? " still wait" : " still waits") + " on this device for the server (" +
-                                    answer.Describe() + "); the app sends " + (changes ? "them " : "it ") + WhenTaken(answer.Status));
-                        continue;
+                        PendingFinalize still = Owed(scan.SessionId, client);
+                        waitedTooLong = run == _run && still != null && GaveUpWaiting(still, answer, givenUp);
+                        if (!waitedTooLong)
+                        {
+                            ReportRetry(LastTime(now) + (changes ? " still wait" : " still waits") + " on this device for the server (" +
+                                        answer.Describe() + "); the app sends " + (changes ? "them " : "it ") + WhenTaken(answer.Status));
+                            continue;
+                        }
+                        model = ModelSend.GivenUp;
                     }
                     now = Pending.Find(scan.SessionId);
                     if (now == null)
                     {
                         // Given up with nothing left to finalize (PendingFinalize.NothingLeft), or forgotten meanwhile.
-                        if (GaveUp(model)) ReportRetry(GivenUpLine(LastTime(scan), changes, model, answer.Describe()));
+                        if (GaveUp(model)) ReportRetry(waitedTooLong ? givenUp.ToString() : GivenUpLine(LastTime(scan), changes, model, answer.Describe()));
                         continue;
                     }
                     // A newer copy kept meanwhile goes at the next try, and the finalize after it.
@@ -2971,6 +2975,11 @@ namespace Companion.Capture
                 }
                 if (Pending.Find(scan.SessionId) == null) continue; // forgotten meanwhile
                 bool kept = Settle(scan.SessionId, result, out PendingVerdict verdict);
+                if (kept && run == _run && GaveUpWaiting(Pending.Find(scan.SessionId), result, givenUp))
+                {
+                    ReportRetry(givenUp.ToString());
+                    continue;
+                }
                 bool gone = verdict == PendingVerdict.Gone;
                 ReportRetry((!changes ? "a scan from last time (session " + scan.SessionId + ") could not be finalized: "
                              : gone ? LastTime(now) + " were uploaded, but " // that copy may have been deleted with the session, or not
@@ -2990,6 +2999,69 @@ namespace Companion.Capture
         private static string LastTime(PendingFinalize scan) =>
             (scan.HasChanges ? "the changes to" : "the model of") + " a scan from last time (session " + scan.SessionId + ")";
 
+        /// Gives up what <paramref name="scan"/>, as its record was just before, has waited too long to send, after a try
+        /// that <paramref name="answer"/> stopped (PendingFinalizeStore.GiveUpAfterTry): its model alone while it owes one,
+        /// else the scan whole, its keyframes kept on this device with it. It joins <paramref name="givenUp"/>. False when
+        /// the answer gives up nothing, as one made on this device does: nothing went out, so it was no try.
+        private bool GaveUpWaiting(PendingFinalize scan, ApiResult answer, GivenUpLines givenUp)
+        {
+            if (answer.Unsent) return false;
+            if (!Pending.GiveUpAfterTry(scan.SessionId, answer.Ok, answer.Status, answer.Body, DateTime.UtcNow)) return false;
+            string why = " on " + scan.Server + ": it waited too long, and its last try got " + answer.Describe();
+            if (!string.IsNullOrEmpty(scan.ModelFile))
+            {
+                Debug.LogWarning("[scan] gave up sending the model of session " + scan.SessionId + why + "; it stays on this device");
+                givenUp.Model(GivenUpModel(scan));
+                return true;
+            }
+            int deleted = Queue.RemoveSession(scan.Server, scan.SessionId);
+            _waitingOnDevice = Queue.Count();
+            Debug.LogWarning("[scan] gave up finalizing session " + scan.SessionId + why +
+                             (deleted > 0 ? "; the " + deleted + " keyframes it kept on this device are deleted" : ""));
+            givenUp.Whole(GivenUpWhole(scan, deleted), scan.HasChanges);
+            return true;
+        }
+
+        /// What the status says of <paramref name="scan"/> given up whole, with the <paramref name="deleted"/> keyframes it
+        /// kept on this device.
+        private static string GivenUpWhole(PendingFinalize scan, int deleted) =>
+            (scan.HasChanges ? LastTime(scan) + " are uploaded, but the session could not be updated ("
+                             : "a scan from last time (session " + scan.SessionId + ") could not be finalized (") +
+            WaitedTooLong + "); given up" +
+            (deleted == 0 ? "" : deleted == 1 ? ", and the keyframe it kept on this device is deleted"
+                                              : ", and the " + deleted + " keyframes it kept on this device are deleted");
+
+        /// What the status says of the model <paramref name="scan"/> owed given up alone: with a copy on the server that is
+        /// still to be named, what is given up is a change to that one.
+        private static string GivenUpModel(PendingFinalize scan) =>
+            !string.IsNullOrEmpty(scan.GlbFilename) && Pending.Find(scan.SessionId) != null
+                ? "the last changes to a scan from last time (session " + scan.SessionId + ") could not be sent (" + WaitedTooLong +
+                  ") and stay on this device"
+                : GivenUpLine(LastTime(scan), scan.HasChanges, ModelSend.GivenUp, WaitedTooLong);
+
+        /// What a retry gave up, as one status line: the first in full and how many more. The scans given up whole come
+        /// first, those not finalized yet before those with changes, then the models given up alone.
+        private sealed class GivenUpLines
+        {
+            private readonly List<string> _whole = new List<string>();
+            private readonly List<string> _models = new List<string>();
+            private int _unfinalized;
+
+            public bool Any => _whole.Count + _models.Count > 0;
+
+            public void Whole(string line, bool changes) => _whole.Insert(changes ? _whole.Count : _unfinalized++, line);
+
+            public void Model(string line) => _models.Add(line);
+
+            public override string ToString()
+            {
+                if (!Any) return "";
+                int others = _whole.Count + _models.Count - 1;
+                return (_whole.Count > 0 ? _whole[0] : _models[0]) +
+                       (others == 0 ? "" : "; what " + others + " more " + (others == 1 ? "scan" : "scans") + " still had to send is given up too");
+            }
+        }
+
         /// What RetryPending adds to what it says of <paramref name="scan"/> when the scan's owed model was given up before its
         /// finalize (<paramref name="model"/>): nothing says it later.
         private static string WithoutIt(ModelSend model, PendingFinalize scan) =>
@@ -3001,7 +3073,8 @@ namespace Companion.Capture
         /// Why nothing of a session is sent or finalized that the server answers "Session not found" for.
         private const string NoLongerThere = "the session is no longer on the server";
 
-        /// Why a model left to its age or its tries is given up (PendingFinalizeStore.Prune), as RetryPending reports it.
+        /// Why what is left to its age or its tries is given up (PendingFinalizeStore.Prune, GiveUpAfterTry), as
+        /// RetryPending reports it.
         private const string WaitedTooLong = "waited too long, or failed too often";
 
         /// Runs the retry asked for while a try of the keyframes kept on the device ran (RetryPendingNow while the last

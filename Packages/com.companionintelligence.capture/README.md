@@ -273,11 +273,11 @@ a device that sends none is told that nothing is sent.
     model's tries once per run of the app; no other answer counts one, nor does none. Each failed send also puts the
     next one off for twice as long, up to 30 minutes; a sign-in, a change of server, a newer copy or the next launch
     sends it at once. A model the server itself refuses (as a keyframe, above, though a 404 is no refusal here), one it
-    answers 413 for in whatever words, one that cannot be read, or one out of its 10 tries or its 14 days is given up,
-    and the status says so. Its files stay on the device, and the session is finalized without it, or stays as it was
-    when it is finalized already. A model that lands takes the place of an earlier copy the record named, which
-    is deleted once a finalize names the new one, as after a resave (above). No model of a withdrawn session is sent,
-    and one that lands while the withdrawal runs is deleted; a Withdraw also cuts off an earlier scan's model going up
+    answers 413 for in whatever words, one that cannot be read, one out of its 10 tries, or one whose try fails when it
+    has waited too long (below) is given up, and the status says so. Its files stay on the device, and the session is
+    finalized without it, or stays as it was when it is finalized already. A model that lands takes the place of an
+    earlier copy the record named, which is deleted once a finalize names the new one, as after a resave (above). No
+    model of a withdrawn session is sent, and one that lands while the withdrawal runs is deleted; a Withdraw also cuts off an earlier scan's model going up
     with another client. None goes while a resave uploads. A resave while a model is owed records the newer copy in its
     place, and one the server refuses for good releases both, and finalizes the session then, unless that would change
     nothing. A change made to the last scan while no resave can run (what waits is going up, the scan's keyframes wait
@@ -309,11 +309,18 @@ a device that sends none is told that nothing is sent.
     which the Scan app calls when its Companion Account signs in). A retry asked for while one runs follows it. This
     run's own scans are left to Stop. A failure the server itself reports (a 5xx, 408 or 429 with an `error`) uses one of
     10 tries; no answer, one not its own or a sign-in (401, 403) uses none, as the server may be out of reach or the
-    person signed out. Either way a record is given up 14 days after its last write, and the keyframes it kept on the
-    device are deleted. One still owing its model gives up the model alone, and has 14 days more to be finalized without
-    it, unless its session names the copy it had already: then nothing is left to do. The status says what a launch
-    gives up. At most 8 records are kept: past that, the oldest with nothing waiting on the device goes first, or the
-    oldest of all when something waits for each. Tests: `PendingFinalizeTests`, and in `ScanCaptureLifecycleTests`
+    person signed out. Age alone gives nothing up: what waits for the server the app points at is tried first, however
+    old, and only that try can end it (`GiveUpAfterTry`). Past 14 days after its last write (`MaxAgeDays`), a failure the
+    server itself reports does. Past 90 days (`MaxUnansweredDays`), so does no answer, or a 5xx, 408 or 429 in words not
+    the server's (its web front, while the server is down): what waits takes room from new scans, so it does not wait for
+    ever. A sign-in never ends a record, and neither does anything else something answers in the server's place, such as
+    a network's sign-in page. A record on a server the app no longer points at cannot be tried, and is given up after
+    those 90 days. A record given up takes the keyframes it kept on the device with it. One still owing its model gives up
+    the model alone, and has as long again to be finalized without it, unless its session names the copy it had already:
+    then nothing is left to do. While its keyframes wait, its model has had no try, so only the 90 days give it up. The
+    status says what is given up. At most 8 records are kept: past that, the oldest with nothing waiting on the device
+    goes first, or the oldest of all when something waits for each. Tests: `PendingFinalizeTests`, in
+    `ScanCaptureQueueTests` the `AScanThatWaited…` ones, and in `ScanCaptureLifecycleTests`
     `AScanCutOffByTheSystem_IsFinalizedAtTheNextLaunch`, `AFinalizeThatFails_IsSentAgainAtTheNextLaunch_NamingItsModel`,
     `AFinalizeThatLandsLater_LeavesNothingForTheNextLaunch_WhicheverCodeSentIt`,
     `AResaveAfterAFinalizeRefusedForASignIn_LeavesNoFinalizeForTheNextLaunch`,

@@ -11,6 +11,9 @@ namespace Companion.Capture.Tests
     {
         private static readonly DateTime T0 = new DateTime(2026, 12, 2, 10, 0, 0, DateTimeKind.Utc);
         private const string Server = "https://scan.example.org:5173/";
+        private const string Elsewhere = "https://other.example.org/";
+        /// A failure in the Scan server's own words (PendingVerdict.TryAgain).
+        private const string OwnFailure = "{\"error\":\"Internal server error\"}";
 
         private string _text;
         private int _writes;
@@ -166,17 +169,17 @@ namespace Companion.Capture.Tests
         [Test]
         public void Prune_GivesUpAnOldOrWornOutModel_ButNotItsSession()
         {
-            PendingFinalize old = Scan("old", savedAt: T0.AddDays(-(PendingFinalizeStore.MaxAgeDays + 1)));
+            PendingFinalize old = Scan("old", savedAt: T0.AddDays(-(PendingFinalizeStore.MaxUnansweredDays + 1)));
             old.ModelFile = "quest-scan-1.glb";
             _store.Put(old);
             PendingFinalize worn = Scan("worn");
             worn.ModelFile = "quest-scan-2.glb";
             worn.Attempts = PendingFinalizeStore.MaxAttempts;
             _store.Put(worn);
-            _store.Put(Scan("plain", savedAt: T0.AddDays(-(PendingFinalizeStore.MaxAgeDays + 1))));
+            _store.Put(Scan("plain", savedAt: T0.AddDays(-(PendingFinalizeStore.MaxUnansweredDays + 1))));
 
             var given = new List<PendingFinalize>();
-            CollectionAssert.AreEqual(new[] { "plain" }, _store.Prune(T0, given).ConvertAll(s => s.SessionId));
+            CollectionAssert.AreEqual(new[] { "plain" }, _store.Prune(T0, Elsewhere, given).ConvertAll(s => s.SessionId));
             CollectionAssert.AreEquivalent(new[] { "old", "worn" }, given.ConvertAll(s => s.SessionId));
             foreach (PendingFinalize kept in _store.All())
             {
@@ -185,7 +188,7 @@ namespace Companion.Capture.Tests
                 Assert.AreEqual(T0, kept.SavedAtUtc, kept.SessionId);
             }
             Assert.AreEqual(2, _store.All().Count);
-            Assert.IsEmpty(_store.Prune(T0), "nothing more to give up");
+            Assert.IsEmpty(_store.Prune(T0, Elsewhere), "nothing more to give up");
         }
 
         [Test]
@@ -243,7 +246,7 @@ namespace Companion.Capture.Tests
 
             _store.Put(Changed("old", "", null)); // finalized without a model
             var given = new List<PendingFinalize>();
-            Assert.IsEmpty(_store.Prune(T0.AddDays(PendingFinalizeStore.MaxAgeDays + 1), given));
+            Assert.IsEmpty(_store.Prune(T0.AddDays(PendingFinalizeStore.MaxUnansweredDays + 1), null, given));
             CollectionAssert.AreEqual(new[] { "old" }, given.ConvertAll(s => s.SessionId));
             Assert.IsNull(_store.Find("old"), "waited too long");
 
@@ -395,7 +398,8 @@ namespace Companion.Capture.Tests
         {
             // Every launch retries (review 2026-12-02), and so does every sign-in in the Scan app
             // (ScanCapture.RetryPendingNow, review of #44): a phone opened again and again away from the server's
-            // network, or before its person signs in, must not use up the tries. Only age gives the session up.
+            // network, or before its person signs in, must not use up the tries. Only age gives the session up, and
+            // after MaxAgeDays not even that: these say nothing of it.
             _store.Put(Scan("sess-1"));
             int writes = _writes;
             for (int i = 0; i < PendingFinalizeStore.MaxAttempts + 2; i++)
@@ -403,9 +407,11 @@ namespace Companion.Capture.Tests
                 Assert.IsTrue(_store.Settle("sess-1", PendingFinalizeStore.Verdict(false, status, "<html></html>")), "launch " + (i + 1));
             }
             Assert.AreEqual(0, _store.Find("sess-1").Attempts);
+            Assert.IsFalse(_store.GiveUpAfterTry("sess-1", false, status, "<html></html>", T0.AddDays(PendingFinalizeStore.MaxAgeDays + 1)));
             Assert.AreEqual(writes, _writes, "kept as it was");
-            Assert.IsEmpty(_store.Prune(T0.AddDays(PendingFinalizeStore.MaxAgeDays)));
-            CollectionAssert.AreEqual(new[] { "sess-1" }, _store.Prune(T0.AddDays(PendingFinalizeStore.MaxAgeDays + 1)).ConvertAll(s => s.SessionId));
+            Assert.IsEmpty(_store.Prune(T0.AddDays(PendingFinalizeStore.MaxUnansweredDays), null));
+            CollectionAssert.AreEqual(new[] { "sess-1" },
+                                      _store.Prune(T0.AddDays(PendingFinalizeStore.MaxUnansweredDays + 1), null).ConvertAll(s => s.SessionId));
         }
 
         [Test]
@@ -467,16 +473,16 @@ namespace Companion.Capture.Tests
         [Test]
         public void ASessionHeldFromItsServer_DoesNotAge()
         {
-            DateTime old = T0.AddDays(-PendingFinalizeStore.MaxAgeDays - 6);
+            DateTime old = T0.AddDays(-PendingFinalizeStore.MaxUnansweredDays - 6);
             _store.Put(Scan("sess-held", savedAt: old));
             PendingFinalize elsewhere = Scan("sess-other", savedAt: old);
-            elsewhere.Server = "https://other.example.org/";
+            elsewhere.Server = Elsewhere;
             _store.Put(elsewhere);
 
             _store.Defer(server => server == Server, T0);
 
             Assert.AreEqual(T0, _store.Find("sess-held").SavedAtUtc);
-            CollectionAssert.AreEqual(new[] { "sess-other" }, _store.Prune(T0).ConvertAll(s => s.SessionId));
+            CollectionAssert.AreEqual(new[] { "sess-other" }, _store.Prune(T0, null).ConvertAll(s => s.SessionId));
             Assert.IsNotNull(_store.Find("sess-held"), "its time to go up starts when it may");
             int writes = _writes;
             _store.Defer(server => server == Server, T0.AddHours(23));
@@ -521,17 +527,127 @@ namespace Companion.Capture.Tests
         public void Prune_GivesUpOldAndWornOutSessions()
         {
             _store.Put(Scan("fresh", savedAt: T0.AddDays(-1)));
-            _store.Put(Scan("old", savedAt: T0.AddDays(-(PendingFinalizeStore.MaxAgeDays + 1))));
+            _store.Put(Scan("waiting", savedAt: T0.AddDays(-(PendingFinalizeStore.MaxUnansweredDays))));
+            _store.Put(Scan("old", savedAt: T0.AddDays(-(PendingFinalizeStore.MaxUnansweredDays + 1))));
             PendingFinalize worn = Scan("worn");
             worn.Attempts = PendingFinalizeStore.MaxAttempts;
             _store.Put(worn);
 
-            List<PendingFinalize> dropped = _store.Prune(T0);
+            List<PendingFinalize> dropped = _store.Prune(T0, Elsewhere);
             CollectionAssert.AreEquivalent(new[] { "old", "worn" }, dropped.ConvertAll(s => s.SessionId));
-            CollectionAssert.AreEqual(new[] { "fresh" }, _store.All().ConvertAll(s => s.SessionId));
+            CollectionAssert.AreEqual(new[] { "fresh", "waiting" }, _store.All().ConvertAll(s => s.SessionId));
             int writes = _writes;
-            Assert.IsEmpty(_store.Prune(T0), "nothing more to drop");
+            Assert.IsEmpty(_store.Prune(T0, Elsewhere), "nothing more to drop");
             Assert.AreEqual(writes, _writes, "and nothing written");
+        }
+
+        [Test]
+        public void Prune_LeavesWhatWaitsForTheServerATryGoesTo_HoweverOld()
+        {
+            // It is tried first (GiveUpAfterTry), and what waits for another server cannot be.
+            _store.Put(Scan("sess-here", savedAt: T0.AddDays(-10 * PendingFinalizeStore.MaxUnansweredDays)));
+            PendingFinalize model = Scan("sess-model", savedAt: T0.AddDays(-10 * PendingFinalizeStore.MaxUnansweredDays));
+            model.ModelFile = "quest-scan.glb";
+            _store.Put(model);
+            int writes = _writes;
+            var given = new List<PendingFinalize>();
+            Assert.IsEmpty(_store.Prune(T0, Server, given));
+            Assert.IsEmpty(given);
+            Assert.AreEqual(writes, _writes);
+        }
+
+        [TestCase(500L, OwnFailure)]
+        [TestCase(503L, OwnFailure)]
+        [TestCase(408L, OwnFailure)]
+        [TestCase(429L, OwnFailure)]
+        public void PastMaxAgeDays_TheServersOwnFailureOfItsTry_GivesUpTheSession(long status, string body)
+        {
+            _store.Put(Scan("sess-1", PendingStage.Finalizing, T0.AddDays(-PendingFinalizeStore.MaxAgeDays)));
+            _store.Put(Scan("sess-2", PendingStage.Finalizing, T0.AddDays(-(PendingFinalizeStore.MaxAgeDays + 1))));
+            Assert.IsFalse(_store.GiveUpAfterTry("sess-1", false, status, body, T0), "not more than MaxAgeDays yet");
+            Assert.IsTrue(_store.GiveUpAfterTry("sess-2", false, status, body, T0));
+            CollectionAssert.AreEqual(new[] { "sess-1" }, _store.All().ConvertAll(s => s.SessionId));
+        }
+
+        [TestCase(0L, null)]
+        [TestCase(408L, "")]
+        [TestCase(429L, "<h1>429 Too Many Requests</h1>")]
+        [TestCase(502L, "")]
+        [TestCase(503L, null)]
+        [TestCase(504L, "<h1>504 Gateway Time-out</h1>")]
+        public void NoAnswerOrAWebFrontsWhileTheServerIsDown_GivesUpOnlyPastMaxUnansweredDays(long status, string body)
+        {
+            DateTime saved = T0.AddDays(-PendingFinalizeStore.MaxUnansweredDays);
+            _store.Put(Scan("sess-1", PendingStage.Finalizing, saved));
+            int writes = _writes;
+            Assert.IsFalse(_store.GiveUpAfterTry("sess-1", false, status, body, T0));
+            Assert.AreEqual(writes, _writes);
+            Assert.IsTrue(_store.GiveUpAfterTry("sess-1", false, status, body, T0.AddDays(1)));
+            Assert.IsEmpty(_store.All());
+        }
+
+        [TestCase(200L, "<!doctype html><title>Sign in</title>")]
+        [TestCase(302L, "")]
+        [TestCase(400L, "<h1>400 Bad Request</h1>")]
+        [TestCase(404L, "404 page not found")]
+        [TestCase(405L, "<h1>405 Not Allowed</h1>")]
+        [TestCase(413L, "<h1>413 Request Entity Too Large</h1>")]
+        [TestCase(421L, "{\"error\":\"This server does not answer to that name\"}")]
+        [TestCase(511L, "<title>Network Authentication Required</title>")]
+        public void SomethingElsesPage_NeverGivesUpASession(long status, string body)
+        {
+            _store.Put(Scan("sess-1", PendingStage.Finalizing, T0.AddDays(-10 * PendingFinalizeStore.MaxUnansweredDays)));
+            int writes = _writes;
+            Assert.IsFalse(_store.GiveUpAfterTry("sess-1", false, status, body, T0));
+            Assert.AreEqual(writes, _writes);
+        }
+
+        [TestCase(401L)]
+        [TestCase(403L)]
+        public void ASignIn_NeverGivesUpASession_NorDoesASendThatGotThrough(long status)
+        {
+            // The person can sign in, however long after.
+            _store.Put(Scan("sess-1", PendingStage.Finalizing, T0.AddDays(-10 * PendingFinalizeStore.MaxUnansweredDays)));
+            int writes = _writes;
+            Assert.IsFalse(_store.GiveUpAfterTry("sess-1", false, status, OwnFailure, T0));
+            Assert.IsFalse(_store.GiveUpAfterTry("sess-1", true, 200, "{}", T0));
+            Assert.IsFalse(_store.GiveUpAfterTry("sess-9", false, 503, OwnFailure, T0), "not pending");
+            Assert.AreEqual(writes, _writes);
+        }
+
+        [Test]
+        public void AfterItsTry_AnOwedModelIsGivenUpAlone_AndNotWhileItsFramesWait()
+        {
+            DateTime old = T0.AddDays(-(PendingFinalizeStore.MaxAgeDays + 1));
+            PendingFinalize owing = Scan("sess-1", PendingStage.Finalizing, old);
+            owing.ModelFile = "quest-scan.glb";
+            owing.Attempts = 3;
+            _store.Put(owing);
+            PendingFinalize behind = Scan("sess-2", PendingStage.Finalizing, old); // its model goes after its frames
+            behind.ModelFile = "quest-scan.glb";
+            behind.QueuedFrames = 2;
+            _store.Put(behind);
+
+            Assert.IsTrue(_store.GiveUpAfterTry("sess-1", false, 503, OwnFailure, T0));
+            PendingFinalize kept = _store.Find("sess-1");
+            Assert.IsNull(kept.ModelFile);
+            Assert.AreEqual(0, kept.Attempts, "the finalize has tries of its own");
+            Assert.AreEqual(T0, kept.SavedAtUtc, "and as long again");
+
+            int writes = _writes;
+            Assert.IsFalse(_store.GiveUpAfterTry("sess-2", false, 503, OwnFailure, T0), "its model has had no try");
+            Assert.AreEqual(writes, _writes);
+            Assert.IsTrue(_store.GiveUpAfterTry("sess-2", false, 0, null, T0.AddDays(PendingFinalizeStore.MaxUnansweredDays)));
+            Assert.IsNull(_store.Find("sess-2").ModelFile, "the model alone, as before");
+            Assert.AreEqual(2, _store.Find("sess-2").QueuedFrames);
+
+            PendingFinalize changed = Scan("sess-3", PendingStage.Finalizing, old);
+            changed.Named = "a.glb";
+            changed.GlbFilename = "a.glb";
+            changed.ModelFile = "quest-scan-changed.glb";
+            _store.Put(changed);
+            Assert.IsTrue(_store.GiveUpAfterTry("sess-3", false, 503, OwnFailure, T0));
+            Assert.IsNull(_store.Find("sess-3"), "a finalized session with its change given up has nothing left to do");
         }
 
         [TestCase(null)]
@@ -552,9 +668,10 @@ namespace Companion.Capture.Tests
             Assert.AreEqual(1, read.Count);
             Assert.AreEqual(PendingStage.Recording, read[0].Stage);
             Assert.AreEqual(0, read[0].Attempts);
-            Assert.AreEqual(DateTime.MinValue, read[0].SavedAtUtc, "no date: the next prune gives it up");
+            Assert.AreEqual(DateTime.MinValue, read[0].SavedAtUtc, "no date: long ago");
             _text = "[{\"sessionId\":\"sess-1\",\"server\":\"https://a/\"}]";
-            Assert.AreEqual(1, _store.Prune(T0).Count);
+            Assert.IsEmpty(_store.Prune(T0, "https://a/"), "tried first on its own server");
+            Assert.AreEqual(1, _store.Prune(T0, null).Count);
         }
 
         // Keyframes still waiting on the device (KeyframeQueue) are part of a pending scan: its finalize waits for them
@@ -579,12 +696,14 @@ namespace Companion.Capture.Tests
         public void SetQueued_CountsTheWaitingKeyframes_AndKeepsTheSessionFromAgeingOut()
         {
             _store.Put(Scan("sess-1", PendingStage.Finalizing, T0.AddDays(-(PendingFinalizeStore.MaxAgeDays - 1))));
+            _store.Put(Scan("sess-2", PendingStage.Finalizing, T0.AddDays(-(PendingFinalizeStore.MaxAgeDays - 1)))); // none go up
             DateTime later = T0.AddDays(2);
             Assert.IsTrue(_store.SetQueued("sess-1", Server, 5, later));
             PendingFinalize scan = _store.Find("sess-1");
             Assert.AreEqual(5, scan.QueuedFrames);
             Assert.AreEqual(later, scan.SavedAtUtc, "keyframes going up count as the session's own work");
-            Assert.IsEmpty(_store.Prune(later), "so it is not given up while they go");
+            Assert.IsFalse(_store.GiveUpAfterTry("sess-1", false, 503, OwnFailure, later), "so it is not given up while they go");
+            Assert.IsTrue(_store.GiveUpAfterTry("sess-2", false, 503, OwnFailure, later), "one that got nowhere is");
 
             int writes = _writes;
             Assert.IsTrue(_store.SetQueued("sess-1", Server, 5, later.AddHours(1)));

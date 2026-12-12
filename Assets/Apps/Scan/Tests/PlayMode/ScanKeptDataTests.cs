@@ -214,7 +214,8 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             yield return RecordAndStop(app, s => earlier = s);
             ScanConsent.Withdraw(server);
             PendingFinalize held = ScanCapture.Pending.Find(earlier);
-            held.SavedAtUtc = DateTime.UtcNow.AddDays(-20); // held for longer than a record is kept
+            // Held for longer than a record waits for a server that does not answer.
+            held.SavedAtUtc = DateTime.UtcNow.AddDays(-PendingFinalizeStore.MaxUnansweredDays - 6);
             ScanCapture.Pending.Put(held);
 
             _server.HoldSessions = true; // the scan the Allow starts records nothing yet
@@ -876,10 +877,11 @@ namespace Companion.Apps.Scan.Tests.PlayMode
         public IEnumerator WhatALaunchGivesUp_IsSaidOnAPhoneToo()
         {
             const string session = "sess-test-old";
+            // For a server the app has left, so that no try of it can be made: given up as soon as the app starts.
             yield return ScanTestScene.Load(CompanionDevice.AndroidPhone, ScanTestScene.TestServer, _ => ScanCapture.Pending.Put(new PendingFinalize
             {
-                SessionId = session, Server = ScanTestScene.TestServer, Named = "first.glb", GlbFilename = "first.glb", ModelFile = "changed.glb",
-                SavedAtUtc = DateTime.UtcNow.AddDays(-PendingFinalizeStore.MaxAgeDays - 1),
+                SessionId = session, Server = "https://elsewhere.example.org:5173", Named = "first.glb", GlbFilename = "first.glb",
+                ModelFile = "changed.glb", SavedAtUtc = DateTime.UtcNow.AddDays(-PendingFinalizeStore.MaxUnansweredDays - 1),
             }));
             yield return ScanTestScene.WaitForButton("Start");
             ScanApp app = ScanTestScene.App();

@@ -380,39 +380,188 @@ namespace Companion.Capture.Tests.PlayMode
             Assert.IsNull(ScanCapture.Pending.Find(withRecord), "the finalize's record is dropped");
         }
 
-        [UnityTest]
-        public IEnumerator AScanThatWaitedTooLong_IsSaidToBeGivenUp_WithItsKeyframes([Values(0, 1, 2)] int waiting, [Values] bool afterAChange)
+        /// A session an earlier run opened and left, last written `days` days ago: `waiting` keyframes on this device, and
+        /// its finalize to send.
+        private string LeftWaiting(int waiting, double days)
         {
             string session = _server.PlantSession(), server = ClientFor(_server).Address;
-            UnityEngine.Object.DestroyImmediate(_capture.gameObject);
             var left = new KeyframeQueue(_folder);
             for (int index = 0; index < waiting; index++)
             {
                 Assert.IsTrue(left.TryAdd(server, session, index, new byte[] { 0xFF, 0xD8, 0xFF, 0xD9 }, "{\"index\":" + index + "}", null,
                                           out string problem), problem);
             }
-            DateTime tooLongAgo = DateTime.UtcNow.AddDays(-PendingFinalizeStore.MaxAgeDays - 1);
+            ScanCapture.Pending.Put(new PendingFinalize
+            {
+                SessionId = session, Server = server, Stage = PendingStage.Finalizing, QueuedFrames = waiting,
+                SavedAtUtc = DateTime.UtcNow.AddDays(-days),
+            });
+            return session;
+        }
+
+        /// What the status of a launch begins with when the keyframes of `session` wait on.
+        private static string NotFinalizedYet(string session) =>
+            "a scan from last time (session " + session + ") is not finalized yet: 2 keyframes wait on this device for the server (";
+
+        [UnityTest]
+        public IEnumerator AScanThatWaitedTooLong_IsSaidToBeGivenUp_WithItsKeyframes([Values(0, 1, 2)] int waiting, [Values] bool afterAChange)
+        {
+            UnityEngine.Object.DestroyImmediate(_capture.gameObject);
             if (afterAChange) // to a finished scan, uploaded but not named: less is lost with it
             {
                 ScanCapture.Pending.Put(new PendingFinalize
                 {
-                    SessionId = "sess-changed", Server = server, Stage = PendingStage.Finalizing, Named = "first.glb", GlbFilename = "changed.glb",
-                    SavedAtUtc = tooLongAgo,
+                    SessionId = _server.PlantSession(), Server = ClientFor(_server).Address, Stage = PendingStage.Finalizing,
+                    Named = "first.glb", GlbFilename = "changed.glb", SavedAtUtc = DateTime.UtcNow.AddDays(-PendingFinalizeStore.MaxAgeDays - 1),
                 });
             }
-            ScanCapture.Pending.Put(new PendingFinalize
-            {
-                SessionId = session, Server = server, Stage = PendingStage.Finalizing, QueuedFrames = waiting, SavedAtUtc = tooLongAgo,
-            });
+            string session = LeftWaiting(waiting, PendingFinalizeStore.MaxAgeDays + 1);
+            _server.FailNextKeyframes(1000); // the server itself fails its one try
+            _server.FailNextFinalizes(2);
 
             ScanCapture next = NewCapture(ClientFor(_server));
-            yield return Until(() => ScanCapture.Pending.All().Count == 0, 10f, "the launch to give it up");
+            yield return Until(() => ScanCapture.Pending.All().Count == 0, 20f, "the launch to give it up");
             Assert.AreEqual("a scan from last time (session " + session + ") could not be finalized (waited too long, or failed too often); given up" +
                             (waiting == 0 ? "" : waiting == 1 ? ", and the keyframe it kept on this device is deleted"
                                                               : ", and the 2 keyframes it kept on this device are deleted") +
                             (afterAChange ? "; what 1 more scan still had to send is given up too" : ""), next.Status);
             Assert.AreEqual(0, next.QueueForTests.Count());
-            Assert.IsFalse(_server.Authorizations.Any(a => a.Key.StartsWith("POST /sessions/" + session)), "nothing of it is sent");
+            Assert.AreEqual(waiting > 0, _server.Authorizations.Any(a => a.Key == "POST /sessions/" + session + "/keyframes"),
+                            "its keyframes are sent before they are given up");
+            Assert.AreEqual(waiting == 0 ? 1 : 0, _server.Authorizations.Count(a => a.Key == "POST /sessions/" + session + "/finalize"),
+                            "and its finalize, once none waits");
+        }
+
+        [UnityTest]
+        public IEnumerator AScanThatWaitedTooLong_GoesUpWhenTheServerAnswers([Values] bool pastTheLongestWait)
+        {
+            // It was thrown away at the launch before it was sent even once.
+            UnityEngine.Object.DestroyImmediate(_capture.gameObject);
+            string session = LeftWaiting(2, (pastTheLongestWait ? PendingFinalizeStore.MaxUnansweredDays : PendingFinalizeStore.MaxAgeDays) + 1);
+
+            ScanCapture next = NewCapture(ClientFor(_server));
+            yield return Until(() => _server.Finalized.Contains(session) && ScanCapture.Pending.All().Count == 0, 20f, "the launch to send it");
+            CollectionAssert.AreEqual(new[] { 0, 1 }, Held(session));
+            Assert.AreEqual(0, next.QueueForTests.Count());
+            yield return Until(() => next.Status == "a scan from last time is finalized now: session " + session, 5f, "the launch to say so");
+        }
+
+        [UnityTest]
+        public IEnumerator AScanThatWaitedTooLong_KeepsItsKeyframes_WhileTheServerDoesNotAnswer()
+        {
+            UnityEngine.Object.DestroyImmediate(_capture.gameObject);
+            string session = LeftWaiting(2, PendingFinalizeStore.MaxAgeDays + 1);
+            _server.Offline = true;
+
+            ScanCapture next = NewCapture(ClientFor(_server));
+            yield return Until(() => next.Status.StartsWith(NotFinalizedYet(session)), 30f, "the launch's try to get no answer");
+            Assert.AreEqual(2, next.QueueForTests.Count());
+            Assert.IsNotNull(ScanCapture.Pending.Find(session));
+
+            _server.Offline = false;
+            next.RetryPendingNow();
+            yield return Until(() => _server.Finalized.Contains(session), 30f, "the server back, and the scan sent");
+            CollectionAssert.AreEqual(new[] { 0, 1 }, Held(session));
+        }
+
+        [UnityTest]
+        public IEnumerator AScanThatWaitedTooLong_KeepsItsKeyframes_WhileSomethingElseAnswers([Values(0, 1, 2, 3, 4, 5, 6)] int which)
+        {
+            // A network's sign-in page, a proxy, or the server's own web front: none of them is the server's word. All but
+            // the web front, which says the server is not there, leave it so however long it has been.
+            MockScanServer.Stranger stranger = which < MockScanServer.Strangers.Length ? MockScanServer.Strangers[which] : MockScanServer.WebFront;
+            UnityEngine.Object.DestroyImmediate(_capture.gameObject);
+            string session = LeftWaiting(2, (stranger == MockScanServer.WebFront ? PendingFinalizeStore.MaxAgeDays
+                                                                                 : PendingFinalizeStore.MaxUnansweredDays) + 1);
+            _server.AnswerAs(stranger);
+
+            ScanCapture next = NewCapture(ClientFor(_server));
+            yield return Until(() => next.Status.StartsWith(NotFinalizedYet(session)), 30f, "the launch's try to be answered " + stranger);
+            Assert.AreEqual(2, next.QueueForTests.Count(), "answered " + stranger);
+            Assert.IsNotNull(ScanCapture.Pending.Find(session), "answered " + stranger);
+        }
+
+        [UnityTest]
+        public IEnumerator AScanThatWaitedTooLong_KeepsItsKeyframes_UntilSignedIn()
+        {
+            UnityEngine.Object.DestroyImmediate(_capture.gameObject);
+            string session = LeftWaiting(2, PendingFinalizeStore.MaxUnansweredDays + 1); // however long the person is away
+            _server.RequiredToken = "the-session-token";
+            string token = "";
+
+            ScanCapture next = NewCapture(ClientFor(_server, () => token));
+            yield return Until(() => next.Status.StartsWith(NotFinalizedYet(session)), 30f, "the launch's try to want a sign-in");
+            Assert.AreEqual(2, next.QueueForTests.Count());
+            Assert.IsNotNull(ScanCapture.Pending.Find(session));
+
+            token = "the-session-token";
+            next.RetryPendingNow();
+            yield return Until(() => _server.Finalized.Contains(session), 30f, "the sign-in, and the scan sent");
+            CollectionAssert.AreEqual(new[] { 0, 1 }, Held(session));
+        }
+
+        [UnityTest]
+        public IEnumerator AScanThatWaitedTooLong_KeepsItsKeyframes_WhenANewScanCutsItsSendOff()
+        {
+            // The app aborts the send itself: that is no answer of the server's, however long the scan has waited.
+            UnityEngine.Object.DestroyImmediate(_capture.gameObject);
+            string session = LeftWaiting(2, PendingFinalizeStore.MaxUnansweredDays + 1);
+            _server.HoldKeyframes = true; // the launch's first keyframe is not answered
+
+            ScanCapture next = NewCapture(ClientFor(_server));
+            yield return Until(() => _server.HeldKeyframes >= 1, 20f, "the launch's send");
+            next.StartScan();
+            _server.HoldKeyframes = false;
+            yield return Until(() => next.CurrentPhase == ScanCapture.Phase.Recording, 20f, "the new scan");
+            Assert.IsNotNull(ScanCapture.Pending.Find(session));
+            Assert.AreEqual(2, next.QueueForTests.Count(ClientFor(_server).Address, session));
+        }
+
+        [UnityTest]
+        public IEnumerator AScanThatWaitedTooLong_AndTheServerRefuses_IsGivenUp_AndSaid()
+        {
+            UnityEngine.Object.DestroyImmediate(_capture.gameObject);
+            string session = LeftWaiting(1, PendingFinalizeStore.MaxAgeDays + 1);
+            _server.FailNextFinalizes(1, 400);
+
+            ScanCapture next = NewCapture(ClientFor(_server));
+            yield return Until(() => ScanCapture.Pending.All().Count == 0, 20f, "the refusal");
+            yield return Until(() => next.Status.StartsWith("a scan from last time (session " + session + ") could not be finalized: HTTP 400") &&
+                                     next.Status.EndsWith("; given up"), 5f, "it to be said; it says " + next.Status);
+            CollectionAssert.AreEqual(new[] { 0 }, Held(session), "its keyframe went up first");
+        }
+
+        [UnityTest]
+        public IEnumerator AScanWhoseKeyframesStillGoUp_IsNotGivenUp_HoweverOld()
+        {
+            // The server takes the first and then fails: what gets somewhere has not had its last try.
+            UnityEngine.Object.DestroyImmediate(_capture.gameObject);
+            string session = LeftWaiting(2, PendingFinalizeStore.MaxUnansweredDays + 1);
+            string upload = "POST /sessions/" + session + "/keyframes";
+            int asked = 0;
+            _server.AnswerAs(new MockScanServer.Stranger(503, "{\"error\":\"down for a moment\"}", "application/json"),
+                             call => call == upload && ++asked > 1);
+
+            ScanCapture next = NewCapture(ClientFor(_server));
+            yield return Until(() => next.Status.StartsWith("a scan from last time (session " + session + ") is not finalized yet: 1 keyframe waits"),
+                               30f, "the second keyframe to fail");
+            Assert.AreEqual(1, next.QueueForTests.Count());
+            Assert.Less((DateTime.UtcNow - ScanCapture.Pending.Find(session).SavedAtUtc).TotalDays, 1.0, "and it has its time again");
+        }
+
+        [UnityTest]
+        public IEnumerator AScanThatWaitedThreeMonthsForAServerNotReached_IsGivenUpAfterItsTry([Values] bool webFrontAnswers)
+        {
+            UnityEngine.Object.DestroyImmediate(_capture.gameObject);
+            string session = LeftWaiting(2, PendingFinalizeStore.MaxUnansweredDays + 1);
+            if (webFrontAnswers) _server.AnswerAs(MockScanServer.WebFront);
+            else _server.Offline = true;
+
+            ScanCapture next = NewCapture(ClientFor(_server));
+            yield return Until(() => ScanCapture.Pending.All().Count == 0, 30f, "the launch's try, and the scan given up");
+            Assert.AreEqual("a scan from last time (session " + session + ") could not be finalized (waited too long, or failed too often); " +
+                            "given up, and the 2 keyframes it kept on this device are deleted", next.Status);
+            Assert.AreEqual(0, next.QueueForTests.Count());
         }
 
         [UnityTest]

@@ -245,14 +245,43 @@ namespace Companion.Capture.Tests
         [Test]
         public void AFailureTheServerMayTakeLater_IsKept_AndARefusalIsNot()
         {
-            foreach (long later in new long[] { 0, 500, 502, 503, 504, 408, 429, 401, 403 })
+            foreach (long later in new long[] { 0, -1, 500, 502, 503, 504, 408, 429, 401, 403 })
             {
-                Assert.IsTrue(KeyframeQueue.Keeps(later), later.ToString());
+                Assert.IsTrue(KeyframeQueue.Keeps(later, "{\"error\":\"later\"}"), later.ToString());
+                Assert.IsTrue(KeyframeQueue.Keeps(later, null), later + " with no body");
             }
-            foreach (long refused in new long[] { 400, 404, 409, 413, 422 })
+            foreach (long refused in new long[] { 400, 409, 413, 415, 422 })
             {
-                Assert.IsFalse(KeyframeQueue.Keeps(refused), refused.ToString());
+                Assert.IsFalse(KeyframeQueue.Keeps(refused, "{\"error\":\"Missing image field\"}"), refused.ToString());
             }
+            Assert.IsFalse(KeyframeQueue.Keeps(404, "{\"error\":\"Session not found\"}"), "the session is gone, and its frames with it");
+        }
+
+        // The old rule went by the status alone, so a stranger's 404 deleted a kept keyframe, and its 200 counted it as sent.
+        [TestCase(200L, "<!doctype html><title>Sign in to this network</title>")]
+        [TestCase(204L, "")]
+        [TestCase(302L, null)]
+        [TestCase(404L, "404 page not found\n")]
+        [TestCase(404L, "{\"message\":\"Cannot POST /sessions/sess-a/keyframes\",\"error\":\"Not Found\",\"statusCode\":404}")]
+        [TestCase(404L, "{\"error\":\"Scan not found\"}")]
+        [TestCase(405L, "<h1>405 Not Allowed</h1>")]
+        [TestCase(405L, "{\"error\":\"Method Not Allowed\"}")]
+        [TestCase(400L, "<h1>400 Bad Request</h1>")]
+        [TestCase(400L, null)]
+        [TestCase(421L, "{\"error\":\"This server does not answer to that name\"}")]
+        public void AnAnswerThatIsNotTheServersOwnRefusal_KeepsTheKeyframe(long status, string body)
+        {
+            Assert.IsTrue(KeyframeQueue.Keeps(status, body));
+        }
+
+        [Test]
+        public void TooLarge_IsARefusal_OnlyInTheServersOwnWords()
+        {
+            Assert.IsFalse(KeyframeQueue.Keeps(413, "{\"error\":\"Request body exceeds limit\"}"));
+            // A proxy in front of the server says it of the same body every time, but something else that has the server's
+            // address says it too: ScanCapture asks the server for the session before it drops the keyframe.
+            Assert.IsTrue(KeyframeQueue.Keeps(413, "<h1>413 Request Entity Too Large</h1>"));
+            Assert.IsTrue(KeyframeQueue.Keeps(413, null));
         }
 
         [Test]

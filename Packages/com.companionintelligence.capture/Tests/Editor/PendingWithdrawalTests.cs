@@ -120,6 +120,7 @@ namespace Companion.Capture.Tests
         private const string FramesDeleted = @"{""ok"":true,""sessionId"":""sess-1"",""bytes"":9}";
         private const string SessionNotFound = @"{""error"":""Session not found""}";
         private const string Pending = @"{""ok"":true,""pending"":true}";
+        private const string InvalidName = @"{""error"":""Invalid filename""}";
 
         [TestCase(WithdrawnKind.Scan, true, 200L, ScanDeleted, ExpectedResult = DeleteVerdict.Done)]
         [TestCase(WithdrawnKind.Scan, false, 404L, ScanNotFound, ExpectedResult = DeleteVerdict.Done)]
@@ -148,8 +149,15 @@ namespace Companion.Capture.Tests
         [TestCase(WithdrawnKind.Session, false, 503L, "", ExpectedResult = DeleteVerdict.TryAgain)]
         [TestCase(WithdrawnKind.Scan, false, 401L, "", ExpectedResult = DeleteVerdict.Waiting)]
         [TestCase(WithdrawnKind.Session, false, 403L, "", ExpectedResult = DeleteVerdict.Waiting)]
-        [TestCase(WithdrawnKind.Scan, false, 400L, "", ExpectedResult = DeleteVerdict.Refused)]
-        [TestCase(WithdrawnKind.Session, false, 405L, "", ExpectedResult = DeleteVerdict.Refused)]
+        [TestCase(WithdrawnKind.Scan, false, 400L, InvalidName, ExpectedResult = DeleteVerdict.Refused)]
+        [TestCase(WithdrawnKind.Session, false, 400L, @"{""error"":""Invalid session id""}", ExpectedResult = DeleteVerdict.Refused)]
+        // Nor is a 4xx without the server's `error`, a 405 (which it never answers) or its 421 to a host name it does not
+        // take: something else may have the address.
+        [TestCase(WithdrawnKind.Scan, false, 400L, "", ExpectedResult = DeleteVerdict.Unconfirmed)]
+        [TestCase(WithdrawnKind.Session, false, 400L, "<h1>400 Bad Request</h1>", ExpectedResult = DeleteVerdict.Unconfirmed)]
+        [TestCase(WithdrawnKind.Scan, false, 405L, "<h1>405 Not Allowed</h1>", ExpectedResult = DeleteVerdict.Unconfirmed)]
+        [TestCase(WithdrawnKind.Session, false, 405L, @"{""error"":""Method Not Allowed""}", ExpectedResult = DeleteVerdict.Unconfirmed)]
+        [TestCase(WithdrawnKind.Session, false, 421L, @"{""error"":""This server does not answer to that name""}", ExpectedResult = DeleteVerdict.Unconfirmed)]
         public DeleteVerdict ADeleteAnswer_SaysWhetherItIsGone(WithdrawnKind kind, bool ok, long status, string body)
         {
             // 202 is a success to UnityWebRequest, but the scan is still on the server until its jobs end: only the delete
@@ -204,6 +212,12 @@ namespace Companion.Capture.Tests
         [TestCase(DeleteVerdict.Unconfirmed, 200L)]
         [TestCase(DeleteVerdict.Unconfirmed, 204L)]
         [TestCase(DeleteVerdict.Unconfirmed, 404L)]
+        [TestCase(DeleteVerdict.Unconfirmed, 400L)]
+        [TestCase(DeleteVerdict.Unconfirmed, 405L)]
+        [TestCase(DeleteVerdict.Unconfirmed, 421L)]
+        [TestCase(DeleteVerdict.TryAgain, 408L)]
+        [TestCase(DeleteVerdict.TryAgain, 429L)]
+        [TestCase(DeleteVerdict.Waiting, 403L)]
         public void AnyOtherAnswer_KeepsTheDelete_WithItsStatus(DeleteVerdict verdict, long status)
         {
             // Never given up for the number of asks or its age: the withdrawal is a promise, and only the server ends it.
@@ -281,7 +295,7 @@ namespace Companion.Capture.Tests
             StringAssert.Contains("(the server asks for a sign-in)", PendingWithdrawalStore.Describe(new[] { scan, session }, Server));
             session.LastStatus = 404;
             string unconfirmed = PendingWithdrawalStore.Describe(new[] { scan, session }, Server);
-            StringAssert.Contains("(the answer was not the delete's own: the server may be too old to delete it)", unconfirmed);
+            StringAssert.Contains("(the answer was not the delete's own: an old server, or something else at its address)", unconfirmed);
             StringAssert.DoesNotContain("deleted", unconfirmed);
             Assert.IsFalse(PendingWithdrawalStore.IsUnconfirmed(Session("sess-2")), "not asked yet");
             StringAssert.Contains("(not asked yet)", PendingWithdrawalStore.Describe(new[] { Session("sess-2") }, Server));
@@ -295,6 +309,40 @@ namespace Companion.Capture.Tests
             StringAssert.StartsWith("Withdrawal not confirmed yet on " + Other + ": a session's frames", lines[1]);
             StringAssert.EndsWith("The app asks again once it is pointed at that server.", lines[1]);
             foreach (string text in new[] { line, two }) StringAssert.DoesNotContain("deleted", text);
+        }
+
+        [TestCase(200L)]
+        [TestCase(404L)]
+        [TestCase(405L)]
+        [TestCase(421L)]
+        [TestCase(401L)]
+        public void Settings_SayWhenADeleteIsAskedAgain_ThatIsNotAskedOverAndOver(long status)
+        {
+            // A sign-in's refusal, or an answer that was not the delete's own: asked over and over, it would only come back.
+            PendingDelete session = Session("sess-1");
+            session.LastStatus = status;
+            Assert.IsTrue(PendingWithdrawalStore.AskedLater(session));
+            StringAssert.EndsWith("The app asks again when you come back to it, when you sign in, or when it next starts.",
+                                  PendingWithdrawalStore.Describe(new[] { session }, Server));
+
+            PendingDelete scan = Scan("a.glb");
+            scan.LastStatus = 202;
+            Assert.IsFalse(PendingWithdrawalStore.AskedLater(scan));
+            StringAssert.EndsWith("The app asks again until the server confirms, also after a restart.",
+                                  PendingWithdrawalStore.Describe(new[] { scan }, Server), "this one is asked for all the while");
+            foreach (PendingDelete[] both in new[] { new[] { session, scan }, new[] { scan, session } })
+            {
+                StringAssert.EndsWith("The app asks again when you come back to it, when you sign in, or when it next starts.",
+                                      PendingWithdrawalStore.Describe(both, Server), "the other is not, and only then are both asked for");
+            }
+            foreach (PendingDelete delete in new[] { session, scan })
+            {
+                StringAssert.EndsWith("The app asks again once it is pointed at that server.",
+                                      PendingWithdrawalStore.Describe(new[] { delete }, Other), "the app points at another server");
+                StringAssert.EndsWith(delete == session ? "The app asks again once it is pointed at that server."
+                                          : "The app asks again until the server confirms, and after a restart once it is pointed at that server.",
+                                      PendingWithdrawalStore.Describe(new[] { delete }, Other, server => server == Server), "and still asks this one");
+            }
         }
 
         [TestCase(null)]

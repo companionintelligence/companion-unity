@@ -260,6 +260,70 @@ namespace Companion.Capture
             return false;
         }
 
+        // Something other than the Scan server may answer at its address: its own web front while the API is down, a
+        // network's sign-in page, a proxy while the server's app restarts, another machine that has the address now. So an
+        // answer counts as the server's only in the shape the server gives it: the contract's replies, and an `error` in
+        // JSON where it refuses.
+
+        /// The error of the server's own 404 for a session it does not have.
+        public const string SessionNotFoundError = "Session not found";
+
+        /// Whether a `POST /sessions/:id/keyframes` reply says the server holds keyframe <paramref name="index"/>.
+        public static bool IsKeyframeReply(string replyJson, int index)
+        {
+            return JsonText.TryParse(replyJson, out object parsed, out _) && parsed is Dictionary<string, object> reply &&
+                   reply.TryGetValue("ok", out object ok) && ok is bool taken && taken &&
+                   reply.TryGetValue("index", out object at) && at is double stored && stored == index;
+        }
+
+        /// Whether a reply is the record of <paramref name="sessionId"/> (`GET /sessions/:id`).
+        public static bool IsSessionRecord(string replyJson, string sessionId)
+        {
+            return TryParseSessionId(replyJson, out string named) && named == sessionId;
+        }
+
+        /// Whether a `POST /sessions/:id/finalize` reply is that session's record, finalized.
+        public static bool IsFinalizedRecord(string replyJson, string sessionId)
+        {
+            return IsSessionRecord(replyJson, sessionId) && JsonText.TryGetString(replyJson, "finalizedAt", out string at) && at.Length > 0;
+        }
+
+        /// Whether an answer is the server's own 404 for a session it does not have: deleted there, or never had.
+        public static bool IsSessionNotFound(long status, string body)
+        {
+            return status == 404 && JsonText.TryGetString(body, "error", out string error) && error == SessionNotFoundError;
+        }
+
+        /// Whether an answer has an `error` in JSON, as each refusal and each failure of the server's own does.
+        public static bool HasError(string body)
+        {
+            return JsonText.TryGetString(body, "error", out string error) && error.Length > 0;
+        }
+
+        /// Whether an answer is the server itself refusing the request, so that sending it again would only repeat that: a 4xx
+        /// with an `error` in JSON, and of the 404s only SessionNotFoundError's (a server that does not know the route answers
+        /// 404 too). Never 405, which the server does not answer, nor 421, its answer to being called by a host name it does
+        /// not take: neither judges the request.
+        public static bool IsOwnRefusal(long status, string body)
+        {
+            if (status < 400 || status >= 500 || status == 405 || status == 421) return false;
+            if (status == 404) return IsSessionNotFound(status, body);
+            return HasError(body);
+        }
+
+        /// Whether an upload's answer is the server's own refusal of what was sent, for good (IsOwnRefusal): not a sign-in it
+        /// needs (401, 403), nor "later" (408, 429).
+        public static bool RefusesUpload(long status, string body)
+        {
+            if (status == 401 || status == 403 || status == 408 || status == 429) return false;
+            return IsOwnRefusal(status, body);
+        }
+
+        /// The status of an answer to a body larger than is taken. Without the server's own `error` (RefusesUpload) it may be
+        /// a proxy's in front of the server, which would refuse the same body each time, or that of something else at its
+        /// address. Only asking the server for the session tells the two apart, as ScanCapture does (AskAfterTooLarge).
+        public const long TooLarge = 413;
+
         private static string Escape(string sessionId)
         {
             if (string.IsNullOrEmpty(sessionId)) throw new ArgumentException("a session id is required", nameof(sessionId));

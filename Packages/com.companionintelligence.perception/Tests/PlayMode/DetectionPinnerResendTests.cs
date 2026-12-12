@@ -150,6 +150,83 @@ namespace Companion.Perception.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator AScanTheServerRefusesAtStop_IsFinalizedWithoutItsModel_AndNotSentAgain()
+        {
+            // The refusal counts as the server's own by its body, which the pinner hands on (ScanFinish.UploadBody).
+            ScanCapture.WaitingRetrySecondsForTests = 600f;
+            _server.ScanUploadStatus = 400;
+            string session = null;
+            yield return RecordAndStop(s => session = s);
+
+            Assert.AreEqual(DetectionPinner.ExportStep.Failed, _pinner.Export);
+            CollectionAssert.AreEqual(new[] { session }, _server.Finalized);
+            Assert.IsFalse(JsonText.TryGetString(_server.FinalizeBodies.Single(), "glbFilename", out string named), "it names " + named);
+            Assert.IsNull(ScanCapture.Pending.Find(session), "nothing is sent again");
+            Assert.IsTrue(SessionFolders.IsNotUploaded(Path.Combine(_root, session)), "the folder holds the only copy");
+        }
+
+        [UnityTest]
+        public IEnumerator AFinishedScansChange_WhoseUploadFails_IsSentByItself()
+        {
+            ScanCapture.WaitingRetrySecondsForTests = 1f;
+            string session = null;
+            yield return Record(s => session = s);
+            string chair = _pinner.AddManualTag("chair", new Vector3(0f, 0f, 1f), Vector3.up);
+            yield return Walk(2);
+            _capture.StopScan();
+            yield return Until(() => _capture.CurrentPhase == ScanCapture.Phase.Idle, 20f, "the scan to be stopped");
+            string first = _server.Uploads.Single().StoredName;
+            string folder = Path.Combine(_root, session);
+            Assert.IsFalse(SessionFolders.IsNotUploaded(folder));
+
+            Assert.IsTrue(_pinner.Delete(chair));
+            _server.FailNextScanUploads(UploadPolicy.Attempts);
+            _capture.ResaveScan();
+            yield return Until(() => !_capture.IsResaving, 20f, "the change to be tried");
+            Assert.AreEqual(DetectionPinner.ExportStep.Failed, _pinner.Export);
+            Assert.IsTrue(_pinner.HasUnsavedEdits);
+            Assert.IsTrue(SessionFolders.IsNotUploaded(folder), "the folder holds the only copy of the change");
+
+            yield return Until(() => _server.DeletedScans.Length > 0, 20f, "the change, its finalize, then the first copy's delete");
+            MockScanServer.Upload changed = _server.Uploads.Last();
+            StringAssert.DoesNotContain("\"chair\"", changed.Metadata);
+            Assert.IsTrue(JsonText.TryGetString(_server.FinalizeBodies.Last(), "glbFilename", out string named));
+            Assert.AreEqual(changed.StoredName, named);
+            CollectionAssert.AreEqual(new[] { first }, _server.DeletedScans);
+            Assert.AreEqual(DetectionPinner.ExportStep.Uploaded, _pinner.Export);
+            Assert.IsFalse(_pinner.HasUnsavedEdits);
+            Assert.IsFalse(SessionFolders.IsNotUploaded(folder));
+            Assert.IsNull(ScanCapture.Pending.Find(session));
+        }
+
+        [UnityTest]
+        public IEnumerator AChangeTheServerDoesNotKeep_StaysOnTheDevice([Values("no session", "no session, and no scan before", "refused")] string why)
+        {
+            ScanCapture.WaitingRetrySecondsForTests = 600f;
+            string session = null;
+            yield return Record(s => session = s);
+            string chair = _pinner.AddManualTag("chair", new Vector3(0f, 0f, 1f), Vector3.up);
+            yield return Walk(2);
+            if (why == "no session, and no scan before") _server.FailNextScanUploads(UploadPolicy.Attempts); // Stop's
+            _capture.StopScan();
+            yield return Until(() => _capture.CurrentPhase == ScanCapture.Phase.Idle, 20f, "the scan to be stopped");
+            if (why == "refused") _server.FailNextFinalizes(1, 400);
+            else yield return Client().DeleteSession(session, _ => { }); // deleted on the server since
+
+            Assert.IsTrue(_pinner.Delete(chair));
+            _capture.ResaveScan();
+            yield return Until(() => !_capture.IsResaving, 20f, "the change to be sent");
+            CollectionAssert.AreEqual(new[] { _server.Uploads.Last().StoredName }, _server.DeletedScans, "the changed copy, which nothing names");
+            StringAssert.StartsWith("your changes are kept on this device, but ", _capture.Status);
+
+            // Ten newer scans, or 30 days, take the folder of a scan the server has.
+            string folder = Path.Combine(_root, session);
+            Assert.IsTrue(SessionFolders.IsNotUploaded(folder), "the folder holds the only copy");
+            SessionFolders.Prune(_root, "sess-later", DateTime.UtcNow.AddDays(SessionFolders.MaxAgeDays + 1));
+            Assert.AreEqual(1, Directory.GetFiles(folder, "*.glb").Length);
+        }
+
+        [UnityTest]
         public IEnumerator AnEarlierScansModelLandingLater_LeavesTheLaterScansExportAlone()
         {
             string earlier = null;

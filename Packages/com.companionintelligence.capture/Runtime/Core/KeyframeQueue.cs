@@ -104,12 +104,14 @@ namespace Companion.Capture
         /// every server's count.
         public Func<string, bool> SetAside { get; set; }
 
-        /// Whether a keyframe whose upload failed with <paramref name="status"/> is kept to be sent again: no answer (the
-        /// device offline, the server out of reach, an upload cut off), an answer that means "later" (a 5xx, 408 or 429:
-        /// UploadPolicy.IsRetryable), and a sign-in the server asks for (401, 403), which the person can give. Any other
-        /// answer refuses the keyframe itself (404: the session is gone; 413: too large), and sending it again would only
-        /// repeat that.
-        public static bool Keeps(long status) => status == 401 || status == 403 || UploadPolicy.IsRetryable(status);
+        /// Whether a keyframe whose upload failed with <paramref name="status"/> and <paramref name="body"/> is kept to be
+        /// sent again: after no answer (the device offline, the server out of reach, an upload cut off), an answer that means
+        /// "later" (a 5xx, 408 or 429), a sign-in the server asks for (401, 403), which the person can give, and any answer
+        /// that is not the Scan server's own, since something else at its address says nothing of the keyframe. Only the
+        /// server's own refusal of the keyframe itself drops it (ScanServer.RefusesUpload: the session is gone, or it is too
+        /// large), as sending it again would only repeat that. Another's "too large" is looked into first
+        /// (ScanServer.TooLarge).
+        public static bool Keeps(long status, string body) => !ScanServer.RefusesUpload(status, body);
 
         /// Keeps keyframe <paramref name="index"/> of <paramref name="sessionId"/> on <paramref name="server"/>, in place of
         /// one kept before with that index. False, with <paramref name="why"/>, when the queue is full or the device could

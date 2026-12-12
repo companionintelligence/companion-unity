@@ -174,7 +174,13 @@ namespace Companion.Perception
         /// so the uploaded scan does not hold the change: <see cref="ScanCapture.ResaveScan"/> sends it again. False while
         /// a scan records, and before any scan stopped.
         /// </summary>
-        public bool HasUnsavedEdits => _book.Resavable && (_book.Edits.Count > _editsExported || Export == ExportStep.Failed);
+        public bool HasUnsavedEdits => HasUnsavedEditsAmong(EditCount);
+
+        /// <summary>How many times a person changed the scan's tags.</summary>
+        public int EditCount => _book.Edits.Count;
+
+        /// <summary><see cref="HasUnsavedEdits"/> for the first <paramref name="edits"/> changes, whatever was changed since.</summary>
+        public bool HasUnsavedEditsAmong(int edits) => _book.Resavable && (edits > _editsExported || Export == ExportStep.Failed);
 
         /// <summary>Tagging requests that failed in this session.</summary>
         public int Failures { get; private set; }
@@ -1053,6 +1059,7 @@ namespace Companion.Perception
                     ? "scan uploaded as " + stored + ": " + export.DetectionCount + " objects, " + export.PlaneCount + " planes, " + export.MeshesWritten + " meshes"
                     : "the scan's model was not uploaded: " + result.Describe() + (saved ? " (a copy is on the device)" : ""),
                 UploadStatus = result.Ok ? 0 : result.Status,
+                UploadBody = result.Ok ? null : result.Body,
             };
             ExportStatus = finish.Status;
             Export = result.Ok ? ExportStep.Uploaded : ExportStep.Failed;
@@ -1073,10 +1080,11 @@ namespace Companion.Perception
 
         /// <summary>
         /// Keeps the last finished scan, with the changes made since the server took it, as a model owed to its server,
-        /// which the capture sends when it can (<see cref="ScanCapture.KeepChangedModel"/>): for a change made while what
-        /// waits on the device goes up, when <see cref="ScanCapture.ResaveScan"/> cannot run. False when nothing was kept.
+        /// which the capture sends when it can (<see cref="ScanCapture.KeepChangedModel"/>): for a change made while
+        /// <see cref="ScanCapture.ResaveScan"/> cannot run, as what waits on the device goes first or the server may not be
+        /// sent to. They were made at <paramref name="madeAtUtc"/>, or now when that is null. False when nothing was kept.
         /// </summary>
-        public bool KeepChanges()
+        public bool KeepChanges(DateTime? madeAtUtc = null)
         {
             if (_capture == null || !HasUnsavedEdits || !_capture.CanKeepChangedModel(_sessionId)) return false;
             // Kept already, with nothing changed since.
@@ -1093,7 +1101,7 @@ namespace Companion.Perception
                 // Recorded as owed before the earlier copy goes: when it cannot be, the earlier one stays.
                 bool saved = SaveLocalCopy(sessionId, fileName, export.Glb, sidecar, () =>
                 {
-                    if (!_capture.KeepChangedModel(sessionId, fileName, export.DetectionCount, export.PoseCount))
+                    if (!_capture.KeepChangedModel(sessionId, fileName, export.DetectionCount, export.PoseCount, madeAtUtc))
                     {
                         throw new InvalidOperationException("the changed scan could not be recorded for its server");
                     }
@@ -1108,7 +1116,6 @@ namespace Companion.Perception
                 Debug.LogWarning("[scan] the changed scan could not be kept on the device: " + e.Message);
                 return false;
             }
-            ExportStatus = "your changes are kept on this device, and go to the server later";
             Changed?.Invoke();
             return true;
         }
@@ -1156,6 +1163,23 @@ namespace Companion.Perception
             UploadedFile = storedFilename;
             ExportStatus = "scan uploaded as " + storedFilename;
             Changed?.Invoke();
+        }
+
+        /// <summary>The server did not keep the session's last copy (<see cref="IScanModels"/>): its folder is marked
+        /// not-uploaded again, as it holds the only one, and no prune deletes it.</summary>
+        public void NotOnServer(string sessionId)
+        {
+            try
+            {
+                string folder = SessionFolder(sessionId);
+                if (!Directory.Exists(folder) || Directory.GetFiles(folder, "*.glb").Length == 0) return;
+                SessionFolders.MarkNotUploaded(folder);
+                SetBackup(folder);
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning("[scan] the scan's folder on the device could not be marked as not uploaded: " + e.Message);
+            }
         }
 
         /// <summary>True while the capture is finalizing the scan Finish builds: a withdrawal takes it out of Finalizing.</summary>

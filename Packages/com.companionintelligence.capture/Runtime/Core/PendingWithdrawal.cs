@@ -28,9 +28,10 @@ namespace Companion.Capture
         public string SessionId { get; set; }
         /// When consent was withdrawn (UTC).
         public DateTime SavedAtUtc { get; set; }
-        /// The status of the last answer, which did not confirm it: 0 when none came, 202 when the server took the delete
-        /// and runs it once the jobs using the scan have ended, 404 or another 2xx when the answer was not the delete's own
-        /// (DeleteVerdict.Unconfirmed). Null until the server is first asked.
+        /// The status of the last answer, which did not confirm it: 0 when none came, 202 when the server took the delete and
+        /// runs it once the jobs using the scan have ended, 404 or another 2xx or 4xx when the answer was not the delete's own
+        /// (PendingWithdrawalStore.IsUnconfirmed). One that is asked later (AskedLater) gets the 0 of one asked before it in
+        /// the same round too, as the round ends there. Null until the server is first asked.
         public long? LastStatus { get; set; }
         /// The server answered the delete of this one's session without saying whether a model made from it is left
         /// (DeleteVerdict.FramesOnly): whoever hears this one confirmed, at a later launch too, still says so.
@@ -49,13 +50,14 @@ namespace Companion.Capture
         /// Not done for now: no answer (status 0: offline, or out of time), 408, 409 (a server from before 2026-12-02
         /// refuses while a job runs on the scan), 429 or a 5xx. Asked again, with a growing wait.
         TryAgain,
-        /// A sign-in is missing (401, 403). Asked again at the next launch, or when the capture is pointed at the server.
+        /// A sign-in is missing (401, 403). Kept, and asked again later (PendingWithdrawalStore.AskedLater).
         Waiting,
-        /// The server refuses the request itself (any other 4xx): asking again cannot help. Forgotten, and said.
+        /// The server itself refuses the request (any other 4xx of its own: ScanServer.IsOwnRefusal): asking again cannot
+        /// help. Forgotten, and said.
         Refused,
-        /// A 2xx or a 404 that is not the delete route's own answer: a server without the route (or one older than its
-        /// answer's shape), the web front's index.html, or something else at the address. Kept, and asked again only at a
-        /// launch, a server change or a sign-in.
+        /// Any other answer, which is not the server's own to a delete: a server without the route (or one older than its
+        /// answer's shape), the web front's index.html, or something else at the address, such as a file server's 405.
+        /// Kept, and asked again later (PendingWithdrawalStore.AskedLater).
         Unconfirmed,
         /// A session's delete answered without the list of the scans made from the session: the server (one from before
         /// that) deleted the frames and looked for no model made from them. Forgotten, as asking again could not say either.
@@ -159,14 +161,16 @@ namespace Companion.Capture
         /// What an answer to a delete of <paramref name="kind"/> means, read from the request's success (a 2xx), its status
         /// and its <paramref name="body"/>. Only the delete route's own answer confirms it: 200 with `ok` and what it
         /// deleted, or 404 naming what is not there. 202 says the server deletes it once its jobs have ended, so it is asked
-        /// again until 404. Any other 2xx or 404 confirms nothing. No answer, 408, 409, 429 and a 5xx may go through later;
-        /// 401 and 403 wait for a sign-in; any other 4xx cannot.
+        /// again until 404. No answer, 408, 409, 429 and a 5xx may go through later; 401 and 403 wait for a sign-in; any
+        /// other 4xx of the server's own cannot. Any other answer says nothing of the delete: something else may have the
+        /// server's address.
         public static DeleteVerdict Verdict(WithdrawnKind kind, bool ok, long status, string body)
         {
             if (status == 202) return DeleteVerdict.Accepted;
             if (ok || status == 404) return Answer(kind, status, body);
             if (status == 401 || status == 403) return DeleteVerdict.Waiting;
-            return status == 409 || UploadPolicy.IsRetryable(status) ? DeleteVerdict.TryAgain : DeleteVerdict.Refused;
+            if (status == 409 || UploadPolicy.IsRetryable(status)) return DeleteVerdict.TryAgain;
+            return ScanServer.IsOwnRefusal(status, body) ? DeleteVerdict.Refused : DeleteVerdict.Unconfirmed;
         }
 
         /// What a 2xx or 404 answer says, in the shape Companion-Scan's server gives it (server/scan_deletion.ts and
@@ -192,26 +196,44 @@ namespace Companion.Capture
             return Text(reply, "sessionId") != null ? DeleteVerdict.FramesOnly : DeleteVerdict.Unconfirmed;
         }
 
-        /// True when the last answer to <paramref name="delete"/> asked for a sign-in. While the app runs it is not asked
-        /// again: each 401 may open the sign-in page. The next launch asks, and so does pointing the capture at its server.
+        /// True when the last answer to <paramref name="delete"/> asked for a sign-in. It is asked again later (AskedLater),
+        /// not over and over: each 401 may open the sign-in page.
         public static bool WaitsForSignIn(PendingDelete delete) =>
             delete != null && (delete.LastStatus == 401 || delete.LastStatus == 403);
 
-        /// True when the last answer to <paramref name="delete"/> was not the delete's own (DeleteVerdict.Unconfirmed): a
-        /// 2xx other than 202, or a 404. A delete the route confirmed with either is forgotten, so one still kept with such a
-        /// status was answered by something else. While the app runs it is not asked again: only the next launch, a server
-        /// change or a sign-in asks, as the same answer would only come back.
+        /// True when the last answer to <paramref name="delete"/> was not the delete's own (DeleteVerdict.Unconfirmed): a 2xx
+        /// other than 202, or a 4xx that is neither "later" (408, 409, 429) nor a sign-in's. A delete the server confirmed or
+        /// refused with such a status is forgotten, so one still kept was answered by something else. It is asked again later
+        /// (AskedLater), not over and over, as the same answer would only come back.
         public static bool IsUnconfirmed(PendingDelete delete) =>
-            delete?.LastStatus is long status && (status == 404 || (status >= 200 && status < 300 && status != 202));
+            delete?.LastStatus is long status &&
+            ((status >= 200 && status < 300 && status != 202) ||
+             (status != 409 && !WaitsForSignIn(delete) && !UploadPolicy.IsRetryable(status)));
+
+        /// True when <paramref name="delete"/> is not asked again and again while the app runs: it waits for a sign-in, or was
+        /// answered by something other than the delete itself. The next launch asks for it, and so do a sign-in, pointing the
+        /// capture at its server, and the app coming back to the foreground.
+        public static bool AskedLater(PendingDelete delete) => WaitsForSignIn(delete) || IsUnconfirmed(delete);
+
+        /// When the app asks <paramref name="server"/> again for <paramref name="deletes"/>, which are there, as the status
+        /// line and Settings say it after "asks again": for all of them, so one that is asked later (AskedLater) decides. A
+        /// launch, a sign-in and the app coming back ask only the server it points at, <paramref name="currentServer"/>. While
+        /// it runs, it goes on asking another one too, if it is <paramref name="asking"/> there.
+        public static string WhenAsked(List<PendingDelete> deletes, string server, string currentServer, bool asking = false) =>
+            server != currentServer
+                ? (asking && !deletes.Exists(AskedLater) ? "until the server confirms, and after a restart " : "") + "once it is pointed at that server"
+            : deletes.Exists(AskedLater) ? "when you come back to it, when you sign in, or when it next starts"
+            : "until the server confirms, also after a restart";
 
         /// The wait before ask <paramref name="round"/> + 1 (0-based) while the app runs: the keyframe upload's doubling from
         /// half a second (UploadPolicy.BackoffSeconds), at most MaxRetrySeconds.
         public static float RetrySeconds(int round) => Math.Min(UploadPolicy.BackoffSeconds(round), MaxRetrySeconds);
 
         /// What the app's Settings say while deletes wait: a line per server, or null when none waits. It never says the
-        /// scan is deleted: only the delete route's own answer does, and then the delete is no longer here. A server other
-        /// than <paramref name="currentServer"/> (the one the capture points at) is asked once the capture points at it again.
-        public static string Describe(IEnumerable<PendingDelete> deletes, string currentServer)
+        /// scan is deleted: only the delete route's own answer does, and then the delete is no longer here.
+        /// <paramref name="currentServer"/> is the one the capture points at, and <paramref name="asking"/> says whether it is
+        /// asking a server again and again (WhenAsked).
+        public static string Describe(IEnumerable<PendingDelete> deletes, string currentServer, Func<string, bool> asking = null)
         {
             var servers = new List<string>();
             var byServer = new Dictionary<string, List<PendingDelete>>();
@@ -234,10 +256,8 @@ namespace Companion.Capture
                 int scans = list.FindAll(d => d.Kind == WithdrawnKind.Scan).Count;
                 if (sb.Length > 0) sb.Append('\n');
                 sb.Append("Withdrawal not confirmed yet on ").Append(server).Append(": ").Append(What(scans, list.Count - scans))
-                  .Append(" (").Append(Why(list)).Append("). ")
-                  .Append(server == currentServer
-                              ? "The app asks again until the server confirms, also after a restart."
-                              : "The app asks again once it is pointed at that server.");
+                  .Append(" (").Append(Why(list)).Append("). The app asks again ")
+                  .Append(WhenAsked(list, server, currentServer, asking?.Invoke(server) == true)).Append('.');
             }
             return sb.ToString();
         }
@@ -252,7 +272,7 @@ namespace Companion.Capture
         private static string Why(List<PendingDelete> deletes)
         {
             if (deletes.Exists(WaitsForSignIn)) return "the server asks for a sign-in";
-            if (deletes.Exists(IsUnconfirmed)) return "the answer was not the delete's own: the server may be too old to delete it";
+            if (deletes.Exists(IsUnconfirmed)) return "the answer was not the delete's own: an old server, or something else at its address";
             if (deletes.Exists(d => d.LastStatus == 202)) return "the server deletes them once the jobs using them have ended";
             PendingDelete answered = deletes.FindLast(d => d.LastStatus.HasValue);
             if (answered == null) return "not asked yet";

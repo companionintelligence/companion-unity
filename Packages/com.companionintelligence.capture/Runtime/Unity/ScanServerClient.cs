@@ -15,6 +15,8 @@ namespace Companion.Capture
         public long Status;
         public string Error;
         public string Body;
+        /// Nothing was sent (Refused): Error says why, and no server failed to answer.
+        public bool Unsent;
 
         public static ApiResult From(UnityWebRequest request)
         {
@@ -29,15 +31,29 @@ namespace Companion.Capture
 
         public static ApiResult Refused(string why)
         {
-            return new ApiResult { Ok = false, Status = 0, Error = why };
+            return new ApiResult { Ok = false, Status = 0, Error = why, Unsent = true };
         }
 
         public string Describe()
         {
             if (Ok) return "ok";
+            if (Unsent && !string.IsNullOrEmpty(Error)) return Error;
             string status = Status > 0 ? "HTTP " + Status : "no response";
             return string.IsNullOrEmpty(Error) ? status : status + " (" + Error + ")";
         }
+    }
+
+    /// What became of an earlier copy of a scan once a finalize naming a newer one landed (ScanServerClient.FinalizeSession).
+    public enum ReplacedCopy
+    {
+        /// Its delete was sent: the answer says how that went.
+        DeleteSent,
+        /// It stays on the server, beside the newer one.
+        Stays,
+        /// It stays, as the server did not say whether it has the newer one.
+        NewerUnknown,
+        /// It stays, and the server does not have the newer one.
+        NewerGone,
     }
 
     /// The Scan server's capture-session routes (ScanServer has the table), as coroutines on the main thread. The
@@ -128,7 +144,8 @@ namespace Companion.Capture
 
         /// POST /sessions/:id/keyframes as multipart { image, meta }, with the depth map as `depth` when there is one
         /// (`meta.depth` describes it; Companion-Scan docs/pipelines/keyframe-depth.md). A failed attempt is retried only
-        /// when UploadPolicy allows it, with the web client's back-off. Calls back once, with the last attempt's result.
+        /// when UploadPolicy allows it, with the web client's back-off. Calls back once, with the last attempt's result: Ok
+        /// only when the reply is the server's own for this keyframe (ScanServer.IsKeyframeReply), whatever the status.
         public IEnumerator UploadKeyframe(string sessionId, int index, byte[] jpeg, string metaJson, Action<ApiResult> done,
                                           byte[] depthPng = null)
         {
@@ -176,6 +193,13 @@ namespace Companion.Capture
                 yield return new WaitForSecondsRealtime(UploadPolicy.BackoffSeconds(attempt));
                 if (generation != _cancelGeneration) break;
             }
+            if (result.Ok && !ScanServer.IsKeyframeReply(result.Body, index))
+            {
+                // Something else answers at the address (the server's web front, a network's sign-in page): the server does
+                // not have the keyframe.
+                result.Ok = false;
+                result.Error = "the reply is not the keyframe's: is this the Scan server's address?";
+            }
             done(result);
         }
 
@@ -190,15 +214,23 @@ namespace Companion.Capture
         /// next launch's retry, or a later finalize of the same session naming another copy of its scan. Otherwise a
         /// record a failed finalize left would be sent at the next launch over the newer one. A record that owes a model
         /// stays: it is still to be sent. The copies of the scan the named one replaced (PendingFinalize.Replaced) are
-        /// then deleted, after <paramref name="done"/> and before this ends.
-        public IEnumerator FinalizeSession(string sessionId, string bodyJson, Action<ApiResult> done)
+        /// then deleted, after <paramref name="done"/> and before this ends, unless the change is too long ago or nothing says
+        /// when it was made (PendingFinalizeStore.MayReplace), or the server does not say that it has the named one (HasScan):
+        /// it finalizes a session without looking for that, someone may have deleted it there since, and an earlier copy would
+        /// then be the last. <paramref name="replaced"/> gets the name of each, what became of it, and the answer to its delete
+        /// if one was sent. Only the session's own record in the reply says that the finalize landed (ScanServer.IsFinalizedRecord):
+        /// something else may answer 200 at the address.
+        public IEnumerator FinalizeSession(string sessionId, string bodyJson, Action<ApiResult> done,
+                                           Action<string, ReplacedCopy, ApiResult> replaced = null)
         {
             if (!TryUrl(ScanServer.FinalizePath(sessionId), out string url, out ApiResult refused))
             {
                 done(refused);
                 yield break;
             }
-            var replaced = new List<string>();
+            var earlier = new List<string>();
+            DateTime? changedAtUtc = null;
+            string named = null;
             using (var request = new UnityWebRequest(url, UnityWebRequest.kHttpVerbPOST))
             {
                 request.uploadHandler = new UploadHandlerRaw(Encoding.UTF8.GetBytes(string.IsNullOrEmpty(bodyJson) ? "{}" : bodyJson));
@@ -208,23 +240,71 @@ namespace Companion.Capture
                 Authorize(request);
                 yield return Send(request);
                 ApiResult result = Seen(ApiResult.From(request));
+                if (result.Ok && !ScanServer.IsFinalizedRecord(result.Body, sessionId))
+                {
+                    result.Ok = false;
+                    result.Error = "the reply is not the finalized session's record: is this the Scan server's address?";
+                }
                 if (result.Ok)
                 {
-                    JsonText.TryGetString(bodyJson ?? "", "glbFilename", out string named);
-                    replaced = ScanCapture.Pending.TakeReplaced(sessionId, Address, named);
-                    ScanCapture.Pending.Finalized(sessionId, Address);
+                    JsonText.TryGetString(bodyJson ?? "", "glbFilename", out named);
+                    earlier = ScanCapture.Pending.TakeReplaced(sessionId, Address, named, out changedAtUtc);
+                    ScanCapture.Pending.Finalized(sessionId, Address, named);
                 }
                 done(result);
             }
-            // Nothing names a replaced copy now. One that stays is left on the server.
-            foreach (string copy in replaced)
+            if (earlier.Count == 0) yield break;
+            // Nothing names an earlier copy now. One that stays is left on the server.
+            bool? newer = null;
+            yield return HasScan(named, has => newer = has);
+            foreach (string copy in earlier)
             {
+                // Looked at again for each: the app may have been away for hours while the last answer was out.
+                bool soon = PendingFinalizeStore.MayReplace(changedAtUtc, UtcNowForTests?.Invoke() ?? DateTime.UtcNow);
+                if (newer != true || !soon)
+                {
+                    Debug.Log("[scan] the earlier copy " + copy + " of session " + sessionId + " stays on the server: " +
+                              (newer == false ? "the server does not have " + named + ", which was to replace it"
+                               : newer == null ? "the server did not say that it has " + named + ", which replaces it"
+                               : (changedAtUtc == null ? "nothing says when the change that replaces it was made, "
+                                  : "the change that replaces it was made more than " + PendingFinalizeStore.ReplaceMinutes + " minutes ago, ") +
+                                 "and the copy may have been worked with since"));
+                    replaced?.Invoke(copy, newer == false ? ReplacedCopy.NewerGone : newer == null ? ReplacedCopy.NewerUnknown : ReplacedCopy.Stays,
+                                     default);
+                    continue;
+                }
                 ApiResult removed = default;
                 yield return DeleteScan(copy, r => removed = r);
                 if (PendingWithdrawalStore.Verdict(WithdrawnKind.Scan, removed.Ok, removed.Status, removed.Body) != DeleteVerdict.Done)
                 {
                     Debug.LogWarning("[scan] an earlier copy of session " + sessionId + " is still on the server (" + removed.Describe() + ")");
                 }
+                replaced?.Invoke(copy, ReplacedCopy.DeleteSent, removed);
+            }
+        }
+
+        /// Tests only: the clock that says whether an earlier copy may still go (PendingFinalizeStore.MayReplace).
+        internal static Func<DateTime> UtcNowForTests;
+
+        /// HEAD /scans/:filename: whether the server has the scan stored as <paramref name="filename"/>. Calls back with true
+        /// only for the answer that would bring the GLB (200, as ScanServer.GlbType), with false for a 404, and with null when
+        /// the answer says neither: none, a sign-in, or something else at the address.
+        public IEnumerator HasScan(string filename, Action<bool?> done)
+        {
+            if (!TryUrl(ScanServer.ScanPath(filename), out string url, out _))
+            {
+                done(null);
+                yield break;
+            }
+            using (UnityWebRequest request = UnityWebRequest.Head(url))
+            {
+                request.timeout = UploadPolicy.ControlTimeoutSeconds;
+                Authorize(request);
+                yield return Send(request);
+                ApiResult result = Seen(ApiResult.From(request));
+                string type = request.GetResponseHeader("Content-Type") ?? "";
+                if (result.Ok && type.StartsWith(ScanServer.GlbType, StringComparison.OrdinalIgnoreCase)) done(true);
+                else done(result.Status == 404 ? false : (bool?)null);
             }
         }
 

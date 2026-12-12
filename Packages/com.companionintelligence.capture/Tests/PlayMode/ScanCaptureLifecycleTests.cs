@@ -411,6 +411,45 @@ namespace Companion.Capture.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator AFinalizeSomethingElseAnswers_IsSentAgain_WithoutUsingUpATry()
+        {
+            // A sign-in page's 200 counted as finalized, and the server never was asked again.
+            yield return Recording();
+            string session = _capture.SessionId;
+            yield return Walk(1);
+            string finalize = "POST /sessions/" + session + "/finalize";
+            _server.AnswerAs(MockScanServer.SignInPage, call => call == finalize);
+            _capture.StopScan();
+            yield return Idle("the finalize to be answered");
+            Assert.IsTrue(_capture.LastFinalizeFailed);
+            StringAssert.Contains("is this the Scan server's address?", _capture.Status);
+            StringAssert.EndsWith("; the app tries again when it next starts", _capture.Status);
+            Assert.IsNotNull(ScanCapture.Pending.Find(session), "the session is still to be finalized");
+
+            // Each launch meets another such answer.
+            ScanCapture next = _capture;
+            foreach (MockScanServer.Stranger stranger in MockScanServer.Strangers.Append(MockScanServer.WebFront))
+            {
+                _server.AnswerAs(stranger, call => call == finalize);
+                int before = _server.Authorizations.Count(a => a.Key == finalize);
+                UnityEngine.Object.DestroyImmediate(next.gameObject);
+                next = NewCapture(ClientFor(_server));
+                yield return Until(() => _server.Authorizations.Count(a => a.Key == finalize) == before + 1 && !next.IsSendingKept, 10f,
+                                   "the finalize at a launch");
+                PendingFinalize pending = ScanCapture.Pending.Find(session);
+                Assert.IsNotNull(pending, "still to be finalized, answered " + stranger);
+                Assert.AreEqual(0, pending.Attempts, "and no try is used up, answered " + stranger);
+            }
+
+            // The one after that meets the server.
+            _server.AnswerAs(null);
+            UnityEngine.Object.DestroyImmediate(next.gameObject);
+            NewCapture(ClientFor(_server));
+            yield return Until(() => ScanCapture.Pending.Find(session) == null, 10f, "the finalize at the launch after");
+            CollectionAssert.AreEqual(new[] { session }, _server.Finalized);
+        }
+
+        [UnityTest]
         public IEnumerator AFinalizeThatFails_IsSentAgainAtTheNextLaunch_NamingItsModel()
         {
             var finisher = new HeldFinisher();
@@ -482,13 +521,19 @@ namespace Companion.Capture.Tests.PlayMode
         }
 
         [UnityTest]
-        public IEnumerator ASessionTheServerNoLongerHas_IsForgotten()
+        public IEnumerator ASessionTheServerNoLongerHas_IsForgotten([Values] bool changes)
         {
-            ScanCapture.Pending.Put(new PendingFinalize { SessionId = "sess-gone", Server = ClientFor(_server).Address, SavedAtUtc = DateTime.UtcNow });
-            NewCapture(ClientFor(_server));
+            ScanCapture.Pending.Put(new PendingFinalize
+            {
+                SessionId = "sess-gone", Server = ClientFor(_server).Address, SavedAtUtc = DateTime.UtcNow,
+                Named = changes ? "first.glb" : null, GlbFilename = changes ? "changed.glb" : null,
+            });
+            ScanCapture next = NewCapture(ClientFor(_server));
             yield return Until(() => ScanCapture.Pending.All().Count == 0, 10f, "the record to go");
             Assert.IsTrue(_server.Authorizations.Any(a => a.Key == "POST /sessions/sess-gone/finalize"), "the finalize was sent");
             Assert.IsEmpty(_server.Finalized, "and answered 404: nothing to finalize");
+            Assert.AreEqual((changes ? "the changes to a scan from last time (session sess-gone) were uploaded, but "
+                                     : "a scan from last time (session sess-gone) could not be finalized: ") + "the session is no longer on the server", next.Status);
         }
 
         [UnityTest]
@@ -757,6 +802,242 @@ namespace Companion.Capture.Tests.PlayMode
             yield return Until(() => ScanCapture.Withdrawals.All().Count == 0, 10f, "the delete at the next launch");
             CollectionAssert.AreEqual(new[] { session }, _server.Deleted);
             yield return Until(() => next.Status.Contains("confirms now"), 5f, "the status to say so");
+        }
+
+        [UnityTest]
+        public IEnumerator AWithdrawalSomethingElseAnswers_IsKept_UntilTheServerConfirmsIt()
+        {
+            // A file server with the address answers a delete 405, another server 400. Either was taken for the Scan server's
+            // refusal, and the withdrawal forgotten with the scan still on the server.
+            var finisher = new HeldFinisher { Release = true };
+            _capture.Finisher = finisher;
+            yield return Recording();
+            string session = _capture.SessionId;
+            yield return Walk(1);
+            _capture.StopScan();
+            yield return Idle("the scan to upload and finalize");
+
+            _server.AnswerAs(MockScanServer.FileServer);
+            _capture.WithdrawConsent();
+            yield return Idle("the withdrawal");
+            StringAssert.Contains("has not confirmed the delete yet", _capture.Status);
+            StringAssert.Contains("not the delete's own (HTTP 405)", _capture.Status);
+            int first = Deletes();
+            yield return new WaitForSecondsRealtime(1.2f); // longer than the wait before a delete is asked again
+            Assert.AreEqual(first, Deletes(), "while the app runs, the same answer would only come back");
+            foreach (MockScanServer.Stranger stranger in MockScanServer.Strangers)
+            {
+                _server.AnswerAs(stranger);
+                int asked = Deletes();
+                _capture.RetryPendingNow(); // a sign-in asks again
+                yield return Until(() => Deletes() == asked + 2, 10f, "the scan's delete and the session's, answered " + stranger);
+                yield return new WaitForSecondsRealtime(0.2f); // the answer back
+                Assert.AreEqual(2, ScanCapture.Withdrawals.All().Count, "both kept after " + stranger);
+            }
+
+            _server.AnswerAs(null);
+            UnityEngine.Object.DestroyImmediate(_capture.gameObject);
+            NewCapture(ClientFor(_server));
+            yield return Until(() => ScanCapture.Withdrawals.All().Count == 0, 10f, "the deletes at the next launch");
+            CollectionAssert.AreEqual(new[] { finisher.Stored }, _server.DeletedScans);
+            CollectionAssert.AreEqual(new[] { session }, _server.Deleted);
+        }
+
+        private int Deletes() => _server.Authorizations.Count(a => a.Key.StartsWith("DELETE ", StringComparison.Ordinal));
+
+        [UnityTest]
+        public IEnumerator AWithdrawalSomethingElseAnswers_IsAskedAgain_WhenTheAppIsBack()
+        {
+            // While the app runs the same answer would only come back, so the delete is not asked over and over: it goes again
+            // when the person comes back to the app, which says so.
+            yield return Recording();
+            string session = _capture.SessionId;
+            yield return Walk(1);
+            _server.AnswerAs(MockScanServer.FileServer);
+            _capture.WithdrawConsent();
+            yield return Idle("the withdrawal");
+            const string again = "asks again when you come back to it, when you sign in, or when it next starts.";
+            StringAssert.Contains(again, _capture.Status);
+            StringAssert.EndsWith(again, _capture.WithdrawalStatus);
+            int asked = Deletes();
+            yield return new WaitForSecondsRealtime(1.2f); // longer than the wait before a delete is asked again
+            Assert.AreEqual(asked, Deletes());
+
+            // Back, with that still at the address: asked once more, and kept.
+            _capture.PauseForTests(true);
+            _capture.PauseForTests(false);
+            yield return Until(() => Deletes() == asked + 1, 10f, "the delete as the app is back");
+            yield return new WaitForSecondsRealtime(1.2f);
+            Assert.AreEqual(asked + 1, Deletes(), "once");
+            Assert.AreEqual(session, ScanCapture.Withdrawals.All().Single().Name);
+
+            // Back again, and the server is there.
+            _server.AnswerAs(null);
+            _capture.PauseForTests(true);
+            _capture.PauseForTests(false);
+            yield return Until(() => ScanCapture.Withdrawals.All().Count == 0, 10f, "the delete, with the server back");
+            CollectionAssert.AreEqual(new[] { session }, _server.Deleted);
+            Assert.IsNull(_capture.WithdrawalStatus);
+        }
+
+        [UnityTest]
+        public IEnumerator AReturnThatFindsNoServer_LeavesBothDeletesToTheNextAsk()
+        {
+            // Each delete was answered by something else, so it waits for the person to come back. What they start ends at the
+            // first delete that gets no answer, and the other was not asked for again until they came back once more.
+            UseAServerThatCanGoOffline();
+            var finisher = new HeldFinisher { Release = true };
+            _capture.Finisher = finisher;
+            yield return Recording();
+            string session = _capture.SessionId;
+            yield return Walk(1);
+            _capture.StopScan();
+            yield return Idle("the scan to upload and finalize");
+            _server.AnswerAs(MockScanServer.FileServer);
+            _capture.WithdrawConsent();
+            yield return Idle("the withdrawal");
+            List<PendingDelete> kept = ScanCapture.Withdrawals.All();
+            Assert.AreEqual(2, kept.Count);
+            Assert.IsTrue(kept.TrueForAll(PendingWithdrawalStore.AskedLater));
+
+            _server.AnswerAs(null);
+            _server.Offline = true;
+            int unanswered = _server.Unanswered;
+            _capture.PauseForTests(true);
+            _capture.PauseForTests(false);
+            yield return Until(() => _server.Unanswered > unanswered, 10f, "the first delete as the app is back");
+            yield return Until(() => ScanCapture.Withdrawals.All().Exists(d => d.LastStatus == 0), 10f, "it to get no answer");
+            _server.Offline = false;
+            yield return Until(() => ScanCapture.Withdrawals.All().Count == 0, 20f, "both, once the server answers");
+            CollectionAssert.AreEqual(new[] { finisher.Stored }, _server.DeletedScans);
+            CollectionAssert.AreEqual(new[] { session }, _server.Deleted);
+        }
+
+        [UnityTest]
+        public IEnumerator ADeleteTheServerHasTaken_KeepsThatAnswer_WhenAnotherGetsNone()
+        {
+            // Settings say why each is not confirmed. This one waits for a job on the server, and was not asked for just now.
+            UseAServerThatCanGoOffline();
+            _capture.Finisher = new HeldFinisher { Release = true };
+            yield return Recording();
+            string frames = "DELETE /sessions/" + _capture.SessionId;
+            yield return Walk(1);
+            _capture.StopScan();
+            yield return Idle("the scan to upload and finalize");
+            _server.HoldJobs = true;
+            _server.AnswerAs(MockScanServer.FileServer, call => call.StartsWith("DELETE /scans/", StringComparison.Ordinal));
+            _capture.WithdrawConsent();
+            yield return Idle("the withdrawal");
+            int Asked() => _server.Authorizations.Count(a => a.Key == frames);
+            long? Answer(WithdrawnKind kind) => ScanCapture.Withdrawals.All().Find(d => d.Kind == kind).LastStatus;
+            int asked = Asked();
+            // Answered too: the app waits a second or more before it asks again, so nothing is on its way as the server goes away.
+            yield return Until(() => Asked() > asked && _capture.Client.RequestsInFlight == 0, 10f, "the frames' delete again, and its answer");
+            Assert.AreEqual(202, Answer(WithdrawnKind.Session));
+
+            _server.Offline = true;
+            _capture.PauseForTests(true);
+            _capture.PauseForTests(false);
+            yield return Until(() => Answer(WithdrawnKind.Scan) == 0, 10f, "the model's delete to get no answer, as the app is back");
+            Assert.AreEqual(202, Answer(WithdrawnKind.Session));
+
+            _server.AnswerAs(null);
+            _server.HoldJobs = false;
+            _server.Offline = false;
+            yield return Until(() => ScanCapture.Withdrawals.All().Count == 0, 20f, "both, once the server answers");
+        }
+
+        [UnityTest]
+        public IEnumerator AWithdrawalOnAServerTheAppLeft_ThatItStillAsks_SaysSo()
+        {
+            yield return Recording();
+            yield return Walk(1);
+            _capture.StopScan();
+            yield return Idle("the scan to be finalized");
+            var other = new MockScanServer();
+            try
+            {
+                Assert.IsTrue(_capture.SetClient(ClientFor(other)));
+                _server.HoldJobs = true; // each delete is taken (202), and done once the jobs have ended
+                _capture.WithdrawConsent();
+                yield return Idle("the withdrawal");
+                const string again = "asks again until the server confirms, and after a restart once it is pointed at that server.";
+                StringAssert.Contains(again, _capture.Status);
+                StringAssert.EndsWith("The app " + again, _capture.WithdrawalStatus);
+
+                _server.HoldJobs = false;
+                yield return Until(() => ScanCapture.Withdrawals.All().Count == 0, 20f, "the server to confirm both, asked by itself");
+                Assert.IsNull(_capture.WithdrawalStatus);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(_capture.gameObject);
+                other.Dispose();
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator AWithdrawalOnAServerTheAppLeft_SaysThatItIsAskedAgainOnlyThere()
+        {
+            // A stopped scan is withdrawn on the server it ran on, whichever the settings name by then. A launch, a sign-in and
+            // the app coming back ask only the one they name, and the status promised those.
+            yield return Recording();
+            string session = _capture.SessionId;
+            yield return Walk(1);
+            _capture.StopScan();
+            yield return Idle("the scan to be finalized");
+            var other = new MockScanServer();
+            try
+            {
+                Assert.IsTrue(_capture.SetClient(ClientFor(other)));
+                _server.AnswerAs(MockScanServer.FileServer);
+                _capture.WithdrawConsent();
+                yield return Idle("the withdrawal");
+                StringAssert.Contains("asks again once it is pointed at that server.", _capture.Status);
+                StringAssert.EndsWith("The app asks again once it is pointed at that server.", _capture.WithdrawalStatus);
+
+                _server.AnswerAs(null);
+                int asked = Deletes();
+                _capture.PauseForTests(true);
+                _capture.PauseForTests(false);
+                _capture.RetryPendingNow(); // as a sign-in does
+                yield return new WaitForSecondsRealtime(1.2f);
+                Assert.AreEqual(asked, Deletes(), "the settings name another server");
+                Assert.IsFalse(other.Authorizations.Any(a => a.Key.StartsWith("DELETE ", StringComparison.Ordinal)), "which never hears of it");
+
+                Assert.IsTrue(_capture.SetClient(ClientFor(_server)));
+                yield return Until(() => ScanCapture.Withdrawals.All().Count == 0, 10f, "the delete once they name that one again");
+                CollectionAssert.AreEqual(new[] { session }, _server.Deleted);
+            }
+            finally
+            {
+                other.Dispose();
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator TheServerSetAgain_AsksForTheDeletesThatWait_WhileAnotherIsAskedForAllTheWhile()
+        {
+            _capture.Finisher = new HeldFinisher { Release = true };
+            yield return Recording();
+            string frames = "DELETE /sessions/" + _capture.SessionId;
+            yield return Walk(1);
+            _capture.StopScan();
+            yield return Idle("the scan to upload and finalize");
+            _server.HoldJobs = true; // the model's delete is asked for until its jobs have ended
+            _server.AnswerAs(MockScanServer.FileServer, call => call == frames);
+            _capture.WithdrawConsent();
+            yield return Idle("the withdrawal");
+            int Asked() => _server.Authorizations.Count(a => a.Key == frames);
+            int asked = Asked(), all = Deletes();
+            yield return Until(() => Deletes() > all, 10f, "the model's delete again");
+            Assert.AreEqual(asked, Asked(), "the frames' waits");
+
+            _server.AnswerAs(null);
+            Assert.IsTrue(_capture.SetClient(ClientFor(_server)));
+            yield return Until(() => Asked() > asked, 10f, "the frames' delete, with the server set again");
+            _server.HoldJobs = false;
+            yield return Until(() => ScanCapture.Withdrawals.All().Count == 0, 20f, "both deletes");
         }
 
         [UnityTest]

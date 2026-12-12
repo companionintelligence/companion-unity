@@ -211,9 +211,14 @@ namespace Companion.Apps.Scan
         private float _withdrawArmedUntil = -1f;
         /// Withdraw was armed while a new scan was still starting, when it cancels only that start (ArmWithdraw, Refresh).
         private bool _withdrawArmedWhileStarting;
-        /// Tag changes were made while the scan was being sent again: they follow it (SendTagChanges).
-        private bool _resendAfterSave;
+        /// When tag changes were last made while the scan was being sent again (UTC): they follow it (SendTagChanges). Null
+        /// when none wait for that.
+        private DateTime? _resendAfterSave;
         private string _notice = "";
+        /// The notice that tag changes are kept on this device (SendTagChanges), while something holds them (FollowKeptChanges).
+        private string _keptNotice;
+        /// The notice that changes made while the scan is being sent again follow it (SendTagChanges), until it has ended.
+        private const string AfterSaveNotice = "your changes will be sent when the scan has finished saving";
         private TouchScreenKeyboard _keyboard;
         private Action<string> _keyboardDone;
         private bool _keyboardAllowsEmpty;
@@ -657,8 +662,9 @@ namespace Companion.Apps.Scan
             AddAccountPage(theme);
             AddTagPage(theme);
             Add(Mode.Placing, "Cancel", "Cancel", UiIcon.Close, ButtonTone.Normal, theme, 0, 0, 3, () => Show(Mode.Main));
-            // The capture's start-up summary goes to the log; the dock's messages are what happens from here on.
-            _dock.Seed(_capture.Status);
+            // The capture's start-up summary goes to the log. Its launch may have said more by now, of scans that waited on the
+            // device: that is a message.
+            _dock.Seed(_profile.Summary);
             Show(Mode.Main);
         }
 
@@ -776,6 +782,7 @@ namespace Companion.Apps.Scan
         {
             // Another page (or the same one anew) is something else than Withdraw's second press.
             DisarmWithdraw();
+            if (IsTagPage(mode) && !IsTagPage(_mode)) _editsBeforeTagPage = _pinner.EditCount;
             _mode = mode;
             if (mode != Mode.Tag) _confirmDelete = false;
             _confirmRemove = null;
@@ -1165,34 +1172,72 @@ namespace Companion.Apps.Scan
 
         /// A tag changed after Stop is in the tablet's tag book and not yet in the uploaded scan: send the scan again, once
         /// the person is done with the tag (its page closes), so a run of changes is one upload. One already going finishes
-        /// first, and the changes made meanwhile follow it. While what waits on the device goes up, the changed scan is kept
-        /// on the device at once, owed to its server, so that a new scan or the app ending does not lose it.
-        private void SendTagChanges()
+        /// first, and the changes made meanwhile follow it. While the scan cannot be sent (what waits on the device goes
+        /// first, or its server may not be sent to), the changed scan is kept on the device at once, owed to its server, so
+        /// that a new scan or the app ending does not lose it. The changes were made at <paramref name="madeAtUtc"/>, or now
+        /// when that is null.
+        private void SendTagChanges(DateTime? madeAtUtc = null)
         {
             if (Recording || !_pinner.HasUnsavedEdits) return;
             if (_capture.IsResaving)
             {
-                _resendAfterSave = true;
-                _notice = "your changes will be sent when the scan has finished saving";
-                return;
-            }
-            if (_capture.IsSendingKept && _pinner.KeepChanges())
-            {
-                _resendAfterSave = false;
-                _notice = "your changes are kept on this device, and go to the server once what waits on it has gone up";
+                _resendAfterSave = DateTime.UtcNow;
+                _notice = AfterSaveNotice;
                 return;
             }
             if (_capture.CanResave)
             {
                 _notice = "";
-                _capture.ResaveScan();
+                _capture.ResaveScan(madeAtUtc);
                 return;
             }
-            _notice = "your changes are kept on this device, but the scan cannot be sent now: " +
+            if (_pinner.KeepChanges(madeAtUtc))
+            {
+                _resendAfterSave = null;
+                _keptNotice = KeptNotice() ?? KeptNoticeFor(WhatWaits);
+                _notice = _keptNotice;
+                return;
+            }
+            _notice = "your changes are not saved yet, and the scan cannot be sent now: " +
                       (Phase != ScanCapture.Phase.Idle ? "it is being saved"
                        : _capture.ResaveWithheld ? "you have not allowed sending to its server"
-                       : _capture.IsSendingKept ? "what waits on this device is going up"
+                       : _capture.IsSendingKept || _capture.WaitingKeyframes > 0 ? "what waits on this device goes first"
                        : _health.Describe());
+        }
+
+        private const string WhatWaits = "what waits on it has gone up";
+
+        private static string KeptNoticeFor(string once) => "your changes are kept on this device, and go to the server once " + once;
+
+        /// What the panel says of tag changes kept on this device while something holds them: the person (a withdrawal, or a
+        /// sign-in the server asks for), or what goes up first. Null when nothing does: they have gone, were given up, or wait
+        /// for their own next try, and the capture says which.
+        private string KeptNotice()
+        {
+            if (_capture.OwedModel(_capture.SessionId) == null) return null;
+            if (_capture.ResaveWithheld) return KeptNoticeFor("you allow sending to it again");
+            if (_capture.ResaveAwaitsSignIn) return KeptNoticeFor("you sign in");
+            return _capture.IsSendingKept || (_capture.Gate != null && _capture.Gate.Waiting > 0) ? KeptNoticeFor(WhatWaits) : null;
+        }
+
+        /// Keeps the notice of tag changes kept on this device to what holds them now (KeptNotice), and lets what the capture
+        /// says of them show once nothing does.
+        private void FollowKeptChanges()
+        {
+            if (_keptNotice == null) return;
+            string now = KeptNotice();
+            if (_notice == _keptNotice) _notice = now ?? "";
+            _keptNotice = now;
+        }
+
+        /// What was changed on a tag's page that another page takes the place of (PromptSignIn) is kept on this device, as
+        /// Done would have sent it (SendTagChanges): nobody presses that page's Done any more, and the next Start would drop
+        /// it. It goes to the server with what waits there.
+        private void KeepTagChanges()
+        {
+            if (!IsTagPage(_mode) || Recording || !_pinner.HasUnsavedEdits) return;
+            if (_capture.IsResaving) _resendAfterSave = DateTime.UtcNow;
+            else _pinner.KeepChanges();
         }
 
         private void OnDeleteTag()
@@ -1428,6 +1473,7 @@ namespace Companion.Apps.Scan
             _notice = "The Scan server asks you to sign in: Settings > Companion Account.";
             if (_mode == Mode.Account) return false;
             Debug.Log("[scan] the Scan server asks for a sign-in; showing the sign-in page");
+            KeepTagChanges();
             OpenAccount();
             // The hand panel shows itself where it is (a hidden one comes back on its hand); a desktop's comes in front.
             if (_anchor != null) _anchor.Reveal();
@@ -1617,10 +1663,13 @@ namespace Companion.Apps.Scan
         /// Tests only: the panel keeps the page and buttons as a test set them (no refresh from the scan's state or events).
         internal bool FrozenForTests { get; set; }
 
-        /// A scan recording on a server settles an Allow that ended its hold (ScanConsent.Recorded).
+        /// A scan recording on a server settles an Allow that ended its hold (ScanConsent.Recorded). Its Stop sends the
+        /// changes made until then: a tag's page that stays open meanwhile holds none from before that (ChangesNotSent).
         private void NoteRecording()
         {
-            if (_capture.CurrentPhase == ScanCapture.Phase.Recording) ScanConsent.Recorded(_capture.LastScanServer);
+            if (_capture.CurrentPhase != ScanCapture.Phase.Recording) return;
+            ScanConsent.Recorded(_capture.LastScanServer);
+            _editsBeforeTagPage = 0;
         }
 
         private void Refresh()
@@ -1630,12 +1679,15 @@ namespace Companion.Apps.Scan
             // The sign-in a phone's scan asked for while recording opens once it has stopped; showing it refreshed the panel.
             if (OpenSignInIfStopped()) return;
             _nextRefresh = Time.unscaledTime + 0.5f;
-            if (_resendAfterSave && !_capture.IsResaving)
+            if (_resendAfterSave.HasValue && !_capture.IsResaving)
             {
                 // The changes made while the scan was being sent again follow it.
-                _resendAfterSave = false;
-                SendTagChanges();
+                DateTime made = _resendAfterSave.Value;
+                _resendAfterSave = null;
+                if (_notice == AfterSaveNotice) _notice = ""; // there may be none: Done was tapped with nothing changed
+                SendTagChanges(made);
             }
+            FollowKeptChanges();
             Observe();
             // The badge is in the title band on every page, so every page refreshes it. Refreshed by some pages only, it
             // froze on the others: on Settings at "REC 00:41", and on a tag's pages, whose clock stood still while the scan
@@ -1828,6 +1880,18 @@ namespace Companion.Apps.Scan
             }
         }
 
+        /// The finished scan is on the server without the last changes to its tags, and nothing sends them by itself: the
+        /// server would not take them, or they could not be kept on the device (SendTagChanges). The next change sends them
+        /// too. Not said of what the person is changing at a tag's page: it goes when the page closes. The pinner's Export says
+        /// nothing of the scan then: it is Failed when the changed copy's own upload was the one refused.
+        private bool ChangesNotSent =>
+            Phase == ScanCapture.Phase.Idle && !string.IsNullOrEmpty(_capture.LastGlbFilename) &&
+            _pinner.HasUnsavedEditsAmong(IsTagPage(_mode) ? _editsBeforeTagPage : _pinner.EditCount) &&
+            !_capture.LastFinalizeFailed && !_capture.LastChangesWait && !_capture.IsResaving;
+
+        /// The pinner's EditCount when the tag's page that shows was opened; 0 once a scan recorded since.
+        private int _editsBeforeTagPage;
+
         private void RefreshBadge(ScanCapture.Phase phase, bool posesOnly)
         {
             switch (phase)
@@ -1851,6 +1915,8 @@ namespace Companion.Apps.Scan
             else if (_health.Current == ScanServerHealth.State.Unreachable || _health.Current == ScanServerHealth.State.Refused ||
                      _health.Current == ScanServerHealth.State.NotConfigured) _status.SetBadge("OFFLINE", StatusTone.Bad);
             else if (_capture.LastFinalizeFailed) _status.SetBadge("NOT FINALIZED", StatusTone.Bad);
+            else if (_capture.LastChangesWait) _status.SetBadge("CHANGES WAIT", StatusTone.Busy);
+            else if (ChangesNotSent) _status.SetBadge("NOT UPDATED", StatusTone.Bad);
             else if (_pinner.Export == DetectionPinner.ExportStep.Uploaded) _status.SetBadge("SAVED", StatusTone.Ok);
             else if (_pinner.Export == DetectionPinner.ExportStep.Failed) _status.SetBadge("NOT SAVED", StatusTone.Bad);
             else _status.SetBadge("READY", _health.IsReachable ? StatusTone.Ok : StatusTone.Idle);
@@ -2018,9 +2084,23 @@ namespace Companion.Apps.Scan
             }
             if (_capture.LastFinalizeFailed && phase == ScanCapture.Phase.Idle)
             {
-                // The keyframes (and the model, if it went) are on the server, but the session does not name them.
-                _status.SetRow(ScanStatusView.Upload, (_pinner.Export == DetectionPinner.ExportStep.Uploaded ? "uploaded " + _pinner.UploadedFile + ", but " : "") +
-                                                      "the session was not finalized: " + _capture.Status, StatusTone.Bad);
+                // The keyframes (and the model, if it went) are on the server, but the session does not name them. A row is one
+                // short line: why, and when the app tries again, is the message's to say.
+                _status.SetRow(ScanStatusView.Upload, _pinner.Export == DetectionPinner.ExportStep.Uploaded ? "uploaded, but not finalized" : "not finalized",
+                               StatusTone.Bad);
+                return;
+            }
+            if (_capture.LastChangesWait && !_capture.IsResaving && phase == ScanCapture.Phase.Idle)
+            {
+                // The scan on the server is whole: it stays as it was until the changes are in it.
+                _status.SetRow(ScanStatusView.Upload, _capture.OwedModel(_capture.SessionId) != null ? "saved; last changes not sent yet"
+                                                                                                     : "saved; last changes not in it yet",
+                               StatusTone.Busy);
+                return;
+            }
+            if (ChangesNotSent)
+            {
+                _status.SetRow(ScanStatusView.Upload, "saved; last changes not in it", StatusTone.Bad);
                 return;
             }
             switch (_pinner.Export)

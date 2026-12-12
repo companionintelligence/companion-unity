@@ -1,7 +1,7 @@
 // The Scan server's session routes on a loopback port, for PlayMode tests of ScanCapture: POST /sessions,
 // GET /sessions/:id, POST /sessions/:id/keyframes (multipart image and meta, and depth when there is one), POST /sessions/:id/finalize and
 // DELETE /sessions/:id (with ?withScans=1, the scans whose sidecar names the session too), and the scan's POST
-// /upload-scan and DELETE /scans/:name, with the replies Companion-Scan's server/main.ts gives, and GET
+// /upload-scan, HEAD and DELETE /scans/:name, with the replies Companion-Scan's server/main.ts gives, and GET
 // /authenticate/status and /authenticate/whoami. It records what it receives; nothing leaves this Mac.
 
 using System;
@@ -35,6 +35,48 @@ namespace Companion.Capture.Tests.PlayMode
             public byte[] Bytes;
             public string Metadata;
         }
+
+        /// What something that is not the Scan server answers a request with that was meant for it (AnswerAs).
+        internal sealed class Stranger
+        {
+            public readonly int Status;
+            public readonly string Body;
+            public readonly string ContentType;
+
+            public Stranger(int status, string body, string contentType)
+            {
+                Status = status;
+                Body = body;
+                ContentType = contentType;
+            }
+
+            public override string ToString() => Status + " " + Body.Trim();
+        }
+
+        /// A network's sign-in page: 200, whatever is asked.
+        internal static readonly Stranger SignInPage = new Stranger(200, "<!doctype html><title>Sign in</title>", "text/html; charset=utf-8");
+
+        /// A file server that has the address now.
+        internal static readonly Stranger FileServer = new Stranger(405, "<h1>405 Not Allowed</h1>", "text/html");
+
+        /// The Scan server's web front while the server behind it is down: a failure, but not in the server's words. Not one
+        /// of Strangers: uploads and deletes are tried again at once after it.
+        internal static readonly Stranger WebFront = new Stranger(502, "", "text/plain");
+
+        /// A proxy, or another server, that takes nothing as large as this.
+        internal static readonly Stranger SmallProxy = new Stranger(413, "<h1>413 Request Entity Too Large</h1>", "text/html");
+
+        /// The first two; a proxy while the server's app restarts; another API, whose 404 names no session; a server that cannot
+        /// read the request; and the Scan server itself, called by a host name it does not take.
+        internal static readonly Stranger[] Strangers =
+        {
+            SignInPage,
+            FileServer,
+            new Stranger(404, "404 page not found\n", "text/plain; charset=utf-8"),
+            new Stranger(404, "{\"message\":\"Cannot POST\",\"error\":\"Not Found\",\"statusCode\":404}", "application/json"),
+            new Stranger(400, "<h1>400 Bad Request</h1>", "text/html"),
+            new Stranger(421, "{\"error\":\"This server does not answer to that name\"}", "application/json"),
+        };
 
         private readonly HttpListener _listener = new HttpListener();
         private readonly Thread _thread;
@@ -79,9 +121,15 @@ namespace Companion.Capture.Tests.PlayMode
         private int _heldSignInChecks;
         private bool _holdSessions;
         private int _heldSessions;
+        private bool _holdScanDeletes;
+        private int _heldScanDeletes;
+        private bool _holdFinalizeReplies;
+        private int _heldFinalizeReplies;
         private bool _noSessionDeleteRoute;
         private bool _sessionDeleteWithoutScans;
         private int _scanUploadStatus;
+        private Stranger _stranger;
+        private Func<string, bool> _strangerTakes;
         private volatile bool _running = true;
         private static int s_sessionCount;
 
@@ -220,6 +268,50 @@ namespace Companion.Capture.Tests.PlayMode
         /// How many session replies HoldSessions has held so far.
         public int HeldSessions { get { lock (_lock) return _heldSessions; } }
 
+        /// While set, a finalize is done (Finalized), or refused (FailNextFinalizes), but its reply is held until this is
+        /// cleared: the reply is on its way (disposing the server drops it). The server answers one request at a time, so
+        /// others wait too.
+        public bool HoldFinalizeReplies
+        {
+            get { lock (_lock) return _holdFinalizeReplies; }
+            set
+            {
+                lock (_lock)
+                {
+                    _holdFinalizeReplies = value;
+                    Monitor.PulseAll(_lock);
+                }
+            }
+        }
+
+        /// How many finalizes HoldFinalizeReplies has held the reply of so far.
+        public int HeldFinalizeReplies { get { lock (_lock) return _heldFinalizeReplies; } }
+
+        /// While set, a scan's delete is neither done nor answered until it is cleared (disposing the server drops it). The
+        /// server answers one request at a time, so others wait too.
+        public bool HoldScanDeletes
+        {
+            get { lock (_lock) return _holdScanDeletes; }
+            set
+            {
+                lock (_lock)
+                {
+                    _holdScanDeletes = value;
+                    Monitor.PulseAll(_lock);
+                }
+            }
+        }
+
+        /// How many scan deletes HoldScanDeletes has held so far.
+        public int HeldScanDeletes { get { lock (_lock) return _heldScanDeletes; } }
+
+        /// Someone deletes the scan stored as <paramref name="name"/> on the server itself, where the app does not see it. It
+        /// joins DeletedScans.
+        public void DeleteScanByHand(string name)
+        {
+            lock (_lock) _deletedScans.Add(name);
+        }
+
         /// While set, the server cannot be reached: the relay closes the connections it has open, and each new one before
         /// reading a byte of it, so a request gets no response (status 0) and nothing is recorded but the count of them
         /// (Unanswered). Only for a server made with canGoOffline: HttpListener's own Response.Abort sends an empty 200 under
@@ -257,6 +349,18 @@ namespace Companion.Capture.Tests.PlayMode
         {
             get { lock (_lock) return _scanUploadStatus; }
             set { lock (_lock) _scanUploadStatus = value; }
+        }
+
+        /// From now on <paramref name="stranger"/> has the server's address, and answers the requests
+        /// <paramref name="which"/> takes by their "METHOD /path" (null: every one). Each is read whole and answered so, and
+        /// the server records nothing of it but Authorizations and UploadKeys. Null: the server has its address back.
+        public void AnswerAs(Stranger stranger, Func<string, bool> which = null)
+        {
+            lock (_lock)
+            {
+                _stranger = stranger;
+                _strangerTakes = which;
+            }
         }
 
         /// A session the server has with no request for it, as one an earlier run of the app opened: its id.
@@ -505,13 +609,22 @@ namespace Companion.Capture.Tests.PlayMode
             string required;
             string notAllowed;
             Refusal refusal;
+            Stranger stranger;
             lock (_lock)
             {
-                _authorizations.Add(new KeyValuePair<string, string>(method + " " + request.Url.AbsolutePath, authorization));
+                string call = method + " " + request.Url.AbsolutePath;
+                _authorizations.Add(new KeyValuePair<string, string>(call, authorization));
+                stranger = _strangerTakes == null || _strangerTakes(call) ? _stranger : null;
                 if (method == "POST" && request.Url.AbsolutePath == ScanServer.UploadScanPath) _uploadKeys.Add(request.Headers[ScanServer.UploadKeyHeader]);
                 required = _requiredToken;
                 notAllowed = _notAllowedToken;
                 refusal = _refuseWith;
+            }
+            if (stranger != null)
+            {
+                ReadAll(request.InputStream); // an upload whole, so the client sees the answer and not a reset
+                Reply(context, stranger.Status, stranger.Body, stranger.ContentType);
+                return;
             }
             // server/main.ts: both are open, and whoami reads the token itself.
             if (method == "GET" && request.Url.AbsolutePath == ScanServer.SignInStatusPath)
@@ -622,12 +735,25 @@ namespace Companion.Capture.Tests.PlayMode
                 Reply(context, 200, "{\"filename\":" + JsonText.Quote(stored) + ",\"size\":" + file.Data.Length + ",\"job\":\"job-1\"}");
                 return;
             }
+            if (method == "HEAD" && parts.Length == 2 && parts[0] == "scans")
+            {
+                // server/main.ts has GET /scans/:filename, and Hono answers HEAD with it, less its body.
+                string name = Uri.UnescapeDataString(parts[1]);
+                bool there;
+                lock (_lock) there = _uploads.Exists(u => u.StoredName == name) && !_deletedScans.Contains(name) && !_scanDeletesWaiting.Contains(name);
+                if (there) Reply(context, 200, "", ScanServer.GlbType);
+                else Reply(context, 404, "{\"error\":\"Scan not found\"}");
+                return;
+            }
             if (method == "DELETE" && parts.Length == 2 && parts[0] == "scans")
             {
                 string name = Uri.UnescapeDataString(parts[1]);
                 int status;
                 lock (_lock)
                 {
+                    if (_holdScanDeletes) _heldScanDeletes++;
+                    while (_holdScanDeletes && _running) Monitor.Wait(_lock);
+                    if (!_running) return; // disposed while held: the listener closes the connection
                     if (_failScanDeletes > 0)
                     {
                         _failScanDeletes--;
@@ -776,6 +902,9 @@ namespace Companion.Capture.Tests.PlayMode
                             _finalizeBodies.Add(body);
                             count = _keyframes.FindAll(k => k.SessionId == id).Count;
                         }
+                        if (_holdFinalizeReplies) _heldFinalizeReplies++;
+                        while (_holdFinalizeReplies && _running) Monitor.Wait(_lock);
+                        if (!_running) return; // disposed while held: the listener closes the connection
                     }
                     if (refuse != 0)
                     {
@@ -939,7 +1068,7 @@ namespace Companion.Capture.Tests.PlayMode
 
         private static void Reply(HttpListenerContext context, int status, string json, string contentType = "application/json")
         {
-            byte[] data = Encoding.UTF8.GetBytes(json);
+            byte[] data = context.Request.HttpMethod == "HEAD" ? new byte[0] : Encoding.UTF8.GetBytes(json);
             context.Response.StatusCode = status;
             context.Response.ContentType = contentType;
             context.Response.ContentLength64 = data.Length;

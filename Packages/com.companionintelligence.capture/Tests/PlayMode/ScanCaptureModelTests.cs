@@ -705,6 +705,86 @@ namespace Companion.Capture.Tests.PlayMode
             Assert.IsEmpty(_server.DeletedScans);
         }
 
+        /// The Scan server's own failure, in its words.
+        private static readonly MockScanServer.Stranger OwnFailure =
+            new MockScanServer.Stranger(500, "{\"error\":\"Internal server error\"}", "application/json");
+
+        [UnityTest]
+        public IEnumerator AModelWhoseSessionTheServerFailsToTellOf_UsesOneOfItsTriesARun()
+        {
+            // No try was used, so the scan was never finalized.
+            string session = _server.PlantSession();
+            PutOwed(session, _models.Keep(session));
+            string query = "GET /sessions/" + session;
+            _server.AnswerAs(OwnFailure, call => call == query);
+
+            _capture = NewCapture(ClientFor(_server));
+            yield return Until(() => _server.Authorizations.Count(a => a.Key == query) >= 3, 30f, "the question asked three times");
+            Assert.AreEqual(1, ScanCapture.Pending.Find(session).Attempts);
+            Assert.IsNotNull(ScanCapture.Pending.Find(session).ModelFile);
+        }
+
+        [UnityTest]
+        public IEnumerator AModelWhoseSessionTheServerFailsToTellOf_AtItsLastTry_IsGivenUp_AndItsSessionFinalized()
+        {
+            string session = _server.PlantSession();
+            PutOwed(session, _models.Keep(session));
+            PendingFinalize owed = ScanCapture.Pending.Find(session);
+            owed.Attempts = PendingFinalizeStore.MaxAttempts - 1;
+            ScanCapture.Pending.Put(owed);
+            _server.AnswerAs(OwnFailure, call => call == "GET /sessions/" + session);
+
+            _capture = NewCapture(ClientFor(_server));
+            yield return Until(() => ScanCapture.Pending.Find(session) == null, 20f, "the finalize without it");
+            CollectionAssert.AreEqual(new[] { session }, _server.Finalized);
+            Assert.IsEmpty(_server.UploadKeys, "the model was never sent");
+            StringAssert.EndsWith("; its model could not be sent, and stays on this device", _capture.Status);
+        }
+
+        [UnityTest]
+        public IEnumerator AModelGivenUp_IsSaid_BeforeTheFinalizeAfterItIsAnswered()
+        {
+            // It was said only after the finalize, which can take its whole time: a Start meanwhile lost it.
+            string session = _server.PlantSession();
+            PutOwed(session, _models.Keep(session));
+            PendingFinalize owed = ScanCapture.Pending.Find(session);
+            owed.SavedAtUtc = DateTime.UtcNow.AddDays(-PendingFinalizeStore.MaxUnansweredDays - 1);
+            ScanCapture.Pending.Put(owed);
+            _server.AnswerAs(MockScanServer.WebFront, call => call == "POST /upload-scan");
+            _server.HoldFinalizeReplies = true;
+
+            _capture = NewCapture(ClientFor(_server));
+            yield return Until(() => _server.HeldFinalizeReplies >= 1, 20f, "the finalize after the model is given up");
+            Assert.AreEqual("the model of a scan from last time (session " + session + ") could not be sent (waited too long, or failed " +
+                            "too often) and stays on this device", _capture.Status);
+            _server.HoldFinalizeReplies = false;
+            yield return Until(() => ScanCapture.Pending.Find(session) == null, 20f, "the finalize's reply");
+        }
+
+        [UnityTest]
+        public IEnumerator WhatIsGivenUp_DuringAWithdrawal_IsSaidAfterIt()
+        {
+            _capture = NewCapture(ClientFor(_server));
+            yield return RecordAndStop(_ => { });
+            _server.HoldScanDeletes = true;
+            _capture.WithdrawConsent();
+            yield return Until(() => _server.HeldScanDeletes >= 1, 20f, "the withdrawal's delete of the scan");
+            // A scan for a server the app no longer points at, past the longest wait.
+            const string left = "sess-left";
+            ScanCapture.Pending.Put(new PendingFinalize
+            {
+                SessionId = left, Server = "http://127.0.0.1:9/", Stage = PendingStage.Finalizing,
+                SavedAtUtc = DateTime.UtcNow.AddDays(-PendingFinalizeStore.MaxUnansweredDays - 1),
+            });
+            _capture.RetryPendingNow();
+            yield return Until(() => ScanCapture.Pending.Find(left) == null, 20f, "it to be given up");
+
+            _server.HoldScanDeletes = false;
+            yield return Until(() => _capture.CurrentPhase == ScanCapture.Phase.Idle, 20f, "the withdrawal");
+            StringAssert.StartsWith("a scan from last time (session " + left + ") could not be finalized (waited too long, or failed too often); " +
+                                    "given up; consent withdrawn: ", _capture.Status);
+        }
+
         [UnityTest]
         public IEnumerator AModelWhoseTriesAreUsedUp_IsGivenUp_AndItsSessionFinalized()
         {
@@ -745,7 +825,7 @@ namespace Companion.Capture.Tests.PlayMode
             string session = _server.PlantSession();
             PutOwed(session, _models.Keep(session));
             PendingFinalize owed = ScanCapture.Pending.Find(session);
-            owed.SavedAtUtc = DateTime.UtcNow.AddDays(-PendingFinalizeStore.MaxAgeDays - 1);
+            owed.SavedAtUtc = DateTime.UtcNow.AddDays(-PendingFinalizeStore.MaxUnansweredDays - 1);
             ScanCapture.Pending.Put(owed);
             _server.AnswerAs(MockScanServer.SignInPage);
 
@@ -1980,10 +2060,12 @@ namespace Companion.Capture.Tests.PlayMode
         public IEnumerator AModelHeldFromItsServer_DoesNotAgeMeanwhile()
         {
             ScanCapture.WaitingRetrySecondsForTests = 600f;
+            _server.Dispose();
+            _server = new MockScanServer(canGoOffline: true);
             string session = _server.PlantSession();
             PutOwed(session, _models.Keep(session));
             PendingFinalize owed = ScanCapture.Pending.Find(session);
-            owed.SavedAtUtc = DateTime.UtcNow.AddDays(-PendingFinalizeStore.MaxAgeDays - 6);
+            owed.SavedAtUtc = DateTime.UtcNow.AddDays(-PendingFinalizeStore.MaxUnansweredDays - 6);
             ScanCapture.Pending.Put(owed);
 
             bool allowed = false;
@@ -1993,6 +2075,13 @@ namespace Companion.Capture.Tests.PlayMode
             Assert.IsNotNull(ScanCapture.Pending.Find(session).ModelFile, "held, it is not given up for its age");
 
             allowed = true;
+            _server.Offline = true; // the first try after the hold gets no answer, which would end a model that had aged
+            _capture.RetryPendingNow();
+            yield return Until(() => _capture.Status.StartsWith("the model of a scan from last time (session " + session + ") still waits"),
+                               20f, "that try to get no answer; it says " + _capture.Status);
+            Assert.IsNotNull(ScanCapture.Pending.Find(session)?.ModelFile, "its time counts from when sending was allowed again");
+
+            _server.Offline = false;
             _capture.RetryPendingNow();
             yield return Until(() => ScanCapture.Pending.Find(session) == null, 20f, "the model, then the finalize");
             Assert.AreEqual(1, _models.SentByApp.Count);

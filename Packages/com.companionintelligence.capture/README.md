@@ -234,10 +234,10 @@ a device that sends none is told that nothing is sent.
     on this device"), and its pending record says how many wait (`queued`, which also keeps the record from ageing out
     while they go). A withdrawal deletes the session's kept keyframes, and none of them is sent after it: one a
     cut-off left beside a kept withdrawal is deleted, not sent (`SendQueued`, `RetryPending`). Giving a record up
-    deletes its keyframes too, and so does a scan nothing waits to finalize any more. The gate counts a kept keyframe
-    as failed (`KeyframeGate.Waiting`) until it is sent. Tests: `KeyframeQueueTests`, `PendingFinalizeTests`,
-    `KeyframeGateTests`, and `ScanCaptureQueueTests` against `MockScanServer.Offline` (no answer at all),
-    `HoldKeyframes` (an answer that has not come back) and `RequiredToken` (a sign-in), and a second `MockScanServer`
+    deletes its keyframes too, and so does a scan nothing waits to finalize any more, whichever server it is on. The
+    gate counts a kept keyframe as failed (`KeyframeGate.Waiting`) until it is sent. Tests: `KeyframeQueueTests`,
+    `PendingFinalizeTests`, `KeyframeGateTests`, and `ScanCaptureQueueTests` against `MockScanServer.Offline` (no answer
+    at all), `HoldKeyframes` (an answer that has not come back) and `RequiredToken` (a sign-in), and a second `MockScanServer`
     for a change of server; among them `AWithdrawal_DeletesTheKeyframesWaitingOnTheDevice`,
     `KeyframesOfAWithdrawnScan_AreNeverSent_WhateverACutOffLeft` and
     `ASignIn_SendsTheKeyframesKeptForIt_AndAsksAgainForTheDeletesThatWaitedForIt`.
@@ -270,8 +270,9 @@ a device that sends none is told that nothing is sent.
     device ..."). A session finalized without a model (the server refused it at Stop) has no scan to change: what waits
     for it is the scan's model. Before it sends, it asks `GET /sessions/:id`: a session the server no longer has gets no
     model, and an answer that is not the session's record waits. A failed send (a 5xx, 408 or 429) counts one of the
-    model's tries once per run of the app; no other answer counts one, nor does none. Each failed send also puts the
-    next one off for twice as long, up to 30 minutes; a sign-in, a change of server, a newer copy or the next launch
+    model's tries once per run of the app, and so does that question failed by the server itself (a 5xx, 408 or 429
+    with an `error`); no other answer counts one, nor does none. Each of these also puts the next one off for twice as
+    long, up to 30 minutes; a sign-in, a change of server, a newer copy or the next launch
     sends it at once. A model the server itself refuses (as a keyframe, above, though a 404 is no refusal here), one it
     answers 413 for in whatever words, one that cannot be read, one out of its 10 tries, or one whose server is not
     reached when it has waited too long (below) is given up, and the status says so. Its files stay on the device, and
@@ -311,9 +312,10 @@ a device that sends none is told that nothing is sent.
     run's own scans are left to Stop. A failure the server itself reports (a 5xx, 408 or 429 with an `error`) uses one
     of 10 tries, and only the tenth gives anything up, however old the record is; no answer, one not its own or a
     sign-in (401, 403) uses none, as the server may be out of reach or the person signed out. A finalize or a model
-    uses a try at any age. A send of the waiting keyframes uses one only past 14 days after the record's last write
-    (`MaxAgeDays`), and once in a run of the app at most, as an idle capture tries again every few seconds
-    (`SettleKeyframes`); when some go up, or the server refuses them, the count starts again. Age alone gives nothing
+    uses a try at any age, and for a model's upload any 5xx, 408 or 429 counts, whoever's words it is in (above). A
+    send of the waiting keyframes uses one only past 14 days after the record's last write (`MaxAgeDays`), and once in
+    a run of the app at most, as an idle capture tries again every 30 seconds (`SettleKeyframes`); when some go up, or
+    the server refuses them, or their files are gone, the count starts again. Age alone gives nothing
     up: what waits for the server the app points at is tried first, however old. Past 90 days (`MaxUnansweredDays`), a
     try that gets no answer, or a 5xx, 408 or 429 in words not the server's (its web front, while the server is down),
     ends it (`GiveUpAfterTry`): what waits takes room from new scans, so it does not wait for ever. A sign-in never
@@ -321,8 +323,11 @@ a device that sends none is told that nothing is sent.
     page. A record on a server the app no longer points at cannot be tried, and is given up after those 90 days. A
     record given up takes the keyframes it kept on the device with it. One still owing its model gives up the model
     alone, and has as long again to be finalized without it, unless its session names the copy it had already: then
-    nothing is left to do. While its keyframes wait, the model has had no try; it is still the first to go, and they
-    have their days and tries again after it. The status says what is given up. At most 8 records are kept: past that,
+    nothing is left to do. While its keyframes wait, the model is not sent again, as they go first; it is still the
+    first to go, and they have their days and tries again after it. The status says what is given up, and how many kept
+    keyframes of an earlier scan were refused or unreadable, and goes on saying it, before what follows, until the next
+    Start; what is given up while a scan runs is said once it has ended. The Scan app says it beside its own notices too
+    (`GivenUp`). At most 8 records are kept: past that,
     the oldest with nothing waiting on the device goes first, or the oldest of all when something waits for each.
     Tests: `PendingFinalizeTests`, in
     `ScanCaptureQueueTests` the `AScanThatWaited…` and `AScanTheServerFails…` ones, `AScanGivenUpAtItsTenthTry_…`,

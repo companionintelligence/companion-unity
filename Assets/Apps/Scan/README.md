@@ -330,12 +330,14 @@ whose model has not reached the server stays, whatever its age, and takes none o
 cannot be reached, NOT FINALIZED once it answers or when only the sign-in is missing), the app sends the model by
 itself, in this run or at a later launch, and then finalizes the scan; it also sends the scan again when a tag changes
 before the next scan starts. The app stops trying after 10 failed tries (a model's failed upload counts once per run of
-the app; so does a failed send of camera frames, once they have waited more than 14 days, and the count starts again
-when some go up), when the server will not take the model (too large or refused; at Stop the badge says NOT SAVED),
+the app, as does the server's own failure to say whether it has the model's scan; so does a failed send of camera
+frames, once they have waited more than 14 days, and the count starts again when some go up), when the server will not
+take the model (too large or refused; at Stop the badge says NOT SAVED),
 when the server no longer has the session, or when eight newer scans wait to be sent too. Age alone ends nothing: what
 waits is tried first, however old, and one error of the Scan server's own never ends it. After 90 days a try that gets
 no answer ends it, and so does a web front that says the server is down. A missing sign-in never ends it. What waits
-for a server that Settings no longer name cannot be tried, and is given up after 90 days. Any other answer that is not
+for a server that Settings no longer name cannot be tried, and is given up after 90 days. What is given up is said on
+the status line, and on the Settings page, until the next scan starts. Any other answer that is not
 the Scan server's own (a network's sign-in page, another machine that has its address now) is none of these: what waits
 goes on waiting. A proxy in front of a Scan server that answers is the exception: its 413 gives up the model, or a
 camera frame that waits, and its 5xx counts as one of the model's tries. Withdrawing the scan removes its

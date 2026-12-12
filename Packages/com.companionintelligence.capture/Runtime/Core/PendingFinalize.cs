@@ -47,7 +47,8 @@ namespace Companion.Capture
         public int? PoseCount { get; set; }
         /// When the session's state was last written (UTC).
         public DateTime SavedAtUtc { get; set; }
-        /// Finalizes the server failed for it (TryAgain). One that got no answer, or a sign-in, is not counted.
+        /// Tries the server failed since the count last started: finalizes, sends of the owed model, and, past
+        /// MaxAgeDays, sends of its waiting keyframes. One that got no answer, or a sign-in, is not counted.
         public int Attempts { get; set; }
         /// Keyframes of the session still waiting on the device to be sent (KeyframeQueue). Its finalize waits until they
         /// are sent: the server counts the keyframes it holds when it finalizes.
@@ -246,7 +247,7 @@ namespace Companion.Capture
         /// <paramref name="body"/> as Verdict reads them) to take the keyframes <paramref name="sessionId"/> has waiting.
         /// Past MaxAgeDays that uses up a try, and the MaxAttempts-th (<paramref name="last"/>) gives the session up: the
         /// model alone while it owes one, as Prune does, else the session. The caller counts at most one of a session's
-        /// failures in each run of the app, as an idle capture tries again every few seconds. True when a try was used up.
+        /// failures in each run of the app, as an idle capture tries again every 30 seconds. True when a try was used up.
         public bool SettleKeyframes(string sessionId, bool ok, long status, string body, DateTime utcNow, out bool last)
         {
             last = false;
@@ -345,6 +346,8 @@ namespace Companion.Capture
             // Nor when the change in that copy was made: the time was that model's change's (MayReplace).
             scan.ChangedAtUtc = null;
             scan.ModelFile = null;
+            // Nothing is left of a cut-off upload: the app gave the model up.
+            if (scan.Stage == PendingStage.Finishing) scan.Stage = PendingStage.Finalizing;
             scan.Attempts = 0;
             scan.SavedAtUtc = utcNow;
             if (scan.NothingLeft) scans.Remove(scan);

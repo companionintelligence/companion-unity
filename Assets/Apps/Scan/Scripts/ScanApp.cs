@@ -2127,13 +2127,18 @@ namespace Companion.Apps.Scan
         }
 
         /// The latest message: the app's own notice, else the capture's; while Start waits for a permission's prompt, the
-        /// capture's wait, which says where the prompt may be, comes first. On a phone's 3DoF fallback the capture's first
+        /// capture's wait, which says where the prompt may be, comes first. What the capture has given up is said before the
+        /// notice too, which would hide it (ScanCapture.GivenUp). On a phone's 3DoF fallback the capture's first
         /// line names the AR path it would use, which is not running (the Status page said "ARCore's CPU image and camera
         /// pose through AR Foundation" with ARCore failed, phone emulator 2026-12-01): the fallback's line stands in for it.
         private string LatestMessage()
         {
             if (_capture.AwaitingPermission != null) return _capture.Status;
-            if (!string.IsNullOrEmpty(_notice)) return _notice;
+            if (!string.IsNullOrEmpty(_notice))
+            {
+                string givenUp = _capture.GivenUp;
+                return givenUp.Length == 0 ? _notice : givenUp + "; " + _notice;
+            }
             string fallback = TrackingFallbackLine();
             if (fallback != null && (string.IsNullOrEmpty(_capture.Status) || (_profile != null && _capture.Status == _profile.Summary))) return fallback;
             return _capture.Status;
@@ -2227,6 +2232,9 @@ namespace Companion.Apps.Scan
             // C-01): the status line moves on, and nothing may say the scan is deleted before then.
             string withdrawal = _capture.WithdrawalStatus;
             if (withdrawal != null) sb.AppendLine(withdrawal);
+            // A change of server made on this page gives up what waited too long for the one it leaves.
+            string givenUp = _capture.GivenUp;
+            if (givenUp.Length > 0) sb.AppendLine(givenUp);
             sb.AppendLine("Companion Account: " + AccountLine());
             string problem = DetectionProblem();
             if (problem != null)

@@ -148,7 +148,7 @@ again yet, is kept the same way as a newer copy owed (`KeepChanges`). While a sc
 scan as it stands, 10 s in, then every 30 s, when the app goes to the background and at Stop, unless nothing changed (the
 tags, the room, the camera path): a walk cut off before its model is built at Stop is sent at the next launch with what
 it had then. The model Stop builds replaces it. The copy is written beside its files and moved into place
-(`SessionFolders.WriteCopy`), so an app ended meanwhile leaves no part of a model.
+(`SessionFolders.WriteCopy`), so an app ended meanwhile leaves no part of a model under its name.
 From before the copy is written until an upload of the scan succeeds (the first, one the capture sends later, or one the
 Scan app sends again when a tag changes before the next scan starts), the folder holds a `not-uploaded` file
 (`SessionFolders.NotUploadedMarker`): until then the copy may be the only one. Each time it writes a session's

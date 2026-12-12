@@ -180,7 +180,7 @@ way back in the bottom-left corner:
 
 | Page | Buttons, bottom row first |
 | --- | --- |
-| Main | Start scan / Stop scan, Add tag, Detect; Space Setup, Settings, Withdraw |
+| Main | Start scan / Stop scan, Add tag, Detect; Settings, Space Setup, Withdraw |
 | Consent | Allow, Not now |
 | Settings | Back, Type address, Use build's; Tagging: /infer or /detect (on /detect with Detection address and Clear beside it); Companion Account |
 | Companion Account | Cancel (Back when nothing is under way), New code, Sign out; on a phone or tablet, Open in Safari (Open link on Android) in Sign out's place while a code shows |

@@ -34,3 +34,7 @@ crashlytics-build.properties
 
 # Native (CMake) scratch from Android builds
 /.utmp/
+
+# Android's adaptive icon layers, made from Assets/Build/Icons by each Android build (Assets/Build/Editor/AdaptiveIcon.cs)
+/Assets/Build/Icons/Generated/
+/Assets/Build/Icons/Generated.meta

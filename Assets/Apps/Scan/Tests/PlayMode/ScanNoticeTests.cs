@@ -18,9 +18,8 @@ namespace Companion.Apps.Scan.Tests.PlayMode
     /// Meta XR Simulator run of 2026-12-01 a tag's notice ("deleted chair: it stays out of this scan") stayed after
     /// Withdraw and hid the withdrawal's confirmation. No scan runs here, so the capture has nothing to delete or upload
     /// and both buttons are greyed: the test runs their handlers, which is where the notice was kept. Withdraw takes two
-    /// presses since 2026-12-05 (GAP-01: one press on the headsets' main page deleted the scan), so the tests press it
-    /// twice, and the ones below hold the first press to arming it only. Like the other scene tests it runs on the input
-    /// test fixture's own devices, so the Editor's input state is left as it was.
+    /// presses, so these tests press it twice, and the ones below hold the first press to arming it only. Like the other
+    /// scene tests it runs on the input test fixture's own devices, so the Editor's input state is left as it was.
     /// </summary>
     public class ScanNoticeTests : InputTestFixture
     {
@@ -120,6 +119,47 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             Assert.AreEqual("Withdraw", icon.Label.text, "and the panel put it back by itself");
             StringAssert.DoesNotContain(ScanApp.WithdrawArmedNotice, app.Status.Notice);
             Assert.IsNull(ScanTestScene.Settings.GetString(ConsentKey), "none of those presses withdrew anything");
+        }
+
+        /// Armed while a new scan is starting, the second press would cancel only that start: the panel says so, and a start
+        /// that comes to nothing puts Withdraw back, so that a later press cannot reach the scan before it unasked.
+        [UnityTest]
+        public IEnumerator AnArmedWithdraw_IsPutBack_WhenAStartEndsWithoutAScan()
+        {
+            yield return ScanTestScene.Load(CompanionDevice.Quest3, ScanTestScene.TestServer);
+            yield return ScanTestScene.WaitForButton("Withdraw");
+            ScanApp app = ScanTestScene.App();
+            Button withdraw = ScanTestScene.FindButton("Withdraw");
+            app.SetPhaseForTests("Preparing");
+
+            withdraw.onClick.Invoke();
+            yield return null;
+            Assert.IsTrue(app.WithdrawArmedForTests);
+            StringAssert.Contains(ScanApp.WithdrawArmedStartNotice, app.Status.Notice, "it cancels only the new scan");
+            StringAssert.DoesNotContain(ScanApp.WithdrawArmedNotice, app.Status.Notice, "and deletes nothing sent before");
+
+            app.SetPhaseForTests("Idle");
+            Assert.IsFalse(app.WithdrawArmedForTests, "the start came to nothing");
+            Assert.AreEqual("Withdraw", withdraw.GetComponent<IconButton>().Label.text);
+            StringAssert.DoesNotContain(ScanApp.WithdrawArmedStartNotice, app.Status.Notice);
+            Assert.IsNull(ScanTestScene.Settings.GetString(ConsentKey), "nothing was withdrawn");
+        }
+
+        /// Armed while a new scan is starting, and the scan records before the second press: it then deletes what the new
+        /// scan sent, so the panel says that instead.
+        [UnityTest]
+        public IEnumerator AnArmedWithdraw_SaysWhatItDeletes_OnceTheNewScanRecords()
+        {
+            yield return ScanTestScene.Load(CompanionDevice.Quest3, ScanTestScene.TestServer);
+            yield return ScanTestScene.WaitForButton("Withdraw");
+            ScanApp app = ScanTestScene.App();
+            app.SetPhaseForTests("Opening");
+            ScanTestScene.FindButton("Withdraw").onClick.Invoke();
+
+            app.SetPhaseForTests("Recording");
+            Assert.IsTrue(app.WithdrawArmedForTests, "still armed, for the new scan");
+            StringAssert.Contains(ScanApp.WithdrawArmedNotice, app.Status.Notice);
+            StringAssert.DoesNotContain(ScanApp.WithdrawArmedStartNotice, app.Status.Notice);
         }
 
         /// The headsets' main page has Settings and Withdraw at the two ends of a row (they were side by side): a press

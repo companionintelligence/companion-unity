@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Companion.Capture;
 using Companion.Core.Devices;
+using Companion.Core.Settings;
 using Companion.Core.UI;
 using NUnit.Framework;
 using UnityEngine;
@@ -122,6 +123,41 @@ namespace Companion.Apps.Scan.Tests.PlayMode
                                "the session to fail to open", 30f);
             yield return null;
             StringAssert.DoesNotContain("permission", app.Status.Value(ScanStatusView.Room), "the room's permissions are granted");
+        }
+
+        [UnityTest]
+        public IEnumerator WhileACancelledStartIsEnding_TheServerIsNotChanged()
+        {
+            CaptureProfile aura = CaptureProfile.ForDeviceId("aura");
+            foreach (string permission in aura.ScenePermissions) _prompts.Granted.Add(permission);
+            yield return ScanTestScene.Load(CompanionDevice.XrealAura, ScanTestScene.TestServer);
+            yield return ScanTestScene.WaitForButton("Start");
+            ScanApp app = ScanTestScene.App();
+            string server = app.Capture.ServerAddress;
+
+            yield return StartAndAllow(app);
+            yield return Until(() => app.Capture.AwaitingPermission == CaptureProfile.AndroidCamera, "the wait for the camera's prompt");
+            app.Capture.WithdrawConsent(); // cancels the start, which the prompt still holds
+            Assert.IsTrue(app.Capture.CancelledStartEnding);
+
+            app.ShowForTests("Settings");
+            app.KeyboardStandInForTests = true;
+            TypeServer(app, "https://other.example.org:5173");
+            Assert.AreEqual(server, app.Capture.ServerAddress);
+            Assert.AreEqual(ScanTestScene.TestServer,
+                            ScanTestScene.Settings.GetString(ServiceEndpoints.PrefsKey(CompanionService.ScanServer)), "nothing changed");
+            StringAssert.Contains("the cancelled start is still ending", app.Panel.Body.text);
+
+            _prompts.All[0].Settle(PromptAnswer.Closed);
+            yield return Until(() => !app.Capture.CancelledStartEnding, "the cancelled start to end");
+            TypeServer(app, "https://other.example.org:5173");
+            StringAssert.Contains("other.example.org", app.Capture.ServerAddress);
+        }
+
+        private static void TypeServer(ScanApp app, string url)
+        {
+            app.ButtonsByPage()["Settings"].Single(b => b.name == "EditServer").onClick.Invoke();
+            app.TypeForTests(url);
         }
 
         /// Start, then Allow on the consent page it opens.

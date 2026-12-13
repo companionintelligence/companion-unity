@@ -5,6 +5,8 @@
 **Checkout:** `companion-unity-avatar-parity`, branch `codex/avatar-web-parity`
 **Evidence class:** Historical report from `codex/avatar-web-parity`; results below do not prove current branch behavior. **Decision:** **Do not call this build ready.** Earlier Quest 3 simulator captures show the default avatar but no first-run, main, or Settings UI pixels. The current simulator frontend has no connected OpenXR app runtime, so those visual failures are historical and cannot be rechecked in this pass. The importer contract remains automated evidence only.
 
+**Update, 2026-12-08.** The missing panels are explained and fixed on `fix/avatar-xrsim-panels`; see [Missing panels in the XR Simulator](QA-REPORT-2026-12-02.md#missing-panels-in-the-xr-simulator-2026-12-08) for the cause and the captures. The simulator was rendering single pass instanced, which in this setup does not draw the panels' shader. Which way the panels faced was never the cause, and turning them round ("World-panel face direction" below) mirrors them. The rest of this report is left as it was written.
+
 ## Evidence summary
 
 | Area | Result | Evidence |
@@ -62,7 +64,7 @@ The current Standalone XR settings are a separate, actionable configuration gate
 | [Main screen, fresh capture](Tests/Artifacts/Quest3/05-main-after-face-fix.png) | Acknowledged notice, closed auto-open Settings, waited 1.5 seconds | Main Canvas and 15 graphics were active; the captured frame still shows only the avatar. **Fail (visual).** |
 | [Settings, fresh capture](Tests/Artifacts/Quest3/06-settings-after-face-fix.png) | Opened Settings and waited 1.5 seconds | Settings Canvas and 56 graphics were active; the captured frame still shows only the avatar. **Fail (visual).** |
 
-The final three captures came from an automatic Play Mode run against the Quest 3 simulator. The camera mask was all layers; notice, main and settings were inside the camera view; the panels were world-space, front-facing, enabled when requested; their visible graphics were enabled with nonzero alpha and were not marked culled. The screenshots still show no panel pixels. This confirms a render-path failure, but the fault inside Canvas generation, CanvasRenderer/material submission or XR composition is still unidentified. The capture artifacts are useful failure evidence; they are not successful UI screenshots.
+The final three captures came from an automatic Play Mode run against the Quest 3 simulator. The camera mask was all layers; notice, main and settings were inside the camera view; the panels were world-space, front-facing, enabled when requested; their visible graphics were enabled with nonzero alpha and were not marked culled. The screenshots still show no panel pixels. This confirms a render-path failure, but the fault inside Canvas generation, CanvasRenderer/material submission or XR composition is still unidentified. The capture artifacts are useful failure evidence; they are not successful UI screenshots. **Identified 2026-12-08:** the stereo rendering mode, as in the update at the top.
 
 ## User story and flow matrix
 
@@ -187,12 +189,12 @@ The web reference documents 14 Ready Player Me/Oculus GLB visemes and five VRM m
 
 | Fix | Change | Verification |
 |---|---|---|
-| World-panel face direction | `WorldPanel.ComputeTarget` rotates the Canvas front toward the viewer. | New `WorldPanel_FacesTheViewerAfterPlacement` EditMode check passes. |
+| World-panel face direction | `WorldPanel.ComputeTarget` rotates the Canvas front toward the viewer. | New `WorldPanel_FacesTheViewerAfterPlacement` EditMode check passes. **Wrong direction** (2026-12-08): it mirrors the panel. |
 | Safe panel hide/show | Hide Canvas content while keeping the panel and XR raycasters active; preserve child activation state. Settings/main/disclosure now use `SetContentVisible`. | New `WorldPanel_HidesWithoutDisablingRaycastersOrChangingChildActivation` EditMode check passes. |
 | XR origin startup order | Set requested tracking-origin mode after enabling the XR Origin, preventing coroutine startup on an inactive object. | Full EditMode suite passes; avoids the previously observed inactive-origin failure. |
 | Avatar compatibility | GLB/VRM source selection, VRM face drivers and per-avatar animation mixer contract. | 24/24 catalog import/mixer PlayMode case passes. |
 
-The first two fixes address real lifecycle/orientation defects, but the historical simulator screenshots after those changes still show no Canvas pixels. The current recheck has no connected app runtime. Do not mark UI rendering as fixed until a new Quest 3 simulator screenshot visibly contains the disclosure, main panel and settings.
+The first two fixes address real lifecycle/orientation defects, but the historical simulator screenshots after those changes still show no Canvas pixels. The current recheck has no connected app runtime. Do not mark UI rendering as fixed until a new Quest 3 simulator screenshot visibly contains the disclosure, main panel and settings. (Those exist since 2026-12-08: captures 10–12 in the QA report.)
 
 ## Automated test results
 
@@ -208,7 +210,7 @@ The first two fixes address real lifecycle/orientation defects, but the historic
 
 | Priority | Gap | Required exit evidence |
 |---|---|---|
-| P0 | XR panels do not render even when active/front-facing and in the camera culling mask. | Identify the render/canvas fault; capture visible notice, main HUD and Settings at Quest 3 profile. Then exercise each control with mouse/controller and capture states. |
+| P0 | XR panels do not render even when active/front-facing and in the camera culling mask. | **Found and captured 2026-12-08** (see the update at the top). Still open: exercise each control with mouse/controller and capture states. |
 | P1 | Automated XR input tests do not establish physical controller or hand tracking behavior. | On a physical Quest 3, poke a visible UI control with controller and tracked index fingertip after P0 is fixed; record each interaction and verify one click plus correct feedback. |
 | P1 | OIDC/OAuth/QR sign-in and account session are absent from Avatar app. | Define CI Portal pairing flow, callback/deep-link contracts, expiry/cancel/error UX and token storage; add the same backend/session integration to web, iOS, Android, desktop and Unity XR. |
 | P1 | Shared account/backend behavior is unverified. | Demonstrate one account/session reaching the same approved backend from web, mobile, desktop and Quest; verify profile/settings persistence without claiming it from static endpoint config. |

@@ -224,23 +224,50 @@ namespace Companion.Perception.Export
         /// <see cref="NotUploadedMarker"/>, then the GLB as <paramref name="fileName"/> and its sidecar beside it (the same
         /// name, <c>.json</c>), then deletes the <paramref name="earlier"/> copy's files but these (a scan sent again leaves
         /// one copy). The mark comes first, so a copy is never on the device unmarked before an upload of it succeeded, even
-        /// when the app is ended while the copy is written. Returns the two files' paths; throws when one cannot be written,
-        /// and the folder keeps its mark.
+        /// when the app is ended while the copy is written. Each file is written beside its place and moved there once both
+        /// are whole, so an app ended meanwhile leaves no part of a model under its name, and an earlier file of that name
+        /// stays as it was. <paramref name="written"/> is called once the copy is in place and before the earlier one goes:
+        /// an app ended between leaves both. Returns the two files' paths; throws when one cannot be written, and the folder
+        /// keeps its mark.
         /// </summary>
-        public static string[] WriteCopy(string sessionFolder, string fileName, byte[] glb, string sidecar, IEnumerable<string> earlier)
+        public static string[] WriteCopy(string sessionFolder, string fileName, byte[] glb, string sidecar, IEnumerable<string> earlier,
+                                         Action written = null)
         {
             if (string.IsNullOrEmpty(fileName)) throw new ArgumentException("no file name", nameof(fileName));
             if (glb == null) throw new ArgumentNullException(nameof(glb));
             MarkNotUploaded(sessionFolder);
             string glbPath = Path.Combine(sessionFolder, fileName);
             string jsonPath = Path.Combine(sessionFolder, Path.ChangeExtension(fileName, ".json"));
-            File.WriteAllBytes(glbPath, glb);
-            File.WriteAllText(jsonPath, sidecar ?? "");
+            string glbPart = glbPath + PartSuffix;
+            string jsonPart = jsonPath + PartSuffix;
+            try
+            {
+                File.WriteAllBytes(glbPart, glb);
+                File.WriteAllText(jsonPart, sidecar ?? "");
+                MoveIntoPlace(glbPart, glbPath);
+                MoveIntoPlace(jsonPart, jsonPath);
+            }
+            finally
+            {
+                // Moved, neither is there; after a failure, what was written of them goes.
+                if (File.Exists(glbPart)) File.Delete(glbPart);
+                if (File.Exists(jsonPart)) File.Delete(jsonPart);
+            }
+            written?.Invoke();
             foreach (string path in earlier ?? Enumerable.Empty<string>())
             {
                 if (path != glbPath && path != jsonPath && File.Exists(path)) File.Delete(path);
             }
             return new[] { glbPath, jsonPath };
+        }
+
+        /// <summary>The end of a copy's file while it is written (<see cref="WriteCopy"/>).</summary>
+        private const string PartSuffix = ".part";
+
+        private static void MoveIntoPlace(string part, string path)
+        {
+            if (File.Exists(path)) File.Replace(part, path, null);
+            else File.Move(part, path);
         }
 
         /// <summary>

@@ -10,8 +10,10 @@ namespace Companion.Core.Auth
     /// sign-in's refresh token, the account's email and name) in a keychain, and the rest of the sign-in on the settings
     /// store as <see cref="SettingsSignInStore"/> does: a browser sign-in's pending PKCE verifier, good for 10 minutes, and
     /// the return codes seen. On an iPhone the keychain is the iOS Keychain (<see cref="IosKeychain"/>), so no token is in
-    /// PlayerPrefs, which iOS keeps in NSUserDefaults: plain text that device and iCloud backups carry to other phones.
-    /// <see cref="SignInStores"/> chooses this store.
+    /// PlayerPrefs, which iOS keeps in NSUserDefaults: plain text that device and iCloud backups carry to other phones. On
+    /// Android (Quest, PICO, the Aura, phones) it is the Android Keystore (<see cref="AndroidKeystore"/>), so no token is in
+    /// PlayerPrefs there either, which Android keeps in SharedPreferences: plain text that Android's backup carries off the
+    /// device. <see cref="SignInStores"/> chooses this store. The log names the keychain (<see cref="IKeychain.Name"/>).
     /// <para>The keychain item's account is the settings key the session had,
     /// <c>Companion.Account.&lt;client id&gt;.&lt;escaped origin&gt;.Session</c>, and it holds the same JSON.</para>
     /// <para><b>Moving over.</b> <see cref="MoveFromSettings"/> writes a session that a build without the keychain kept on the
@@ -66,7 +68,7 @@ namespace Companion.Core.Auth
                 string left = _settings.Settings.GetString(Account);
                 if (left != null) return SettingsSignInStore.ReadSession(left, Origin);
                 if (_keychain.TryRead(Account, out string json, out string problem)) return SettingsSignInStore.ReadSession(json, Origin);
-                Warn("read", "couldn't read the sign-in for " + Origin + " from the Keychain (" + problem + "); it reads as signed out");
+                Warn("read", "couldn't read the sign-in for " + Origin + " from " + _keychain.Name + " (" + problem + "); it reads as signed out");
                 return null;
             }
             set
@@ -81,8 +83,8 @@ namespace Companion.Core.Auth
                     DropSettingsCopy();
                     return;
                 }
-                Warn("write", "the Keychain refused the sign-in for " + Origin + " (" + problem + "); it is kept in PlayerPrefs, " +
-                              "and the next start moves it to the Keychain");
+                Warn("write", _keychain.Name + " refused the sign-in for " + Origin + " (" + problem + "); it is kept in PlayerPrefs, " +
+                              "and the next start moves it to " + _keychain.Name);
                 _settings.Session = value;
             }
         }
@@ -113,18 +115,18 @@ namespace Companion.Core.Auth
             if (SettingsSignInStore.ReadSession(json, Origin) == null)
             {
                 if (_keychain.TryDelete(Account, out string refused)) DropSettingsCopy();
-                else Warn("delete", "the Keychain refused to delete the sign-in for " + Origin + " (" + refused + "); it stays signed out " +
+                else Warn("delete", _keychain.Name + " refused to delete the sign-in for " + Origin + " (" + refused + "); it stays signed out " +
                                     "in PlayerPrefs, and the next start deletes it");
                 return false;
             }
             if (!_keychain.TryWrite(Account, json, out string problem))
             {
-                Warn("move", "couldn't move the sign-in for " + Origin + " from PlayerPrefs to the Keychain (" + problem +
+                Warn("move", "couldn't move the sign-in for " + Origin + " from PlayerPrefs to " + _keychain.Name + " (" + problem +
                              "); it stays in PlayerPrefs until the next start");
                 return false;
             }
             DropSettingsCopy();
-            CoreLog.Info(Prefix + "moved the sign-in for " + Origin + " from PlayerPrefs to the Keychain");
+            CoreLog.Info(Prefix + "moved the sign-in for " + Origin + " from PlayerPrefs to " + _keychain.Name);
             return true;
         }
 
@@ -148,12 +150,12 @@ namespace Companion.Core.Auth
             }
             if (_keychain.TryWrite(Account, SignedOut, out _))
             {
-                Warn("delete", "the Keychain refused to delete the sign-in for " + Origin + " (" + refused + "); a signed-out one " +
+                Warn("delete", _keychain.Name + " refused to delete the sign-in for " + Origin + " (" + refused + "); a signed-out one " +
                                "took its place");
                 DropSettingsCopy();
                 return;
             }
-            Warn("delete", "the Keychain refused to delete the sign-in for " + Origin + " (" + refused + "); it stays signed out " +
+            Warn("delete", _keychain.Name + " refused to delete the sign-in for " + Origin + " (" + refused + "); it stays signed out " +
                            "in PlayerPrefs, and the next start deletes it");
             ISettingsStore settings = _settings.Settings;
             settings.SetString(Account, SignedOut);
@@ -180,15 +182,16 @@ namespace Companion.Core.Auth
 
     /// <summary>
     /// Where an app's sign-in is kept on this device, for <c>CompanionAccount</c> (Scan, Avatar) and <see cref="PortalSignIn"/>
-    /// (Compass). With a <see cref="Keychain"/> (an iPhone player) the session goes there (<see cref="KeychainSignInStore"/>);
-    /// without one (Android, macOS, the Editor and tests) it stays on the settings store, PlayerPrefs, as before
-    /// (<see cref="SettingsSignInStore"/>).
+    /// (Compass). With a <see cref="Keychain"/> (an iPhone or Android player) the session goes there
+    /// (<see cref="KeychainSignInStore"/>); without one (macOS, the Editor and tests) it stays on the settings store,
+    /// PlayerPrefs, as before (<see cref="SettingsSignInStore"/>).
     /// </summary>
     public static class SignInStores
     {
         /// <summary>
         /// The settings key that says this install has deleted what an earlier install of the app left in the keychain. It
-        /// is no secret, and deleting the app deletes it with the rest of PlayerPrefs, while Keychain items outlive the app.
+        /// is no secret, and deleting the app deletes it with the rest of PlayerPrefs, while Keychain items outlive the app
+        /// (Android deletes its Keystore key and files with the app, so there the delete finds nothing).
         /// </summary>
         public const string InstalledKey = "Companion.Keychain.Installed";
 
@@ -196,8 +199,10 @@ namespace Companion.Core.Auth
 
         /// <summary>
         /// The keychain sessions are kept in, or null to keep them on the settings store. Core's start-up sets the iOS
-        /// Keychain in an iPhone player (<see cref="StartKeychain"/>, once a run); everywhere else it stays null. Tests set a
-        /// <see cref="MemoryKeychain"/> and put null back. Setting it logs keychain problems again, as at a new start.
+        /// Keychain in an iPhone player and the Android Keystore in an Android player (<see cref="StartKeychain"/>, once a
+        /// run); on macOS and in the Editor it stays null. Tests set a <see cref="MemoryKeychain"/> or an
+        /// <see cref="AndroidKeystore"/> over a stand-in plug-in, and put null back. Setting it logs keychain problems again,
+        /// as at a new start.
         /// </summary>
         public static IKeychain Keychain
         {
@@ -210,15 +215,16 @@ namespace Companion.Core.Auth
         }
 
         /// <summary>
-        /// Core's start-up in an iPhone player, before the first scene: makes <paramref name="keychain"/> where sessions are
-        /// kept this run and moves into it the sessions the settings store keeps under <paramref name="sessionKeys"/>
-        /// (<see cref="MoveAllFromSettings"/>); returns how many moved.
-        /// <para>Keychain items outlive the app, so at the first start of an install (no <see cref="InstalledKey"/> on the
+        /// Core's start-up in an iPhone or Android player, before the first scene: makes <paramref name="keychain"/> where
+        /// sessions are kept this run and moves into it the sessions the settings store keeps under
+        /// <paramref name="sessionKeys"/> (<see cref="MoveAllFromSettings"/>); returns how many moved.
+        /// <para>iOS Keychain items outlive the app, so at the first start of an install (no <see cref="InstalledKey"/> on the
         /// settings store) it first deletes every session an earlier install left in the keychain, then sets the key, and
         /// only then moves: deleting and reinstalling the app signs out, and an update from a build without the keychain
         /// keeps its sign-in. Setting the key before moving means a start cut short after it never deletes a session it
         /// moved. When the keychain refuses that delete, nothing is marked or moved, and this run keeps the sessions on the
-        /// settings store, as without a keychain (the log says why); the next start tries again.</para>
+        /// settings store, as without a keychain (the log says why); the next start tries again. Android deletes the app's
+        /// Keystore key and files with the app, so there the delete finds nothing, and the start runs the same way.</para>
         /// <para>A keychain already set is kept, with what it remembers and the problems already logged: the start-up runs
         /// once a run.</para>
         /// </summary>
@@ -230,7 +236,7 @@ namespace Companion.Core.Auth
             {
                 if (!keychain.TryDeleteAll(SettingsSignInStore.KeyPrefix, out string problem))
                 {
-                    CoreLog.Warning("[sign-in] couldn't delete the sign-ins an earlier install of this app left in the Keychain (" + problem +
+                    CoreLog.Warning("[sign-in] couldn't delete the sign-ins an earlier install of this app left in " + keychain.Name + " (" + problem +
                                     "); sign-ins stay in PlayerPrefs this run, and the next start tries again");
                     return 0;
                 }
@@ -260,8 +266,9 @@ namespace Companion.Core.Auth
         /// <summary>
         /// Moves into the <see cref="Keychain"/> every session the device's settings store (PlayerPrefs) keeps under one of
         /// <paramref name="sessionKeys"/>, the sessions of servers no app points at now too, so none is left there; other
-        /// keys are left alone. Core's start-up runs it in an iPhone player with the session keys NSUserDefaults holds,
-        /// before the first scene (<see cref="StartKeychain"/>). Returns how many moved; none without a keychain.
+        /// keys, and keys the store would not write, are left alone. Core's start-up runs it before the first scene
+        /// (<see cref="StartKeychain"/>) with the session keys PlayerPrefs holds: NSUserDefaults lists them in an iPhone
+        /// player, Unity's SharedPreferences file in an Android player. Returns how many moved; none without a keychain.
         /// </summary>
         public static int MoveAllFromSettings(IEnumerable<string> sessionKeys)
         {

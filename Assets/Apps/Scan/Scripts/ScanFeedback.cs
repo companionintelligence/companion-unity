@@ -35,7 +35,7 @@ namespace Companion.Apps.Scan
         ServerLost,
         /// It answers again.
         ServerBack,
-        /// Consent was withdrawn: sending stopped and the scan is being deleted.
+        /// Consent was withdrawn: sending stopped and the scan is being deleted, or a scan still starting was cancelled.
         Withdrawn,
         /// The step at the start of a scan is done: depth is measured, so the person can scan normally.
         DepthReady,
@@ -58,6 +58,8 @@ namespace Companion.Apps.Scan
         public bool DepthReady;
         /// The scan's keyframes are kept on the device until the server takes a sign-in (ScanCapture.HeldForSignIn).
         public bool HeldForSignIn;
+        /// Withdraw cancelled the start before it opened a session (ScanCapture.StartCancelled).
+        public bool StartCancelled;
     }
 
     /// Turns a stream of snapshots into cues: each cue is a change from the last snapshot (a count that went up, a phase
@@ -84,7 +86,7 @@ namespace Companion.Apps.Scan
                 else if (was.Phase == ScanCapture.Phase.Recording && now.Phase == ScanCapture.Phase.Finalizing) cues.Add(ScanCue.ScanStopped);
                 else if (now.Phase == ScanCapture.Phase.Withdrawing) cues.Add(ScanCue.Withdrawn);
                 else if (now.Phase == ScanCapture.Phase.Idle && (was.Phase == ScanCapture.Phase.Preparing || was.Phase == ScanCapture.Phase.Opening))
-                    cues.Add(ScanCue.CouldNotStart);
+                    cues.Add(now.StartCancelled ? ScanCue.Withdrawn : ScanCue.CouldNotStart);
             }
             // Counts restart with each session: only a rise within one is news.
             if (now.DepthReady && !was.DepthReady && now.Phase == ScanCapture.Phase.Recording) cues.Add(ScanCue.DepthReady);

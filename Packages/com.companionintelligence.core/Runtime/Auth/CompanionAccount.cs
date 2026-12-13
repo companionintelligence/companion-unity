@@ -10,8 +10,9 @@ namespace Companion.Core.Auth
     /// <summary>
     /// An app's Companion Account on its identity server: a Scan-server <see cref="DeviceSignIn"/> or renewable CI Portal
     /// <see cref="PortalSignIn"/> for the app's client id (<see cref="DeviceClientIds"/>), ticked every frame, with the token
-    /// kept per app and server origin where <see cref="SignInStores"/> says (the iOS Keychain on an iPhone, PlayerPrefs
-    /// elsewhere), or on the store <see cref="SetPortalServer"/> is given. It lives on the app's own object, so polling goes
+    /// kept per app and server origin where <see cref="SignInStores"/> says (the iOS Keychain on an iPhone, the Android
+    /// Keystore on Android, PlayerPrefs elsewhere), or on the store <see cref="SetPortalServer"/> is given. It lives on the
+    /// app's own object, so polling goes
     /// on while the sign-in page is hidden (a hand panel put away). Core's <c>AccountPage</c> shows it.
     /// <para>Portal sessions renew through OAuth. Scan-server tokens are exposed only to their issuing server through
     /// <see cref="TokenFor"/>, never to another service.</para>
@@ -96,7 +97,7 @@ namespace Companion.Core.Auth
                 SignIn.Cancel();
             }
             Server = server;
-            // On an iPhone this also moves a token an older build kept in PlayerPrefs into the Keychain.
+            // On an iPhone or Android this also moves a token an older build kept in PlayerPrefs into the keychain.
             SignIn = new DeviceSignIn(Transport, SignInStores.For(null, ClientId, url), ClientId, url, SystemInfo.deviceModel,
                                       SystemInfo.operatingSystem, ClockForTests);
             SignIn.Changed += OnSignInChanged;

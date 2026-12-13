@@ -1,6 +1,8 @@
 # Compass app
 
 Companion Compass in Unity: places and the user's own memories around them, labelled where they are in the world.
+On a device it is **Compass Unity**, its icon the Compass mark with the UNITY badge, so it can be told from the other
+Compass apps (companion-compass's README, "Builds"); the app ids are unchanged.
 This folder holds only what the Compass app uses; the geodesy, placement and place sources are in
 `Packages/com.companionintelligence.geo`.
 
@@ -15,8 +17,8 @@ This folder holds only what the Compass app uses; the geodesy, placement and pla
 | `Scripts/Search/` | `CompassFilters` (what shows, kept between launches), `FiltersPages`, `SearchPages` (search and a place's card) and `GuideArrow` |
 | `Scripts/Pins/` | `GroundModel` (where the ground is), `EnvironmentDepthSource` and `DepthSnapshot` (environment depth for near pins), `OffscreenArrow` |
 | `Editor/` | Build hooks (Android location permissions and optional features; iOS CoreLocation, CoreMotion and usage string) and the scene maker. The geo package's iOS plug-in comes in by its own `COMPANION_PRODUCT_COMPASS` define constraint |
-| `Tests/Editor/` | Edit-mode tests for the build hooks, the launch options, the picture cache, headers and EXIF orientation (`CompassMediaTests`), the filters and their credit (`CompassFiltersTests`), and the pins' bands, stacking, depth reading, a phone's ground and short status line (`CompassPinsEditTests`). The Companion Account against an in-memory CI Portal and Memory gateway: the token on Memory calls and its renewal, the Memory found from the token, the pins from search under the history scope, and the account page's buttons (`CompassPortalTests`) |
-| `Tests/PlayMode/` | Play-mode tests on a Quest rig pressed with a controller's ray: the sign-in page (a code, the approval, the Memory read with the sign-in, sign-out), and the position and north (the moves, Forget, a typed position, Home's messages, a recentre, the list fitting the panel). The pins' bands, stacking without overlaps, a pin underfoot, a label 60 m away pressed through the panel, and the status band fitting its text (`CompassPinsTests`). A phone's layout, sources and start (`CompassOnAPhoneTests`). History, photos and the typed key against `FakeMemoryServer`, a mock Companion Memory in memory (`CompassHistoryTests`), search, select and filter (`CompassSearchFilterTests`), and pictures of the pages (`CompassScreenshotTests`, written as PNGs when `COMPASS_SCREENSHOT_DIR` is set) |
+| `Tests/Editor/` | Edit-mode tests for the build hooks, the launch options, the picture cache, headers and EXIF orientation (`CompassMediaTests`), the filters and their credit (`CompassFiltersTests`), and the pins' bands, stacking, depth reading, a phone's ground and short status line (`CompassPinsEditTests`). The categories' colours and icons, and the cards' size and haze by distance (`CompassPlaceStyleTests`). The Companion Account against an in-memory CI Portal and Memory gateway: the token on Memory calls and its renewal, the Memory found from the token, the pins and the list of kinds where Memory's history scope refuses them (the pins from search) and where it reads them, and the account page's buttons (`CompassPortalTests`) |
+| `Tests/PlayMode/` | Play-mode tests on a Quest rig pressed with a controller's ray: the sign-in page (a code, the approval, the Memory read with the sign-in, sign-out), and the position and north (the moves, Forget, a typed position, Home's messages, a recentre, the list fitting the panel). The pins' bands, stacking without overlaps, a pin underfoot, a label 60 m away pressed through the panel, and the status band fitting its text (`CompassPinsTests`). The panel minimised and brought back (its button, the Menu chip, the left menu button, the palm-up pinch, a label), and the categories on the cards, the place's page and the Categories legend (`CompassMenuAndCategoryTests`). A phone's layout, sources and start (`CompassOnAPhoneTests`). History, photos and the typed key against `FakeMemoryServer`, a mock Companion Memory in memory (`CompassHistoryTests`), search, select and filter (`CompassSearchFilterTests`), and pictures of the pages (`CompassScreenshotTests`, written as PNGs when `COMPASS_SCREENSHOT_DIR` is set) |
 
 ## Per device
 
@@ -89,20 +91,21 @@ check every field against a pinned slice of it and Memory's limits (complexity 1
 **Home > Filters:**
 - **Sources:** your memories, Wikipedia, and OpenStreetMap's nature, infrastructure and buildings (Overpass's three
   parts).
-- **Categories:** `SelectionOptions.Categories`.
+- **Categories:** `SelectionOptions.Categories`. Each row shows its category's tile, the icon on the colour its labels
+  wear (`PlaceStyle`), so the page is also the legend.
 - **Radius:** 0.5 to 20 km. It is how far labels go and how far the sources are asked; Wikipedia's geosearch is asked
   twice as far, up to its 10 km limit.
 - **Memories from:** any time, the past year, month, week or day, or a day picked in History (Only this day).
-- **Kinds of memory:** the kinds of event your Memory has (`eventTypes`). Memory's history scope does not let a
-  Companion Account's sign-in read them, so the page says they need a Memory key.
+- **Kinds of memory:** the kinds of event your Memory has (`eventTypes`). Memory v2026.12.5 and earlier do not let a
+  Companion Account's sign-in read them, so the page says they need a Memory key; later ones list them.
 
 A filter that is on shows a check mark. Each change applies at once and is kept in the shared settings store
 (`Companion.Compass.Filter.*`). Show everything puts them all back. The status line credits every source that is on,
 and the source of every place on show whatever the filters say: a pin, the selected place, and Search's results.
 It says each source shortly, a count or why it failed, with OpenStreetMap's three layers as one
 (`PlaceFeed.DescribeShort`), and its band grows to fit, up to seven lines, so the credit on its last line always shows.
-The memories' time range and kinds are asked of Memory too (`mapPins`' `startTime`, `endTime` and `eventTypes`; under
-a sign-in, `search`'s, below). Places
+The memories' time range and kinds are asked of Memory too (`mapPins`' `startTime`, `endTime` and `eventTypes`; where
+a Memory refuses `mapPins` to a sign-in, `search`'s, below). Places
 the user knows (not events) have no time and stay. The build's own switches in `CompassSettings` still turn a source off
 for good.
 
@@ -116,7 +119,7 @@ for good.
 Results say how far and which way (16 points of the compass). Picking one selects it:
 - its pin is highlighted, and a memory that had no pin gets one;
 - the guide arrow below the line of sight turns to it;
-- its card opens: the source, the distance and bearing, a picture (an article's lead image, or the memory's photo by
+- its card opens: its category's icon in its colour before the name, the source, the distance and bearing, a picture (an article's lead image, or the memory's photo by
   `event(id)`), Photos, Aim here, and Clear.
 
 History's event card has Show on the ground, which selects the event the same way.
@@ -128,8 +131,21 @@ Each place is drawn by its distance along the ground (`PlaceLabel`):
 | Band | Distance | Drawn as |
 | --- | --- | --- |
 | Near | up to 50 m | A 3D pin at the place: a ring on the ground, a stem, and the card on top, 1° above eye level. A card is never nearer than 2 m: a pin within 2 m, such as one where the person stands, has its card 2 m out on its bearing (north for one exactly underfoot) |
-| Mid | up to 2 km | The card pulled in to 60 m on its true bearing, 1° above eye level, scaled to the size it would look there, with a short stem |
-| Far | beyond 2 km | A compact label on the horizon: smaller, at eye level, with the distance only |
+| Mid | up to 2 km | The card pulled in to 60 m on its true bearing, 1° above eye level, with a short stem |
+| Far | beyond 2 km | A compact label on the horizon, at eye level, with the distance only |
+
+**Depth:** a card is drawn at a size readable from where it stands, then made smaller by how far its place is: full
+size to 20 m, falling evenly with the distance's logarithm to 0.6 of it at 2 km, the far band's edge, where horizon
+labels always were (`PlaceLabel.DepthScale`). A bench 30 m away is 0.96 and steps 960 m away 0.66, though the steps' card
+stands 60 m out. Past 200 m a card fades as well, to 75 % at 10 km (`HazeAlpha`), which tells far labels apart and stays
+far clearer than a pin behind a wall; the selected card never fades. Near and mid cards put their distance first, in
+bold.
+
+**Categories:** a card's frame, ring and stem are in its category's colour, and its icon stands on a tile of that colour
+at the card's left (`PlaceStyle`): memories gold, Wikipedia white, peaks brown, lakes blue, towns pink, parks green,
+historic places violet, hospitals red, airports sky blue, buildings grey. Any two are at least 20 apart in CIELAB (the
+old colours' two tans were 12 apart) and clear of the panel's accent, which marks the selected card, and the icons'
+dark ink has at least 4.5:1 contrast on each.
 
 **Bearings:** a card is about 13° wide (230 mm at 1 m), so labels closer in bearing than that stack, three deep
 (`PlaceLabel.CardWidthDeg`). Each level of a stack stands 4.2° above the one below (`StackStepDeg`), measured as an
@@ -140,7 +156,7 @@ filters or the radius leave out keeps its pin too, at the lowest level its neigh
 (`PlaceSelection.LowestFreeStack`). A stacked card has a leader line down to where its own card would stand.
 
 **Pressing a label:** on Home, Aim at a place and an aim page, pressing a label or a pin's card aims at that place (a
-place too close for the position's accuracy is refused, and Home says why). The hands' rays reach 70 m in Compass (the
+place too close for the position's accuracy is refused, and Home says why). A press brings a minimised panel back. The hands' rays reach 70 m in Compass (the
 render distance and 10 m, `CompanionRig.RayReach`), so every label can be pressed; the rig's own 20 m stopped short of
 every far one. On a headset the panel stands in front of what the person looks at, so only its buttons stop a ray:
 its frame, fill and text let a ray through to a label behind them. A phone's tap still stops on the panel.
@@ -169,6 +185,13 @@ far beyond any surface. Position shows which ground and which depth are in use.
 
 **Off-screen arrow:** while the selected place's pin is out of view, an arrow on the panel's edge points the way to turn
 (`OffscreenArrow`). The guide arrow below the line of sight stays as well.
+
+**Putting the panel away:** the button at the right of the panel's title minimises it (`CompassUi.Minimised`): its
+contents go, and a small Menu chip stays at the middle of its lower edge, following the head as the panel would, so the
+horizon is clear (`MenuChip`). The chip brings the panel back, as do pressing a label, which shows that place, and on a
+headset the left controller's menu button and the left hand's palm-up pinch (`MenuToggle`; the right hand's are Meta's
+own). A page that changes meanwhile, such as one that finishes loading, waits behind the chip. While the panel is away
+its off-screen arrow goes too; the guide arrow stays.
 
 ## Launch options
 
@@ -222,18 +245,21 @@ refuses one (a 401, or an UNAUTHENTICATED error in a 200 answer, as Memory gives
 sent once more; a token still refused after that is not renewed again, so the Portal's one-time refresh tokens are not
 spent call after call.
 
-**What it can read:** Memory reads a Portal token with its read-only `history` scope: history, places and photos, not
-`mapPins` or `eventTypes`, and no filter on what the scope may not read, such as `query`, which also looks in
-descriptions and photos. So Search sends the words as `places`, which matches place names only. Compass asks for the
-places (`placesNear`) and the pins in documents of their own, so a refusal of one leaves the other; when `mapPins` is
-refused (FORBIDDEN), the pins come from `search` (`hasLocation`, the box, newest first, 100 at a time instead of 300)
-until the credentials change. The list of kinds in Filters needs a
-Memory key. Photos are fetched from `/static` with no credentials, as with a key.
+**What it can read:** Memory reads a Portal token with its read-only `history` scope: history, places and photos, and
+no filter on what the scope may not read, such as `query`, which also looks in descriptions and photos. So Search sends
+the words as `places`, which matches place names only. Memory v2026.12.5 and earlier also refuse `mapPins` and
+`eventTypes` to it; later ones (with Companion-Memory #3757) read both, `mapPins` only with `hasLocation: true` and
+events alone (`includeTypes` left out or `["event"]`), as Compass asks. Compass asks for the places (`placesNear`) and
+the pins in documents of their own, so a refusal of one leaves the other; when `mapPins` is refused (FORBIDDEN), the
+pins come from `search` (`hasLocation`, the box, newest first, 100 at a time instead of 300) until the credentials
+change. Where `eventTypes` is refused, the list of kinds in Filters needs a Memory key. Photos are fetched from
+`/static` with no credentials, as with a key.
 
 **With a key as well:** while signed in, the Memory of the sign-in is read; a Memory address and key typed in Settings or
 given at launch are used again once signed out, or when the sign-in finds no Memory. A change of credentials drops the
 memories shown and asks again.
 
-The tokens are kept per Portal and app where core's `SignInStores` says (on an iPhone in the Keychain; elsewhere in
-PlayerPrefs, plain text, until the Android Keystore follows), and are never logged or shown. Sign out forgets them here;
+The tokens are kept per Portal and app where core's `SignInStores` says (on an iPhone in the Keychain; on Quest, PICO,
+the Aura and Android phones sealed with a key in the Android Keystore; on a Mac in PlayerPrefs, plain text), and are
+never logged or shown. Sign out forgets them here;
 the Portal is not called.

@@ -137,8 +137,19 @@ namespace Companion.Build
         /// <summary>Provisional app id, one per product, so a Unity build installs beside today's apps.</summary>
         public string ApplicationId => "com.companionintelligence." + ProductId + ".unity";
 
-        /// <summary>"Companion Scan", "Companion Avatar", "Companion Compass".</summary>
-        public string ProductName => DeviceCatalog.ProductName(Product);
+        /// <summary>
+        /// The name under the icon. Each product's builds are "Scan Unity", "Avatar Unity" or "Compass Unity", so they
+        /// can be told from that product's other apps on a device, and Scan's macOS build, which only shows the server's
+        /// sessions, is "Scan Sessions".
+        /// </summary>
+        public string ProductName =>
+            IsSessionViewer ? "Scan Sessions"
+            : Product == CompanionProduct.Scan ? "Scan Unity"
+            : Product == CompanionProduct.Avatar ? "Avatar Unity"
+            : Product == CompanionProduct.Compass ? "Compass Unity"
+            : DeviceCatalog.ProductName(Product);
+
+        bool IsSessionViewer => Product == CompanionProduct.Scan && Device == CompanionDevice.MacOS;
 
         public BuildTarget Target
         {
@@ -161,7 +172,7 @@ namespace Companion.Build
 
         public string[] Defines => new[] { DeviceCatalog.ProductDefine(Product), DeviceCatalog.DeviceDefine(Device) };
 
-        public string IconPath => "Assets/Build/Icons/" + ProductId + ".png";
+        public string IconPath => "Assets/Build/Icons/" + (IsSessionViewer ? "scan-sessions" : ProductId) + ".png";
 
         /// <summary>companion-scan-quest3.apk, companion-avatar-ios (an Xcode project), companion-compass-macos.app.</summary>
         public string ArtifactName

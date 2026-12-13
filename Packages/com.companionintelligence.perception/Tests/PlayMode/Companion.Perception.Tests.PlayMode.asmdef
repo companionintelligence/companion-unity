@@ -9,6 +9,8 @@
         "Companion.Capture.Tests.PlayMode",
         "Companion.Core",
         "Companion.Core.Shared",
+        "Companion.Core.UI",
+        "Unity.XR.ARFoundation",
         "UnityEngine.TestRunner"
     ],
     "includePlatforms": [],

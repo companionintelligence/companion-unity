@@ -84,6 +84,8 @@ namespace Companion.Apps.Compass
             {
                 string c = category;
                 if (_filters.ShowsCategory(c)) screen.Checked.Add(screen.List.Count);
+                // Each row shows its category's icon and colour, as the labels wear them: the filter is also the legend.
+                screen.ListCategories[screen.List.Count] = c;
                 screen.List.Add((CompassFilters.CategoryName(c), () =>
                 {
                     _filters.ToggleCategory(c);

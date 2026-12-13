@@ -115,6 +115,19 @@ namespace Companion.Core.UI
         Toy,
         Shoe,
         Cable,
+        // Places, for Compass's categories (after the shapes of its web app's poiIcons.ts); a park is a Tree and a
+        // Wikipedia article a Book
+        Pin,
+        Mountain,
+        Water,
+        City,
+        Monument,
+        Hospital,
+        Plane,
+        Building,
+        // A panel's own controls
+        Minimise,
+        Menu,
     }
 
     /// <summary>
@@ -408,6 +421,19 @@ namespace Companion.Core.UI
         private static readonly float[] CornerD = { 8.5f, 21f, 3f, 21f, 3f, 15.5f };
         private static readonly float[] CheckMark = { 4.5f, 12.5f, 9.5f, 7.5f, 19.5f, 17.5f };
         private static readonly float[] SmallCheck = { 6.8f, 12.3f, 10.4f, 8.7f, 17.4f, 15.7f };
+        // The places' shapes: a map pin's point (from its head's tangents), two peaks, a drop's point, a temple's roof,
+        // an airliner seen from above, a snowline.
+        private static readonly float[] PlacePinTip = { 6.06f, 10.18f, 17.94f, 10.18f, 12f, 2.2f };
+        private static readonly float[] Peaks = { 2f, 4.5f, 9.2f, 18.5f, 13.6f, 11.4f, 16.2f, 15.2f, 22f, 4.5f };
+        private static readonly float[] Snowline = { 5.6f, 12.4f, 7.4f, 13.6f, 9.2f, 12.4f, 11f, 13.6f, 12.9f, 12.4f };
+        private static readonly float[] DropTip = { 6.45f, 12.97f, 17.55f, 12.97f, 12f, 21.6f };
+        private static readonly float[] TempleRoof = { 2f, 14.2f, 22f, 14.2f, 22f, 16f, 12f, 21.5f, 2f, 16f };
+        private static readonly float[] Airliner =
+        {
+            12f, 21.8f, 13.9f, 15.2f, 21.8f, 10.7f, 21.8f, 8.5f, 13.9f, 10.9f, 13.9f, 6.3f, 16.5f, 4.3f, 16.5f, 2.4f,
+            12f, 3.7f, 7.5f, 2.4f, 7.5f, 4.3f, 10.1f, 6.3f, 10.1f, 10.9f, 2.2f, 8.5f, 2.2f, 10.7f, 10.1f, 15.2f,
+        };
+        private static readonly float[] ChevronDown = { 5.5f, 15f, 12f, 8.5f, 18.5f, 15f };
         private static readonly float[] BackHead = { 12.5f, 18.5f, 6f, 12f, 12.5f, 5.5f };
         private static readonly float[] SwapTop = { 14.5f, 20f, 18.5f, 16f, 14.5f, 12f };
         private static readonly float[] SwapBottom = { 9.5f, 12f, 5.5f, 8f, 9.5f, 4f };
@@ -1031,6 +1057,52 @@ namespace Companion.Core.UI
                     float cord = Mathf.Min(Segment(p, 12f, 10.2f, 12f, 7.4f, 1.6f), Arc(p, 9f, 7.4f, 3f, 270f, 360f, 1.6f));
                     return Mathf.Min(plug, Mathf.Min(cord, Segment(p, 9f, 4.4f, 3.6f, 4.4f, 1.6f)));
                 }
+
+                // ── Places
+                case UiIcon.Pin:
+                    // A map pin with an open head.
+                    return Mathf.Max(Mathf.Min(Circle(p, 12f, 14.6f, 7.4f), Polygon(p, PlacePinTip)), -Circle(p, 12f, 14.6f, 3.2f));
+                case UiIcon.Mountain:
+                    // Two peaks, the nearer one taller, a snowline across it.
+                    return Mathf.Max(Polygon(p, Peaks), -Polyline(p, Snowline, 1f));
+                case UiIcon.Water:
+                    // A drop, a glint inside its lower left.
+                    return Mathf.Max(Mathf.Min(Circle(p, 12f, 9.4f, 6.6f), Polygon(p, DropTip)), -Arc(p, 12f, 9.4f, 3.9f, 190f, 250f, 1.3f));
+                case UiIcon.City:
+                {
+                    // Three buildings of different heights, their windows lit.
+                    float blocks = Mathf.Min(Box(p, 5.5f, 8.1f, 2.9f, 5.1f, 0.4f), Mathf.Min(Box(p, 12.5f, 11.75f, 2.6f, 8.75f, 0.4f), Box(p, 19f, 6.8f, 2.4f, 3.8f, 0.4f)));
+                    float windows = Mathf.Min(Mathf.Min(Box(p, 12.5f, 17.2f, 1.1f, 1.1f, 0.2f), Box(p, 12.5f, 13.4f, 1.1f, 1.1f, 0.2f)), Box(p, 12.5f, 9.6f, 1.1f, 1.1f, 0.2f));
+                    windows = Mathf.Min(windows, Mathf.Min(Mathf.Min(Box(p, 5.5f, 10.2f, 1.1f, 1.1f, 0.2f), Box(p, 5.5f, 6.6f, 1.1f, 1.1f, 0.2f)), Box(p, 19f, 7.6f, 1.1f, 1.1f, 0.2f)));
+                    return Mathf.Max(blocks, -windows);
+                }
+                case UiIcon.Monument:
+                {
+                    // A temple: its roof, three columns and the steps they stand on.
+                    float columns = Mathf.Min(Box(p, 5.8f, 9.45f, 1.3f, 3.85f, 0.3f), Mathf.Min(Box(p, 12f, 9.45f, 1.3f, 3.85f, 0.3f), Box(p, 18.2f, 9.45f, 1.3f, 3.85f, 0.3f)));
+                    return Mathf.Min(Polygon(p, TempleRoof), Mathf.Min(columns, Box(p, 12f, 3.6f, 9.5f, 1.1f, 0.3f)));
+                }
+                case UiIcon.Hospital:
+                    // A cross.
+                    return Mathf.Min(Box(p, 12f, 12f, 2.7f, 9f, 0.9f), Box(p, 12f, 12f, 9f, 2.7f, 0.9f));
+                case UiIcon.Plane:
+                    // An airliner seen from above, nose up.
+                    return Polygon(p, Airliner) - 0.25f;
+                case UiIcon.Building:
+                {
+                    // A tower: four windows and a door.
+                    float windows = Mathf.Min(Mathf.Min(Box(p, 9.6f, 17f, 1.6f, 1.5f, 0.3f), Box(p, 14.4f, 17f, 1.6f, 1.5f, 0.3f)),
+                                              Mathf.Min(Box(p, 9.6f, 12f, 1.6f, 1.5f, 0.3f), Box(p, 14.4f, 12f, 1.6f, 1.5f, 0.3f)));
+                    return Mathf.Max(Box(p, 12f, 12.25f, 6.5f, 9.25f, 0.6f), -Mathf.Min(windows, Box(p, 12f, 5.2f, 1.6f, 2.5f, 0.3f)));
+                }
+
+                // ── A panel's controls
+                case UiIcon.Minimise:
+                    // A chevron pointing down: the panel goes down out of the way.
+                    return Polyline(p, ChevronDown, 3f);
+                case UiIcon.Menu:
+                    // Three bars.
+                    return Mathf.Min(Segment(p, 5f, 17f, 19f, 17f, 2.6f), Mathf.Min(Segment(p, 5f, 12f, 19f, 12f, 2.6f), Segment(p, 5f, 7f, 19f, 7f, 2.6f)));
                 default:
                     return float.MaxValue;
             }

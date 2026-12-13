@@ -53,8 +53,9 @@ namespace Companion.Capture
     /// id, with a session.json that says which. They are sent again oldest first (by index), and the server takes a
     /// session's keyframes in any order. Nothing is held in memory, so the queue is the same after a pause or a relaunch.
     ///
-    /// The queue is bounded by MaxFrames and MaxBytes across all sessions. A keyframe that would go over them is refused,
-    /// and the caller drops it. A keyframe's meta is written last, through a temporary name, so a keyframe cut off while
+    /// The queue is bounded by MaxFrames and MaxBytes across all sessions, except that the frames of a server set aside
+    /// (SetAside) take none of another server's room. A keyframe that would go over them is refused, and the caller drops
+    /// it. A keyframe's meta is written last, through a temporary name, so a keyframe cut off while
     /// it was being written is never listed: its stray files are deleted when the session is next listed.
     ///
     /// Engine-free: ScanCapture keeps it under Application.persistentDataPath, in a folder excluded from iCloud backup on
@@ -64,9 +65,10 @@ namespace Companion.Capture
         /// The queue's folder under the app's data folder.
         public const string FolderName = "scan-queue";
         /// The most keyframes kept, across sessions: about half an hour of a walk with the server out of reach. A capture
-        /// pauses UploadPolicy.FailurePauseSeconds after each failed keyframe.
+        /// pauses UploadPolicy.FailurePauseSeconds after each failed keyframe. A server set aside (SetAside) takes none of
+        /// another's room, so the queue holds more than this while one is.
         public const int DefaultMaxFrames = 300;
-        /// The most bytes kept, across sessions. A keyframe is 100 to 400 KB.
+        /// The most bytes kept, across sessions, a server set aside apart as above. A keyframe is 100 to 400 KB.
         public const long DefaultMaxBytes = 128L * 1024 * 1024;
 
         private const string SessionFile = "session.json";
@@ -97,12 +99,19 @@ namespace Companion.Capture
         public int MaxFrames { get; }
         public long MaxBytes { get; }
 
-        /// Whether a keyframe whose upload failed with <paramref name="status"/> is kept to be sent again: no answer (the
-        /// device offline, the server out of reach, an upload cut off), an answer that means "later" (a 5xx, 408 or 429:
-        /// UploadPolicy.IsRetryable), and a sign-in the server asks for (401, 403), which the person can give. Any other
-        /// answer refuses the keyframe itself (404: the session is gone; 413: too large), and sending it again would only
-        /// repeat that.
-        public static bool Keeps(long status) => status == 401 || status == 403 || UploadPolicy.IsRetryable(status);
+        /// Says of a server's address that its kept keyframes wait for more than the next send, as those of a server the
+        /// person withdrew from do (ScanCapture.SendingAllowed): they do not count against another server's room. Null:
+        /// every server's count.
+        public Func<string, bool> SetAside { get; set; }
+
+        /// Whether a keyframe whose upload failed with <paramref name="status"/> and <paramref name="body"/> is kept to be
+        /// sent again: after no answer (the device offline, the server out of reach, an upload cut off), an answer that means
+        /// "later" (a 5xx, 408 or 429), a sign-in the server asks for (401, 403), which the person can give, and any answer
+        /// that is not the Scan server's own, since something else at its address says nothing of the keyframe. Only the
+        /// server's own refusal of the keyframe itself drops it (ScanServer.RefusesUpload: the session is gone, or it is too
+        /// large), as sending it again would only repeat that. Another's "too large" is looked into first
+        /// (ScanServer.TooLarge).
+        public static bool Keeps(long status, string body) => !ScanServer.RefusesUpload(status, body);
 
         /// Keeps keyframe <paramref name="index"/> of <paramref name="sessionId"/> on <paramref name="server"/>, in place of
         /// one kept before with that index. False, with <paramref name="why"/>, when the queue is full or the device could
@@ -128,6 +137,7 @@ namespace Companion.Capture
             long total = 0;
             foreach (QueuedSession session in Sessions())
             {
+                if (session.Server != server && SetAside != null && SetAside(session.Server)) continue;
                 foreach (QueuedKeyframe kept in Keyframes(session.Server, session.SessionId))
                 {
                     if (kept.Server == server && kept.SessionId == sessionId && kept.Index == index) continue; // replaced

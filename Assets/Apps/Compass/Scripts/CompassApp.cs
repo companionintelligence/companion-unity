@@ -48,7 +48,7 @@ namespace Companion.Apps.Compass
         /// </summary>
         internal static IHttpTransport PortalTransportForTests;
 
-        /// <summary>Tests only: the Portal sign-in's settings store (null: core's, the Keychain on an iPhone and PlayerPrefs elsewhere) and clocks.</summary>
+        /// <summary>Tests only: the Portal sign-in's settings store (null: core's, the Keychain on an iPhone, the Android Keystore on Android and PlayerPrefs elsewhere) and clocks.</summary>
         internal static ISettingsStore PortalSettingsForTests;
         internal static Func<long> PortalClockForTests;
 
@@ -158,6 +158,9 @@ namespace Companion.Apps.Compass
             _feed.Changed += () => Debug.Log("[Compass] Places refreshed: " + _feed.Describe() + "; " + _labels.Count + " labels.");
 
             _ui = CompassUi.Create(traits.Display, _rig.Camera);
+            // On a headset the left menu button and palm-up pinch put the panel away and bring it back, as its minimise
+            // button and Menu chip do anywhere.
+            if (_isHeadset) MenuToggle.Attach(gameObject, _ui, _rig);
             _media = new CompassMedia();
             _viewer = new PhotoViewer(_ui);
             // The ground under the viewer: a headset's tracked floor, a phone's lowest AR plane, else eye height.
@@ -274,6 +277,8 @@ namespace Companion.Apps.Compass
         private void OnDestroy()
         {
             foreach (XRInputSubsystem s in _inputSubsystems) s.trackingOriginUpdated -= OnRecentred;
+            // The copy of the addresses the Portal's was resolved from (WithPublicPortal), never the asset itself.
+            if (_portalEndpoints != null) Destroy(_portalEndpoints);
         }
 
         /// <summary>
@@ -302,11 +307,14 @@ namespace Companion.Apps.Compass
 
         /// <summary>
         /// The CI Portal's address: the one given at launch (<c>portalUrl</c>), else core's order for a service (PlayerPrefs,
-        /// where Settings keeps a typed one, the environment, the build's file, the asset), each through the transport policy.
+        /// where Settings keeps a typed one, the environment, the build's file, the asset), each through the transport policy,
+        /// and the public Portal (<see cref="CompassPortal.PublicAddress"/>) when none of them names one.
         /// </summary>
         private IEnumerator UsePortalOf(ServiceEndpoints endpoints, string launchUrl)
         {
-            ServiceEndpoints asset = endpoints != null ? endpoints : ServiceEndpoints.CreateEmpty();
+            ServiceEndpoints asset = WithPublicPortal(endpoints);
+            // Kept before anything is waited for, so an address typed or cleared later falls back the same way after a launch one.
+            _portalEndpoints = asset;
             if (!string.IsNullOrEmpty(launchUrl))
             {
                 _portal.SetAddress(CleartextPolicy.Evaluate(launchUrl, CleartextPolicy.IsDevelopmentBuild, asset.devCleartextHosts, LaunchOptions.FromLaunch));
@@ -318,12 +326,29 @@ namespace Companion.Apps.Compass
                 addresses = found;
                 if (problem != null) Debug.LogWarning("[Compass] " + problem);
             });
-            _portalEndpoints = addresses != null && addresses.Count > 0 ? asset.WithBuildValues(addresses) : asset;
+            if (addresses != null && addresses.Count > 0)
+            {
+                _portalEndpoints = asset.WithBuildValues(addresses);
+                Destroy(asset);
+            }
             _portal.SetAddress(_portalEndpoints.Resolve(CompanionService.Portal));
         }
 
         // The service addresses the Portal's was resolved from (with the build's), for an address typed or cleared later.
         private ServiceEndpoints _portalEndpoints;
+
+        /// <summary>
+        /// A copy of the app's service addresses whose Portal is the public one when the asset names none. PlayerPrefs, the
+        /// environment and the build's file still come before it (core's order), and the asset itself is not changed.
+        /// </summary>
+        internal static ServiceEndpoints WithPublicPortal(ServiceEndpoints endpoints)
+        {
+            ServiceEndpoints copy = endpoints != null ? Instantiate(endpoints) : ServiceEndpoints.CreateEmpty();
+            copy.name = (endpoints != null ? endpoints.name : "ServiceEndpoints") + " (with the public Portal)";
+            if (string.IsNullOrWhiteSpace(copy.AssetValue(CompanionService.Portal)))
+                copy.SetAssetValue(CompanionService.Portal, CompassPortal.PublicAddress);
+            return copy;
+        }
 
         /// <summary>
         /// Which credentials the Memory connection uses: the Portal sign-in's Memory when it has found one, otherwise the
@@ -593,7 +618,10 @@ namespace Companion.Apps.Compass
 
         private void OnLabelClicked(PlaceLabel label)
         {
-            if (_mode == Mode.PickPlace || _mode == Mode.AimPlace || _mode == Mode.Home) StartAimAtPlace(label.Place);
+            if (_mode != Mode.PickPlace && _mode != Mode.AimPlace && _mode != Mode.Home) return;
+            // What a press shows is on the panel: a minimised one comes back for it.
+            _ui.Minimised = false;
+            StartAimAtPlace(label.Place);
         }
 
         // ---- Screens ---------------------------------------------------------------------------------------------
@@ -817,7 +845,8 @@ namespace Companion.Apps.Compass
 
         /// <summary>
         /// Keeps a typed Portal address in the settings store (as core's <c>Companion.Url.Portal</c>) and signs in there. A
-        /// blank one clears it; one the transport policy refuses is shown with why.
+        /// blank one clears it, back to the build's address or the public Portal; one the transport policy refuses is shown
+        /// with why.
         /// </summary>
         private void OnTypedPortalAddress(string text)
         {
@@ -825,10 +854,8 @@ namespace Companion.Apps.Compass
             if (typed == "https://") typed = string.Empty;
             if (typed.Length > 0 && !typed.Contains("://")) typed = "https://" + typed;
             ConfigOverrides.SetOverride(ServiceEndpoints.PrefsKey(CompanionService.Portal), typed.Length > 0 ? typed : null);
-            ServiceEndpoints endpoints = _portalEndpoints != null ? _portalEndpoints : settings != null && settings.endpoints != null
-                ? settings.endpoints
-                : ServiceEndpoints.CreateEmpty();
-            _portal.SetAddress(endpoints.Resolve(CompanionService.Portal));
+            if (_portalEndpoints == null) _portalEndpoints = WithPublicPortal(settings != null ? settings.endpoints : null);
+            _portal.SetAddress(_portalEndpoints.Resolve(CompanionService.Portal));
             if (_mode == Mode.Account) _accountPage.Open();
         }
 

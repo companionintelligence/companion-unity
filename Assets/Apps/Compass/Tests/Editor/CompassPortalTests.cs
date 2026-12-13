@@ -21,8 +21,9 @@ namespace Companion.Apps.Compass.Tests
     /// <summary>
     /// Compass's Companion Account against an in-memory CI Portal (core's <see cref="FakePortal"/>, with the person's list of
     /// Memories) and an in-memory Memory gateway that reads a Portal token as Memory's <c>history</c> scope does: the token on
-    /// Memory calls and its one renewal, the Memory found from the token's audience, the pins from search when the scope
-    /// refuses <c>mapPins</c>, the place feed across a change of credentials, and the account page's buttons. Nothing is sent
+    /// Memory calls and its one renewal, the Memory found from the token's audience, the pins from search where an older
+    /// Memory's scope refuses <c>mapPins</c> and from <c>mapPins</c> where a newer one's reads it, the kinds of event refused
+    /// and read likewise, the place feed across a change of credentials, and the account page's buttons. Nothing is sent
     /// anywhere, and every reply arrives at once.
     /// </summary>
     public class CompassPortalTests
@@ -353,10 +354,10 @@ namespace Companion.Apps.Compass.Tests
             Assert.AreEqual("https://other-portal.example.org", portal.Origin);
         }
 
-        // ── The pins when Memory's history scope refuses mapPins ─────────────────────────────────────────────────────
+        // ── The pins and the kinds: an older Memory refuses them to a Portal sign-in, a newer one reads them ─────────
 
         [Test]
-        public void UnderTheHistoryScope_ThePlacesStay_AndThePinsComeFromSearch()
+        public void UnderAnOlderHistoryScope_ThePlacesStay_AndThePinsComeFromSearch()
         {
             MemoryConnection memory = Signed(new Tokens { Current = "token-1" });
             _memoryServer.AcceptsToken = token => token == "token-1";
@@ -379,6 +380,48 @@ namespace Companion.Apps.Compass.Tests
             MemoriesResult pins = Done(memory.PinsAsync(Here.LatitudeDeg, Here.LongitudeDeg, 1000, null, null, null));
             Assert.IsTrue(pins.Ok, pins.Error);
             Assert.AreEqual(new[] { "CompanionCompassPinsSearch" }, Operations(), "remembered: mapPins is not asked again");
+        }
+
+        [Test]
+        public void UnderANewerHistoryScope_ThePinsComeFromMapPins_WithTheSignIn()
+        {
+            MemoryConnection memory = Signed(new Tokens { Current = "token-1" });
+            _memoryServer.AcceptsToken = token => token == "token-1";
+            _memoryServer.PinsAndKindsInHistoryScope = true;
+
+            MemoriesResult all = Done(memory.MemoriesAsync(Here.LatitudeDeg, Here.LongitudeDeg, 1000, null));
+
+            Assert.IsTrue(all.Ok, all.Error);
+            Assert.IsFalse(memory.PinsBySearch);
+            Assert.AreEqual(new[] { "CompanionCompassPlaces", "CompanionCompassPins" }, Operations());
+            CollectionAssert.AreEquivalent(new[] { "ciserver_place_p1", "ciserver_event_e1", "ciserver_event_e2" }, all.Places.Select(p => p.Id).ToArray());
+            Assert.AreEqual(2, all.TotalPins);
+            Assert.AreEqual("Bearer token-1", _memoryServer.Calls[1].Authorization);
+            Assert.AreEqual("connected", memory.Status);
+
+            _memoryServer.Calls.Clear();
+            MemoriesResult pins = Done(memory.PinsAsync(Here.LatitudeDeg, Here.LongitudeDeg, 1000, null, null, null));
+            Assert.IsTrue(pins.Ok, pins.Error);
+            Assert.AreEqual(new[] { "CompanionCompassPins" }, Operations(), "still from mapPins");
+        }
+
+        [Test]
+        public void TheKinds_AnOlderHistoryScopeRefusesThem_ANewerOneReadsThem()
+        {
+            MemoryConnection memory = Signed(new Tokens { Current = "token-1" });
+            _memoryServer.AcceptsToken = token => token == "token-1";
+
+            MemoryAnswer<List<string>> older = Done(memory.EventTypesAsync());
+            Assert.IsFalse(older.HasValue);
+            Assert.IsTrue(older.IsForbidden, older.Error);
+
+            _memoryServer.PinsAndKindsInHistoryScope = true;
+            MemoryAnswer<List<string>> newer = Done(memory.EventTypesAsync());
+            Assert.IsTrue(newer.HasValue, newer.Error);
+            CollectionAssert.AreEquivalent(new[] { "photo", "visited" }, newer.Value);
+
+            Assert.AreEqual(new[] { "CompanionCompassEventTypes", "CompanionCompassEventTypes" }, Operations());
+            Assert.IsTrue(_memoryServer.Calls.All(c => c.Authorization == "Bearer token-1"));
         }
 
         [Test]
@@ -429,6 +472,22 @@ namespace Companion.Apps.Compass.Tests
         }
 
         [Test]
+        public void AMemoryNoRequestReaches_IsNamedInTheFeed()
+        {
+            // As on the Quest on 2026-12-05: the CI Portal listed a Private VPN Memory under a public name with no DNS record.
+            MemoryConnection memory = Signed(new Tokens { Current = "token-1" });
+            _memoryServer.AcceptsToken = token => token == "token-1";
+            var noSuchHost = new HttpReply { Status = 0, Error = "Cannot resolve destination host" };
+            foreach (string operation in new[] { "CompanionCompassPlaces", "CompanionCompassPins", "CompanionCompassPinsSearch" })
+                _memoryServer.Override[operation] = noSuchHost;
+            var feed = new PlaceFeed { UseWikipedia = false, UseOverpass = false, RadiusM = 1000, Memory = memory };
+
+            Done(feed.RefreshAsync(Here));
+
+            Assert.AreEqual("Memories failed (CI-Server at memory.example.org: Cannot resolve destination host)", feed.DescribeShort());
+        }
+
+        [Test]
         public void OtherCredentials_DoNotShowWhatTheSignInRead()
         {
             MemoryConnection memory = Signed(new Tokens { Current = "token-1" });
@@ -468,9 +527,11 @@ namespace Companion.Apps.Compass.Tests
 
             Assert.AreEqual(PortalAccountPage.Title, screen.Title);
             Assert.AreEqual(new[] { "Portal address", "Back" }, Labels(screen));
-            StringAssert.StartsWith("No CI Portal address is set.", screen.Body);
-            StringAssert.Contains("portalUrl", screen.Body);
+            StringAssert.StartsWith("No CI Portal address is set.\n", screen.Body);
+            StringAssert.Contains("Press Portal address to type one, such as hub.ci.computer.", screen.Body);
+            StringAssert.DoesNotContain("portalUrl", screen.Body, "a launch argument is for developers, not on the page");
             Assert.IsNull(screen.Picture);
+            Assert.IsNull(screen.Lead);
             Assert.AreEqual(0, _portalServer.Requests.Count, "nothing is sent");
             Press(screen, "Portal address");
             Assert.AreEqual(1, typed);
@@ -491,9 +552,11 @@ namespace Companion.Apps.Compass.Tests
 
             Assert.AreEqual(PortalAccountPage.Title, screen.Title);
             Assert.AreEqual(new[] { "New code", "Open link", "Cancel" }, Labels(screen));
-            StringAssert.Contains("WDJB-MJHT", screen.Body);
-            StringAssert.Contains("\nportal.example.org/device\n", screen.Body, "the address as it is typed, on a line of its own");
-            StringAssert.Contains("Pick your Memory", screen.Body);
+            Assert.AreEqual("WDJB-MJHT", screen.Lead, "the code, grouped, in large type above the text");
+            StringAssert.DoesNotContain("WDJB-MJHT", screen.Body, "said once");
+            StringAssert.StartsWith("On your phone or computer, open\nportal.example.org/device\nand enter the code above.\nIt expires in ", screen.Body,
+                "the address as it is typed, on a line of its own");
+            StringAssert.Contains("which Memory to read", screen.Body);
             StringAssert.DoesNotContain("CI Portal:", screen.Body, "the address above is the Portal's");
             StringAssert.DoesNotContain("Purpose.", screen.Body);
             Assert.IsNotNull(screen.Picture, "the QR code of the address with the code in it");
@@ -516,6 +579,7 @@ namespace Companion.Apps.Compass.Tests
             StringAssert.DoesNotContain("Purpose.", screen.Body, "the Memory line says what the sign-in reads");
             Assert.IsNull(screen.Picture, "the code's QR goes once signed in");
             Assert.IsNull(screen.Caption);
+            Assert.IsNull(screen.Lead, "and so does the code");
             foreach (string secret in _portalServer.Secrets) StringAssert.DoesNotContain(secret, screen.Body);
 
             Press(screen, "Sign out");
@@ -530,7 +594,7 @@ namespace Companion.Apps.Compass.Tests
             Assert.AreEqual(shown, PortalAccountPage.AsTyped(address));
 
         [Test]
-        public void ThePage_OnAHeadset_HasNoOpenLink()
+        public void ThePage_OnAHeadset_LeadsWithTheCode_WithNoQrCodeOrOpenLink()
         {
             CompassPortal portal = MakePortal();
             PortalAccountPage page = Page(portal, false);
@@ -540,6 +604,54 @@ namespace Companion.Apps.Compass.Tests
 
             Assert.AreEqual(new[] { "New code", "Cancel" }, Labels(screen));
             StringAssert.DoesNotContain("Open link", screen.Body);
+            Assert.AreEqual("WDJB-MJHT", screen.Lead);
+            Assert.IsNull(page.Qr, "no phone's camera sees inside a headset");
+            Assert.IsNull(screen.Picture);
+            Assert.IsFalse(screen.PictureLarge, "no room kept for one");
+            Assert.IsNull(screen.Caption, "no line asking to scan it");
+            StringAssert.Contains("\nportal.example.org/device\n", screen.Body, "the address to type");
+        }
+
+        [Test]
+        public void ThePage_WithAnAddressItCantUse_SaysWhy()
+        {
+            CompassPortal portal = MakePortal("http://portal.example.org");
+            PortalAccountPage page = Page(portal, false);
+
+            CompassUi.Screen screen = page.Build();
+
+            Assert.AreEqual(new[] { "Portal address", "Back" }, Labels(screen));
+            Assert.IsNotEmpty(portal.Address.Message);
+            StringAssert.StartsWith("The CI Portal address can't be used.\n" + portal.Address.Message + "\n", screen.Body);
+            StringAssert.EndsWith("Press Portal address to type one, such as hub.ci.computer.", screen.Body,
+                "why, rather than what signing in is for: both ran past the panel");
+            Assert.IsNull(screen.Lead);
+            Assert.AreEqual(0, _portalServer.Requests.Count, "nothing is sent");
+        }
+
+        [Test]
+        public void ThePublicPortal_IsTheAddress_WhenTheAppsOwnNamesNone()
+        {
+            ServiceEndpoints none = CompassApp.WithPublicPortal(null);
+            ServiceEndpoints asset = ServiceEndpoints.CreateEmpty();
+            asset.devCleartextHosts.Add("192.168.1.20");
+            ServiceEndpoints blank = CompassApp.WithPublicPortal(asset);
+            ServiceEndpoints named = ServiceEndpoints.CreateEmpty();
+            named.SetAssetValue(CompanionService.Portal, "https://portal.example.org");
+            ServiceEndpoints kept = CompassApp.WithPublicPortal(named);
+            try
+            {
+                Assert.AreEqual(CompassPortal.PublicAddress, none.AssetValue(CompanionService.Portal));
+                Assert.AreEqual(CompassPortal.PublicAddress, blank.AssetValue(CompanionService.Portal));
+                Assert.AreEqual(new[] { "192.168.1.20" }, blank.devCleartextHosts.ToArray(), "the rest of the asset comes along");
+                Assert.AreEqual(string.Empty, asset.AssetValue(CompanionService.Portal), "the asset itself is not changed");
+                Assert.AreEqual("https://portal.example.org", kept.AssetValue(CompanionService.Portal), "an app's own Portal wins");
+                Assert.AreEqual("https://hub.ci.computer", CompassPortal.PublicAddress, "core's CompanionAccount uses this one too");
+            }
+            finally
+            {
+                foreach (ServiceEndpoints each in new[] { none, asset, blank, named, kept }) UnityEngine.Object.DestroyImmediate(each);
+            }
         }
 
         [Test]
@@ -618,9 +730,10 @@ namespace Companion.Apps.Compass.Tests
 
         /// <summary>
         /// Companion Memory behind its gateway, for <see cref="GeoWeb.TransportForTests"/>: GraphQL at <c>/graphql</c> and
-        /// <c>/api/graphql</c>; a key reads everything, a Portal token reads as the <c>history</c> scope does (mapPins and
-        /// eventTypes FORBIDDEN), a refused one gets UNAUTHENTICATED (in a 200, as Memory answers, or a 401); <c>/static</c>
-        /// refuses any request with credentials.
+        /// <c>/api/graphql</c>; a key reads everything, a Portal token reads as the <c>history</c> scope does (by default as in
+        /// v2026.12.5 and earlier, mapPins and eventTypes FORBIDDEN; with <see cref="PinsAndKindsInHistoryScope"/> as with
+        /// Companion-Memory #3757, both read), a refused one gets UNAUTHENTICATED (in a 200, as Memory answers, or a 401);
+        /// <c>/static</c> refuses any request with credentials.
         /// </summary>
         private sealed class GatewayMemory : IHttpTransport
         {
@@ -641,7 +754,10 @@ namespace Companion.Apps.Compass.Tests
             public Func<string, bool> AcceptsToken = _ => false;
             public string AcceptedKey;
             public long RefusalStatus = 200;
-            public readonly HashSet<string> OutsideTheHistoryScope = new HashSet<string> { "CompanionCompassPins", "CompanionCompassEventTypes" };
+            /// <summary>A Memory with Companion-Memory #3757: its history scope reads mapPins and eventTypes.</summary>
+            public bool PinsAndKindsInHistoryScope;
+            /// <summary>What an older Memory's history scope refuses a Portal token (v2026.12.5 and earlier).</summary>
+            public readonly HashSet<string> OutsideAnOlderHistoryScope = new HashSet<string> { "CompanionCompassPins", "CompanionCompassEventTypes" };
             /// <summary>Answers by operation, given before any other.</summary>
             public readonly Dictionary<string, HttpReply> Override = new Dictionary<string, HttpReply>();
 
@@ -685,10 +801,12 @@ namespace Companion.Apps.Compass.Tests
                     return FakePortal.Json(401, Unauthenticated);
                 }
                 if (Override.TryGetValue(call.Operation ?? string.Empty, out HttpReply given)) return given;
-                if (history && OutsideTheHistoryScope.Contains(call.Operation ?? string.Empty))
+                if (history && !PinsAndKindsInHistoryScope && OutsideAnOlderHistoryScope.Contains(call.Operation ?? string.Empty))
                     return FakePortal.Json(200, "{\"errors\":[{\"message\":\"This sign-in can only read history, places and photos\",\"extensions\":{\"code\":\"FORBIDDEN\"}}],\"data\":null}");
                 switch (call.Operation)
                 {
+                    case "CompanionCompassEventTypes":
+                        return FakePortal.Json(200, "{\"data\":{\"eventTypes\":[\"visited\",\"photo\"]}}");
                     case "CompanionCompassPlaces":
                         return FakePortal.Json(200, "{\"data\":{\"places\":[{\"distanceMeters\":10,\"place\":{\"id\":\"p1\",\"name\":\"Home\",\"latitude\":37.8047,\"longitude\":-122.443,\"placeKind\":\"home\"}}]}}");
                     case "CompanionCompassPins":

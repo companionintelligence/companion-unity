@@ -50,7 +50,7 @@ namespace Companion.Apps.Scan
         public ServiceEndpoints endpoints;
         [Tooltip("In the Editor, send generated frames: the Editor has no AR camera.")]
         public bool placeholderFramesInEditor = true;
-        [Tooltip("Draw the planes the XR runtime finds (never on see-through glasses, where they would cover the room).")]
+        [Tooltip("Draw the planes the XR runtime finds: a faint fill, and on see-through glasses small dots, where a fill would cover the room.")]
         public bool showPlanes = true;
         [Tooltip("Draw Space Setup's room mesh as a faint surface.")]
         public bool showRoomMesh;
@@ -78,9 +78,19 @@ namespace Companion.Apps.Scan
 
         private static IHttpTransport s_portalTransport;
 
-        /// The hand panel, in millimetres: about 31 by 27 degrees at 55 cm, where it is read now that it sits 10 cm beyond
-        /// the hand (it was 260 by 215 at 45 cm: the same angular size, grown with the distance).
+        /// The hand panel, in millimetres: about 31 by 27 degrees at 55 cm, where it was read while it sat 8 cm beyond the hand
+        /// (before that it was 260 by 215 at 45 cm: the same angular size, grown with the distance). PanelOutward since
+        /// brought it nearer, and it kept this size.
         public static readonly Vector2 HandPanelSize = new Vector2(300f, 260f);
+
+        /// Metres between the grip and the hand panel's lower edge on headsets. Core's anchor puts it 7 cm up; the owner
+        /// found that "too high" and asked for it closer to the hand (2026-12-05), so Scan sets 2 cm, as Scan for Quest does.
+        public const float PanelLift = 0.02f;
+        /// Metres the hand panel's centre sits beyond the hand, away from the head. Core's default is 8 cm, from the
+        /// owner's 2026-11-29 "10 cm farther from my body"; on 2026-12-05 the owner chose 3 cm, as Scan for Quest uses, to
+        /// bring the panel closer to the hand. It now sits about 5 cm nearer the eyes, so it reads a little larger.
+        public const float PanelOutward = 0.03f;
+
         /// The desktop panel, in millimetres, read from about 80 cm. Phones had it too, until it was seen to cover most of
         /// the camera view (about 58 by 52 degrees at 80 cm; in portrait wider than the view): they dock to the screen now.
         public static readonly Vector2 WidePanelSize = new Vector2(900f, 780f);
@@ -287,9 +297,16 @@ namespace Companion.Apps.Scan
         private bool _confirmDelete;
         /// While Withdraw is armed by a first press (OnWithdraw), the time by which the second must come; -1 when it is not.
         private float _withdrawArmedUntil = -1f;
-        /// Tag changes were made while the scan was being sent again: they follow it (SendTagChanges).
-        private bool _resendAfterSave;
+        /// Withdraw was armed while a new scan was still starting, when it cancels only that start (ArmWithdraw, Refresh).
+        private bool _withdrawArmedWhileStarting;
+        /// When tag changes were last made while the scan was being sent again (UTC): they follow it (SendTagChanges). Null
+        /// when none wait for that.
+        private DateTime? _resendAfterSave;
         private string _notice = "";
+        /// The notice that tag changes are kept on this device (SendTagChanges), while something holds them (FollowKeptChanges).
+        private string _keptNotice;
+        /// The notice that changes made while the scan is being sent again follow it (SendTagChanges), until it has ended.
+        private const string AfterSaveNotice = "your changes will be sent when the scan has finished saving";
         private TouchScreenKeyboard _keyboard;
         private Action<string> _keyboardDone;
         private bool _keyboardAllowsEmpty;
@@ -382,6 +399,11 @@ namespace Companion.Apps.Scan
             _capture = gameObject.AddComponent<ScanCapture>();
             _capture.placeholderFrames = Application.isEditor && placeholderFramesInEditor;
             ScanServerClient client = NewScanClient();
+            // What waits on the device for a server the person withdrew from stays there until scanning is allowed for it again.
+            _capture.SendingAllowed = server => !ScanConsent.IsHeld(server);
+            // The pinner reads the models earlier runs left: set before Configure, whose retry pass then sends them.
+            _pinner = gameObject.AddComponent<DetectionPinner>();
+            _capture.Models = _pinner;
             _capture.Configure(_profile, client, _rig.Camera != null ? _rig.Camera.transform : null, _rig.CameraManager);
             _capture.AlsoAsk = RoomToAskAtStart;
             _capture.PermissionsAnswered += OnStartPermissions;
@@ -392,7 +414,6 @@ namespace Companion.Apps.Scan
 
             _scene = gameObject.AddComponent<SceneGraphRecorder>();
             _scene.Changed += RefreshSoon;
-            _pinner = gameObject.AddComponent<DetectionPinner>();
             _pinner.Configure(_capture, new InferClient(client), NewDetectionClient(), null, null, _scene, _rig.Camera, UiTheme.For(_traits.Display));
             _pinner.detect = _profile.UploadsKeyframes || _capture.placeholderFrames;
             _pinner.ReportedPermissions = _profile.Permissions.Concat(_profile.ScenePermissions).ToArray();
@@ -406,6 +427,7 @@ namespace Companion.Apps.Scan
 
             BuildPanel();
             _feedback = new ScanFeedback(_rig, this);
+            _capture.Changed += NoteRecording;
             _capture.Changed += Refresh;
             Refresh();
             StartCoroutine(WatchServerHealth());
@@ -531,7 +553,7 @@ namespace Companion.Apps.Scan
                 if (_planes == null)
                 {
                     _planes = origin.AddComponent<ARPlaneManager>();
-                    _planes.planePrefab = PlanePrefab(showPlanes && _traits.Display != DisplayKind.OpticalSeeThrough);
+                    _planes.planePrefab = PlanePrefab(PlaneLookFor(showPlanes, _traits.Display));
                 }
                 _raycasts = origin.GetComponent<ARRaycastManager>();
                 if (_raycasts == null) _raycasts = origin.AddComponent<ARRaycastManager>();
@@ -567,7 +589,7 @@ namespace Companion.Apps.Scan
         /// a prompt may be, ScanCapture.WithPromptPlace).
         internal const string RoomRefusedNotice =
             "no access to the room's layout: walls, furniture and the room mesh stay empty " +
-            "(allow spatial data for Companion Scan in the headset's settings, then come back)";
+            "(allow spatial data for Scan Unity in the headset's settings, then come back)";
         internal const string RoomUnansweredNotice =
             "the room layout permission was not answered, so walls and furniture stay empty for now: Start scan asks again";
 
@@ -662,7 +684,14 @@ namespace Companion.Apps.Scan
                                        handheld ? PanelStyle.Handheld : PanelStyle.Wide);
             _panel.transform.SetParent(transform, false);
             _panel.distance = _traits.IsHeadset ? 1.2f : 0.8f;
-            if (handheld) _anchor = HandPanelAnchor.Attach(_panel, _rig, PanelHand.Left, shown: true);
+            if (handheld)
+            {
+                _anchor = HandPanelAnchor.Attach(_panel, _rig, PanelHand.Left, shown: true);
+                // Scan's own placement, closer to the hand than core's default (see PanelLift and PanelOutward). The anchor
+                // reads both every frame, so the panel settles there within its follow time.
+                _anchor.lift = PanelLift;
+                _anchor.outward = PanelOutward;
+            }
             // Moving or hiding the hand panel is something else than the second press: an armed Withdraw is put back. While
             // the ray moves a tag (G21), a grip (or the hand's menu gesture) cancels the move: the tag stays where it was.
             if (_anchor != null) _anchor.Toggled += (hand, shown) =>
@@ -681,7 +710,7 @@ namespace Companion.Apps.Scan
             _stop = Add(Mode.Main, "Stop", "Stop scan", UiIcon.Stop, ButtonTone.Danger, theme, 0, 0, 3, OnStop);
             _addTag = Add(Mode.Main, "AddTag", "Add tag", UiIcon.TagAdd, ButtonTone.Normal, theme, 0, 1, 3, OnAddTag);
             _detect = Add(Mode.Main, "Detect", "Detect: on", UiIcon.Detect, ButtonTone.Normal, theme, 0, 2, 3, ToggleDetect);
-            // Settings and Withdraw at the row's two ends (they were side by side until 2026-12-05, GAP-01).
+            // Settings and Withdraw at the row's two ends.
             Add(Mode.Main, "Settings", "Settings", UiIcon.Settings, ButtonTone.Normal, theme, 1, 0, 3, () => Show(Mode.Settings));
             _spaceSetup = Add(Mode.Main, "SpaceSetup", "Space Setup", UiIcon.Room, ButtonTone.Normal, theme, 1, 1, 3, OnSpaceSetup);
             _withdraw = Add(Mode.Main, "Withdraw", "Withdraw", UiIcon.Withdraw, ButtonTone.Caution, theme, 1, 2, 3, OnWithdraw);
@@ -827,8 +856,9 @@ namespace Companion.Apps.Scan
             AddHelpPage(theme);
             AddPlacePage(theme);
             Add(Mode.Placing, "Cancel", "Cancel", UiIcon.Close, ButtonTone.Normal, theme, 0, 0, 3, () => Show(Mode.Main));
-            // The capture's start-up summary goes to the log; the dock's messages are what happens from here on.
-            _dock.Seed(_capture.Status);
+            // The capture's start-up summary goes to the log. Its launch may have said more by now, of scans that waited on the
+            // device: that is a message.
+            _dock.Seed(_profile.Summary);
             Show(Mode.Main);
         }
 
@@ -836,7 +866,10 @@ namespace Companion.Apps.Scan
         {
             Add(Mode.Consent, "Allow", ScanConsent.Allow, UiIcon.Check, ButtonTone.Primary, theme, 0, 0, 2, () =>
             {
-                ScanConsent.Grant(_capture.ServerAddress);
+                string server = _capture.ServerAddress;
+                // What was held has its time to go up from now, however long it was held.
+                if (ScanConsent.IsHeld(server)) _capture.SendingResumes(server);
+                ScanConsent.Grant(server);
                 Show(Mode.Main);
                 BeginScan();
             });
@@ -943,6 +976,7 @@ namespace Companion.Apps.Scan
         {
             // Another page (or the same one anew) is something else than Withdraw's second press.
             DisarmWithdraw();
+            if (IsTagPage(mode) && !IsTagPage(_mode)) _editsBeforeTagPage = _pinner.EditCount;
             Mode was = _mode;
             _mode = mode;
             if (mode != Mode.Tag) _confirmDelete = false;
@@ -979,14 +1013,15 @@ namespace Companion.Apps.Scan
                 bool page = mode != Mode.Main;
                 _panel.SetCardVisible(page);
                 _dock.SetVisible(!page);
-                // A short landscape screen: a long page's text gets a little smaller rather than lose its last lines. Only
-                // there: best fit keeps the full size whenever the page holds the text. The consent page needs it on a
-                // phone held sideways, where its words at 15 sp may not fit, and the line cut off would be the server
-                // they ask about. It never goes under MinBodySizeOnScreen (G5 of the Scan parity review, 2026-12-04).
-                _panel.Body.resizeTextForBestFit = true;
-                _panel.Body.resizeTextMaxSize = _panel.Body.fontSize;
-                _panel.Body.resizeTextMinSize = Mathf.Min(_panel.Body.fontSize, MinBodySizeOnScreen);
             }
+            // A short landscape screen, or a hand panel's Settings with much to say: a long page's text gets a little smaller
+            // rather than lose its last lines. Best fit keeps the full size whenever the page holds the text. The consent page
+            // needs it on a phone held sideways, where the line cut off would be the server it asks about; on a phone it never
+            // goes under MinBodySizeOnScreen (G5 of the Scan parity review, 2026-12-04).
+            _panel.Body.resizeTextForBestFit = _dock != null || mode == Mode.Settings;
+            _panel.Body.resizeTextMaxSize = _panel.Body.fontSize;
+            _panel.Body.resizeTextMinSize = _dock != null ? Mathf.Min(_panel.Body.fontSize, MinBodySizeOnScreen)
+                                                          : Mathf.Max(1, _panel.Body.fontSize - 3);
             _panel.SetTitleIcon(TitleIcon(mode));
             // The title stops short of the Help button where the page has one in the title band.
             if (_status != null) _status.KeepTitleClear(_helpInTitle.Contains(mode) ? _helpWidth + _layout.Gap : 0f);
@@ -997,8 +1032,8 @@ namespace Companion.Apps.Scan
         }
 
         /// The smallest a page's text gets on a phone's screen, where best fit may shrink it (a short landscape screen):
-        /// 12 sp, Material's smallest body size (Body small), three under the card's 15 sp. On headsets the text never
-        /// shrinks: it wraps at the panel's body size.
+        /// 12 sp, Material's smallest body size (Body small), three under the card's 15 sp. On headsets the text wraps at the
+        /// panel's body size, and only Settings on a hand panel may shrink, by three at most.
         internal const int MinBodySizeOnScreen = 12;
 
         /// The status rows show on headsets' main page, and on the phone's Status page (its main page is the dock).
@@ -1167,17 +1202,22 @@ namespace Companion.Apps.Scan
             " seconds to go on.";
 
         /// What an armed Withdraw says on a headset that sends nothing (PosesOnly: the PICO 4 Pro), where it deletes the
-        /// scan's recording kept on the headset (ScanCapture.WithdrawConsent), as Help says.
+        /// scan's recording kept on the headset (ScanCapture.WithdrawConsent).
         internal static readonly string WithdrawArmedKeptNotice =
             "Withdraw deletes this scan's recording on this headset. Press " + ConfirmWithdrawLabel + " within " +
             WithdrawConfirmSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture) + " seconds to go on.";
 
+        /// What an armed Withdraw says while a new scan is still starting, when it cancels only that start
+        /// (ScanCapture.WithdrawConsent) and the scan before it stays.
+        internal static readonly string WithdrawArmedStartNotice =
+            "Withdraw cancels this new scan before it starts; nothing already saved is deleted. Press " + ConfirmWithdrawLabel +
+            " within " + WithdrawConfirmSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture) + " seconds to go on.";
+
         /// <summary>
-        /// Withdraw deletes what this device sent for the scan, so it takes two presses (GAP-01, 2026-12-05; one press on the
-        /// headsets' main page deleted the scan until then). The first arms it: the danger fill, "Confirm withdraw", and a
-        /// notice that says what it does, for <see cref="WithdrawConfirmSeconds"/>. A second press within them withdraws.
-        /// Anything else puts it back (DisarmWithdraw): another button, another page, the hand panel moved or hidden, or the
-        /// time running out.
+        /// Withdraw deletes what this device sent for the scan, so it takes two presses. The first arms it: the danger fill,
+        /// "Confirm withdraw", and a notice that says what it does, for <see cref="WithdrawConfirmSeconds"/>. A second press
+        /// within them withdraws. Anything else puts it back (DisarmWithdraw): another button, another page, the hand panel
+        /// moved or hidden, or the time running out.
         /// <para>Once withdrawn, what the panel says next is the withdrawal's own (deleting, then deleted or why not), never an
         /// older notice: before 2026-12-01 a tag edit's notice stayed and hid the confirmation. It says deleted only once the
         /// server confirms it; until then Settings says the withdrawal is not confirmed yet.</para>
@@ -1191,7 +1231,18 @@ namespace Companion.Apps.Scan
             }
             DisarmWithdraw();
             _notice = "";
-            ScanConsent.Withdraw(_capture.ServerAddress);
+            if (_capture.CurrentPhase == ScanCapture.Phase.Preparing || _capture.CurrentPhase == ScanCapture.Phase.Opening)
+            {
+                // Only the new scan is called off: the next Start asks again, and an earlier scan's data still goes up,
+                // unless it was an Allow with no scan since that released it from an earlier Withdraw.
+                ScanConsent.WithdrawNewScan(_capture.ServerAddress);
+            }
+            else
+            {
+                // The scan being withdrawn may have gone to another server than the settings name now.
+                ScanConsent.Withdraw(_capture.ServerAddress);
+                ScanConsent.Hold(_capture.LastScanServer);
+            }
             _capture.WithdrawConsent();
             // A phone's Withdraw is on Settings, where nothing showed the withdrawal (phone emulator, 2026-12-01): back on
             // the main view the dock's chip and message say what happens.
@@ -1210,6 +1261,8 @@ namespace Companion.Apps.Scan
             _withdrawArmedUntil = Time.unscaledTime + WithdrawConfirmSeconds;
             ShowWithdrawArmed(true);
             _notice = PosesOnly ? WithdrawArmedKeptNotice : WithdrawArmedNotice;
+            _withdrawArmedWhileStarting = Phase == ScanCapture.Phase.Preparing || Phase == ScanCapture.Phase.Opening;
+            if (_withdrawArmedWhileStarting) _notice = WithdrawArmedStartNotice;
             Refresh();
         }
 
@@ -1221,6 +1274,8 @@ namespace Companion.Apps.Scan
             _withdrawArmedUntil = -1f;
             ShowWithdrawArmed(false);
             if (_notice == WithdrawArmedNotice || _notice == WithdrawArmedKeptNotice) _notice = "";
+            if (_notice == WithdrawArmedStartNotice) _notice = "";
+            _withdrawArmedWhileStarting = false;
             return true;
         }
 
@@ -1240,6 +1295,16 @@ namespace Companion.Apps.Scan
                 if (icon.Icon != null) icon.Icon.color = ink;
             }
             SetLabel(_withdraw, armed ? ConfirmWithdrawLabel : "Withdraw");
+        }
+
+        /// A Withdraw armed while a new scan was starting is put back when the start ends without a scan, so that its second
+        /// press cannot reach the scan before it. Once the new scan records, the notice says what a second press then does.
+        private void FollowArmedStart()
+        {
+            if (!_withdrawArmedWhileStarting || Phase == ScanCapture.Phase.Preparing || Phase == ScanCapture.Phase.Opening) return;
+            _withdrawArmedWhileStarting = false;
+            if (Phase == ScanCapture.Phase.Idle) DisarmWithdraw();
+            else if (_notice == WithdrawArmedStartNotice) _notice = PosesOnly ? WithdrawArmedKeptNotice : WithdrawArmedNotice;
         }
 
         /// Stop starts the upload, whose result ("finalized: …" or why not) is the next thing to say; an older notice (a
@@ -1381,24 +1446,72 @@ namespace Companion.Apps.Scan
 
         /// A tag changed after Stop is in the tablet's tag book and not yet in the uploaded scan: send the scan again, once
         /// the person is done with the tag (its page closes), so a run of changes is one upload. One already going finishes
-        /// first, and the changes made meanwhile follow it.
-        private void SendTagChanges()
+        /// first, and the changes made meanwhile follow it. While the scan cannot be sent (what waits on the device goes
+        /// first, or its server may not be sent to), the changed scan is kept on the device at once, owed to its server, so
+        /// that a new scan or the app ending does not lose it. The changes were made at <paramref name="madeAtUtc"/>, or now
+        /// when that is null.
+        private void SendTagChanges(DateTime? madeAtUtc = null)
         {
             if (Recording || !_pinner.HasUnsavedEdits) return;
             if (_capture.IsResaving)
             {
-                _resendAfterSave = true;
-                _notice = "your changes will be sent when the scan has finished saving";
+                _resendAfterSave = DateTime.UtcNow;
+                _notice = AfterSaveNotice;
                 return;
             }
             if (_capture.CanResave)
             {
                 _notice = "";
-                _capture.ResaveScan();
+                _capture.ResaveScan(madeAtUtc);
                 return;
             }
-            _notice = "your changes are kept on this device, but the scan cannot be sent now: " +
-                      (Phase == ScanCapture.Phase.Idle ? _health.Describe() : "it is being saved");
+            if (_pinner.KeepChanges(madeAtUtc))
+            {
+                _resendAfterSave = null;
+                _keptNotice = KeptNotice() ?? KeptNoticeFor(WhatWaits);
+                _notice = _keptNotice;
+                return;
+            }
+            _notice = "your changes are not saved yet, and the scan cannot be sent now: " +
+                      (Phase != ScanCapture.Phase.Idle ? "it is being saved"
+                       : _capture.ResaveWithheld ? "you have not allowed sending to its server"
+                       : _capture.IsSendingKept || _capture.WaitingKeyframes > 0 ? "what waits on this device goes first"
+                       : _health.Describe());
+        }
+
+        private const string WhatWaits = "what waits on it has gone up";
+
+        private static string KeptNoticeFor(string once) => "your changes are kept on this device, and go to the server once " + once;
+
+        /// What the panel says of tag changes kept on this device while something holds them: the person (a withdrawal, or a
+        /// sign-in the server asks for), or what goes up first. Null when nothing does: they have gone, were given up, or wait
+        /// for their own next try, and the capture says which.
+        private string KeptNotice()
+        {
+            if (_capture.OwedModel(_capture.SessionId) == null) return null;
+            if (_capture.ResaveWithheld) return KeptNoticeFor("you allow sending to it again");
+            if (_capture.ResaveAwaitsSignIn) return KeptNoticeFor("you sign in");
+            return _capture.IsSendingKept || (_capture.Gate != null && _capture.Gate.Waiting > 0) ? KeptNoticeFor(WhatWaits) : null;
+        }
+
+        /// Keeps the notice of tag changes kept on this device to what holds them now (KeptNotice), and lets what the capture
+        /// says of them show once nothing does.
+        private void FollowKeptChanges()
+        {
+            if (_keptNotice == null) return;
+            string now = KeptNotice();
+            if (_notice == _keptNotice) _notice = now ?? "";
+            _keptNotice = now;
+        }
+
+        /// What was changed on a tag's page that another page takes the place of (PromptSignIn) is kept on this device, as
+        /// Done would have sent it (SendTagChanges): nobody presses that page's Done any more, and the next Start would drop
+        /// it. It goes to the server with what waits there.
+        private void KeepTagChanges()
+        {
+            if (!IsTagPage(_mode) || Recording || !_pinner.HasUnsavedEdits) return;
+            if (_capture.IsResaving) _resendAfterSave = DateTime.UtcNow;
+            else _pinner.KeepChanges();
         }
 
         private void OnDeleteTag()
@@ -1502,9 +1615,13 @@ namespace Companion.Apps.Scan
         /// account's sign-in is never sent to the typed one.
         private void SetServer(string url)
         {
-            if (_capture.CurrentPhase != ScanCapture.Phase.Idle)
+            // Asked before anything changes: where the capture would keep its server (SetClient), the setting, the sign-in
+            // and tagging must not move either.
+            if (!_capture.CanSetClient)
             {
-                _notice = "stop the scan before changing the server";
+                _notice = _capture.CancelledStartEnding
+                    ? "the cancelled start is still ending; try again in a moment"
+                    : "stop the scan before changing the server";
                 Refresh();
                 return;
             }
@@ -1742,6 +1859,7 @@ namespace Companion.Apps.Scan
             _notice = "The Scan server asks you to sign in: Settings > Companion Account.";
             if (_mode == Mode.Account) return false;
             Debug.Log("[scan] the Scan server asks for a sign-in; showing the sign-in page");
+            KeepTagChanges();
             OpenAccount();
             // The hand panel shows itself where it is (a hidden one comes back on its hand); a desktop's comes in front.
             if (_anchor != null) _anchor.Reveal();
@@ -2154,18 +2272,31 @@ namespace Companion.Apps.Scan
         /// Tests only: the panel keeps the page and buttons as a test set them (no refresh from the scan's state or events).
         internal bool FrozenForTests { get; set; }
 
+        /// A scan recording on a server settles an Allow that ended its hold (ScanConsent.Recorded). Its Stop sends the
+        /// changes made until then: a tag's page that stays open meanwhile holds none from before that (ChangesNotSent).
+        private void NoteRecording()
+        {
+            if (_capture.CurrentPhase != ScanCapture.Phase.Recording) return;
+            ScanConsent.Recorded(_capture.LastScanServer);
+            _editsBeforeTagPage = 0;
+        }
+
         private void Refresh()
         {
             if (_panel == null || _capture == null || FrozenForTests) return;
+            FollowArmedStart();
             // The sign-in a phone's scan asked for while recording opens once it has stopped; showing it refreshed the panel.
             if (OpenSignInIfStopped()) return;
             _nextRefresh = Time.unscaledTime + 0.5f;
-            if (_resendAfterSave && !_capture.IsResaving)
+            if (_resendAfterSave.HasValue && !_capture.IsResaving)
             {
                 // The changes made while the scan was being sent again follow it.
-                _resendAfterSave = false;
-                SendTagChanges();
+                DateTime made = _resendAfterSave.Value;
+                _resendAfterSave = null;
+                if (_notice == AfterSaveNotice) _notice = ""; // there may be none: Done was tapped with nothing changed
+                SendTagChanges(made);
             }
+            FollowKeptChanges();
             Observe();
             // The badge is in the title band on every page, so every page refreshes it. Refreshed by some pages only, it
             // froze on the others: on Settings at "REC 00:41", and on a tag's pages, whose clock stood still while the scan
@@ -2268,6 +2399,7 @@ namespace Companion.Apps.Scan
                 ServerReachable = PosesOnly || _health.Current == ScanServerHealth.State.Unknown ? (bool?)null : _health.IsReachable,
                 DepthReady = _capture.DepthStep == DepthStepState.Ready,
                 HeldForSignIn = _capture.HeldForSignIn,
+                StartCancelled = _capture.StartCancelled,
             });
         }
 
@@ -2366,6 +2498,18 @@ namespace Companion.Apps.Scan
             }
         }
 
+        /// The finished scan is on the server without the last changes to its tags, and nothing sends them by itself: the
+        /// server would not take them, or they could not be kept on the device (SendTagChanges). The next change sends them
+        /// too. Not said of what the person is changing at a tag's page: it goes when the page closes. The pinner's Export says
+        /// nothing of the scan then: it is Failed when the changed copy's own upload was the one refused.
+        private bool ChangesNotSent =>
+            Phase == ScanCapture.Phase.Idle && !string.IsNullOrEmpty(_capture.LastGlbFilename) &&
+            _pinner.HasUnsavedEditsAmong(IsTagPage(_mode) ? _editsBeforeTagPage : _pinner.EditCount) &&
+            !_capture.LastFinalizeFailed && !_capture.LastChangesWait && !_capture.IsResaving;
+
+        /// The pinner's EditCount when the tag's page that shows was opened; 0 once a scan recorded since.
+        private int _editsBeforeTagPage;
+
         private void RefreshBadge(ScanCapture.Phase phase, bool posesOnly)
         {
             switch (phase)
@@ -2389,6 +2533,8 @@ namespace Companion.Apps.Scan
             else if (_health.Current == ScanServerHealth.State.Unreachable || _health.Current == ScanServerHealth.State.Refused ||
                      _health.Current == ScanServerHealth.State.NotConfigured) _status.SetBadge("OFFLINE", StatusTone.Bad);
             else if (_capture.LastFinalizeFailed) _status.SetBadge("NOT FINALIZED", StatusTone.Bad);
+            else if (_capture.LastChangesWait) _status.SetBadge("CHANGES WAIT", StatusTone.Busy);
+            else if (ChangesNotSent) _status.SetBadge("NOT UPDATED", StatusTone.Bad);
             else if (_pinner.Export == DetectionPinner.ExportStep.Uploaded) _status.SetBadge("SAVED", StatusTone.Ok);
             else if (_pinner.Export == DetectionPinner.ExportStep.Failed) _status.SetBadge("NOT SAVED", StatusTone.Bad);
             else _status.SetBadge("READY", _health.IsReachable ? StatusTone.Ok : StatusTone.Idle);
@@ -2530,7 +2676,7 @@ namespace Companion.Apps.Scan
         {
             if (_roomRefused.Count > 0)
             {
-                _status.SetRow(ScanStatusView.Room, "not allowed: allow spatial data for Companion Scan in the headset's settings", StatusTone.Bad);
+                _status.SetRow(ScanStatusView.Room, "not allowed: allow spatial data for Scan Unity in the headset's settings", StatusTone.Bad);
                 return;
             }
             if (_askingForRoom || (_capture.AwaitingPermission != null && _profile.ScenePermissions.Contains(_capture.AwaitingPermission)))
@@ -2556,9 +2702,23 @@ namespace Companion.Apps.Scan
             }
             if (_capture.LastFinalizeFailed && phase == ScanCapture.Phase.Idle)
             {
-                // The keyframes (and the model, if it went) are on the server, but the session does not name them.
-                _status.SetRow(ScanStatusView.Upload, (_pinner.Export == DetectionPinner.ExportStep.Uploaded ? "uploaded " + _pinner.UploadedFile + ", but " : "") +
-                                                      "the session was not finalized: " + _capture.Status, StatusTone.Bad);
+                // The keyframes (and the model, if it went) are on the server, but the session does not name them. A row is one
+                // short line: why, and when the app tries again, is the message's to say.
+                _status.SetRow(ScanStatusView.Upload, _pinner.Export == DetectionPinner.ExportStep.Uploaded ? "uploaded, but not finalized" : "not finalized",
+                               StatusTone.Bad);
+                return;
+            }
+            if (_capture.LastChangesWait && !_capture.IsResaving && phase == ScanCapture.Phase.Idle)
+            {
+                // The scan on the server is whole: it stays as it was until the changes are in it.
+                _status.SetRow(ScanStatusView.Upload, _capture.OwedModel(_capture.SessionId) != null ? "saved; last changes not sent yet"
+                                                                                                     : "saved; last changes not in it yet",
+                               StatusTone.Busy);
+                return;
+            }
+            if (ChangesNotSent)
+            {
+                _status.SetRow(ScanStatusView.Upload, "saved; last changes not in it", StatusTone.Bad);
                 return;
             }
             switch (_pinner.Export)
@@ -2585,13 +2745,18 @@ namespace Companion.Apps.Scan
         }
 
         /// The latest message: the app's own notice, else the capture's; while Start waits for a permission's prompt, the
-        /// capture's wait, which says where the prompt may be, comes first. On a phone's 3DoF fallback the capture's first
+        /// capture's wait, which says where the prompt may be, comes first. What the capture has given up is said before the
+        /// notice too, which would hide it (ScanCapture.GivenUp). On a phone's 3DoF fallback the capture's first
         /// line names the AR path it would use, which is not running (the Status page said "ARCore's CPU image and camera
         /// pose through AR Foundation" with ARCore failed, phone emulator 2026-12-01): the fallback's line stands in for it.
         private string LatestMessage()
         {
             if (_capture.AwaitingPermission != null) return _capture.Status;
-            if (!string.IsNullOrEmpty(_notice)) return _notice;
+            if (!string.IsNullOrEmpty(_notice))
+            {
+                string givenUp = _capture.GivenUp;
+                return givenUp.Length == 0 ? _notice : givenUp + "; " + _notice;
+            }
             string fallback = TrackingFallbackLine();
             if (fallback != null && (string.IsNullOrEmpty(_capture.Status) || (_profile != null && _capture.Status == _profile.Summary))) return fallback;
             return _capture.Status;
@@ -2707,6 +2872,10 @@ namespace Companion.Apps.Scan
                 sb.AppendLine("Tagging: " + (EndpointCheck.IsUnavailableUrl(tagging) ? "needs a usable Scan server" : tagging + (_pinner.BackendUsable ? "" : " (not usable)")));
             }
             if (!string.IsNullOrEmpty(_notice)) sb.AppendLine(_notice);
+            // A change of server made on this page gives up what waited too long for the one it leaves. Last, so that it
+            // never pushes off the answer to what was just done here, such as why an address is refused.
+            string givenUp = _capture.GivenUp;
+            if (givenUp.Length > 0) sb.AppendLine(givenUp);
             SetLabel(_backend, "Tagging: " + (_pinner.backend == DetectionPinner.Backend.Infer ? "/infer (vision model)" : "/detect"));
             // The phone's Withdraw is on this page.
             _withdraw.interactable = _capture.CanWithdraw;
@@ -2792,10 +2961,33 @@ namespace Companion.Apps.Scan
 
         // ── Scene templates ──────────────────────────────────────────────────────────────────────────────────────────
 
-        /// A plane prefab: the plane's mesh (for a collider, so detection rays can meet it) and, where wanted, a faint fill.
-        /// AR Foundation gives each plane the prefab's own active state, so the prefab stays active and is kept under an
+        /// How a plane the XR runtime found is drawn.
+        internal enum PlaneLook
+        {
+            /// Not drawn: the plane keeps its mesh and collider, so detection rays meet it, and has no renderer.
+            Hidden,
+            /// A faint fill (a phone's screen, a passthrough headset's view of the room).
+            Fill,
+            /// Small dots in a loose grid (see-through glasses, where a fill would cover the room).
+            Dots,
+        }
+
+        /// The look of the planes: none when they are off, small dots on see-through glasses, a faint fill elsewhere.
+        internal static PlaneLook PlaneLookFor(bool showPlanes, DisplayKind display)
+        {
+            if (!showPlanes) return PlaneLook.Hidden;
+            return display == DisplayKind.OpticalSeeThrough ? PlaneLook.Dots : PlaneLook.Fill;
+        }
+
+        /// A plane prefab: the plane's mesh (for a collider, so detection rays can meet it) and, where wanted, a faint fill or
+        /// dots. AR Foundation gives each plane the prefab's own active state, so the prefab stays active and is kept under an
         /// inactive holder instead, where its components do not run.
-        private static GameObject PlanePrefab(bool visible)
+        ///
+        /// A plane that is not drawn has no MeshRenderer at all. AR Foundation's ARPlaneMeshVisualizer switches a plane's
+        /// MeshRenderer on while the plane is tracked, whatever the prefab said, and a renderer with no material draws in
+        /// Unity's error pink: on the Aura every wall, floor and table top was drawn pink that way. So a renderer is added only
+        /// with its material, and a look whose material is not there (its shader is missing or unsupported) is not drawn.
+        internal static GameObject PlanePrefab(PlaneLook look)
         {
             GameObject holder = TemplateHolder();
             var prefab = new GameObject("Scan Plane");
@@ -2804,17 +2996,29 @@ namespace Companion.Apps.Scan
             prefab.AddComponent<MeshFilter>();
             prefab.AddComponent<MeshCollider>();
             prefab.AddComponent<ARPlaneMeshVisualizer>();
-            var renderer = prefab.AddComponent<MeshRenderer>();
-            Shader shader = visible ? Shader.Find("Sprites/Default") : null;
-            if (shader != null)
-            {
-                renderer.sharedMaterial = new Material(shader) { name = "Scan Plane", color = new Color(0.56f, 0.94f, 0.83f, 0.18f) };
-            }
-            else
-            {
-                renderer.enabled = false;
-            }
+            Material material = look == PlaneLook.Dots ? SurfaceDots.CreateMaterial()
+                              : look == PlaneLook.Fill ? FaintFill("Scan Plane", 0.18f)
+                              : null;
+            if (material != null) AddSurfaceRenderer(prefab, material);
             return prefab;
+        }
+
+        /// A faint mint fill, drawn by the sprite shader; null where that shader is not there.
+        private static Material FaintFill(string name, float alpha)
+        {
+            Shader shader = Shader.Find("Sprites/Default");
+            return shader != null ? new Material(shader) { name = name, color = new Color(0.56f, 0.94f, 0.83f, alpha) } : null;
+        }
+
+        /// A renderer for a plane or a mesh part, with its material and none of the lighting work a flat unlit surface skips.
+        private static void AddSurfaceRenderer(GameObject surface, Material material)
+        {
+            var renderer = surface.AddComponent<MeshRenderer>();
+            renderer.sharedMaterial = material;
+            renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            renderer.receiveShadows = false;
+            renderer.lightProbeUsage = UnityEngine.Rendering.LightProbeUsage.Off;
+            renderer.reflectionProbeUsage = UnityEngine.Rendering.ReflectionProbeUsage.Off;
         }
 
         /// The room mesh's manager, a child of the XR Origin as AR Foundation requires, built inactive so it starts
@@ -2849,7 +3053,7 @@ namespace Companion.Apps.Scan
             Debug.Log(recording ? "[scan] building the room mesh: a scan records" : "[scan] no longer building the room mesh: the scan stopped");
         }
 
-        private static MeshFilter MeshPrefab(bool visible)
+        internal static MeshFilter MeshPrefab(bool visible)
         {
             GameObject holder = TemplateHolder();
             var prefab = new GameObject("Room Mesh Part");
@@ -2857,16 +3061,9 @@ namespace Companion.Apps.Scan
             var filter = prefab.AddComponent<MeshFilter>();
             prefab.AddComponent<MeshCollider>();
             prefab.AddComponent<SceneMeshSurface>();
-            var renderer = prefab.AddComponent<MeshRenderer>();
-            Shader shader = visible ? Shader.Find("Sprites/Default") : null;
-            if (shader != null)
-            {
-                renderer.sharedMaterial = new Material(shader) { name = "Room Mesh", color = new Color(0.56f, 0.94f, 0.83f, 0.08f) };
-            }
-            else
-            {
-                renderer.enabled = false;
-            }
+            // A renderer only with its material: with none it would draw in Unity's error pink.
+            Material material = visible ? FaintFill("Room Mesh", 0.08f) : null;
+            if (material != null) AddSurfaceRenderer(prefab, material);
             return filter;
         }
 
@@ -2877,8 +3074,26 @@ namespace Companion.Apps.Scan
             if (_templates != null) return _templates;
             _templates = new GameObject("Scan Templates");
             _templates.SetActive(false);
-            DontDestroyOnLoad(_templates);
+            // DontDestroyOnLoad is for a running app; a test in the Editor builds the templates without playing.
+            if (Application.isPlaying) DontDestroyOnLoad(_templates);
             return _templates;
+        }
+
+        /// Drops the templates and the materials their renderers use (made for them, and the dots material is not unloaded on
+        /// its own), for a test that built some.
+        internal static void DropTemplates()
+        {
+            if (_templates != null)
+            {
+                var materials = new HashSet<Material>();
+                foreach (Renderer renderer in _templates.GetComponentsInChildren<Renderer>(true))
+                {
+                    if (renderer.sharedMaterial != null) materials.Add(renderer.sharedMaterial);
+                }
+                DestroyImmediate(_templates);
+                foreach (Material material in materials) DestroyImmediate(material);
+            }
+            _templates = null;
         }
     }
 }

@@ -7,12 +7,13 @@ Account's sign-in with a code and a world-space UI kit. Owned by the core sessio
 
 | Assembly | Folder | What it holds |
 | --- | --- | --- |
-| `Companion.Core.Shared` | `Runtime/Shared/` | Engine-free (`noEngineReferences`), so a plain .NET harness can compile it: `ConfigOverrides`, `ISettingsStore`, `MemorySettingsStore`, `CompanionSetting`; `EndpointUrl`, `EndpointCheck`, `CleartextPolicy`; the HTTP seam `IHttpTransport`, `HttpCall`, `HttpReply`; `Pkce`, `SignInReturn`, `ShellSignIn`; the sign-in with a code, `DeviceSignIn`, `DeviceSignInEndpoints` and `SettingsSignInStore`; the CI Portal sign-in for Companion Memory, `PortalSignIn` and `IBearerTokenSource`; where the tokens are kept, `SignInStores`, `KeychainSignInStore` and the `IKeychain` seam (`IosKeychain`, `MemoryKeychain`, `CachedKeychain`); the QR encoder `QrCode`; `DeviceCatalog`. |
-| `Companion.Core` | `Runtime/` | The engine side: `PlayerPrefsSettingsStore`, `ServiceEndpoints`, `HttpsRequests`, `UnityHttpTransport`, `BuildIdentity`, `CompanionAccount` (an app's Companion Account on Scan or CI Portal), and `CoreRuntime`, which at start makes PlayerPrefs the settings store and `Debug.isDebugBuild` the development flag, and in an iPhone player sets the iOS Keychain as where sign-in sessions are kept. |
+| `Companion.Core.Shared` | `Runtime/Shared/` | Engine-free (`noEngineReferences`), so a plain .NET harness can compile it: `ConfigOverrides`, `ISettingsStore`, `MemorySettingsStore`, `CompanionSetting`; `EndpointUrl`, `EndpointCheck`, `CleartextPolicy`; the HTTP seam `IHttpTransport`, `HttpCall`, `HttpReply`; `Pkce`, `SignInReturn`, `ShellSignIn`; the sign-in with a code, `DeviceSignIn`, `DeviceSignInEndpoints` and `SettingsSignInStore`; the CI Portal sign-in for Companion Memory, `PortalSignIn` and `IBearerTokenSource`; where the tokens are kept, `SignInStores`, `KeychainSignInStore` and the `IKeychain` seam (`IosKeychain`, `AndroidKeystore`, `MemoryKeychain`, `CachedKeychain`); the QR encoder `QrCode`; `DeviceCatalog`. |
+| `Companion.Core` | `Runtime/` | The engine side: `PlayerPrefsSettingsStore`, `ServiceEndpoints`, `HttpsRequests`, `UnityHttpTransport`, `BuildIdentity`, `CompanionAccount` (an app's Companion Account on Scan or CI Portal), and `CoreRuntime`, which at start makes PlayerPrefs the settings store and `Debug.isDebugBuild` the development flag, and in an iPhone or Android player sets the iOS Keychain or the Android Keystore as where sign-in sessions are kept; `AndroidKeystorePlugin`, the Keystore's JNI call. |
 | `Companion.Core.UI` | `Runtime/UI/` | World-space uGUI: `WorldUi`, `WorldPanel` (with `PanelStyle.Wide` and `.Handheld`), `UiTheme`, `UiSounds`; the sign-in page `AccountPage` and `QrTexture`. |
 | `Companion.Core.XR` | `Runtime/XR/` | `CompanionRig`, `RigInput`, `HandDeviceSelector`, `HandPanelAnchor`, `RigHaptics`, `UiFeedback`, `XrInputDiagnostics`, `PhoneTrackingFallback`, `DesktopLook`, `XrRuntimeInfo`, `ProductInfoPanel`. |
 | `Companion.Core.XrOperator` | `Runtime/XrOperator/` | Quest development builds only (compiles when the Meta XR Core SDK is installed): Meta XR Operator's Unity scene tools plus `Companion_InputState`, `Companion_Buttons` and `Companion_Panel`, for agents and `tools/quest/quest-ui-test.ps1`. |
 | (native: every product's iOS builds, no define constraint) | `Plugins/iOS/` | `CompanionKeychain.mm`: the Keychain items `IosKeychain` reads, writes and deletes, where an iPhone keeps the sign-in tokens; links Security. `CompanionKeychain.xcprivacy`: its privacy manifest (it reads NSUserDefaults, reason CA92.1), which Unity merges into `UnityFramework/PrivacyInfo.xcprivacy`. |
+| (native: every product's Android builds, no define constraint) | `Plugins/Android/` | `CompanionKeystore.java`: the sealed entries `AndroidKeystore` reads, writes and deletes, where an Android device keeps the sign-in tokens, and the key in the Android Keystore that seals them; Gradle compiles it into the APK. |
 | `Companion.Core.Tests.Editor` | `Tests/Editor/` | EditMode tests. |
 | `Companion.Core.Tests.PlayMode` | `Tests/PlayMode/` | PlayMode tests that press world-panel buttons through the Quest rig with the OpenXR devices a Quest 3 build gets (`QuestInputDriver`). |
 
@@ -157,7 +158,8 @@ routes and renewable token contract are documented in the CI Portal section belo
 - **`SettingsSignInStore`** is an `ISignInStore` per app and server origin (scheme, host and port), on the settings
   store: PlayerPrefs on a device, under `Companion.Account.<client id>.<escaped origin>.Session` (the token, email and
   name). A token is only read back for the origin that issued it. PlayerPrefs is plain text in the app's private
-  storage, so an iPhone keeps the session in the Keychain instead (see "Where the sign-in tokens are kept").
+  storage, so an iPhone keeps the session in the Keychain instead, and an Android device seals it with an Android
+  Keystore key (see "Where the sign-in tokens are kept").
 - **`CompanionAccount`** (engine) is one app's account: it sits on the app's own object and ticks polling while a hand panel
   is put away. Scan-server accounts validate a kept token with whoami and expose `TokenFor(server)` only to that server.
   Portal accounts use `PortalSignIn`, refresh an expiring access token in the background and expose the device-grant state
@@ -225,7 +227,8 @@ it yet (Compass's `MemoryConnection` taking an `IBearerTokenSource` is the next 
 - **`IBearerTokenSource`** is what a Memory client needs: `GetAccessTokenAsync` and
   `RenewAfterUnauthorizedAsync(refusedToken)`. Call both from the main thread.
 - The client ids are the same three (`companion-unity-compass`, `companion-unity-scan`, `companion-unity-avatar`). The
-  tokens are kept as the Scan server's are: in the Keychain on an iPhone, in PlayerPrefs elsewhere.
+  tokens are kept as the Scan server's are: in the Keychain on an iPhone, sealed with an Android Keystore key on
+  Android, in PlayerPrefs on macOS and in the Editor.
 
 **Tests.** `PortalSignInTests` (against `Tests/PlayMode/FakePortal.cs`, which issues JWTs with the Portal's claims and
 spends each refresh token once) and `SignInTokensTests` (the profiles, the kept session, token replies and JWTs, the
@@ -241,19 +244,33 @@ is kept nowhere.
 | Where | The session: bearer token, a Portal sign-in's refresh token, email, name | The rest: a browser sign-in's pending PKCE verifier, the return codes seen |
 | --- | --- | --- |
 | iPhone player | the iOS Keychain (`KeychainSignInStore` over `IosKeychain`) | PlayerPrefs |
-| Android (Quest, Pico, Aura, phones), macOS, the Editor, tests | PlayerPrefs (`SettingsSignInStore`) | PlayerPrefs |
+| Android player (Quest, PICO, the Aura, phones) | sealed with an Android Keystore key, in the app's no-backup files (`KeychainSignInStore` over `AndroidKeystore`) | PlayerPrefs |
+| macOS, the Editor, tests | PlayerPrefs (`SettingsSignInStore`) | PlayerPrefs |
 
 - **Why.** PlayerPrefs is NSUserDefaults on iOS: a plain-text plist in the app's Library, which device and iCloud
-  backups carry to other phones (review 2026-12-02, U-05).
+  backups carry to other phones (review 2026-12-02, U-05). On Android it is SharedPreferences: plain text in the app's
+  private storage, which Android's backup carries off the device unless the app opts out (`android:allowBackup`, which
+  nothing in this project sets).
 - **The Keychain item.** One generic-password item per app and server origin: `kSecAttrService` is the app's bundle id
   (`Application.identifier`, such as `com.companionintelligence.scan.unity`), `kSecAttrAccount` the PlayerPrefs key the
   session had (`Companion.Account.<client id>.<escaped origin>.Session`), and the data the same JSON. It is
   `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`: readable from the first unlock after the phone starts, so a scan's
   requests in background time still find their token, and never synchronized to iCloud Keychain or restored to another
   phone, so a backup restored there asks for sign-in again.
-- **Moving over.** Before the first scene of an iPhone player, once a run (`SignInStores.StartKeychain`, from
-  `CoreRuntime`), every session an older build kept in PlayerPrefs, for any app and server (the plug-in lists them from
-  NSUserDefaults), is written to the Keychain and its PlayerPrefs key deleted (`SignInStores.MoveAllFromSettings`). An
+- **The Android entry.** One AES-256 key in `AndroidKeyStore` under the alias `companion-sign-in`, made at the first
+  write, for AES-GCM without padding (in the device's TEE where it has one). It never leaves the Keystore, no backup
+  carries it, and Android deletes it with the app. Each session is sealed with it, with a fresh IV from the Keystore at
+  every write and the session's PlayerPrefs key as additional authenticated data (so an entry put under another
+  account's name does not open), into one file per app and server origin in `noBackupFilesDir/companion-sign-in/`,
+  named by that key's SHA-256: app-private, and left out of backups and device-to-device transfers, so a restored or
+  moved device asks for sign-in again. A write goes to a file beside the entry and is renamed over it, so a write cut
+  short never leaves half an entry.
+- **Moving over.** Before the first scene of an iPhone or Android player, once a run (`SignInStores.StartKeychain`,
+  from `CoreRuntime`), every session an older build kept in PlayerPrefs, for any app and server, is written to the
+  Keychain or the Keystore and its PlayerPrefs key deleted (`SignInStores.MoveAllFromSettings`). The plug-in lists the
+  keys: from NSUserDefaults, or on Android from the SharedPreferences file Unity keeps PlayerPrefs in
+  (`<package name>.v2.playerprefs`), each as the file has it and URL-decoded; only a key the sign-in store would write
+  is moved. If Android's list cannot be read, the log says so and each session moves when its app makes its store. An
   account or a Portal sign-in does the same for its own server when it makes its store, at start and when the server
   changes (`KeychainSignInStore.MoveFromSettings`). Nobody is signed out by the update. `TokenFor` only reads.
   Installing core again (`CoreRuntime.Install`, which the avatar's Awake calls through `AiRuntime.Install`) leaves the
@@ -264,11 +281,14 @@ is kept nowhere.
   PlayerPrefs (`Companion.Keychain.Installed`). Deleting and reinstalling the app signs out; an update keeps
   PlayerPrefs, the mark with it, and the sign-in. If the Keychain refuses the delete, the install is not marked, the
   sign-ins stay in PlayerPrefs for that run (nothing is written to the Keychain that a later delete would take), and the
-  next start tries again.
+  next start tries again. On Android the key and the entries go with the app, so there the first start's delete finds
+  nothing; it runs the same, with the same mark.
 - **When the Keychain refuses** (`errSecInteractionNotAllowed` before the first unlock, `errSecMissingEntitlement` in a
   build signed without Keychain access, ...): a refused move or write keeps the session in PlayerPrefs, where it is read
   from, and the log says why once per app, origin and run, with the OSStatus in words (`IosKeychain.Describe`); the next
   start tries the move again. A refused read reads as signed out. Neither the token nor the session's JSON is logged.
+  On Android the log names the Java exception and its cause (the Keystore's own error is usually the cause), and the
+  next sign-in writes a new entry, with a new key if the Keystore lost the old one.
 - **Signing out**, or the server ending the session, deletes the Keychain item and any copy in PlayerPrefs. If the
   Keychain refuses the delete, a signed-out item (`{}`, no token) is written in its place; if it refuses that too, a
   signed-out copy is left in PlayerPrefs, which is read before the Keychain, and the next start deletes the item. Either
@@ -280,6 +300,14 @@ is kept nowhere.
   no define constraint, and it links Security (`FrameworkDependencies`). The builder's `ProductPlugins.EveryProduct` and
   `tools/check-isolation.py` fail an iOS build whose Xcode project lacks it. Outside an iPhone player `IosKeychain`
   refuses every call (`errSecUnimplemented`), and `CoreRuntime` leaves `SignInStores.Keychain` null.
+- **The Android plug-in.** `Plugins/Android/CompanionKeystore.java` (read, write, delete, delete all under a prefix, and
+  the list of session keys in PlayerPrefs) is compiled by Gradle into every product's APK: Android only, no define
+  constraint. `AndroidKeystorePlugin` calls it through JNI with the app's context (`AndroidApplication.currentContext`),
+  and each call answers with one string: `+` done, `=` and the value read, `-` nothing kept, `!` and why it was
+  refused; a reply of any other shape is refused without its text. `ProductPlugins.EveryProduct` stops a build whose
+  import settings would leave it out, and the build record fails an APK whose dex lacks its class (`keystorePlugin`,
+  `CLI.BuildRecord.CheckKeystorePlugin`), such as a minified build that stripped it. Outside an Android player
+  `AndroidKeystore` refuses every call, and `CoreRuntime` picks it only on Android (`CoreRuntime.KeychainFor`).
 - **The privacy manifest.** Reading NSUserDefaults is one of the APIs Apple wants a reason for, in the manifest of the
   binary that calls it. The plug-in is compiled into UnityFramework, whose manifest from Unity 6000.6 declares only file
   timestamps (Unity's own UserDefaults reason, CA92.1, is in `UnityRuntime.framework`'s manifest, which does not cover
@@ -288,19 +316,22 @@ is kept nowhere.
   Unity merges it into `UnityFramework/PrivacyInfo.xcprivacy`. `ProductPlugins.EveryProduct` stops a build when its
   import settings are wrong, and `tools/check-isolation.py` fails an iOS build whose
   `UnityFramework/PrivacyInfo.xcprivacy` lacks UserDefaults with CA92.1.
-- **Not done.** Android keeps the tokens in PlayerPrefs, which is SharedPreferences in the app's private storage: plain
-  text, and carried by Android's backup unless the app opts out (`android:allowBackup`, which nothing in this project
-  sets); the Android Keystore is a follow-up. macOS keeps PlayerPrefs too (a plist in `~/Library/Preferences`). Backups
-  made before this change still hold the token in their PlayerPrefs, and a session the Keychain refused stays there
-  until a later start moves it.
+- **Not done.** macOS keeps PlayerPrefs (a plist in `~/Library/Preferences`). Backups made before this change still
+  hold the token in their PlayerPrefs, and a session the Keychain or the Keystore refused stays there until a later
+  start moves it. An Android key the Keystore refuses at every call is not replaced: the sessions then stay in
+  PlayerPrefs, with a warning each run, until the app is reinstalled.
 
 **Tests.** `KeychainSignInStoreTests` (the store, the moves at start, refusals and sign-out over a `MemoryKeychain`; a
 new install's delete, mark and move, in that order, and a reinstall signing out; a refused sign-out never reading the
 token back; starting twice in a run; `DeviceSignIn` and `PortalSignIn` keeping their tokens there; `CachedKeychain`;
 `IosKeychain` outside an iPhone; the OSStatus words) and `CompanionAccountKeychainTests` (an app's account with a
-keychain set; installing core again) in EditMode. The builder's `ProductPluginTests` check the plug-in's and the
-manifest's import settings, and `tools/test_check_isolation.py` the manifest check. The Keychain itself is checked on an
-iPhone only, and the merged manifest in an iOS build's Xcode project.
+keychain set; installing core again) in EditMode. `AndroidKeystoreTests` cover Android in EditMode, over a stand-in
+for the Java plug-in that answers as it does: the store each platform gets, the move at the first start and once only,
+refused moves, renewals, reads and deletes falling back with a warning and no token in the log, a Portal sign-in's
+tokens, the plug-in's replies, and the Java source declaring the methods core calls. The builder's
+`ProductPluginTests` check the plug-ins' and the manifest's import settings and the APK's dex check, and
+`tools/test_check_isolation.py` the manifest check. The Keychain itself is checked on an iPhone only, the Keystore on an
+Android device only, and the merged manifest in an iOS build's Xcode project.
 
 ## Third-party code
 

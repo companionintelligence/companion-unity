@@ -4,6 +4,11 @@ Companion Avatar on every device in the build matrix: talk to the companion, and
 folder holds only what the Avatar app uses: its scene, app UI and config. The intelligence and the avatar rig are in
 `Packages/com.companionintelligence.ai`; the rig, devices and world-space UI are in `com.companionintelligence.core`.
 
+On a device the app is called **Avatar Unity**, so it can be told from the Capacitor app called Avatar; a store
+listing would say Companion Avatar. Its icon is Companion Avatar's mark with a UNITY badge
+(`Assets/Build/Icons/avatar.png`, drawn by Companion-Avatar's `pnpm gen-icons --unity`): the build's default icon, and
+on Android, Quest, PICO and the Aura the adaptive icon each build makes from it (`Assets/Build/Editor/AdaptiveIcon.cs`).
+
 | Path | What |
 | --- | --- |
 | `Scenes/Avatar.unity` | The start scene: the core rig, the avatar (`CI_Companion.glb`), the language model and its reply check, speech in and out, the conversation loop, the app and its settings panel. Made by `Editor/AvatarSceneBuilder.cs`; do not edit it by hand, rebuild it. |
@@ -15,13 +20,13 @@ folder holds only what the Avatar app uses: its scene, app UI and config. The in
 | `Editor/AvatarBuildHooks.cs` | What an iOS build adds: replies from the loudspeaker after the microphone, a build number, the encryption flag, the local-network text and the app's privacy manifest (`Editor/iOS/PrivacyInfo.xcprivacy`). |
 | `Editor/OrbPreviewCapture.cs` | Renders the Green Orb at rest, listening, thinking and speaking to PNG files (Companion > Avatar > Capture orb preview). |
 | `Tests/Editor` | Scene wiring, model URL formats, body motion, settings and transcript behavior. |
-| `Tests/PlayMode` | Account sign-in, the talk hint, and the phone settings layout. |
+| `Tests/PlayMode` | Account sign-in, the talk hint, the phone settings layout, and the Quest's and Aura's settings panel (no row, notice or button over another; every word shown, a long server address too; every button takes a ray; a long list scrolls). |
 
-See the [current cross-platform UI, avatar, voice and user-story QA report](QA-REPORT-2026-12-02.md), including current Quest simulator and device status. The [2026-12-01 Quest capture report](TEST-REPORT-2026-12-01-HISTORICAL.md) and screenshots are retained as historical failure evidence.
+See the [current cross-platform UI, avatar, voice and user-story QA report](QA-REPORT-2026-12-02.md), refreshed 2026-12-06 with Quest 3 simulator connection evidence and outstanding validation gates, and corrected 2026-12-08: the panel-facing change of [PR #66](https://github.com/companionintelligence/companion-unity/pull/66) was backwards and is reverted. The [2026-12-01 Quest capture report](TEST-REPORT-2026-12-01-HISTORICAL.md) and screenshots are retained as historical failure evidence.
 
 ### Meta XR Simulator in Unity Editor
 
-The editor needs a separate simulation-only Standalone OpenXR profile. Run `tools/configure-xrsim.sh` once, start the Meta XR Simulator, then open the Avatar scene with `tools/launch-xrsim-editor.sh`. The launcher selects the Quest 3 world-space rig and points OpenXR at the simulator runtime; this does not change Quest or Aura Android build profiles. Verify `metavr xrsim runtime status` reports a connected app before counting Game view output as XR evidence. See the QA report for the latest simulator result and remaining UI/input gates.
+The editor needs a separate simulation-only Standalone OpenXR profile. Run `tools/configure-xrsim.sh` once, start the Meta XR Simulator, then open the Avatar scene with `tools/launch-xrsim-editor.sh`. The launcher selects the Quest 3 world-space rig and points OpenXR at the simulator runtime; this does not change Quest or Aura Android build profiles. Verify `metavr xrsim runtime status` reports a connected app before counting Game view output as XR evidence. The latest session connected and rendered the avatar, but its Game view had no visible controls. The cause is still unknown; which way the panels face is not it. Capture the disclosure, main, Settings and input in a fresh Play Mode run before calling the UI fixed.
 
 Rebuild the scene and the config assets:
 

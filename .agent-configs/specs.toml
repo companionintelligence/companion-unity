@@ -1,0 +1,657 @@
+#:schema https://raw.githubusercontent.com/companionintelligence/CI-Agent-Sync/main/integrations/verification/specs.schema.json
+# Spec registry: the formal and executable specifications this repo keeps.
+# The format is CI-Agent-Sync's (docs/verification.md there). Check it with `agentctl spec validate --repo .`.
+version = 1
+repo = "companion-unity"
+
+[[spec]]
+id = "scan"
+title = "Scan consent: a scan runs only with a yes for its server and the current words, and Withdraw ends the yes"
+kind = "state-machine"
+tool = "quint"
+status = "draft"
+gate = "advisory"
+artefacts = ["spec/scan/index.md"]
+covers = [
+  "Assets/Apps/Scan/Scripts/ScanConsent.cs",
+  "Assets/Apps/Scan/Scripts/ScanApp.cs",
+  "Packages/com.companionintelligence.capture/Runtime/Unity/ScanCapture.cs",
+  "Packages/com.companionintelligence.perception/Runtime/Unity/DetectionPinner.cs",
+]
+docs = ["Assets/Apps/Scan/README.md"]
+requires = ["node", "quint"]
+check = ["agentctl", "spec", "verify", "--only", "scan"]
+properties = [
+  "alwaysRunsWithYes",
+  "alwaysRunsWithServer",
+  "alwaysDetectAllowedAtStart",
+  "alwaysWithdrawingHoldsNoYes",
+  "sometimesRecording",
+  "sometimesAskedForNewWords",
+  "sometimesAskedForAnotherServer",
+  "sometimesRecordingOnDetect",
+  "sometimesAskedAfterWithdrawal",
+]
+notes = "Literate Quint model in spec/scan/index.md, for a device that sends camera frames. agentctl spec check typechecks it and runs its always and sometimes rules; agentctl spec verify, this entry's check, parses a literate spec only. Draft until the owner signs it off in spec/lock.json."
+
+[[spec]]
+id = "compass"
+title = "Compass location in builds: only Compass's builds carry the geo plug-in, CoreLocation, location permissions or a location purpose string"
+kind = "invariant"
+tool = "quint"
+status = "draft"
+gate = "advisory"
+artefacts = ["spec/compass/index.md"]
+covers = [
+  "Assets/Build/Editor/ProductPlugins.cs",
+  "Assets/Build/Editor/BuildProfile.cs",
+  "Packages/com.companionintelligence.core/Runtime/Shared/Devices/DeviceCatalog.cs",
+  "Assets/Build/Editor/CLI.cs",
+  "Assets/Build/Editor/PlayerConfigurator.cs",
+  "Assets/Apps/Compass/Editor/CompassBuildHooks.cs",
+  "Packages/com.companionintelligence.geo/Plugins/iOS/CompanionGeoLocation.mm.meta",
+  "Packages/com.companionintelligence.geo/Runtime/Unity/Companion.Geo.Unity.asmdef",
+  "tools/check-isolation.py",
+]
+docs = ["Assets/Build/README.md", "Assets/Apps/Compass/README.md"]
+requires = ["node", "quint"]
+check = ["agentctl", "spec", "verify", "--only", "compass"]
+properties = [
+  "alwaysGeoPluginOnlyInCompass",
+  "alwaysLocationAddedOnlyToCompass",
+  "alwaysCompassCarriesLocation",
+  "sometimesOtherAppOnIphone",
+  "sometimesCompassOnIphone",
+  "sometimesBuildStopped",
+]
+notes = "Literate Quint model in spec/compass/index.md. agentctl spec check typechecks it and runs its always and sometimes rules; agentctl spec verify, this entry's check, parses a literate spec only. tools/check-isolation.py checks built iOS and Android artifacts for the same plug-in, CoreLocation, purpose string and permission rules. Draft until the owner signs it off in spec/lock.json."
+
+# Planned entries: the next behaviours to model, highest priority first. A planned entry names a target; it never runs
+# and never gates. Each one moves to draft once its model or property test exists.
+
+[[spec]]
+id = "scan-withdrawal-deletes"
+title = "Scan withdrawal deletes: after Withdraw, the app asks the scan's server to delete the scan until the server confirms it"
+kind = "protocol"
+tool = "quint"
+status = "planned"
+covers = [
+  "Packages/com.companionintelligence.capture/Runtime/Core/PendingWithdrawal.cs",
+  "Packages/com.companionintelligence.capture/Runtime/Core/UploadPolicy.cs",
+  "Packages/com.companionintelligence.capture/Runtime/Unity/ScanCapture.cs",
+  "Packages/com.companionintelligence.capture/Runtime/Unity/ScanServerClient.cs",
+  "Assets/Apps/Scan/Scripts/ScanApp.cs",
+]
+notes = "Model the deletes kept across launches with every kind of answer, sign-ins and a change of server: a delete goes only to its own server and leaves the store only when that server confirms it. Withdraw promises that the scan's frames and model are deleted on the server."
+
+[[spec]]
+id = "reply-gate-fail-closed"
+title = "Avatar replies: a reply is shown or spoken only after the safety check passes it in time"
+kind = "state-machine"
+tool = "quint"
+status = "planned"
+covers = [
+  "Packages/com.companionintelligence.ai/Runtime/AI/Safety/*.cs",
+  "Packages/com.companionintelligence.ai/Runtime/AI/Conversation/Conversation.cs",
+  "Packages/com.companionintelligence.ai/Runtime/AI/Conversation/AiReplies.cs",
+  "Packages/com.companionintelligence.ai/Runtime/AI/Llm/*.cs",
+  "Packages/com.companionintelligence.ai/Runtime/Unity/ConversationRunner.cs",
+  "Packages/com.companionintelligence.ai/Runtime/Unity/LanguageModelBackend.cs",
+  "Packages/com.companionintelligence.ai/Runtime/Unity/LlmConfig.cs",
+  "Packages/com.companionintelligence.ai/Runtime/Unity/SpeechPlayer.cs",
+  "Assets/Apps/Avatar/Scripts/AvatarApp.cs",
+]
+notes = "Model one reply through the on-device rules and the safety check with its deadline, a newer reply and a question asked while the model still answers: only a safe verdict before the deadline releases it, and no setting removes the check or the fixed safety prompt. Model output reaches the person only after the check."
+
+[[spec]]
+id = "scan-upload-outbox"
+title = "Scan outbox: keyframes and the finish call kept on the device are sent later to their own server, within stated limits"
+kind = "protocol"
+tool = "quint"
+status = "planned"
+covers = [
+  "Packages/com.companionintelligence.capture/Runtime/Core/KeyframeQueue.cs",
+  "Packages/com.companionintelligence.capture/Runtime/Core/PendingFinalize.cs",
+  "Packages/com.companionintelligence.capture/Runtime/Core/KeyframeGate.cs",
+  "Packages/com.companionintelligence.capture/Runtime/Core/KeyframeSchedule.cs",
+  "Packages/com.companionintelligence.capture/Runtime/Core/SessionKeyframes.cs",
+  "Packages/com.companionintelligence.capture/Runtime/Core/UploadPolicy.cs",
+  "Packages/com.companionintelligence.capture/Runtime/Unity/ScanCapture.cs",
+  "Packages/com.companionintelligence.capture/Runtime/Unity/ScanServerClient.cs",
+  "Packages/com.companionintelligence.capture/Runtime/Unity/BackgroundTask.cs",
+]
+notes = "Model the keyframe queue and the pending finish calls through failed uploads, refusals, sign-ins, withdrawals, relaunches and time, within 300 frames, 128 MB, 8 sessions, 14 days and 10 tries: a full queue refuses new keyframes and keeps the rest, and a finish goes only after its session's keyframes and only to the server it records. Within these limits a scan made away from its server loses no frames."
+
+[[spec]]
+id = "sign-in-token-storage"
+title = "Sign-in storage: a token is read back only for its app and server, and none survives sign-out or a new install"
+kind = "state-machine"
+tool = "quint"
+status = "planned"
+covers = [
+  "Packages/com.companionintelligence.core/Runtime/Shared/Auth/KeychainSignInStore.cs",
+  "Packages/com.companionintelligence.core/Runtime/Shared/Auth/Keychain.cs",
+  "Packages/com.companionintelligence.core/Runtime/Shared/Auth/IosKeychain.cs",
+  "Packages/com.companionintelligence.core/Runtime/Shared/Auth/SettingsSignInStore.cs",
+  "Packages/com.companionintelligence.core/Plugins/iOS/CompanionKeychain.mm",
+  "Packages/com.companionintelligence.core/Runtime/CoreRuntime.cs",
+]
+notes = "Model the Keychain and settings stores per app and server origin through sign-in, sign-out, refused Keychain writes and deletes, a new install and the move of older sessions into the Keychain: a read returns only its own app and origin's token, sign-out and a new install leave none usable, and the move leaves one usable copy. A sign-in acts for the person, so it stays with its app and server and ends at sign-out."
+
+[[spec]]
+id = "portal-token-renewal"
+title = "Portal tokens: one renewal at a time, the new pair is kept before use, and a refused refresh ends the session"
+kind = "protocol"
+tool = "quint"
+status = "planned"
+covers = [
+  "Packages/com.companionintelligence.core/Runtime/Shared/Auth/PortalSignIn.cs",
+  "Packages/com.companionintelligence.core/Runtime/Shared/Auth/IBearerTokenSource.cs",
+  "Packages/com.companionintelligence.core/Runtime/Shared/Auth/OAuthTokens.cs",
+  "Packages/com.companionintelligence.geo/Runtime/Unity/MemoryConnection.cs",
+  "Assets/Apps/Compass/Scripts/CompassPortal.cs",
+]
+notes = "Model the access and refresh tokens through expiry, renewals with and without a new refresh token, invalid_grant, other failures, superseded answers and Memory's 401: one renewal at a time, a replaced refresh token is never sent again, and a token is stored before it is handed out. Compass reads the person's Memory with these tokens."
+
+[[spec]]
+id = "scan-tokens-stay-with-their-server"
+title = "Scan credentials: each request carries only the credential kept for the server it goes to"
+kind = "invariant"
+tool = "property"
+status = "planned"
+covers = [
+  "Packages/com.companionintelligence.core/Runtime/Auth/CompanionAccount.cs",
+  "Packages/com.companionintelligence.core/Runtime/Shared/Auth/SettingsSignInStore.cs",
+  "Packages/com.companionintelligence.capture/Runtime/Unity/ScanServerClient.cs",
+  "Packages/com.companionintelligence.capture/Runtime/Unity/ScanServerHealth.cs",
+  "Packages/com.companionintelligence.perception/Runtime/Unity/DetectionClient.cs",
+  "Packages/com.companionintelligence.perception/Runtime/Unity/InferClient.cs",
+  "Assets/Apps/Scan/Scripts/ScanApp.cs",
+  "Assets/Apps/Scan/Scripts/SessionViewer.cs",
+]
+notes = "Generate Scan and detection addresses, kept sign-ins by origin, tokens set in Settings or the environment and server changes, and check the bearer of every request: a kept sign-in or a set token goes only to the origin it was made for, and /health and /authenticate/status carry none. A credential reaches only the server it was made for."
+
+[[spec]]
+id = "compass-memory-credentials"
+title = "Compass and Memory: the key goes only to the Memory it was set for, a Portal token only to the Portal and its audience, and photos carry no credential"
+kind = "invariant"
+tool = "property"
+status = "planned"
+covers = [
+  "Assets/Apps/Compass/Scripts/CompassApp.cs",
+  "Assets/Apps/Compass/Scripts/LaunchOptions.cs",
+  "Assets/Apps/Compass/Scripts/CompassSettings.cs",
+  "Assets/Apps/Compass/Scripts/PortalAccountPage.cs",
+  "Packages/com.companionintelligence.geo/Runtime/Unity/MemoryConnection.cs",
+  "Packages/com.companionintelligence.geo/Runtime/Unity/PortalMemoryFinder.cs",
+  "Packages/com.companionintelligence.geo/Runtime/Places/MemoryLookup.cs",
+  "Packages/com.companionintelligence.geo/Runtime/History/MediaLinks.cs",
+]
+notes = "Generate the Memory address and key from every source the app reads them from, with a Portal sign-in and the Memory it finds, and check every request: the key goes only to the Memory it was set for, a Portal token only to the Portal and the Memory gateway its audience names, and photos carry no credential. The key and the token open the person's memories."
+
+[[spec]]
+id = "cleartext-policy"
+title = "Transport policy: release builds send only https, and development builds send plain http only to listed local hosts"
+kind = "invariant"
+tool = "dafny"
+status = "planned"
+covers = [
+  "Packages/com.companionintelligence.core/Runtime/Shared/Net/*.cs",
+  "Packages/com.companionintelligence.core/Runtime/Net/*.cs",
+  "Packages/com.companionintelligence.core/Runtime/Settings/ServiceEndpoints.cs",
+  "Packages/com.companionintelligence.geo/Runtime/Unity/GeoWeb.cs",
+  "Packages/com.companionintelligence.ai/Runtime/AI/Net/AiHttp.cs",
+  "Packages/com.companionintelligence.core/Runtime/CoreRuntime.cs",
+  "Packages/com.companionintelligence.ai/Runtime/Unity/AiConfig.cs",
+  "Packages/com.companionintelligence.ai/Runtime/Unity/AiRuntime.cs",
+]
+notes = "Prove IsLanHost, Sanitize, Evaluate, CheckRequestUrl and UrlOrUnavailable over the URL, the build type and the allow list: a release build refuses plain http in both checks, a development build allows it in either only for a listed local host, and a refused endpoint resolves to an address that cannot be reached. These checks decide where the apps may send in the clear."
+
+[[spec]]
+id = "device-sign-in"
+title = "Device sign-in: the code flow polls at the server's pace, shows only an https address from an https server, and drops a token whoami refuses"
+kind = "protocol"
+tool = "quint"
+status = "planned"
+covers = [
+  "Packages/com.companionintelligence.core/Runtime/Shared/Auth/DeviceSignIn.cs",
+  "Packages/com.companionintelligence.core/Runtime/Shared/Auth/DeviceSignInEndpoints.cs",
+  "Packages/com.companionintelligence.core/Runtime/Auth/CompanionAccount.cs",
+  "Packages/com.companionintelligence.core/Runtime/UI/AccountPage.cs",
+  "Packages/com.companionintelligence.core/Runtime/Shared/Qr/QrCode.cs",
+  "Packages/com.companionintelligence.core/Runtime/UI/QrTexture.cs",
+]
+notes = "Model the code flow with its attempt number through code, polls, authorization_pending, slow_down, access_denied, expired_token, the token, cancel, whoami and a later 401: polls stay at least one interval apart, slow_down adds 5 seconds, a stale answer changes nothing, an http address from an https server is never shown, and a token whoami refuses is dropped. Headsets and phones sign in to a Scan server or the Portal this way."
+
+[[spec]]
+id = "compass-place-lookups"
+title = "Compass place lookups: the position goes to a public map service only while that source is on"
+kind = "invariant"
+tool = "property"
+status = "planned"
+covers = [
+  "Packages/com.companionintelligence.geo/Runtime/Places/WikipediaGeoSearch.cs",
+  "Packages/com.companionintelligence.geo/Runtime/Places/WikipediaSummary.cs",
+  "Packages/com.companionintelligence.geo/Runtime/Places/Overpass.cs",
+  "Packages/com.companionintelligence.geo/Runtime/Unity/PlaceFeed.cs",
+  "Assets/Apps/Compass/Scripts/Search/CompassFilters.cs",
+  "Assets/Apps/Compass/Scripts/Search/FiltersPages.cs",
+  "Assets/Apps/Compass/Scripts/Search/SearchPages.cs",
+]
+notes = "Generate positions, radii, languages and filter settings, and check every request to Wikipedia, Overpass and Memory: the position goes to a public service only while its source is on and through the transport check, and Memory places are asked only of the person's own Memory. The position is personal data, and these services are run by others."
+
+[[spec]]
+id = "scan-session-folders"
+title = "Scan folders on the device: pruning never deletes a scan not yet uploaded, a local recording or the current scan"
+kind = "algorithm"
+tool = "property"
+status = "planned"
+covers = [
+  "Packages/com.companionintelligence.perception/Runtime/Core/Export/SessionFolders.cs",
+  "Packages/com.companionintelligence.perception/Runtime/Unity/DetectionPinner.cs",
+  "Packages/com.companionintelligence.capture/Runtime/Unity/LocalSessionRecorder.cs",
+]
+notes = "Generate session folders with times, markers, local recordings and the current session, and check ToDelete and Prune: a folder marked not uploaded, a local recording or the current scan is never deleted, the rest are pruned to the newest 10 and to 30 days, and folders from earlier app versions are marked first. The device may hold the only copy of a scan."
+
+[[spec]]
+id = "avatar-language-model-data"
+title = "Avatar language model: the question goes only to the model server set for the app, and the safety check sends only the question and the reply"
+kind = "invariant"
+tool = "property"
+status = "planned"
+covers = [
+  "Packages/com.companionintelligence.ai/Runtime/AI/Llm/*.cs",
+  "Packages/com.companionintelligence.ai/Runtime/AI/Safety/GuardianChecker.cs",
+  "Packages/com.companionintelligence.ai/Runtime/AI/Safety/GraniteGuardian.cs",
+  "Packages/com.companionintelligence.ai/Runtime/AI/Conversation/Conversation.cs",
+  "Packages/com.companionintelligence.ai/Runtime/Unity/LanguageModelBackend.cs",
+  "Packages/com.companionintelligence.ai/Runtime/Unity/LlmConfig.cs",
+  "Packages/com.companionintelligence.ai/Runtime/Unity/ConversationRunner.cs",
+]
+notes = "Generate model server settings from Settings, the environment and the asset, build types and questions, and check every generate, chat and model-list request: with no server set nothing is sent, each request goes to the resolved server through the transport check, and a safety check request carries only the question, the reply, the risk and the model settings. The person's questions are personal data."
+
+[[spec]]
+id = "scan-resave-single-copy"
+title = "Scan resave: a changed scan replaces the old copy only after the new one is finished, and a retried upload is stored once"
+kind = "protocol"
+tool = "quint"
+status = "planned"
+covers = [
+  "Packages/com.companionintelligence.capture/Runtime/Unity/ScanFinish.cs",
+  "Packages/com.companionintelligence.capture/Runtime/Unity/ScanCapture.cs",
+  "Packages/com.companionintelligence.capture/Runtime/Unity/ScanServerClient.cs",
+  "Packages/com.companionintelligence.capture/Runtime/Core/ScanServer.cs",
+  "Packages/com.companionintelligence.perception/Runtime/Unity/DetectionPinner.cs",
+]
+notes = "Model a resave through upload, retries, finish, the old copy's delete, a withdrawal and the app closing: the server always keeps at least one finished copy, the old copy goes only after the new one is finished, a copy the session could not name is deleted, and all tries of one upload share one key from the session id and the file's SHA-256. Sending changes again never loses the scan or stores it twice."
+
+[[spec]]
+id = "speech-cloud-opt-in"
+title = "Avatar speech: audio and text go to a cloud speech provider only after the person opts in"
+kind = "invariant"
+tool = "property"
+status = "planned"
+covers = [
+  "Packages/com.companionintelligence.ai/Runtime/AI/Speech/SpeechSettings.cs",
+  "Packages/com.companionintelligence.ai/Runtime/AI/Speech/SpeechClient.cs",
+  "Packages/com.companionintelligence.ai/Runtime/AI/Net/CloudProviderHosts.cs",
+  "Packages/com.companionintelligence.ai/Runtime/AI/Settings/*.cs",
+  "Packages/com.companionintelligence.ai/Runtime/AI/AiKeys.cs",
+  "Packages/com.companionintelligence.ai/Runtime/Unity/VoiceConfig.cs",
+  "Packages/com.companionintelligence.ai/Runtime/Unity/SpeechPlayer.cs",
+  "Assets/Apps/Avatar/Scripts/AvatarSettingsPanel.cs",
+]
+notes = "Generate the provider, the typed server, the opt-in state, the cloud key and the self-hosted token, and check every speech request: a known cloud host gets nothing without the opt-in, even when typed as a self-hosted server, turning it on takes two presses and off one, the cloud key goes only to the cloud endpoints and the self-hosted token only to the self-hosted server. The person's voice goes to a third party only by their choice."
+
+[[spec]]
+id = "scan-files-in-device-backups"
+title = "Scan files in backups: kept keyframes stay out of device backups, and a scan's folder is in them only while it holds the only copy"
+kind = "invariant"
+tool = "property"
+status = "planned"
+covers = [
+  "Packages/com.companionintelligence.perception/Runtime/Core/Export/SessionFolders.cs",
+  "Packages/com.companionintelligence.perception/Runtime/Unity/DetectionPinner.cs",
+  "Packages/com.companionintelligence.capture/Runtime/Core/KeyframeQueue.cs",
+  "Packages/com.companionintelligence.capture/Runtime/Unity/ScanCapture.cs",
+]
+notes = "Generate the keyframe queue's folder and scan folders with and without the not-uploaded marker through writes, uploads and new files, and check the backup flags: the queue's folder is always out of backups, a marked folder and all its files are in them, any other scan folder and its files are out, and the root is never flagged. A backup copies what a scan holds to another place."
+
+[[spec]]
+id = "avatar-listening-and-notice"
+title = "Avatar listening: the microphone records only while talk is held and no page is open, and the AI notice comes first"
+kind = "ui-flow"
+tool = "quint"
+status = "planned"
+covers = [
+  "Assets/Apps/Avatar/Scripts/AvatarApp.cs",
+  "Assets/Apps/Avatar/Scripts/AvatarPhoneDock.cs",
+  "Assets/Apps/Avatar/Scripts/AvatarScreenUi.cs",
+  "Packages/com.companionintelligence.ai/Runtime/Unity/SpeechToText.cs",
+  "Packages/com.companionintelligence.ai/Runtime/Unity/PlatformPermissions.cs",
+  "Packages/com.companionintelligence.ai/Runtime/AI/Conversation/AiDisclosure.cs",
+  "Packages/com.companionintelligence.ai/Runtime/AI/Permissions/PermissionTracker.cs",
+]
+notes = "Model talk held by grip, key or button, open pages, text focus, app pauses, the speech server, the microphone permission, the maximum length and the AI notice: recording needs talk held, no page open, a usable speech server and the permission; talk does nothing while a text field has focus; release, the app pausing, a page, the maximum length or disabling stops it; and the notice shows whenever its stored version differs from the current one. The microphone hears the room only when the person asks it to."
+
+[[spec]]
+id = "scan-consent-words-match-capture"
+title = "Scan consent words: each device's words name exactly what its scans send, and each scan file records the yes"
+kind = "invariant"
+tool = "property"
+status = "planned"
+covers = [
+  "Assets/Apps/Scan/Scripts/ScanConsent.cs",
+  "Packages/com.companionintelligence.capture/Runtime/Core/CaptureProfile.cs",
+  "Packages/com.companionintelligence.capture/Runtime/Core/DeviceSensing.cs",
+  "Packages/com.companionintelligence.capture/Runtime/Unity/DeviceStatus.cs",
+  "Packages/com.companionintelligence.capture/Runtime/Unity/ArSensing.cs",
+  "Packages/com.companionintelligence.core/Runtime/Shared/Devices/DeviceCatalog.cs",
+  "Packages/com.companionintelligence.core/Runtime/Devices/BuildIdentity.cs",
+  "Packages/com.companionintelligence.perception/Runtime/Core/Extras/ScanConsent.cs",
+  "Packages/com.companionintelligence.perception/Runtime/Unity/DeviceSnapshot.cs",
+]
+notes = "Generate device ids and capture profiles, and check the consent words and the scan file: every kind of data a profile sends and where it goes is named, the detection service included, nothing unsent is named, a new kind comes with a new words version, and the file records the words version, time and server of the yes and no device name or serial number. People agree to what the words say."
+
+[[spec]]
+id = "microphone-only-in-avatar-builds"
+title = "Microphone in builds: only Avatar's builds carry microphone code, the record-audio permission or a microphone purpose string"
+kind = "invariant"
+tool = "quint"
+status = "planned"
+covers = [
+  "Assets/Build/Editor/ProductAssemblyFilter.cs",
+  "Assets/Build/Editor/BuildHooks.cs",
+  "Assets/Build/Editor/PlayerConfigurator.cs",
+  "Assets/Build/Editor/ApkManifest.cs",
+  "Assets/Apps/Avatar/Editor/AvatarBuildHooks.cs",
+  "Packages/com.companionintelligence.ai/Runtime/Unity/Companion.AI.Unity.asmdef",
+  "Packages/com.companionintelligence.ai/Runtime/Avatar/Companion.AI.Avatar.asmdef",
+  "tools/check-isolation.py",
+  "tools/build-matrix.sh",
+  "tools/gate.sh",
+]
+notes = "Model builds of every product for every platform, as the compass entry does for location: a Scan or Compass build for iOS or macOS whose player references the microphone stops, their Android manifests drop RECORD_AUDIO, the isolation check fails an artifact that carries either, and Avatar's builds carry the purpose string they need. Only the app that listens asks for the microphone."
+
+[[spec]]
+id = "release-build-guards"
+title = "Release builds: no plain http setting, no XR Operator layer and no leftover vendor SDK reach a release build"
+kind = "invariant"
+tool = "property"
+status = "planned"
+covers = [
+  "Assets/Build/Editor/BuildHooks.cs",
+  "Assets/Build/Editor/CLI.cs",
+  "Assets/Build/Editor/PlayerConfigurator.cs",
+  "Assets/Build/Editor/ProjectSetup.cs",
+  "Assets/Build/Editor/VendorPackages.cs",
+  "Assets/Build/Editor/SettingsSnapshot.cs",
+  "Assets/Build/Editor/BuildMatrix.cs",
+  "Assets/Build/Editor/IosProject.cs",
+  "Packages/com.companionintelligence.core/Runtime/XrOperator/XrOperatorTools.cs",
+  "Packages/com.companionintelligence.core/Runtime/Settings/BuildOverridesFile.cs",
+  "Packages/com.companionintelligence.core/Runtime/Shared/Settings/BuildOverrides.cs",
+  "tools/build.sh",
+  "tools/build.ps1",
+  "tools/gate.sh",
+]
+notes = "Generate the build type, product, platform, Player Settings, package manifest and APK entries, and check the build steps: a release build stops if Player Settings allow plain http or its APK carries the XR Operator layer, agent tools register only in development builds, and after any build the manifest, lock file and tracked settings equal the copies taken before it. Release builds are what reach people's devices."
+
+[[spec]]
+id = "reply-report-contents"
+title = "Reply reports: a report holds only the app, the question, the reply, the model, the app version and a reason, and leaves only when confirmed"
+kind = "invariant"
+tool = "property"
+status = "planned"
+covers = [
+  "Packages/com.companionintelligence.ai/Runtime/AI/Conversation/ReplyReporting.cs",
+  "Packages/com.companionintelligence.ai/Runtime/Unity/ReplyReportSender.cs",
+  "Packages/com.companionintelligence.ai/Runtime/Unity/AiConfig.cs",
+]
+notes = "Generate replies, reasons, versions and destinations, and check the report: it holds only the app's name, the question, the reply, the model, the app version and the reason, the question and the reply are cut to 1500 characters each, nothing leaves before the person confirms, and it goes only by email or to an https endpoint the transport check allows. A report carries the person's own words."
+
+[[spec]]
+id = "tag-book-person-edits"
+title = "Scan tags: a person's own edits to an object are never undone by later detections"
+kind = "state-machine"
+tool = "quint"
+status = "planned"
+covers = [
+  "Packages/com.companionintelligence.perception/Runtime/Core/Tagging/*.cs",
+  "Packages/com.companionintelligence.perception/Runtime/Core/Facts/*.cs",
+  "Assets/Apps/Scan/Scripts/ScanApp.TagSheet.cs",
+  "Packages/com.companionintelligence.perception/Runtime/Unity/PinDrag.cs",
+  "Packages/com.companionintelligence.perception/Runtime/Unity/PinView.cs",
+]
+notes = "Model objects with their origin and the person's confirm, rename, move, describe and delete against later sightings, adoption onto a scene volume and export: a deleted object never returns, fields the person set never change on a sighting, and the export holds exactly the objects not deleted. The person's word about their room wins over the detector."
+
+[[spec]]
+id = "scan-status-and-cues"
+title = "Scan status: the badge, sounds and haptics name only what the scan has done"
+kind = "ui-flow"
+tool = "quint"
+status = "planned"
+covers = [
+  "Assets/Apps/Scan/Scripts/ScanStatusView.cs",
+  "Assets/Apps/Scan/Scripts/ScanFeedback.cs",
+  "Assets/Apps/Scan/Scripts/ScanPhoneDock.cs",
+]
+notes = "Model the capture phase, the page shown, the badge and the last cue through start, session opened, keyframes, stop, upload, withdraw and page changes: the badge always matches the phase, the uploaded cue plays only after the server stored the model, and the could-not-start cue only when no session opened. People rely on these cues to know what was sent."
+
+[[spec]]
+id = "scan-poses-only-stays-local"
+title = "Scan without camera frames: a device that gives no camera frames keeps its poses on the device and sends nothing"
+kind = "invariant"
+tool = "property"
+status = "planned"
+covers = [
+  "Packages/com.companionintelligence.capture/Runtime/Unity/LocalSessionRecorder.cs",
+  "Packages/com.companionintelligence.capture/Runtime/Unity/ScanCapture.cs",
+  "Packages/com.companionintelligence.capture/Runtime/Core/CaptureProfile.cs",
+  "Assets/Apps/Scan/Scripts/ScanApp.cs",
+]
+notes = "Generate capture profiles with and without camera frames, a Scan server set or not, and start, stop and withdraw: a profile with no frames records poses into a folder on the device, needs no server, makes no request to the Scan server, the detection service or /infer, and Withdraw deletes its folder. The consent words for such a device say nothing is sent."
+
+[[spec]]
+id = "scan-server-contract"
+title = "Scan server contract: the requests and answers exchanged with the Scan server match the shared contract fixtures"
+kind = "data-contract"
+tool = "effect-schema"
+status = "planned"
+covers = [
+  "Packages/com.companionintelligence.capture/Runtime/Core/ScanServer.cs",
+  "Packages/com.companionintelligence.capture/Runtime/Core/KeyframeRecord.cs",
+  "Packages/com.companionintelligence.capture/Runtime/Core/KeyframeDepthRecord.cs",
+  "Packages/com.companionintelligence.capture/Runtime/Core/JsonText.cs",
+  "Packages/com.companionintelligence.capture/Runtime/Unity/ScanServerClient.cs",
+  "tools/sync-scan-contract.sh",
+]
+notes = "Write schemas for session create, read and finalize, keyframe meta, image and upload, depth records, scan upload and sidecar, withdrawal, limits, health and whoami: each shared fixture decodes, each encoded request decodes back the same, an answer missing a required field such as a session id is refused, and the fixtures stay a copy of the Scan server project's. The app and the server change apart, and the fixtures are their contract."
+
+[[spec]]
+id = "scan-extras-contract"
+title = "Scan file extras: the scene data in a scan's GLB follows its schema and reads back the same"
+kind = "data-contract"
+tool = "effect-schema"
+status = "planned"
+covers = [
+  "Packages/com.companionintelligence.perception/Runtime/Core/Extras/*.cs",
+  "Packages/com.companionintelligence.perception/Runtime/Core/Export/GlbWriter.cs",
+  "Packages/com.companionintelligence.perception/Runtime/Core/Export/ScanExport.cs",
+  "Packages/com.companionintelligence.perception/Runtime/Core/Scene/*.cs",
+  "Packages/com.companionintelligence.perception/Runtime/Core/Geometry/*.cs",
+  "Packages/com.companionintelligence.perception/Runtime/Unity/SceneGraphRecorder.cs",
+]
+notes = "Write schemas for extras versions 1 and 2, with objects, observations, planes, frames, poses, intrinsics, device, consent and bounds: writing then reading gives the same data, the version 1 golden file reads, a merge by object id keeps each id once, and times are UTC ISO 8601. Other tools read the scene data in a scan's GLB."
+
+[[spec]]
+id = "compass-north-and-position"
+title = "Compass direction: true north comes from the magnetic model or an aim, and a reading far off the estimate does not move it"
+kind = "algorithm"
+tool = "property"
+status = "planned"
+covers = [
+  "Packages/com.companionintelligence.geo/Runtime/Heading/*.cs",
+  "Packages/com.companionintelligence.geo/Runtime/Magnetic/*.cs",
+  "Packages/com.companionintelligence.geo/Runtime/Registration/*.cs",
+  "Packages/com.companionintelligence.geo/Runtime/Sun/*.cs",
+  "Packages/com.companionintelligence.geo/Runtime/Unity/GeoSession.cs",
+  "Packages/com.companionintelligence.geo/Runtime/Unity/GeoAnchor.cs",
+  "Packages/com.companionintelligence.geo/Runtime/Unity/Sources/*.cs",
+  "Packages/com.companionintelligence.geo/Plugins/iOS/CompanionGeoLocation.mm",
+  "Assets/Apps/Compass/Scripts/Search/GuideArrow.cs",
+  "Assets/Apps/Compass/Scripts/Pins/*.cs",
+]
+notes = "Generate headings, screen turns, positions, dates and aims, and check the heading filter, the declination and the bearings: no declination is used in the weak-field zone or outside the WMM2025 dates, the filter refuses a reading beyond its gate and restarts after repeated refusals, a position set by hand never expires, and bearings match the reference vectors. People follow these arrows outdoors."
+
+[[spec]]
+id = "capture-pause-and-permissions"
+title = "Scan pauses and permissions: a short pause keeps the scan, a long one ends it, and the first prompt answer stands"
+kind = "state-machine"
+tool = "quint"
+status = "planned"
+covers = [
+  "Packages/com.companionintelligence.capture/Runtime/Core/PausePolicy.cs",
+  "Packages/com.companionintelligence.capture/Runtime/Core/PermissionAsker.cs",
+  "Packages/com.companionintelligence.capture/Runtime/Core/ThermalScale.cs",
+  "Packages/com.companionintelligence.capture/Runtime/Unity/RuntimePermissions.cs",
+  "Packages/com.companionintelligence.capture/Runtime/Unity/BackgroundTask.cs",
+  "Packages/com.companionintelligence.capture/Plugins/iOS/CompanionCapture.mm",
+]
+notes = "Model recording, pauses with time away, the active clock and permission prompts answered in any order or not at all: a resume within the grace period keeps the session, a longer pause finishes it once, active time leaves out time away, the first answer stands, and an unanswered prompt is not a refusal. Phones pause apps often, and a short pause keeps the scan."
+
+[[spec]]
+id = "compass-photo-limits"
+title = "Compass photos: a picture is decoded only within the pixel limit, scaled down, and cached within a byte budget"
+kind = "invariant"
+tool = "property"
+status = "planned"
+covers = [
+  "Assets/Apps/Compass/Scripts/Photos/*.cs",
+  "Packages/com.companionintelligence.geo/Runtime/History/MediaLinks.cs",
+]
+notes = "Generate image headers, EXIF turns and cache contents, and check decoding and the cache: a picture whose header is over the pixel limit is never decoded, the cache stays within about 50 MB apart from the picture just shown, one request runs per picture, and a re-signed link finds the same entry. Headsets have little memory."
+
+[[spec]]
+id = "avatar-model-from-link"
+title = "Avatar model from a link: only an https .glb or .vrm within the size limit is loaded, and the latest request wins"
+kind = "invariant"
+tool = "property"
+status = "planned"
+covers = [
+  "Packages/com.companionintelligence.ai/Runtime/Avatar/AvatarModelUrlLoader.cs",
+  "Packages/com.companionintelligence.ai/Runtime/Avatar/AvatarModelSourcePreference.cs",
+  "Packages/com.companionintelligence.ai/Runtime/AI/Avatar/GlbInfo.cs",
+  "Assets/Apps/Avatar/Scripts/AvatarSettingsPanel.cs",
+]
+notes = "Generate links, sizes and overlapping requests, and check what loads: only an https link to a .glb or .vrm file, a download past 64 MB stops, a local file only in the Editor, and only the latest request's model is shown. A model link can name any file on the web."
+
+[[spec]]
+id = "browser-sign-in-return"
+title = "Browser sign-in return: a returned code starts one exchange, only for a sign-in this app started and only in time"
+kind = "algorithm"
+tool = "dafny"
+status = "planned"
+covers = [
+  "Packages/com.companionintelligence.core/Runtime/Shared/Auth/ShellSignIn.cs",
+  "Packages/com.companionintelligence.core/Runtime/Shared/Auth/SignInReturn.cs",
+  "Packages/com.companionintelligence.core/Runtime/Shared/Auth/Pkce.cs",
+]
+notes = "Prove TakeReturn over the link, the return scheme, the pending sign-in with its verifier, server and start time, the codes seen and the clock: it starts an exchange only for a new code while a sign-in this app started still waits, clears the pending entry, never gives one code two exchanges, and sends the exchange to that sign-in's server with its own verifier. A returned link can come from any app."
+
+[[spec]]
+id = "memory-graphql-contract"
+title = "Memory queries: Compass's GraphQL queries and the answers it reads match the Memory schema slice"
+kind = "data-contract"
+tool = "effect-schema"
+status = "planned"
+covers = [
+  "Packages/com.companionintelligence.geo/Runtime/History/MemoryHistory.cs",
+  "Packages/com.companionintelligence.geo/Runtime/History/MemoryEvent.cs",
+  "Packages/com.companionintelligence.geo/Runtime/Places/CiServerMemories.cs",
+  "Packages/com.companionintelligence.geo/Runtime/Json/Json.cs",
+  "Assets/Apps/Compass/Scripts/History/*.cs",
+]
+notes = "Write schemas for places and memories near a point, map pins, history events and media links: each query validates against the Memory schema slice kept with the tests, each fixture answer decodes, unknown fields are ignored, and a missing required field is reported as an error. Compass and Memory change apart."
+
+[[spec]]
+id = "track-fusion"
+title = "Object tracking: detections of one object join one track, and a score vote picks its label"
+kind = "algorithm"
+tool = "property"
+status = "planned"
+covers = [
+  "Packages/com.companionintelligence.perception/Runtime/Core/Tracking/*.cs",
+  "Packages/com.companionintelligence.perception/Runtime/Core/Detection/*.cs",
+  "Packages/com.companionintelligence.perception/Runtime/Core/Vocabulary/*.cs",
+  "Packages/com.companionintelligence.perception/Runtime/Unity/SceneProbe.cs",
+]
+notes = "Generate detections with boxes, labels, scores and depth across frames, with misses and timeouts, and check the track table: no two live tracks hold one object within the join distance, the label shown is the vote winner, one box gets at most one tag, and every placement names its basis. The tags a scan exports come from these tracks."
+
+[[spec]]
+id = "capture-pose-geometry"
+title = "Capture geometry: poses, intrinsics and depth sent with each keyframe follow one stated convention"
+kind = "algorithm"
+tool = "property"
+status = "planned"
+covers = [
+  "Packages/com.companionintelligence.capture/Runtime/Core/Pose*.cs",
+  "Packages/com.companionintelligence.capture/Runtime/Core/*Intrinsics.cs",
+  "Packages/com.companionintelligence.capture/Runtime/Core/CameraExtrinsics.cs",
+  "Packages/com.companionintelligence.capture/Runtime/Core/Frame*.cs",
+  "Packages/com.companionintelligence.capture/Runtime/Core/DepthMath.cs",
+  "Packages/com.companionintelligence.capture/Runtime/Core/Png16.cs",
+  "Packages/com.companionintelligence.capture/Runtime/Core/OrientationSettle.cs",
+  "Packages/com.companionintelligence.capture/Runtime/Core/TrackingEpochs.cs",
+  "Packages/com.companionintelligence.capture/Runtime/Core/ConversionPolicy.cs",
+  "Packages/com.companionintelligence.capture/Runtime/Core/CameraConfigurationChoice.cs",
+  "Packages/com.companionintelligence.capture/Runtime/Core/CpuImageFrame.cs",
+  "Packages/com.companionintelligence.capture/Runtime/Core/DepthStartStep.cs",
+  "Packages/com.companionintelligence.capture/Runtime/Unity/FrameEncoder.cs",
+  "Packages/com.companionintelligence.capture/Runtime/Unity/DevicePose.cs",
+  "Packages/com.companionintelligence.capture/Runtime/Unity/*FrameSource.cs",
+  "Packages/com.companionintelligence.capture/Runtime/Unity/ArDepthReader.cs",
+  "Packages/com.companionintelligence.capture/Runtime/Unity/EnvironmentDepthCapture.cs",
+  "Packages/com.companionintelligence.capture/Runtime/Unity/CapturedFrame.cs",
+  "Packages/com.companionintelligence.capture/Runtime/Unity/Camera2Facts.cs",
+]
+notes = "Generate device poses, intrinsics, image sizes, screen turns and depth images, and check the conversions: converting to the server's convention and back gives the same pose, intrinsics scale with resampling, a tracking loss or jump starts a new epoch, and 16-bit depth survives a PNG round trip. The server builds the room from these numbers."
+
+[[spec]]
+id = "geodesy-maths"
+title = "Geodesy: conversions between latitude, longitude, height and local frames round-trip within a stated error"
+kind = "algorithm"
+tool = "property"
+status = "planned"
+covers = [
+  "Packages/com.companionintelligence.geo/Runtime/Geodesy/*.cs",
+  "Packages/com.companionintelligence.geo/Runtime/Maths/*.cs",
+  "Packages/com.companionintelligence.geo/Runtime/Places/PlaceSelection.cs",
+  "Packages/com.companionintelligence.geo/Runtime/Places/Place.cs",
+]
+notes = "Generate WGS84 points, local frame origins and floating origin shifts, and check the conversions: geodetic to ECEF and back round-trips within a stated error, the origin's local position is zero, distances and bearings match the fixture vectors, and a floating origin shift does not move a place. Compass places everything it shows with these."
+
+[[spec]]
+id = "settings-resolution"
+title = "Settings resolution: each setting comes from one stated order of sources, and old keys move once"
+kind = "algorithm"
+tool = "property"
+status = "planned"
+covers = [
+  "Packages/com.companionintelligence.core/Runtime/Shared/Settings/*.cs",
+  "Packages/com.companionintelligence.core/Runtime/Settings/*.cs",
+]
+notes = "Generate values in PlayerPrefs, the environment, the build's file, the asset and old keys, and check resolution and the move: the result comes from the first set source in the stated order and names it, running the move twice changes nothing, and a secret's value is never shown or logged, only its source. Server addresses and keys in the three apps are read through it."
+
+[[spec]]
+id = "xr-panel-input"
+title = "Panels and input: each control on a panel can be pressed with every input the device offers"
+kind = "ui-flow"
+tool = "quint"
+status = "planned"
+covers = [
+  "Packages/com.companionintelligence.core/Runtime/XR/*.cs",
+  "Packages/com.companionintelligence.core/Runtime/UI/*.cs",
+  "Packages/com.companionintelligence.core/Runtime/OpenXR/SeeThroughDisplayFeature.cs",
+]
+notes = "Model panels, focus, hover and presses for hand poke, controller ray, touch and mouse, with hand loss and controller switches: each visible enabled control can be pressed with every input the device offers, one press gives one action, and a hidden panel takes no presses. A control no input can reach locks the person out of what it does."

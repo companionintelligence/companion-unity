@@ -43,8 +43,23 @@ namespace Companion.Apps.Compass
 
             public bool HasPicture => Picture != null || PictureExpected;
 
-            /// <summary>The icon before the title (the account page's); none by default.</summary>
+            /// <summary>The icon before the title (the account page's, a place's category); none by default.</summary>
             public UiIcon TitleIcon = UiIcon.None;
+
+            /// <summary>The title icon's colour (a place's category colour); the theme's accent when not set.</summary>
+            public Color? TitleIconColour;
+
+            /// <summary>
+            /// List entries that stand for a place category, by index: each gets the category's tile (its icon on its colour,
+            /// <see cref="PlaceStyle.AddTile"/>) at its right end, so the Categories filter is also the legend.
+            /// </summary>
+            public readonly Dictionary<int, string> ListCategories = new Dictionary<int, string>();
+
+            /// <summary>
+            /// A line in large type at the top of the content, above the body: what the person copies onto another device,
+            /// such as a sign-in code read through a headset's lenses. None by default.
+            /// </summary>
+            public string Lead;
         }
 
         /// <summary>The panel's size with nothing that needs more room; a long list or body makes it taller, never narrower.</summary>
@@ -71,9 +86,28 @@ namespace Companion.Apps.Compass
         public const float LargePictureMaxMm = 300f;
         private const float CaptionHeight = 40f;
 
+        /// <summary>
+        /// The lead line's type: more than twice the body's 24, so a sign-in code reads at a glance from 1.1 m. It shrinks to
+        /// as little as <see cref="LeadMinFontSize"/> to fit the panel's width, and its band is <see cref="LeadHeight"/> tall.
+        /// </summary>
+        public const int LeadFontSize = 56;
+        public const int LeadMinFontSize = 28;
+        private const float LeadHeight = 72f;
+
+        /// <summary>The minimise button's side, at the title band's right end.</summary>
+        public const float MinimiseMm = 56f;
+        /// <summary>The Menu chip that stands in for the minimised panel (<see cref="MenuChip"/>).</summary>
+        public static readonly Vector2 ChipMm = new Vector2(160, 48);
+        /// <summary>A category tile's side on a list row.</summary>
+        private const float RowTileMm = 28f;
+
         private readonly WorldPanel _panel;
+        private readonly Button _minimise;
+        private readonly MenuChip _chip;
+        private bool _minimised;
         private readonly RectTransform _list;
         private readonly RectTransform _actions;
+        private readonly Text _lead;
         private readonly Text _status;
         private readonly GameObject _reticle;
         private readonly Image _pictureFrame;
@@ -99,18 +133,52 @@ namespace Companion.Apps.Compass
         /// <summary>The status line under the body.</summary>
         public Text Status => _status;
 
+        /// <summary>The lead line above the body (<see cref="Screen.Lead"/>); inactive on a screen without one.</summary>
+        public Text Lead => _lead;
+
         /// <summary>
         /// Counts the screens shown. Something that finishes loading after its screen was shown (a photo, a page of
         /// history) updates the panel only while this is still what it was then.
         /// </summary>
         public int ScreenVersion { get; private set; }
 
-        private CompassUi(WorldPanel panel, RectTransform list, RectTransform actions, Text status, GameObject reticle, Image pictureFrame,
-            RawImage picture, Text caption)
+        /// <summary>The button at the title band's right end that minimises the panel.</summary>
+        public Button MinimiseButton => _minimise;
+
+        /// <summary>The Menu chip shown while the panel is minimised.</summary>
+        public MenuChip Chip => _chip;
+
+        /// <summary>Raised when the panel is minimised (true) or brought back (false).</summary>
+        public event Action<bool> MinimisedChanged;
+
+        /// <summary>
+        /// True while the panel is put away: its contents hidden and a small Menu chip (<see cref="MenuChip"/>) where its
+        /// lower edge was, so the horizon is clear. The minimise button in the title band sets it; the chip, the left menu
+        /// button or palm-up pinch (<see cref="MenuToggle"/>) and pressing a place's card clear it. A screen shown meanwhile
+        /// (a page that finished loading) waits behind the chip.
+        /// </summary>
+        public bool Minimised
+        {
+            get => _minimised;
+            set
+            {
+                if (_minimised == value) return;
+                _minimised = value;
+                _panel.SetContentVisible(!value);
+                _chip.gameObject.SetActive(value);
+                MinimisedChanged?.Invoke(value);
+            }
+        }
+
+        private CompassUi(WorldPanel panel, RectTransform list, RectTransform actions, Text lead, Text status, GameObject reticle,
+            Image pictureFrame, RawImage picture, Text caption, Button minimise, MenuChip chip)
         {
             _panel = panel;
+            _minimise = minimise;
+            _chip = chip;
             _list = list;
             _actions = actions;
+            _lead = lead;
             _status = status;
             _reticle = reticle;
             _pictureFrame = pictureFrame;
@@ -129,6 +197,14 @@ namespace Companion.Apps.Compass
             panel.Body.fontSize = 24;
 
             Text status = WorldUi.AddText(panel.Content, "Status", string.Empty, 17, panel.Theme.Body);
+
+            // The lead line: large, bold and centred, in the title's colour (the lightest on the panel). Best fit shrinks a
+            // long one rather than wrapping it onto a second line its band has no room for.
+            Text lead = WorldUi.AddText(panel.Content, "Lead", string.Empty, LeadFontSize, panel.Theme.Title, TextAnchor.MiddleCenter, FontStyle.Bold);
+            lead.resizeTextForBestFit = true;
+            lead.resizeTextMinSize = LeadMinFontSize;
+            lead.resizeTextMaxSize = LeadFontSize;
+            lead.gameObject.SetActive(false);
 
             var list = new GameObject("List", typeof(RectTransform), typeof(GridLayoutGroup)).GetComponent<RectTransform>();
             list.SetParent(panel.Content, false);
@@ -159,6 +235,20 @@ namespace Companion.Apps.Compass
             frame.gameObject.SetActive(false);
             caption.gameObject.SetActive(false);
 
+            // Minimise: a button at the title band's right end puts the panel away, leaving the Menu chip where its lower edge
+            // was. The title stops short of the button.
+            PanelStyle style = panel.Style;
+            Button minimise = WorldUi.AddButton(panel.Fill.transform, "Minimise", string.Empty, panel.Theme, 22, UiIcon.Minimise,
+                ButtonTone.Normal, 34f, 12f);
+            var minimiseRect = (RectTransform)minimise.transform;
+            minimiseRect.anchorMin = minimiseRect.anchorMax = new Vector2(1f, 1f);
+            minimiseRect.pivot = new Vector2(1f, 0.5f);
+            minimiseRect.sizeDelta = new Vector2(MinimiseMm, MinimiseMm);
+            minimiseRect.anchoredPosition = new Vector2(-style.Padding, -(style.TitleInset + style.TitleBand - style.TitleGap) * 0.5f);
+            RectTransform titleRect = panel.Title.rectTransform;
+            titleRect.offsetMax = new Vector2(-(style.Padding + MinimiseMm + 12f), titleRect.offsetMax.y);
+            MenuChip chip = MenuChip.Create(panel, viewer, ChipMm);
+
             // On a headset only the panel's buttons stop a ray: its frame, fill and title let a ray through to a label or pin
             // behind them. The panel stands in front of what the person looks at, and a ray from the hand to a pin straight
             // ahead crosses it; it hit the empty fill and pressed nothing (simulator, 2026-12-01). A phone's tap still stops
@@ -171,7 +261,9 @@ namespace Companion.Apps.Compass
                 }
             }
 
-            var ui = new CompassUi(panel, list, actions, status, CreateReticle(viewer, panel.Theme), frame, picture, caption);
+            var ui = new CompassUi(panel, list, actions, lead, status, CreateReticle(viewer, panel.Theme), frame, picture, caption, minimise, chip);
+            minimise.onClick.AddListener(() => ui.Minimised = true);
+            chip.Button.onClick.AddListener(() => ui.Minimised = false);
             ui.LayOut();
             return ui;
         }
@@ -182,10 +274,12 @@ namespace Companion.Apps.Compass
             ScreenVersion++;
             ShowScreenParts(true);
             _panel.SetTitleIcon(screen.TitleIcon);
+            if (_panel.TitleIcon != null) _panel.TitleIcon.color = screen.TitleIconColour ?? _panel.Theme.Accent;
             _panel.Title.text = screen.Title;
             _panel.Body.text = screen.Body ?? string.Empty;
-            Fill(_list, screen.List, 18, screen.Checked);
-            Fill(_actions, screen.Actions, 22, null);
+            _lead.text = screen.Lead ?? string.Empty;
+            Fill(_list, screen.List, 18, screen.Checked, screen.ListCategories);
+            Fill(_actions, screen.Actions, 22, null, null);
             _rows = (screen.List.Count + 1) / 2;
             _actionCount = screen.Actions.Count;
             _pictureShown = screen.HasPicture;
@@ -217,11 +311,20 @@ namespace Companion.Apps.Compass
             LayOut();
         }
 
+        /// <summary>Changes the lead line alone (a new sign-in code), leaving the buttons as they are.</summary>
+        public void SetLead(string text)
+        {
+            string value = text ?? string.Empty;
+            if (_lead.text == value) return;
+            _lead.text = value;
+            LayOut();
+        }
+
         /// <summary>
         /// Stacks the screen's parts from the bottom (the actions, the list's rows, the status, a large picture with its
-        /// caption, then the body above them) and makes the panel tall enough for all of them, never shorter than
-        /// <see cref="PanelMm"/>. Every row of the list gets its own room, so no place or move is ever drawn under the
-        /// action row, where pressing it pressed the action on top (simulator test, 2026-12-01).
+        /// caption, then the body above them, and the lead line at the top) and makes the panel tall enough for all of them,
+        /// never shorter than <see cref="PanelMm"/>. Every row of the list gets its own room, so no place or move is ever
+        /// drawn under the action row, where pressing it pressed the action on top (simulator test, 2026-12-01).
         /// </summary>
         private void LayOut()
         {
@@ -244,9 +347,12 @@ namespace Companion.Apps.Compass
             WorldUi.Stretch(_panel.Body.rectTransform, Vector2.zero, Vector2.one, new Vector2(bodyInset, 0f), Vector2.zero);
             float bodyText = Mathf.Clamp(_panel.Body.preferredHeight, MinBodyHeight, MaxBodyHeight);
             float body = thumbnail ? Mathf.Max(bodyText, ThumbnailMm) : bodyText;
+            bool lead = _lead.text.Length > 0;
+            float leadBlock = lead ? LeadHeight + PartGap : 0f;
 
             _statusHeight = StatusHeightFor(_status.text);
-            float content = actionsHeight + PartGap + (listHeight > 0f ? listHeight + PartGap : 0f) + _statusHeight + PartGap + pictureBlock + body;
+            float content = actionsHeight + PartGap + (listHeight > 0f ? listHeight + PartGap : 0f) + _statusHeight + PartGap + pictureBlock + body +
+                            leadBlock;
             PanelStyle style = _panel.Style;
             float chrome = 2f * style.Frame + style.TitleBand + style.ContentBottom;
             SetHeight(Mathf.Max(PanelMm.y, Mathf.Ceil(content + chrome)));
@@ -270,7 +376,10 @@ namespace Companion.Apps.Compass
                 CentrePicture(largeSize);
                 y += largeSize.y + PartGap;
             }
-            WorldUi.Stretch(_panel.Body.rectTransform, Vector2.zero, Vector2.one, new Vector2(bodyInset, y), Vector2.zero);
+            // The lead line across the top of the content, and the body in the room between it and the parts under the body.
+            _lead.gameObject.SetActive(lead);
+            if (lead) WorldUi.Stretch(_lead.rectTransform, new Vector2(0f, 1f), Vector2.one, new Vector2(0f, -LeadHeight), Vector2.zero);
+            WorldUi.Stretch(_panel.Body.rectTransform, Vector2.zero, Vector2.one, new Vector2(bodyInset, y), new Vector2(0f, -leadBlock));
             if (thumbnail)
             {
                 // A square at the top left of the body's room, the picture fitted inside it.
@@ -279,7 +388,7 @@ namespace Companion.Apps.Compass
                 frame.anchorMax = new Vector2(0f, 1f);
                 frame.pivot = new Vector2(0f, 1f);
                 frame.sizeDelta = new Vector2(ThumbnailMm, ThumbnailMm);
-                frame.anchoredPosition = Vector2.zero;
+                frame.anchoredPosition = new Vector2(0f, -leadBlock);
                 CentrePicture(FitInside(ThumbnailMm, ThumbnailMm));
             }
         }
@@ -350,6 +459,7 @@ namespace Companion.Apps.Compass
             {
                 _pictureFrame.gameObject.SetActive(false);
                 _caption.gameObject.SetActive(false);
+                _lead.gameObject.SetActive(false);
             }
         }
 
@@ -402,7 +512,8 @@ namespace Companion.Apps.Compass
         /// </summary>
         public const int ReticleSortingOrder = 50;
 
-        private void Fill(RectTransform parent, List<(string label, Action action)> buttons, int fontSize, HashSet<int> on)
+        private void Fill(RectTransform parent, List<(string label, Action action)> buttons, int fontSize, HashSet<int> on,
+            Dictionary<int, string> categories)
         {
             for (int i = parent.childCount - 1; i >= 0; i--)
             {
@@ -420,6 +531,13 @@ namespace Companion.Apps.Compass
                     : WorldUi.AddButton(parent, label, label, _panel.Theme, fontSize);
                 Action captured = action;
                 button.onClick.AddListener(() => captured?.Invoke());
+                if (categories != null && categories.TryGetValue(i, out string category))
+                {
+                    // The category's tile at the row's right end, inside its rounded corner.
+                    RectTransform tile = PlaceStyle.AddTile(button.transform, category, RowTileMm).rectTransform;
+                    tile.anchorMin = tile.anchorMax = tile.pivot = new Vector2(1f, 0.5f);
+                    tile.anchoredPosition = new Vector2(-(RowHeight - RowTileMm) * 0.5f, 0f);
+                }
             }
         }
 

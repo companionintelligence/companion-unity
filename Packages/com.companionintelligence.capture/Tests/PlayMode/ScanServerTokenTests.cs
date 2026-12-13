@@ -76,6 +76,9 @@ namespace Companion.Capture.Tests.PlayMode
             string stored = null;
             yield return client.UploadScan(Glb, "token-test.glb", "{}", (r, f) => { uploaded = r; stored = f; });
             Assert.IsTrue(uploaded.Ok, "upload: " + uploaded.Describe());
+            bool? has = null;
+            yield return client.HasScan(stored, h => has = h);
+            Assert.AreEqual(true, has, "whether the server has the scan");
             // The mock has no list, image or /infer routes: what counts here is the header each one sent.
             yield return client.ListSessions(_ => { });
             yield return client.GetKeyframeImage(session, 0, (_, __) => { });
@@ -91,7 +94,7 @@ namespace Companion.Capture.Tests.PlayMode
             var report = new StringBuilder();
             foreach (KeyValuePair<string, string> pair in seen) report.AppendLine(pair.Key + " -> " + (pair.Value == null ? "none" : "Bearer …"));
             string[] routes = { "POST /sessions", "POST /sessions/" + session + "/keyframes", "POST /sessions/" + session + "/finalize",
-                                "POST /upload-scan", "GET /sessions", "GET /sessions/" + session + "/keyframes/kf-00000.jpg", "POST /infer",
+                                "POST /upload-scan", "HEAD /scans/" + stored, "GET /sessions", "GET /sessions/" + session + "/keyframes/kf-00000.jpg", "POST /infer",
                                 "DELETE /scans/" + stored, "DELETE /sessions/" + session };
             foreach (string route in routes)
             {

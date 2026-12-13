@@ -5,6 +5,7 @@
         "Companion.Apps.Scan",
         "Companion.Capture",
         "Companion.Capture.Runtime",
+        "Companion.Capture.Tests.PlayMode",
         "Companion.Perception",
         "Companion.Perception.Runtime",
         "Companion.Core",

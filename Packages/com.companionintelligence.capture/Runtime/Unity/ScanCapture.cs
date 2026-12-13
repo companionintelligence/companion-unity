@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Text;
 using Companion.Core.Settings;
 using UnityEngine;
 using UnityEngine.XR;
@@ -22,6 +23,8 @@ namespace Companion.Capture
     /// the finalize, and at a later launch. A session is finalized only once its keyframes are all on the server, as the
     /// server counts them then. A withdrawal deletes the withdrawn scan's keyframes kept on the device, and none of them is
     /// sent after it.
+    /// A scan model whose upload failed, or that a cut-off walk left, is read back from the device (Models) and sent by the
+    /// app, before its session is finalized naming it (SendModel).
     ///
     /// The session logic is the Aura scaffold's AuraScanController, with the per-frame rules in KeyframeGate and the UI
     /// left to the app (it calls StartScan, StopScan and WithdrawConsent, and reads Phase, Status and the gate's counts).
@@ -87,8 +90,15 @@ namespace Companion.Capture
         private bool _uploadInFlight;
         /// True while a changed scan is being sent again (ResaveScan).
         private bool _resaving;
-        /// Earlier copies of the last scan that a resave could not delete on the server: a withdrawal deletes them too.
-        private readonly List<string> _olderGlbs = new List<string>();
+        /// When the changes the resave under way, or the last one, sends were made (UTC): as it was asked for, or before
+        /// (ResaveScan). They count as made then, however long it takes (PendingFinalize.ChangedAtUtc).
+        private DateTime _resaveChangedUtc;
+        /// The Finisher kept that resave's copy on the device (KeepModel).
+        private bool _resaveKept;
+        /// Copies of a scan on the server besides the one named as its current one (an earlier copy a delete has not
+        /// confirmed gone, one its session still names), each with the session it is of: a withdrawal of that scan deletes
+        /// them too, and no other scan's.
+        private readonly List<(string SessionId, string Name)> _olderGlbs = new List<(string, string)>();
         private int _pendingEpoch;
         private PoseF _pendingHead;
         private string _pendingTracking;
@@ -112,13 +122,44 @@ namespace Companion.Capture
         private ScanServerClient _retryingOn;
         /// A retry was asked for while one ran (another server, or a sign-in): it runs once more when that one ends.
         private bool _retryAgain;
+        /// What the app gave up, and kept keyframes it could not send, since the last Start: said with the status line until
+        /// the next one (ShowStatus).
+        private readonly GivenUpLines _givenUp = new GivenUpLines();
+        /// The latest status line without that, the session whose giving up the line states itself, and whether the line
+        /// refuses a Start, so it goes first (SetStatus).
+        private string _line = "";
+        private string _saidOf;
+        private bool _refusesStart;
 
         /// The servers a loop asks again for the deletes withdrawals left unconfirmed there (ConfirmWithdrawals), each with
         /// the client it asks through.
         private readonly Dictionary<string, ScanServerClient> _confirming = new Dictionary<string, ScanServerClient>();
-        /// The servers whose loop asks again, at once, for the deletes that wait for a sign-in too: the person signed in
-        /// while it ran (RetryPendingNow).
-        private readonly HashSet<string> _signedInOn = new HashSet<string>();
+        /// The servers whose loop asks again at once, for every delete (PendingWithdrawalStore.AskedLater): while it ran the
+        /// person signed in (RetryPendingNow) or set that server again (SetClient), or the app came back to the foreground.
+        private readonly HashSet<string> _askEveryOne = new HashSet<string>();
+        /// The sessions opened for a start Withdraw cancelled (Setup): no frame was ever sent to one, so no model can be made
+        /// from it, and what is said of its delete speaks of no scan.
+        private readonly HashSet<string> _unusedSessions = new HashSet<string>();
+        /// The sessions whose delete a server from before ?withScans=1 confirmed in this run (FramesOnly): what is
+        /// confirmed of them later still says that a model made from them may be left.
+        private readonly HashSet<string> _framesOnlySessions = new HashSet<string>();
+        /// The sessions withdrawn in this run: no model of theirs is recorded or sent (KeepModel, SendModel).
+        private readonly HashSet<string> _withdrawnThisRun = new HashSet<string>();
+        /// Reads the models kept on the device (Models).
+        private IScanModels _models;
+        /// The sessions whose model is being sent (SendModel), and those a failed send of the model, or of the keyframes
+        /// waiting on the device, has counted a try against in this run.
+        private readonly HashSet<string> _sendingModels = new HashSet<string>();
+        private readonly HashSet<string> _countedModelTries = new HashSet<string>();
+        private readonly HashSet<string> _countedKeyframeTries = new HashSet<string>();
+        /// The models whose send failed in this run: how often, and when each goes next (ActiveNow). A try sends the whole
+        /// model, so one that keeps failing goes less and less often. A sign-in (RetryPendingNow), another server
+        /// (SetClient), a new copy of it (KeepModel) and the next launch send it at once.
+        private readonly Dictionary<string, (int Failures, double Next)> _modelBackoff = new Dictionary<string, (int, double)>();
+        /// The longest wait between two sends of a model that keeps failing, in idle tries' intervals: 30 minutes.
+        private const int ModelBackoffIntervals = 60;
+        /// When an idle capture next reads the records for a model that waits (ModelWaiting), on the active clock.
+        private double _nextOwedLook;
         /// Keyframes whose upload failed, kept on the device until the server takes them; made when first needed.
         private KeyframeQueue _queue;
         /// The keyframes waiting on the device across scans, as last counted (WaitingKeyframes).
@@ -127,6 +168,8 @@ namespace Companion.Capture
         private bool _sendingWaiting;
         /// When an idle capture next tries the keyframes waiting on the device, on the active clock (ActiveNow).
         private double _nextWaitingTry;
+        /// A changed copy of the last scan kept since the last try of it began (KeepChangedModel): the next one comes at once.
+        private bool _changedModelKept;
         /// The server the try in progress last landed a keyframe kept on the device on, the scan it was of, and when
         /// (ActiveNow); null when none has landed since the try began, or one failed since. Start waits for a try only while
         /// it lands them (KeyframesLandingOn).
@@ -156,6 +199,108 @@ namespace Companion.Capture
         /// Builds and uploads the scan before finalize (the perception package's DetectionPinner). Null: finalize sends `{}`.
         public IScanFinisher Finisher { get; set; }
 
+        /// Reads the scans' models kept on the device that the server does not hold (PendingFinalize.ModelFile): the
+        /// perception package's DetectionPinner. Setting another one sends what waits. Set before Configure, whose retry
+        /// pass then sends the models earlier runs left.
+        public IScanModels Models
+        {
+            get => _models;
+            set
+            {
+                if (ReferenceEquals(_models, value)) return;
+                _models = value;
+                // Only what waits: after Configure's pass, a full one would try each finalize a second time.
+                if (value != null) RetryPendingFinalizes(true);
+            }
+        }
+
+        /// Whether the keyframes and models kept on the device may go to a server, by its address, and earlier scans be
+        /// finalized there: the Scan app answers false for one the person withdrew from, until scanning is allowed for it
+        /// again. Kept meanwhile, they go once it answers true. Null: yes. Set before Configure, which starts the first
+        /// try.
+        public Func<string, bool> SendingAllowed { get; set; }
+
+        /// What waits on the device for <paramref name="server"/> may go to it again after being held (SendingAllowed):
+        /// its time to go up counts from now, however long it was held.
+        public void SendingResumes(string server) => Pending.Defer(s => s == server, DateTime.UtcNow);
+
+        private bool MaySend(ScanServerClient client) =>
+            client != null && (SendingAllowed == null || SendingAllowed(client.Address));
+
+        /// Records that the model <paramref name="modelFile"/> of <paramref name="sessionId"/>, kept on the device, is owed to
+        /// the session's server, with the counts the finalize naming it reports: the app sends it and finalizes the session
+        /// when it can (SendModel). DetectionPinner calls it once it has written the model, before it uploads it, and as it
+        /// keeps a walk still being recorded. A finished scan sent again with changes (ResaveScan) is pending again from here
+        /// on, so its changes go later when this upload fails or the app ends meanwhile. Nothing is recorded for a session
+        /// withdrawn in this run, or any other that is not pending.
+        public void KeepModel(string sessionId, string modelFile, int? detections, int? poses)
+        {
+            if (string.IsNullOrEmpty(sessionId) || string.IsNullOrEmpty(modelFile) || _withdrawnThisRun.Contains(sessionId)) return;
+            bool resaved = _resaving && sessionId == _lastSessionId;
+            PendingFinalize pending = resaved ? PendingAgain(sessionId, _sessionClient ?? _client, _resaveChangedUtc) : Pending.Find(sessionId);
+            if (pending == null) return;
+            Owe(pending, modelFile, detections, poses);
+            if (resaved) _resaveKept = true;
+        }
+
+        /// Whether KeepChangedModel would record a changed copy of <paramref name="sessionId"/>'s model now: it is the last
+        /// finished scan, on a server that can be used, not withdrawn and not being sent again.
+        public bool CanKeepChangedModel(string sessionId)
+        {
+            ScanServerClient client = _sessionClient ?? _client;
+            return HasScanToResave && !_resaving && sessionId == _lastSessionId && client.IsUsable && !Withdrawn(client, sessionId);
+        }
+
+        /// KeepModel for a change made to the last finished scan while ResaveScan cannot run (CanResave): what waits on the
+        /// device is going up (IsSendingKept), the scan's own keyframes wait for their next try, or the server may not be
+        /// sent to (SendingAllowed). The copy is owed to the scan's server and sent as any kept model is. A session already
+        /// finalized is pending again (PendingAgain). The change was made at <paramref name="changedAtUtc"/>, or now when that
+        /// is null. False when nothing was recorded (CanKeepChangedModel).
+        public bool KeepChangedModel(string sessionId, string modelFile, int? detections, int? poses, DateTime? changedAtUtc = null)
+        {
+            if (string.IsNullOrEmpty(modelFile) || !CanKeepChangedModel(sessionId)) return false;
+            Owe(PendingAgain(sessionId, _sessionClient ?? _client, changedAtUtc ?? DateTime.UtcNow), modelFile, detections, poses);
+            // Sent as soon as nothing else is going up: right after the try under way (TryEnded).
+            _changedModelKept = true;
+            _nextWaitingTry = 0;
+            return true;
+        }
+
+        /// The pending record of the last finished scan <paramref name="sessionId"/> on <paramref name="client"/>'s server, for
+        /// a change to it made at <paramref name="changedAtUtc"/>. A session with nothing left to send has none: it gets one
+        /// with the copy the server has, which says that the session names it (unless its finalize failed for good). The
+        /// caller writes it.
+        private PendingFinalize PendingAgain(string sessionId, ScanServerClient client, DateTime changedAtUtc)
+        {
+            PendingFinalize pending = Pending.Find(sessionId);
+            if (pending == null || pending.Server != client.Address)
+            {
+                pending = new PendingFinalize
+                {
+                    SessionId = sessionId, Server = client.Address, Stage = PendingStage.Finalizing, GlbFilename = _lastGlbFilename,
+                    Named = LastFinalizeFailed ? null : _lastGlbFilename ?? "",
+                    SavedAtUtc = DateTime.UtcNow, QueuedFrames = Queue.Count(client.Address, sessionId),
+                };
+            }
+            pending.ChangedAtUtc = changedAtUtc;
+            return pending;
+        }
+
+        /// The model of <paramref name="sessionId"/> kept on the device that its server does not have yet; null when none.
+        public string OwedModel(string sessionId) => string.IsNullOrEmpty(sessionId) ? null : Pending.Find(sessionId)?.ModelFile;
+
+        private void Owe(PendingFinalize pending, string modelFile, int? detections, int? poses)
+        {
+            pending.ModelFile = modelFile;
+            pending.DetectionCount = detections;
+            pending.PoseCount = poses;
+            pending.SavedAtUtc = DateTime.UtcNow;
+            pending.Attempts = 0;
+            _modelBackoff.Remove(pending.SessionId);
+            _givenUp.Forget(pending.SessionId); // the newer copy goes: what was said given up of the session no longer holds
+            Pending.Put(pending);
+        }
+
         /// Permissions Start asks for after the profile's own, such as ones nobody answered before (the Scan app's room
         /// layout, asked for at launch), unless the camera's stopped it. The scan starts whatever they come to. Null, or
         /// null from it: none.
@@ -174,11 +319,23 @@ namespace Companion.Capture
         public string SessionId => _sessionId ?? _lastSessionId;
         public bool IsLocal => (_local != null && _sessionId != null) || _lastWasLocal;
         public string Status { get; private set; } = "";
+        /// What the app has given up since the last Start, and kept keyframes it could not send, in words: for a caller that
+        /// shows words of its own in Status's place. Status carries it too: in front, except after a refusal of Start, and
+        /// without what its own line states. "" when there is nothing, and while a scan runs.
+        public string GivenUp => _phase == Phase.Idle ? _givenUp.ToString(null) : "";
         public string FramesStatus => _frames != null ? _frames.Name + ": " + _frames.Status : "no frames";
         public string ServerAddress => _client != null ? _client.Address : "no server";
         public ScanServerClient Client => _client;
         public PoseSource RecordedPoseSource => _pose != null ? _pose.PoseSource : PoseSource.Head;
-        public bool CanWithdraw => _phase == Phase.Opening || _phase == Phase.Recording || _phase == Phase.Finalizing || _lastSessionId != null;
+        public bool CanWithdraw => _phase == Phase.Preparing || _phase == Phase.Opening || _phase == Phase.Recording ||
+                                   _phase == Phase.Finalizing || _lastSessionId != null;
+
+        /// True once a Withdraw has cancelled a new scan that was still starting (CancelStart), until the next Start.
+        public bool StartCancelled { get; private set; }
+
+        /// True while a cancelled start is still ending (its permission prompt is open, or the session it opened is being
+        /// deleted): until it has ended, the scan before it cannot be sent again (HasScanToResave).
+        public bool CancelledStartEnding => StartCancelled && _setupInFlight;
 
         /// True from Stop until the next Start or a withdrawal, once the last scan is finished on a server: it can be sent
         /// again with changes (ResaveScan). It does not say the server answers now (CanResave does).
@@ -188,6 +345,17 @@ namespace Companion.Capture
 
         /// True while a changed scan is being sent again.
         public bool IsResaving => _resaving;
+
+        /// True while keyframes or models kept on the device are being sent, the last scan's or earlier ones':
+        /// ResaveScan waits for it.
+        public bool IsSendingKept => _sendingWaiting || _retrying;
+
+        /// True when the last scan could be sent again but its server may not be sent to (SendingAllowed).
+        public bool ResaveWithheld => HasScanToResave && !MaySend(_sessionClient ?? _client);
+
+        /// True when the last scan could be sent again but its server refused an upload for want of a sign-in, and the token
+        /// it would get now is the one it refused: what waits on the device for it is not tried before a sign-in.
+        public bool ResaveAwaitsSignIn => HasScanToResave && AwaitsSignIn(_sessionClient ?? _client);
 
         /// Whether this scan's keyframes should carry a depth map: a phone or tablet whose depth reader runs, on a device AR
         /// Foundation does not say lacks depth (ArDepthReader.DepthExpected). The detector then waits for a keyframe whose
@@ -201,7 +369,8 @@ namespace Companion.Capture
         /// How much of the newest depth map the step last saw measured, 0 to 1.
         public double DepthStepShare => _depthStep.Share;
 
-        /// Whether ResaveScan would start now: a scan to send, nothing else uploading, and a server that can be reached.
+        /// Whether ResaveScan would start now: a scan to send, nothing else uploading, and a server that can be reached
+        /// and may be sent to.
         public bool CanResave
         {
             get
@@ -211,18 +380,29 @@ namespace Companion.Capture
                 // a resave's finalize before that would leave the server counting fewer. Nor while an earlier scan's
                 // go up (RetryPendingFinalizes): one upload at a time on a server.
                 return HasScanToResave && !_resaving && !_uploadInFlight && !_sendingWaiting && !_retrying &&
-                       (_gate == null || _gate.Waiting == 0) && client != null && client.IsUsable;
+                       (_gate == null || _gate.Waiting == 0) && client != null && client.IsUsable && MaySend(client);
             }
         }
+        /// The server of the scan Withdraw would delete: the current one, or the last that went to a server. Null before
+        /// one, and for a recording kept on the device.
+        public string LastScanServer => SessionId == null || IsLocal ? null : (_sessionClient ?? _client)?.Address;
         /// The scan GLB the last session uploaded, until consent is withdrawn.
         public string LastGlbFilename => _lastGlbFilename;
-        /// True when the last scan's finalize did not reach the server: its keyframes (and model) are there, but the
-        /// session is not marked finished and does not name its model. False after one that did, while a scan records, and
-        /// once the scan is withdrawn.
+        /// True while the last scan is not finalized: its finalize did not reach the server, or waits for keyframes or its
+        /// model kept on the device. The session does not name its model, and is not marked finished unless Stop finalized it
+        /// without one. False once a finalize lands, while a scan records, and once the scan is withdrawn. Changes to a
+        /// finalized scan are LastChangesWait's.
         public bool LastFinalizeFailed { get; private set; }
+        /// True while the last scan is finalized and changes to it (ResaveScan, KeepChangedModel) are not in it yet: their
+        /// copy waits on the device (OwedModel), or is on the server and the finalize that names it failed. The app sends what
+        /// is missing later, and the scan on the server is as it was until then. False when the session was finalized without
+        /// a model: then the server has no scan to change (PendingFinalize.HasChanges). Reads the pending records at each call.
+        public bool LastChangesWait =>
+            _sessionId == null && !_lastWasLocal && !string.IsNullOrEmpty(_lastSessionId) && Pending.Find(_lastSessionId)?.HasChanges == true;
         /// What Settings say while a withdrawal's deletes wait for their server to confirm them (PendingWithdrawalStore.Describe);
         /// null once every server has. Until then nothing says the scan is deleted.
-        public string WithdrawalStatus => PendingWithdrawalStore.Describe(Withdrawals.All(), _client != null ? _client.Address : null);
+        public string WithdrawalStatus =>
+            PendingWithdrawalStore.Describe(Withdrawals.All(), _client != null ? _client.Address : null, _confirming.ContainsKey);
         /// The camera's path through the current or last walk, Unity's convention: sampled every pathIntervalSeconds while
         /// tracked, and at every keyframe.
         public IReadOnlyList<PoseF> CameraPath => _path;
@@ -289,14 +469,18 @@ namespace Companion.Capture
             ConfirmWithdrawals(_client);
         }
 
-        /// Points the capture at another Scan server (the settings panel). Only while idle; the next scan uses it. A finished
-        /// scan that can still be withdrawn stays with the server it ran on: Withdraw deletes it there.
+        /// Whether SetClient takes another server now: while idle, and once a cancelled start has ended.
+        public bool CanSetClient => _phase == Phase.Idle && !_setupInFlight;
+
+        /// Points the capture at another Scan server (the settings panel). Only while idle (CanSetClient); the next scan
+        /// uses it. A finished scan that can still be withdrawn stays with the server it ran on: Withdraw deletes it there.
         public bool SetClient(ScanServerClient client)
         {
-            if (_phase != Phase.Idle || _setupInFlight) return false;
+            if (!CanSetClient) return false;
             _client = client;
+            _modelBackoff.Clear();
             RetryPendingFinalizes();
-            ConfirmWithdrawals(_client);
+            ConfirmWithdrawals(_client, everyOne: true);
             Changed?.Invoke();
             return true;
         }
@@ -305,11 +489,18 @@ namespace Companion.Capture
         /// app has been away longer than pauseGraceSeconds. While the app is away none are taken.
         public void StartScan()
         {
-            if (_profile == null || _phase != Phase.Idle || _setupInFlight) return;
+            if (_profile == null || _phase != Phase.Idle) return;
+            // A refusal comes before what was given up: a phone cuts a long message, and Start would seem to do nothing.
+            if (_setupInFlight)
+            {
+                // A cancelled start still waits for its permission prompt, or for the session it opened to be deleted.
+                SetStatus("the cancelled start is still ending; try again in a moment", refusesStart: true);
+                return;
+            }
             if (_uploadInFlight || _resaving)
             {
                 SetStatus(_resaving ? "your changes are still being sent to the scan; try again in a moment"
-                                    : "the last upload is still finishing; try again in a moment");
+                                    : "the last upload is still finishing; try again in a moment", refusesStart: true);
                 return;
             }
             if (_sendingWaiting || _retrying)
@@ -323,13 +514,15 @@ namespace Companion.Capture
                 if (left > 0)
                 {
                     SetStatus("an earlier scan is still being sent to the server (" + left + (left == 1 ? " keyframe" : " keyframes") +
-                              " to go); start once it is there");
+                              " to go); start once it is there", refusesStart: true);
                     return;
                 }
                 StopTries();
             }
+            _givenUp.Clear(); // the status line has said it
             _phase = Phase.Preparing;
             _setupInFlight = true;
+            StartCancelled = false;
             _run++;
             StartCoroutine(Open(_run));
         }
@@ -366,16 +559,24 @@ namespace Companion.Capture
         /// scans made from the session too, and waits for such an upload to end, so a scan whose reply never came goes as
         /// well (review 2026-12-02, C-01). Each delete is kept until the server confirms it (Withdrawals), and asked again
         /// until then, also after a restart. The scan's keyframes kept on the device (KeyframeQueue) are deleted at once,
-        /// and none of them is sent after it.
+        /// and none of them is sent after it. While a new scan is still starting (Preparing or Opening) it cancels only that
+        /// start (CancelStart), and the scan before it stays.
         public void WithdrawConsent()
         {
+            if (_phase == Phase.Preparing || _phase == Phase.Opening)
+            {
+                CancelStart();
+                return;
+            }
             if (_phase == Phase.Idle && _lastSessionId == null) return;
             _run++;
             string target = _sessionId ?? _lastSessionId;
+            if (!string.IsNullOrEmpty(target)) _withdrawnThisRun.Add(target);
+            _givenUp.Forget(target); // the withdrawal speaks of the scan from here on
             bool local = (_local != null && _sessionId != null) || _lastWasLocal;
             string glb = _lastGlbFilename;
-            string[] older = _olderGlbs.ToArray();
-            _olderGlbs.Clear();
+            string[] older = _olderGlbs.FindAll(o => o.SessionId == target).ConvertAll(o => o.Name).ToArray();
+            _olderGlbs.RemoveAll(o => o.SessionId == target);
             _lastGlbFilename = null;
             _resaving = false;
             // A withdrawn scan is not finalized, so a finalize of it that failed no longer matters.
@@ -389,6 +590,8 @@ namespace Companion.Capture
             _depth?.SetActive(false);
             _arDepth?.SetActive(false);
             client?.CancelUploads();
+            // A retry under way may send an earlier scan with another client, for the server the settings name now.
+            if (_retrying && _retryingOn != client) _retryingOn?.CancelUploads();
             ReleaseFrames();
             _phase = Phase.Withdrawing;
             // Kept before anything is sent: a delete the network, a timeout, a job still running on the scan or the system
@@ -417,6 +620,20 @@ namespace Companion.Capture
                 : local ? "withdrawing consent: deleting the recording on the device…"
                 : "withdrawing consent: deleting this scan's frames and model on the server…");
             StartCoroutine(Delete(_run, target, local, glb, client));
+        }
+
+        /// Withdraw while a new scan is still starting cancels that start alone: nothing of it was sent, and the scan before
+        /// it, its files on the device and what waits to be sent of it stay as they are. It never enters Phase.Withdrawing,
+        /// which would delete that scan's files on the device. Setup stops where it is, and a session that opens all the
+        /// same is deleted.
+        private void CancelStart()
+        {
+            _run++;
+            _awaiting = null;
+            ReleaseFrames();
+            _phase = Phase.Idle;
+            StartCancelled = true;
+            SetStatus("the new scan was cancelled before it started" + (_lastSessionId != null ? "; the scan before it is unchanged" : ""));
         }
 
         private IEnumerator Open(int run)
@@ -528,9 +745,13 @@ namespace Companion.Capture
             });
             if (run != _run)
             {
-                // Withdrawn while the session was being opened: its frames are deleted as soon as it exists.
+                // Cancelled while the session was being opened (CancelStart): it is deleted as soon as it exists.
                 ReleaseFrames();
-                if (!string.IsNullOrEmpty(sessionId)) yield return WithdrawLate(client, WithdrawnKind.Session, sessionId, sessionId, "the session opened as consent was withdrawn");
+                if (!string.IsNullOrEmpty(sessionId))
+                {
+                    _unusedSessions.Add(sessionId);
+                    yield return WithdrawLate(client, WithdrawnKind.Session, sessionId, sessionId, "the session opened for the cancelled scan");
+                }
                 yield break;
             }
             if (!result.Ok || string.IsNullOrEmpty(sessionId))
@@ -875,6 +1096,12 @@ namespace Companion.Capture
 
         private IEnumerator Upload(string sessionId, int index, byte[] jpeg, string meta, byte[] depthPng = null)
         {
+            // Withdrawn since the picture was taken (UploadWithDepth reads the depth map first): neither sent nor kept.
+            if (sessionId != _sessionId)
+            {
+                _uploadInFlight = false;
+                yield break;
+            }
             int run = _run;
             ScanServerClient client = _sessionClient ?? _client;
             if (Holds(client))
@@ -900,7 +1127,7 @@ namespace Companion.Capture
             }
             // Kept on the device when the server may take it later: it goes up between later keyframes, or before the
             // finalize. In the same step as the slot is freed, so whoever sees the slot free sees it kept.
-            bool kept = Keep(client, sessionId, index, jpeg, meta, depthPng, result.Status, out string why);
+            bool kept = Keep(client, sessionId, index, jpeg, meta, depthPng, result, out string why);
             if (kept && RefusesSignIn(result.Status))
             {
                 // Refused for want of a sign-in: the scan goes on with no pause, its keyframes kept on the device until the
@@ -922,7 +1149,7 @@ namespace Companion.Capture
         private void HoldForSignIn(ScanServerClient client, string sessionId, int index, byte[] jpeg, string meta, byte[] depthPng)
         {
             // Kept as the refusal it waits on would keep it (KeyframeQueue.Keeps takes 401).
-            if (Keep(client, sessionId, index, jpeg, meta, depthPng, 401, out string why))
+            if (Keep(client, sessionId, index, jpeg, meta, depthPng, new ApiResult { Status = 401 }, out string why))
             {
                 _gate.KeptForSignIn();
                 SetStatus("keyframe " + index + " " + HeldLine);
@@ -933,12 +1160,12 @@ namespace Companion.Capture
         }
 
         /// Keeps a keyframe whose upload failed on the device, as it was to go up, when the server may take it later
-        /// (KeyframeQueue.Keeps). False, with <paramref name="why"/>, when it is dropped: the server refused it, or the
-        /// device keeps as many as it may (KeyframeQueue.MaxFrames, MaxBytes).
-        private bool Keep(ScanServerClient client, string sessionId, int index, byte[] jpeg, string meta, byte[] depthPng, long status, out string why)
+        /// (KeyframeQueue.Keeps, from the upload's <paramref name="answer"/>). False, with <paramref name="why"/>, when it is
+        /// dropped: the server refused it, or the device keeps as many as it may (KeyframeQueue.MaxFrames, MaxBytes).
+        private bool Keep(ScanServerClient client, string sessionId, int index, byte[] jpeg, string meta, byte[] depthPng, ApiResult answer, out string why)
         {
             why = null;
-            if (!KeyframeQueue.Keeps(status))
+            if (!KeyframeQueue.Keeps(answer.Status, answer.Body))
             {
                 why = "the server refused it, so it is not sent again";
                 return false;
@@ -1020,8 +1247,8 @@ namespace Companion.Capture
 
         /// Sends one keyframe kept on the device as it would have gone up, and forgets it once the server has it, or when
         /// it can never go (refused, its files unreadable, or its scan withdrawn: Withdrawals). A failure the queue keeps
-        /// for (KeyframeQueue.Keeps) leaves it waiting. Nothing is written to the queue, so a keyframe of a withdrawn scan
-        /// is not kept again.
+        /// for (KeyframeQueue.Keeps) leaves it waiting, but not a 413 while the server itself is there (AskAfterTooLarge).
+        /// Nothing is written to the queue, so a keyframe of a withdrawn scan is not kept again.
         private IEnumerator SendQueued(ScanServerClient client, QueuedKeyframe keyframe, Action<WaitingOutcome, ApiResult> done)
         {
             if (Withdrawals.HasSession(keyframe.SessionId, client.Address))
@@ -1042,7 +1269,17 @@ namespace Companion.Capture
             int stamp = client.TokenStamp;
             yield return client.UploadKeyframe(keyframe.SessionId, keyframe.Index, jpeg, meta, r => result = r, depthPng);
             NoteSignIn(client, stamp, result);
-            if (result.Ok || !KeyframeQueue.Keeps(result.Status))
+            bool keeps = KeyframeQueue.Keeps(result.Status, result.Body);
+            if (keeps && result.Status == ScanServer.TooLarge)
+            {
+                // The keyframes behind one that can never go would wait for ever.
+                yield return AskAfterTooLarge(client, keyframe.SessionId, (never, found) =>
+                {
+                    keeps = !never;
+                    if (RefusesSignIn(found.Status)) result = found; // the sign-in is what it waits for now
+                });
+            }
+            if (result.Ok || !keeps)
             {
                 Queue.Remove(keyframe);
                 if (!result.Ok)
@@ -1056,12 +1293,29 @@ namespace Companion.Capture
             done(WaitingOutcome.Failed, result);
         }
 
+        /// Asks <paramref name="client"/>'s server for <paramref name="sessionId"/> after something of that session was answered
+        /// with a 413 that is not in the server's own words (ScanServer.TooLarge), and calls back with whether it can never go.
+        /// It cannot when the server itself answers now, that it has the session or that it has not: a proxy in front of it
+        /// would refuse the same body each time. Something else at the address says nothing of it. Asked after the 413, not
+        /// before what it answers, as the address may have changed hands meanwhile.
+        private IEnumerator AskAfterTooLarge(ScanServerClient client, string sessionId, Action<bool, ApiResult> done)
+        {
+            ApiResult found = default;
+            int stamp = client.TokenStamp;
+            yield return client.GetSession(sessionId, r => found = r);
+            bool has = found.Ok && ScanServer.IsSessionRecord(found.Body, sessionId);
+            if (has || RefusesSignIn(found.Status)) NoteSignIn(client, stamp, found);
+            done(has || ScanServer.IsSessionNotFound(found.Status, found.Body), found);
+        }
+
         /// Sends <paramref name="sessionId"/>'s keyframes kept on the device, oldest first, until they are all on the server
         /// or one fails again, then calls back with how many still wait and the last failure. Each that lands leaves the
         /// queue at once, so a run cut off meanwhile loses none. It stops when the run changes (a withdrawal, a new scan):
         /// what is left waits. With <paramref name="counted"/>, the session is the gate's, and its counts follow while the
         /// gate is still the scan's (IsLastScan), the keyframe on its way when the run changed included.
-        private IEnumerator SendWaiting(int run, ScanServerClient client, string sessionId, bool counted, Action<int, ApiResult> done)
+        /// <paramref name="lost"/> is called for each keyframe that is deleted unsent (SendQueued).
+        private IEnumerator SendWaiting(int run, ScanServerClient client, string sessionId, bool counted, Action<int, ApiResult> done,
+                                        Action lost = null)
         {
             ApiResult last = new ApiResult { Ok = true };
             foreach (QueuedKeyframe keyframe in Queue.Keyframes(client.Address, sessionId))
@@ -1086,6 +1340,7 @@ namespace Companion.Capture
                 }
                 if (counted && IsLastScan(sessionId) && outcome == WaitingOutcome.Sent) _gate.WaitingSent();
                 if (counted && IsLastScan(sessionId) && outcome == WaitingOutcome.Lost) _gate.WaitingLost();
+                if (outcome == WaitingOutcome.Lost) lost?.Invoke();
                 if (outcome == WaitingOutcome.Sent) KeptKeyframeLandedForTests?.Invoke();
                 if (run != _run) break;
                 if (outcome == WaitingOutcome.Failed)
@@ -1112,8 +1367,7 @@ namespace Companion.Capture
         private static string WaitingLine(int waiting, ApiResult last)
         {
             return "not finalized yet: " + waiting + (waiting == 1 ? " keyframe waits" : " keyframes wait") + " on this device for the server (" +
-                   last.Describe() + "); they go up, and the scan is finalized, " +
-                   (RefusesSignIn(last.Status) ? "once the server takes your sign-in" : "when the server answers again");
+                   last.Describe() + "); they go up, and the scan is finalized, " + WhenTaken(last.Status);
         }
 
         /// A server's answer for want of a sign-in: none (401), or one it does not take (403).
@@ -1157,33 +1411,54 @@ namespace Companion.Capture
             SetStatus("a new sign-in: the keyframes kept on this device go up between the next ones");
         }
 
-        /// While the capture is idle, the keyframes waiting on the device are tried again now and then
-        /// (WaitingRetrySeconds after the last try ended), and at once when the app is back: the last scan's, which is
-        /// then finalized, or else an earlier scan's on this server (RetryPendingFinalizes). Not on a server that refused
-        /// them for want of a sign-in, until the token changes (AwaitsSignIn).
+        /// While the capture is idle, the keyframes and models waiting on the device are tried again now and then
+        /// (WaitingRetrySeconds after the last try ended), and at once when the app is back (a model whose send keeps
+        /// failing still waits out its backoff, BackOffModel): the last scan's, which is then finalized, or else an
+        /// earlier scan's on this server (RetryPendingFinalizes). Not on a server that refused them for want of a
+        /// sign-in, until the token changes (AwaitsSignIn).
         private void TryWaitingWhileIdle()
         {
-            if (_waitingOnDevice == 0 || _pause.IsAway || ActiveNow < _nextWaitingTry) return;
+            if (_pause.IsAway || ActiveNow < _nextWaitingTry) return;
             if (_sendingWaiting || _retrying || _resaving || _setupInFlight || _uploadInFlight) return;
+            if (_waitingOnDevice == 0 && !ModelWaiting()) return;
             _nextWaitingTry = ActiveNow + RetryInterval;
             if (SendLastScansWaiting()) return;
             if (!AwaitsSignIn(_client)) RetryPendingFinalizes(true);
         }
 
-        /// Starts sending the last scan's keyframes kept on the device, and then its finalize (FinishWaiting), when it has
-        /// some, the capture is idle with nothing else going up, and its server has not refused them for want of a sign-in
-        /// with the token it would send now (AwaitsSignIn). False when it does not start.
+        /// Whether a model waits on the device that a try would send now: the last scan's, or one of a session on the server
+        /// the capture points at, its next send due (BackOffModel) and its server one that may be sent to
+        /// (SendingAllowed). The records are read at most once a second, as an idle capture asks every frame.
+        private bool ModelWaiting()
+        {
+            if (_models == null || ActiveNow < _nextOwedLook) return false;
+            _nextOwedLook = ActiveNow + 1.0;
+            if (!_lastWasLocal && MaySend(_sessionClient) && !BacksOff(_lastSessionId) && Owed(_lastSessionId, _sessionClient) != null)
+            {
+                return true;
+            }
+            if (_client == null || !_client.IsUsable || !MaySend(_client)) return false;
+            string server = _client.Address;
+            return Pending.All().Exists(p => p.Server == server && !string.IsNullOrEmpty(p.ModelFile) && !BacksOff(p.SessionId));
+        }
+
+        /// Starts sending the last scan's keyframes and model kept on the device, and then its finalize (FinishWaiting),
+        /// when it has some, the capture is idle with nothing else going up, and its server has not refused them for want of
+        /// a sign-in with the token it would send now (AwaitsSignIn) and may be sent to (SendingAllowed). False when it does
+        /// not start.
         private bool SendLastScansWaiting()
         {
             if (_phase != Phase.Idle || !isActiveAndEnabled || _pause.IsAway) return false;
             if (_sendingWaiting || _retrying || _resaving || _setupInFlight || _uploadInFlight) return false;
             ScanServerClient client = _sessionClient;
-            if (_gate == null || _gate.Waiting == 0 || string.IsNullOrEmpty(_lastSessionId) || _lastWasLocal || client == null ||
-                !client.IsUsable || AwaitsSignIn(client))
+            if (_gate == null || string.IsNullOrEmpty(_lastSessionId) || _lastWasLocal || client == null || !client.IsUsable ||
+                AwaitsSignIn(client) || !MaySend(client))
             {
                 return false;
             }
+            if (_gate.Waiting == 0 && (_models == null || Owed(_lastSessionId, client) == null || BacksOff(_lastSessionId))) return false;
             _sendingWaiting = true;
+            _changedModelKept = false; // a copy kept before this try goes with it
             StartCoroutine(FinishWaiting(_run, _lastSessionId, client));
             return true;
         }
@@ -1198,10 +1473,13 @@ namespace Companion.Capture
         /// A try of the keyframes kept on the device has ended. The next idle try comes RetryInterval after this end,
         /// however long the try took: a server that does not answer holds each keyframe for about a minute (three
         /// attempts of UploadPolicy.UploadTimeoutSeconds), longer than the interval, and tries timed from their start
-        /// would follow one another at once.
+        /// would follow one another at once. A changed copy kept while it ran (KeepChangedModel) goes at once, once.
         private void TryEnded(ScanServerClient client)
         {
-            _nextWaitingTry = Math.Max(_nextWaitingTry, ActiveNow + RetryInterval);
+            _nextWaitingTry = _changedModelKept ? 0 : Math.Max(_nextWaitingTry, ActiveNow + RetryInterval);
+            // A retry asked for while this one ran comes next (RetryIfAsked) and leaves the last scan's copy to the idle
+            // try, so its end must not put that off.
+            if (!_retryAgain) _changedModelKept = false;
             RetryForTests?.Invoke(client.Address, false);
         }
 
@@ -1231,13 +1509,15 @@ namespace Companion.Capture
         private bool IsLastScan(string sessionId) =>
             _sessionId == null && sessionId != null && _lastSessionId == sessionId && _phase != Phase.Withdrawing;
 
-        /// Sends the last scan's keyframes kept on the device, then finalizes it as Stop would have, from its pending record
-        /// (which names its model when one was uploaded). A new scan started meanwhile stops the keyframes (StopTries), and
-        /// those left wait for a later try; once they are all on the server, the finalize goes even so, as RetryPending's
-        /// does, so the scan is not left for the next launch.
+        /// Sends the last scan's keyframes kept on the device and the model it owes (SendModel), then finalizes it as Stop
+        /// would have, from its pending record (which names its model once the server holds it). A new scan started
+        /// meanwhile stops the uploads (StopTries), and what is left waits for a later try; once the keyframes and the model
+        /// are on the server, the finalize goes even so, as RetryPending's does, so the scan is not left for the next launch.
         private IEnumerator FinishWaiting(int run, string sessionId, ScanServerClient client)
         {
             TryStarted(client);
+            // The gate is this scan's until the run changes, and what is said of it below is said only before that.
+            int sentBefore = _gate.Sent;
             int left = 0;
             ApiResult last = default;
             yield return SendWaiting(run, client, sessionId, true, (l, r) =>
@@ -1249,36 +1529,442 @@ namespace Companion.Capture
             {
                 while (_gate.Waiting > left) _gate.WaitingLost(); // their files went
             }
-            // Gone when the scan was withdrawn meanwhile, or finalized from elsewhere.
+            ModelSend model = ModelSend.Nothing;
+            ApiResult modelAnswer = default;
+            // The session names a copy of the scan already: only changes to it wait here (LastChangesWait).
+            PendingFinalize before = Pending.Find(sessionId);
+            bool changes = before?.HasChanges == true;
+            if (left == 0 && Owed(sessionId, client) != null)
+            {
+                yield return SendModel(client, sessionId, (m, r) =>
+                {
+                    model = m;
+                    modelAnswer = r;
+                });
+            }
+            string goneLine = "session " + sessionId + " is no longer on the server, so its model is not sent; it stays on this device";
+            if (model == ModelSend.SessionGone)
+            {
+                // What is given up is kept (_givenUp), as a later retry's line replaces the one below. A withdrawn scan's
+                // record is gone already: the withdrawal speaks of it.
+                PendingFinalize had = Pending.Find(sessionId);
+                if (had != null) _givenUp.Whole(had, goneLine);
+                Pending.Remove(sessionId, client.Address);
+            }
+            // Gone when the scan was withdrawn meanwhile, finalized from elsewhere, its session is not on the server, or the
+            // changed copy of a finalized one was given up (PendingFinalize.NothingLeft).
             PendingFinalize pending = Pending.All().Find(p => p.SessionId == sessionId && p.Server == client.Address);
-            if (left > 0 || pending == null)
+            // A newer copy kept while the model went up (KeepChangedModel) goes at the next try, and the finalize after it.
+            // So does the finalize of a server the person has withdrawn from meanwhile (SendingAllowed).
+            bool newer = model != ModelSend.Later && !string.IsNullOrEmpty(pending?.ModelFile);
+            if (GaveUp(model) && !newer)
+            {
+                // Beside Stop's copy on the server, what is given up is a change to it.
+                bool toCopy = changes || !string.IsNullOrEmpty(pending?.GlbFilename);
+                // After a new Start "the scan's" would be read as the new one's, so the line names the scan.
+                string line = run != _run && before != null
+                    ? GivenUpModel(before, model, modelAnswer.Describe())
+                    : GivenUpLine(toCopy ? "your changes" : "the scan's model", toCopy, model, modelAnswer.Describe());
+                _givenUp.Model(sessionId, line);
+                // Said before the finalize, which may take its whole time: a Start meanwhile would leave it unsaid.
+                if (run == _run) SetStatus(line, sessionId);
+            }
+            // After a new Start that was cancelled, nothing else would draw what was just given up.
+            if (run != _run && (GaveUp(model) || model == ModelSend.SessionGone)) ShowStatus();
+            if (left > 0 || pending == null || model == ModelSend.Later || newer || !MaySend(client))
             {
                 _sendingWaiting = false;
                 TryEnded(client);
-                if (left > 0 && run == _run) SetStatus(WaitingLine(left, last));
+                if (run == _run && left > 0) SetStatus(WaitingLine(left, last));
+                else if (run == _run && model == ModelSend.Later)
+                {
+                    // A finalized scan's change waits here too (KeepChangedModel), and the model of one finalized without any.
+                    bool finalized = pending?.Named != null;
+                    SetStatus((changes ? "your changes wait" : (finalized ? "" : "not finalized yet: ") + "the scan's model waits") +
+                              " on this device for the server (" + modelAnswer.Describe() + "); the app sends " +
+                              (changes ? "them " : finalized ? "it " : "it, and finalizes the scan, ") + WhenTaken(modelAnswer.Status));
+                }
+                else if (run == _run && model == ModelSend.SessionGone)
+                {
+                    LastFinalizeFailed = false;
+                    SetStatus(goneLine, sessionId);
+                }
                 RetryIfAsked();
                 yield break;
             }
 
             ApiResult result = default;
-            yield return client.FinalizeSession(sessionId, pending.FinalizeJson, r => result = r);
+            string earlier = null;
+            yield return client.FinalizeSession(sessionId, pending.FinalizeJson, r =>
+            {
+                result = r;
+                // At once, not when this ends: a change kept while the earlier copy is deleted is one to a finalized scan.
+                if (r.Ok && IsLastScan(sessionId)) LastFinalizeFailed = false;
+            }, (copy, became, answer) => earlier = NoteReplaced(earlier, copy, became, answer));
             _sendingWaiting = false;
             TryEnded(client);
             RetryIfAsked();
-            bool tryAgain = Settle(sessionId, result, out _);
-            if (IsLastScan(sessionId)) LastFinalizeFailed = !result.Ok;
-            string again = tryAgain ? "; the app tries again when it next starts" : "";
+            // A copy kept while the finalize, or the earlier copy's delete, was on its way stays owed, whatever the answer.
+            bool more = Owed(sessionId, client) != null;
+            // Refused, out of its tries or its session gone, the finalize is given up. Not once a withdrawal has taken the
+            // record: it speaks of the scan then.
+            bool recorded = !more && Pending.Find(sessionId) != null;
+            PendingVerdict verdict = PendingVerdict.Done;
+            bool tryAgain = !more && Settle(sessionId, result, out verdict);
+            bool finalizeGivenUp = recorded && !tryAgain && !result.Ok;
+            // A session that names a copy of the scan already goes on doing so.
+            if (IsLastScan(sessionId)) LastFinalizeFailed = !result.Ok && !changes;
+            string again = AtTheNextStart(client, tryAgain);
             if (run != _run)
             {
-                // A new scan has started (or the scan is being withdrawn): its status line is not this one's.
-                Debug.Log("[scan] session " + sessionId + (result.Ok ? " is finalized, its keyframes kept on this device all on the server"
+                // A new scan has started (or the scan is being withdrawn): its status line is not this one's. A finalize
+                // given up is still kept and said, naming the scan, as nothing says it later.
+                if (finalizeGivenUp)
+                {
+                    // With its model, if that was given up too: this line takes the model's place (GivenUpLines.Whole).
+                    _givenUp.Whole(pending, (verdict == PendingVerdict.TryAgain ? GivenUpWhole(pending, 0)
+                                                                               : NotFinalized(pending, result, verdict, false)) +
+                                            WithoutIt(model, pending));
+                    ShowStatus();
+                }
+                Debug.Log("[scan] session " + sessionId + (result.Ok ? " is finalized, what it kept on this device all on the server" + earlier
                                                                      : " is not finalized: " + result.Describe() + again));
                 yield break;
             }
-            SetStatus(result.Ok
-                ? "finalized: session " + sessionId + ", " + _gate.Sent + " keyframes sent, the last of them after waiting on this device"
-                : "finalize failed: " + result.Describe() + again);
+            // Said of a failed finalize too, as nothing says it later. Not with a copy kept since, which holds those changes.
+            string givenUp = more || !GaveUp(model) ? ""
+                           : changes ? "; the last of them " + NotSent(model, "stay")
+                           : string.IsNullOrEmpty(pending.GlbFilename) ? "; the scan's model " + NotSent(model, "stays")
+                           : "; your changes to it " + NotSent(model, "stay"); // Stop's copy is there
+            string said;
+            if (changes)
+            {
+                string these = more ? MoreWait : YourChanges;
+                said = (result.Ok ? ChangesLine(these, earlier) : NotUpdated(these, result, again)) + givenUp + earlier;
+            }
+            else
+            {
+                int lost = _gate.Failed; // none of the scan's keyframes waits any more
+                string waited = (_gate.Sent > sentBefore ? ", the last of them after waiting on this device" : "") +
+                                (lost > 0 ? "; " + lost + (lost == 1 ? " keyframe" : " keyframes") + " could not be sent" : "") +
+                                (model == ModelSend.Sent ? "; the scan's model went up after waiting on this device" : "");
+                said = (result.Ok
+                    ? "finalized: session " + sessionId + ", " + _gate.Sent + " keyframes sent" + waited
+                    : "finalize failed: " + result.Describe() + again) + givenUp + earlier;
+            }
+            // Kept as other give-ups are: a later retry's line replaces the one for changes.
+            if (finalizeGivenUp) _givenUp.Whole(pending, said);
+            SetStatus(said, finalizeGivenUp || givenUp.Length > 0 ? sessionId : null); // the line states it
         }
+
+        private const string YourChanges = "your changes";
+
+        /// In place of YourChanges, when a newer copy was kept on the device while these went up (KeepChangedModel): it goes at
+        /// the next try, and what is said of these is not true of it. Said first, as a phone cuts a long message short.
+        private const string MoreWait = "your last changes are kept on this device, and go to the server next; those before them";
+
+        /// What the status says when a changed copy with <paramref name="these"/> (YourChanges, MoreWait) is on the server and
+        /// the finalize that names it failed, with <paramref name="again"/> for when it goes again (AtTheNextStart).
+        private static string NotUpdated(string these, ApiResult result, string again) =>
+            these + " are uploaded, but the session could not be updated: " + result.Describe() + again;
+
+        /// What the status says of a failed finalize on <paramref name="client"/>'s server: when the app sends it again, or
+        /// nothing unless it does. A launch asks only the server the settings name, which may be another one by now.
+        private string AtTheNextStart(ScanServerClient client, bool tryAgain) =>
+            !tryAgain ? "" : "; the app tries again when it next starts" + (client.Address == ServerAddress ? "" : ", pointed at that server");
+
+        /// What the status says of an earlier copy that stays because the server does not have the one a finalize has just
+        /// named (ReplacedCopy.NewerGone).
+        private const string NewerCopyGone = "; the server no longer has the changed copy, so the earlier one stays";
+
+        /// What the status says of <paramref name="these"/> (YourChanges, MoreWait), changes to a scan whose finalize landed,
+        /// given what it says of the copy they replace (<paramref name="earlier"/>: NoteReplaced).
+        private static string ChangesLine(string these, string earlier) =>
+            these + (earlier == NewerCopyGone ? " are not in the scan" : " are saved in the scan");
+
+        /// Whether <paramref name="model"/> says that the app gives the model up.
+        private static bool GaveUp(ModelSend model) => model == ModelSend.GivenUp || model == ModelSend.Unreadable;
+
+        /// What the status says of a model given up after naming it: where it is now, unless the device cannot read it.
+        /// <paramref name="stay"/> is "stay" or "stays".
+        private static string NotSent(ModelSend model, string stay) =>
+            "could not be sent" + (model == ModelSend.Unreadable ? "" : ", and " + stay + " on this device");
+
+        /// What the status says when a model is given up and leaves nothing to finalize: <paramref name="what"/> could not be
+        /// sent, and <paramref name="why"/>. With <paramref name="changes"/>, the server has the scan as it was before them.
+        private static string GivenUpLine(string what, bool changes, ModelSend model, string why) =>
+            what + " could not be sent (" + why + ")" +
+            (model == ModelSend.Unreadable ? "" : changes ? " and stay on this device" : " and stays on this device") +
+            (changes ? "; the scan on the server stays as it was" : "");
+
+        /// Notes what <paramref name="became"/> of a copy of a scan that a finalize replaced, with the answer to its
+        /// <paramref name="delete"/> if one was sent (ScanServerClient.FinalizeSession). One that is gone is no longer listed
+        /// for a withdrawal (SetLastCopy). Returns what the status says of those that stay, this one and what
+        /// <paramref name="said"/> says of any before it; null while none does.
+        private string NoteReplaced(string said, string copy, ReplacedCopy became, ApiResult delete)
+        {
+            if (became == ReplacedCopy.NewerGone) return NewerCopyGone;
+            if (became == ReplacedCopy.NewerUnknown) return "; the server did not say whether it has the changed copy, so the earlier one stays";
+            if (became == ReplacedCopy.Stays)
+            {
+                return said == null ? "; the earlier copy stays on the server too: delete it there if you do not need it"
+                                    : "; earlier copies stay on the server too: delete them there if you do not need them";
+            }
+            if (PendingWithdrawalStore.Verdict(WithdrawnKind.Scan, delete.Ok, delete.Status, delete.Body) == DeleteVerdict.Done)
+            {
+                Unlist(copy);
+                return said;
+            }
+            // That one goes by itself: what is said of another stays.
+            if (delete.Status == 202) return said == null ? GoesAfterJobs : said == GoesAfterJobs ? AllGoAfterJobs : said;
+            return "; " + (said == null ? "the earlier copy is" : "earlier copies are") + " still on the server (" + NotYet(delete) + ")";
+        }
+
+        /// What the status says of an earlier copy whose delete the server took and runs later (202), and of several.
+        private const string GoesAfterJobs = "; the server deletes the earlier copy once the jobs using it have ended";
+        private const string AllGoAfterJobs = "; the server deletes the earlier copies once the jobs using them have ended";
+
+        /// What SendModel came to.
+        private enum ModelSend
+        {
+            /// The session owes no model (any more): finalize it as its record says.
+            Nothing,
+            /// The server holds the model now.
+            Sent,
+            /// Not sent yet: it is tried again later, and the finalize waits for it.
+            Later,
+            /// The app gives it up: finalize without it, unless the session is finalized already (PendingFinalize.NothingLeft).
+            /// It stays on the device.
+            GivenUp,
+            /// As GivenUp, for a model the device cannot read back.
+            Unreadable,
+            /// The session is not on the server, or was withdrawn: there is nothing to finalize.
+            SessionGone,
+        }
+
+        /// Sends the model <paramref name="sessionId"/> owes (PendingFinalize.ModelFile) to <paramref name="client"/>'s
+        /// server, so the finalize that follows can name it; an earlier copy the record named is replaced once that finalize
+        /// lands (PendingFinalizeStore.TakeReplaced). The session is asked for first: a scan of a session the server no longer
+        /// has, or one withdrawn, is not sent. A model the server will not take (ServerRefusesModel, or a 413 from something in
+        /// front of it: AskAfterTooLarge), one that cannot be read, or one whose sends have failed in
+        /// PendingFinalizeStore.MaxAttempts runs of the app, is given up and the session finalized without it, unless it is
+        /// finalized already; its files stay on the device. A failure that counts as a try (5xx, 408, 429) counts once a run,
+        /// so a server down for a while does not use up the tries, and each failed send puts the next one off for longer
+        /// (BackOffModel).
+        private IEnumerator SendModel(ScanServerClient client, string sessionId, Action<ModelSend, ApiResult> done)
+        {
+            if (Owed(sessionId, client) == null)
+            {
+                done(ModelSend.Nothing, default);
+                yield break;
+            }
+            // One upload of a session's model at a time.
+            if (_models == null || !_sendingModels.Add(sessionId))
+            {
+                done(ModelSend.Later, ApiResult.Refused(_models == null ? "the model cannot be read yet" : "it is being sent already"));
+                yield break;
+            }
+            try
+            {
+                int stamp = client.TokenStamp;
+                int run = _run;
+                ApiResult found = default;
+                yield return client.GetSession(sessionId, r => found = r);
+                if (found.Ok && !ScanServer.IsSessionRecord(found.Body, sessionId))
+                {
+                    // Something else answers at the address (the web front's index.html, say): no model goes there.
+                    found.Ok = false;
+                    found.Error = "the reply is not the session's record: is this the Scan server's address?";
+                }
+                NoteSignIn(client, stamp, found);
+                if (Withdrawn(client, sessionId) || ScanServer.IsSessionNotFound(found.Status, found.Body))
+                {
+                    done(ModelSend.SessionGone, found);
+                    yield break;
+                }
+                // The server's own failure to answer this uses up a try as a failed send does (below): else nothing would
+                // end a model whose session it cannot tell of, nor its scan's finalize.
+                if (!found.Ok && run == _run && Owed(sessionId, client) != null &&
+                    PendingFinalizeStore.Verdict(false, found.Status, found.Body) == PendingVerdict.TryAgain)
+                {
+                    BackOffModel(sessionId);
+                    if (WasLastModelTry(sessionId))
+                    {
+                        done(ModelSend.GivenUp, found);
+                        yield break;
+                    }
+                }
+                // Not while a scan opens or records: its own keyframes go up then. Nor once what reads the model is gone.
+                if (!found.Ok || _phase != Phase.Idle || _models == null || !MaySend(client))
+                {
+                    done(ModelSend.Later, found);
+                    yield break;
+                }
+                PendingFinalize owed = Owed(sessionId, client);
+                if (owed == null)
+                {
+                    done(ModelSend.Nothing, found);
+                    yield break;
+                }
+                string model = owed.ModelFile;
+                bool read = _models.TryRead(sessionId, model, out byte[] glb, out string sidecar) && glb != null && glb.Length > 0;
+                if (!read || glb.LongLength > ScanServer.MaxScanBytes)
+                {
+                    string why = read ? "larger than the server takes" : "the copy on this device cannot be read";
+                    Debug.LogWarning("[scan] the model " + model + " of session " + sessionId + " is given up: " + why);
+                    ForgetModel(sessionId);
+                    done(read ? ModelSend.GivenUp : ModelSend.Unreadable, ApiResult.Refused(why));
+                    yield break;
+                }
+                ApiResult result = default;
+                string stored = null;
+                stamp = client.TokenStamp;
+                run = _run;
+                yield return client.UploadScan(glb, model, sidecar, (r, f) =>
+                {
+                    result = r;
+                    stored = f;
+                }, sessionId);
+                NoteSignIn(client, stamp, result);
+                if (Withdrawn(client, sessionId))
+                {
+                    // Withdrawn while it went up: as with a finisher's upload (Finalize).
+                    if (!string.IsNullOrEmpty(stored))
+                    {
+                        yield return WithdrawLate(client, WithdrawnKind.Scan, stored, sessionId, "the scan uploaded as consent was withdrawn");
+                    }
+                    else yield return WithdrawLate(client, WithdrawnKind.Session, sessionId, sessionId, UnnamedUploadWhat);
+                    done(ModelSend.SessionGone, result);
+                    yield break;
+                }
+                if (result.Ok)
+                {
+                    ModelStored(client, sessionId, model, stored);
+                    done(ModelSend.Sent, result);
+                    yield break;
+                }
+                bool refused = ServerRefusesModel(result.Status, result.Body);
+                if (!refused && result.Status == ScanServer.TooLarge)
+                {
+                    yield return AskAfterTooLarge(client, sessionId, (never, after) =>
+                    {
+                        refused = never;
+                        if (RefusesSignIn(after.Status)) result = after; // the sign-in is what it waits for now
+                    });
+                }
+                // A newer copy kept meanwhile (KeepChangedModel) is the one owed now: this answer says nothing of it.
+                bool current = Owed(sessionId, client)?.ModelFile == model;
+                if (current && refused)
+                {
+                    Debug.LogWarning("[scan] the server will not take the model of session " + sessionId + " (" + result.Describe() +
+                                     "): it is given up, and stays on this device");
+                    ForgetModel(sessionId);
+                    done(ModelSend.GivenUp, result);
+                    yield break;
+                }
+                // A new scan or a withdrawal cuts the upload off, which is no failure of the server's: no try is counted.
+                if (!current || run != _run)
+                {
+                    done(ModelSend.Later, result);
+                    yield break;
+                }
+                // A sign-in's refusal waits for the sign-in instead (AwaitsSignIn).
+                if (!RefusesSignIn(result.Status)) BackOffModel(sessionId);
+                // Whoever gave this answer, the server was there for this try (it answered for the session), so it counts.
+                if (PendingFinalizeStore.FailedForNow(result.Status) && WasLastModelTry(sessionId))
+                {
+                    done(ModelSend.GivenUp, result);
+                    yield break;
+                }
+                done(ModelSend.Later, result);
+            }
+            finally
+            {
+                _sendingModels.Remove(sessionId);
+            }
+        }
+
+        /// Counts a failed try against the model <paramref name="sessionId"/> owes, one in a run of the app at most. True when
+        /// that was its last one, and it is given up.
+        private bool WasLastModelTry(string sessionId)
+        {
+            if (!_countedModelTries.Add(sessionId) || Pending.SettleModel(sessionId, DateTime.UtcNow)) return false;
+            Debug.LogWarning("[scan] gave up sending the model of session " + sessionId + " after " + PendingFinalizeStore.MaxAttempts +
+                             " failed tries: it stays on this device");
+            return true;
+        }
+
+        /// The server holds the model <paramref name="model"/> of <paramref name="sessionId"/> as <paramref name="stored"/>: the
+        /// pending record names it, the last scan's withdrawal deletes it by that name, and Models hears. A copy the record
+        /// named before is replaced once a finalize names its successor (ScanServerClient.FinalizeSession). A record that owes
+        /// a newer copy by now (KeepChangedModel) names this one too, until the newer one takes its place the same way.
+        private void ModelStored(ScanServerClient client, string sessionId, string model, string stored)
+        {
+            PendingFinalize pending = Pending.Find(sessionId);
+            if (pending != null && pending.Server == client.Address && !string.IsNullOrEmpty(pending.ModelFile))
+            {
+                if (!string.IsNullOrEmpty(pending.GlbFilename) && pending.GlbFilename != stored)
+                {
+                    pending.Replaced = new List<string>(pending.Replaced ?? new List<string>()) { pending.GlbFilename };
+                }
+                pending.GlbFilename = stored;
+                if (pending.ModelFile == model)
+                {
+                    pending.ModelFile = null;
+                    pending.Attempts = 0;
+                    pending.SavedAtUtc = DateTime.UtcNow;
+                }
+                Pending.Put(pending);
+            }
+            _modelBackoff.Remove(sessionId);
+            if (sessionId == _lastSessionId) SetLastCopy(stored);
+            try
+            {
+                _models?.Uploaded(sessionId, model, stored);
+            }
+            catch (Exception e)
+            {
+                Debug.LogException(e);
+            }
+        }
+
+        /// The pending record of <paramref name="sessionId"/> on <paramref name="client"/>'s server while its model waits on
+        /// the device; null otherwise.
+        private static PendingFinalize Owed(string sessionId, ScanServerClient client)
+        {
+            if (string.IsNullOrEmpty(sessionId) || client == null) return null;
+            PendingFinalize pending = Pending.Find(sessionId);
+            return pending != null && pending.Server == client.Address && !string.IsNullOrEmpty(pending.ModelFile) ? pending : null;
+        }
+
+        /// The model owed for <paramref name="sessionId"/> is not sent any more: the session is finalized without it, unless
+        /// it is finalized already. The model's files stay on the device.
+        private static void ForgetModel(string sessionId) => Pending.ForgetModel(sessionId, DateTime.UtcNow);
+
+        /// The server's own answer to a model's upload that it will not take it, however often it is sent
+        /// (ScanServer.RefusesUpload): never a 404, which is no answer of that route's. A finisher uploads without asking for
+        /// the session first, so a 413 in other words leaves its model owed, for SendModel to find out.
+        private static bool ServerRefusesModel(long status, string body) => status != 404 && ScanServer.RefusesUpload(status, body);
+
+        /// Whether the next send of <paramref name="sessionId"/>'s model is still some way off (BackOffModel).
+        private bool BacksOff(string sessionId) =>
+            sessionId != null && _modelBackoff.TryGetValue(sessionId, out var wait) && ActiveNow < wait.Next;
+
+        /// Puts the next send of a model that failed off by twice the last wait, up to ModelBackoffIntervals of the idle
+        /// tries' interval.
+        private void BackOffModel(string sessionId)
+        {
+            _modelBackoff.TryGetValue(sessionId, out var wait);
+            int failures = wait.Failures + 1;
+            _modelBackoff[sessionId] = (failures, ActiveNow + RetryInterval * Math.Min(Math.Pow(2, failures), ModelBackoffIntervals));
+        }
+
+        /// Whether consent for <paramref name="sessionId"/> has been withdrawn: in this run, or with a delete still kept.
+        private bool Withdrawn(ScanServerClient client, string sessionId) =>
+            _withdrawnThisRun.Contains(sessionId) || Withdrawals.HasSession(sessionId, client.Address);
+
+        /// When what waits is tried again, after an answer of <paramref name="status"/>.
+        private static string WhenTaken(long status) => RefusesSignIn(status) ? "once the server takes your sign-in" : "when the server answers again";
 
         /// Tests only: the queue's folder, in place of the one in the app's data folder. Set before the capture is
         /// configured.
@@ -1301,7 +1987,11 @@ namespace Companion.Capture
 
         /// Keyframes whose upload failed, in the app's data folder (KeyframeQueue.FolderName).
         private KeyframeQueue Queue => _queue ?? (_queue = new KeyframeQueue(
-            QueueFolderForTests ?? Path.Combine(Application.persistentDataPath, KeyframeQueue.FolderName), folderMade: ExcludeFromBackup));
+            QueueFolderForTests ?? Path.Combine(Application.persistentDataPath, KeyframeQueue.FolderName), folderMade: ExcludeFromBackup)
+        {
+            // What is held back from a server (SendingAllowed) takes none of another's room.
+            SetAside = server => SendingAllowed != null && !SendingAllowed(server),
+        });
 
         /// The queue's folder stays out of the device's backups (iCloud, a computer's): it holds camera frames on their way
         /// to the person's own server, which a backup would copy elsewhere. Set on the folder, it covers what is in it.
@@ -1365,6 +2055,7 @@ namespace Companion.Capture
             {
                 SetStatus("uploading the scan's model");
                 Remember(sessionId, client, PendingStage.Finishing, default);
+                int stamp = client.TokenStamp;
                 bool finished = false;
                 IEnumerator work = null;
                 try
@@ -1398,6 +2089,12 @@ namespace Companion.Capture
                 }
                 if (!finished) finish = new ScanFinish { Status = "the scan's model was not uploaded" };
                 _lastGlbFilename = finish.GlbFilename;
+                // A model the server will not take is not sent again: the session is finalized without it.
+                if (ServerRefusesModel(finish.UploadStatus, finish.UploadBody)) ForgetModel(sessionId);
+                else if (string.IsNullOrEmpty(finish.GlbFilename) && finish.UploadStatus != 0)
+                {
+                    NoteSignIn(client, stamp, new ApiResult { Status = finish.UploadStatus });
+                }
             }
 
             if (waiting > 0)
@@ -1410,6 +2107,19 @@ namespace Companion.Capture
                 LastFinalizeFailed = true;
                 _nextWaitingTry = ActiveNow + RetryInterval;
                 SetStatus(WaitingLine(waiting, waitingResult) + (string.IsNullOrEmpty(finish.Status) ? "" : "; " + finish.Status));
+                yield break;
+            }
+
+            if (string.IsNullOrEmpty(finish.GlbFilename) && client != null && client.IsUsable && Owed(sessionId, client) != null)
+            {
+                // The model waits on the device: the finalize that names it goes once the server has it (FinishWaiting while
+                // the app runs, RetryPendingFinalizes at a later launch).
+                Remember(sessionId, client, PendingStage.Finalizing, finish);
+                _phase = Phase.Idle;
+                LastFinalizeFailed = true;
+                _nextWaitingTry = ActiveNow + RetryInterval;
+                SetStatus("not finalized yet: " + (string.IsNullOrEmpty(finish.Status) ? "the scan's model was not uploaded" : finish.Status) +
+                          "; the app sends the scan's model, and finalizes the scan, " + WhenTaken(finish.UploadStatus));
                 yield break;
             }
 
@@ -1426,17 +2136,24 @@ namespace Companion.Capture
             string sent = "finalized: session " + sessionId + ", " + _gate.Sent + " keyframes sent";
             if (!string.IsNullOrEmpty(finish.Status)) sent += "; " + finish.Status;
             SetStatus(result.Ok ? sent : "finalize failed: " + result.Describe() + (string.IsNullOrEmpty(finish.Status) ? "" : "; " + finish.Status) +
-                                         (tryAgain ? "; the app tries again when it next starts" : ""));
+                                         AtTheNextStart(client, tryAgain));
         }
 
         /// Sends the last scan again with the changes made since Stop (TagBook.Resavable): the Finisher builds and uploads
-        /// it anew, the session is finalized naming the new copy, and only then is the earlier copy deleted. So the server
-        /// holds one copy, and a step that fails leaves the scan as it was. An earlier copy that cannot be deleted is
-        /// remembered, and a withdrawal deletes it too.
-        public void ResaveScan()
+        /// it anew, the session is finalized naming the new copy, and only then is the earlier copy deleted. A step that
+        /// fails leaves the session as it was and the changes to be sent later (LastChangesWait): a model the server has not
+        /// taken goes when it answers again, if the Finisher kept it (KeepModel), and a finalize that failed goes at the next
+        /// launch. The earlier copy is deleted then too, but not more than PendingFinalizeStore.ReplaceMinutes after the
+        /// change: the server goes on holding both. The change was made at <paramref name="changedAtUtc"/> (one that waited for
+        /// an earlier resave), or now when that is null. What the server refuses for good is not sent again, and the scan stays
+        /// as it was. An earlier copy that stays is remembered while the app runs, and a withdrawal of the scan deletes it
+        /// too; one a later launch replaces is asked to go once, and stays on the server if that fails.
+        public void ResaveScan(DateTime? changedAtUtc = null)
         {
             if (!CanResave) return;
             _resaving = true;
+            _resaveChangedUtc = changedAtUtc ?? DateTime.UtcNow;
+            _resaveKept = false;
             SetStatus("sending your changes: building the scan again");
             StartCoroutine(Resave(_run, _lastSessionId, _sessionClient ?? _client));
         }
@@ -1444,6 +2161,12 @@ namespace Companion.Capture
         private IEnumerator Resave(int run, string sessionId, ScanServerClient client)
         {
             string previous = _lastGlbFilename;
+            // The session's record from before this change, when it has one: it is not finalized yet (Stop's upload or finalize
+            // did not land), or an earlier change to it is still to be sent or named. A finalized session with nothing left to
+            // send has none, and is pending again only once its changed copy is on the device (KeepModel) or the server.
+            PendingFinalize earlier = Pending.Find(sessionId);
+            if (earlier != null && earlier.Server != client.Address) earlier = null;
+            int stamp = client.TokenStamp;
             var finish = new ScanFinish();
             bool finished = false;
             IEnumerator work = null;
@@ -1472,60 +2195,182 @@ namespace Companion.Capture
             }
             if (!hasNew)
             {
+                string why = string.IsNullOrEmpty(finish.Status) ? "" : ": " + finish.Status;
+                if (ServerRefusesModel(finish.UploadStatus, finish.UploadBody))
+                {
+                    ForgetResavedCopy(sessionId, client, earlier);
+                    // A model the session owed before is released with the changed copy, and one it was still to name is the
+                    // last now: nothing else would finalize the session before the next launch, so it is finalized now, as
+                    // Stop does.
+                    PendingFinalize released = earlier == null ? null : Pending.Find(sessionId);
+                    if (released != null && released.Server == client.Address && string.IsNullOrEmpty(released.ModelFile))
+                    {
+                        ApiResult answer = default;
+                        string replaced = null;
+                        yield return client.FinalizeSession(sessionId, released.FinalizeJson, r => answer = r,
+                                                            (copy, became, deleted) => replaced = NoteReplaced(replaced, copy, became, deleted));
+                        if (run != _run)
+                        {
+                            _resaving = false;
+                            yield break;
+                        }
+                        bool tryAgain = Settle(sessionId, answer, out _);
+                        LastFinalizeFailed = !answer.Ok && !released.HasChanges;
+                        if (!answer.Ok)
+                        {
+                            why += (released.HasChanges ? "; the session could not be updated: " : "; the session is not finalized: ") +
+                                   answer.Describe() + AtTheNextStart(client, tryAgain);
+                        }
+                        why += replaced;
+                    }
+                }
                 _resaving = false;
-                SetStatus("your changes are kept on this device, but the scan was not sent again" +
-                          (string.IsNullOrEmpty(finish.Status) ? "" : ": " + finish.Status));
+                PendingFinalize owed = Owed(sessionId, client);
+                if (owed != null)
+                {
+                    if (finish.UploadStatus != 0) NoteSignIn(client, stamp, new ApiResult { Status = finish.UploadStatus });
+                    _nextWaitingTry = ActiveNow + RetryInterval;
+                    why += (owed.ModelFile != earlier?.ModelFile ? "; the app sends them " : "; the app sends the scan's model ") +
+                           WhenTaken(finish.UploadStatus);
+                }
+                SetStatus(NotInTheScan("the scan was not sent again" + why));
                 yield break;
             }
 
+            // The session is to name the new copy from here on, so the next launch finalizes it if this run cannot. The change
+            // does not count as made now: the app may have been away for hours while the copy went up, and the copy it
+            // replaces have been worked with on the server meanwhile.
+            PendingFinalize again = PendingAgain(sessionId, client, _resaveChangedUtc);
+            Pending.Put(again);
+            Remember(sessionId, client, PendingStage.Finalizing, finish);
+            // As Owe does, also for a copy the device could not keep: the newer one is up, so what was said given up of the
+            // session no longer holds.
+            _givenUp.Forget(sessionId);
+            stamp = client.TokenStamp;
             ApiResult result = default;
-            yield return client.FinalizeSession(sessionId, ScanServer.FinalizeJson(finish.GlbFilename, finish.DetectionCount, finish.PoseCount),
-                                                r => result = r);
+            bool named = false;
+            string left = null;
+            yield return client.FinalizeSession(sessionId, ScanServer.FinalizeJson(finish.GlbFilename, finish.DetectionCount, finish.PoseCount), r =>
+            {
+                result = r;
+                if (!r.Ok || run != _run) return;
+                // At once, not when this ends: a withdrawal while the earlier copy is deleted deletes both by name.
+                named = true;
+                SetLastCopy(finish.GlbFilename);
+                LastFinalizeFailed = false;
+            }, (copy, became, answer) => left = NoteReplaced(left, copy, became, answer));
             if (run != _run)
             {
                 _resaving = false;
-                yield return WithdrawLate(client, WithdrawnKind.Scan, finish.GlbFilename, sessionId, "the scan uploaded as consent was withdrawn");
+                if (!named)
+                {
+                    yield return WithdrawLate(client, WithdrawnKind.Scan, finish.GlbFilename, sessionId, "the scan uploaded as consent was withdrawn");
+                }
+                yield break;
+            }
+            PendingVerdict verdict = PendingFinalizeStore.Verdict(result.Ok, result.Status, result.Body);
+            bool gone = verdict == PendingVerdict.Gone;
+            // The new copy stays, for the next launch to name, unless the server refuses that for good and has another copy
+            // of the scan.
+            if (!result.Ok && !gone && (string.IsNullOrEmpty(previous) || verdict != PendingVerdict.Refused))
+            {
+                SetLastCopy(finish.GlbFilename);
+                NoteSignIn(client, stamp, result);
+                bool tryAgain = Settle(sessionId, result, out _);
+                // Finalized without a model before, the session names none of the scan's copies yet.
+                if (!again.HasChanges) LastFinalizeFailed = true;
+                _resaving = false;
+                SetStatus(NotUpdated(YourChanges, result, AtTheNextStart(client, tryAgain)));
                 yield break;
             }
             if (!result.Ok)
             {
-                // The new copy names no session yet, so it goes, and the earlier copy stays as it was.
-                yield return DeleteLateScan(client, finish.GlbFilename, "a changed copy the session could not name");
+                // No session names the new copy, so it goes, and the earlier copy stays as it was (it is the same one when the
+                // server took the upload for a repeat). A session the server no longer has (deleted there) is not finalized
+                // again either.
+                if (gone)
+                {
+                    Pending.Remove(sessionId, client.Address);
+                    LastFinalizeFailed = false;
+                }
+                else ForgetResavedCopy(sessionId, client, earlier);
+                if (finish.GlbFilename != previous)
+                {
+                    // Before the delete: a withdrawal during it deletes what the device kept.
+                    _models?.NotOnServer(sessionId);
+                    yield return DeleteLateScan(run, client, finish.GlbFilename, "a changed copy the session could not name");
+                    if (run != _run) yield break; // withdrawn meanwhile: that ended the resave, and what it says stays
+                }
                 _resaving = false;
-                SetStatus("your changes are kept on this device, but the session could not be updated: " + result.Describe());
+                SetStatus(NotInTheScan(gone ? "session " + sessionId + " is no longer on the server, so its scan is not updated"
+                                            : "the session could not be updated: " + result.Describe()));
                 yield break;
             }
 
-            _lastGlbFilename = finish.GlbFilename;
-            LastFinalizeFailed = false;
-            string status = "your changes are saved in the scan";
-            if (!string.IsNullOrEmpty(previous) && previous != finish.GlbFilename)
-            {
-                // Listed before it is deleted, so a withdrawal that comes meanwhile deletes it too.
-                _olderGlbs.Add(previous);
-                ApiResult removed = default;
-                yield return client.DeleteScan(previous, r => removed = r);
-                if (removed.Ok || removed.Status == 404) _olderGlbs.Remove(previous);
-                else status += "; the earlier copy is still on the server (" + removed.Describe() + ")";
-            }
             _resaving = false;
-            if (run == _run) SetStatus(status);
+            SetStatus(ChangesLine(YourChanges, left) + left);
+        }
+
+        /// What the status says when a resave has not put the changes in the scan, with <paramref name="why"/>: they are on the
+        /// device only if its Finisher kept them (KeepModel), and in memory alone otherwise.
+        private string NotInTheScan(string why) =>
+            (_resaveKept ? "your changes are kept on this device, but " : "your changes are not saved yet, and ") + why;
+
+        /// The copy of the last scan to name from now on is <paramref name="stored"/>. The one before it is listed, for a
+        /// withdrawal of the scan to delete too, until it is known to be gone (Unlist).
+        private void SetLastCopy(string stored)
+        {
+            if (!string.IsNullOrEmpty(_lastGlbFilename) && _lastGlbFilename != stored) _olderGlbs.Add((_lastSessionId, _lastGlbFilename));
+            _lastGlbFilename = stored;
+            Unlist(stored);
+        }
+
+        /// Takes <paramref name="name"/> off the copies a withdrawal deletes besides the current one: it is gone, or it is
+        /// the current one.
+        private void Unlist(string name) => _olderGlbs.RemoveAll(o => o.Name == name);
+
+        /// A resave's copy the server will not take, or one the session could not name and that is not kept (Resave): the
+        /// pending record goes back to the model it named before the resave (<paramref name="earlier"/>), owing none. A
+        /// session with no record then (null), or with nothing left to do (PendingFinalize.NothingLeft), is finalized, and is
+        /// not pending any more.
+        private static void ForgetResavedCopy(string sessionId, ScanServerClient client, PendingFinalize earlier)
+        {
+            if (earlier == null)
+            {
+                Pending.Remove(sessionId, client.Address);
+                return;
+            }
+            PendingFinalize now = Pending.Find(earlier.SessionId);
+            // As it was: nothing of the resave is recorded.
+            if (now == null || (now.GlbFilename == earlier.GlbFilename && now.ModelFile == earlier.ModelFile)) return;
+            now.GlbFilename = earlier.GlbFilename;
+            now.Replaced = earlier.Replaced;
+            // The time and the count were the owed model's, not those of the copy the record names (PendingFinalizeStore.Release).
+            now.ChangedAtUtc = string.IsNullOrEmpty(earlier.ModelFile) ? earlier.ChangedAtUtc : null;
+            now.DetectionCount = string.IsNullOrEmpty(earlier.ModelFile) || string.IsNullOrEmpty(earlier.GlbFilename) ? earlier.DetectionCount : null;
+            now.PoseCount = earlier.PoseCount;
+            now.ModelFile = null;
+            if (now.NothingLeft) Pending.Remove(now.SessionId, now.Server);
+            else Pending.Put(now);
         }
 
         /// Deletes a copy a resave uploaded and then could not finalize the session to name: nothing names it, and the
         /// earlier copy stays the scan. Asked once; a withdrawal's deletes go through Withdrawals instead.
-        private IEnumerator DeleteLateScan(ScanServerClient client, string glbFilename, string uploadedAs)
+        private IEnumerator DeleteLateScan(int run, ScanServerClient client, string glbFilename, string uploadedAs)
         {
             ApiResult result = default;
             yield return client.DeleteScan(glbFilename, r => result = r);
-            if (result.Ok || result.Status == 404) Debug.Log("[scan] the scan uploaded as " + uploadedAs + " is deleted on the server");
-            else SetStatus("the scan uploaded as " + uploadedAs + " was not deleted: " + result.Describe());
+            DeleteVerdict verdict = PendingWithdrawalStore.Verdict(WithdrawnKind.Scan, result.Ok, result.Status, result.Body);
+            if (verdict == DeleteVerdict.Done) Debug.Log("[scan] the scan uploaded as " + uploadedAs + " is deleted on the server");
+            // Withdrawn meanwhile: the session's delete takes this copy too, and what the withdrawal says stays.
+            else if (run != _run) Debug.Log("[scan] the scan uploaded as " + uploadedAs + " was not deleted by its name: " + NotYet(result));
+            else SetStatus("the scan uploaded as " + uploadedAs + " was not deleted: " + NotYet(result));
         }
 
         /// Deletes the withdrawn session's frames, and the scans made from it, on <paramref name="client"/>: the server the
         /// session ran on. WithdrawConsent kept each delete (Withdrawals); this asks for each once and says how it went, and
-        /// ConfirmWithdrawals asks again for what the server did not confirm. Only a delete the server confirmed (200 or
-        /// 404) is said to be done.
+        /// ConfirmWithdrawals asks again for what the server did not confirm. Only a delete the delete route itself confirmed
+        /// is said to be done.
         private IEnumerator Delete(int run, string sessionId, bool local, string glbFilename, ScanServerClient client)
         {
             if (!string.IsNullOrEmpty(sessionId))
@@ -1553,7 +2398,8 @@ namespace Companion.Capture
                     while (client.ScanUploadLanding) yield return null;
                     var round = new DeleteRound();
                     yield return SendDeletes(client, Withdrawals.On(client.Address).FindAll(d => d.SessionId == sessionId), round);
-                    bool waits = Withdrawals.HasSession(sessionId, client.Address);
+                    List<PendingDelete> left = Withdrawals.On(client.Address).FindAll(d => d.SessionId == sessionId);
+                    bool waits = left.Count > 0;
                     if (round.Refused.Count > 0)
                     {
                         SetStatus(Refusal(round) + (waits ? "; the app asks again for the rest" : ""));
@@ -1561,7 +2407,11 @@ namespace Companion.Capture
                     else if (waits)
                     {
                         SetStatus("consent withdrawn: nothing more is sent, but the server has not confirmed the delete yet, so the app asks " +
-                                  "again until it does, also after a restart. Last answer: " + NotYet(round.Last));
+                                  "again " + WhenAsked(client, left) + ". Last answer: " + NotYet(round.Last));
+                    }
+                    else if (round.FramesOnly > 0)
+                    {
+                        SetStatus(FramesOnlyLine(round.ScansConfirmed > 0));
                     }
                     else
                     {
@@ -1582,8 +2432,18 @@ namespace Companion.Capture
             _lastWasLocal = false;
             _sessionClient = null;
             _phase = Phase.Idle;
-            Changed?.Invoke();
+            ShowStatus(); // with what was given up while this one was being withdrawn
         }
+
+        /// What is said of a withdrawal whose session delete deleted the frames and did not say whether a model made from
+        /// them is left (DeleteVerdict.FramesOnly): <paramref name="scanDeleted"/> when the uploaded scan was confirmed
+        /// deleted by its name.
+        private static string FramesOnlyLine(bool scanDeleted) =>
+            scanDeleted
+                ? "consent withdrawn: the session's frames and its uploaded model are deleted on the server; this server is " +
+                  "too old to say whether another model made from them is left"
+                : "consent withdrawn: the session's frames are deleted on the server; this server is too old to say whether a " +
+                  "model made from them is left";
 
         /// What WithdrawLate says of a session's delete asked again after a withdrawn scan's upload ended with no name.
         private const string UnnamedUploadWhat = "any model stored from the withdrawn session";
@@ -1601,12 +2461,21 @@ namespace Companion.Capture
             KeepDelete(client, kind, name, sessionId);
             var round = new DeleteRound();
             yield return SendDeletes(client, Withdrawals.On(client.Address).FindAll(d => d.Kind == kind && d.Name == name), round);
-            if (round.Confirmed > 0) Debug.Log("[scan] " + what + " is deleted on the server");
+            // A scan deleted by its name is gone, whatever its session's delete left unsaid (SendDeletes).
+            if (kind == WithdrawnKind.Session && round.FramesOnly > 0) SetStatus("the server is too old to say whether " + what + " is gone");
+            else if (round.Confirmed > 0) Debug.Log("[scan] " + what + " is deleted on the server");
             else if (round.Refused.Count > 0) SetStatus(Refusal(round));
-            else SetStatus("the server has not confirmed yet that " + what + " is gone, so the app asks again until it does, also after " +
-                           "a restart. Last answer: " + NotYet(round.Last));
+            else SetStatus("the server has not confirmed yet that " + what + " is gone, so the app asks again " +
+                           WhenAsked(client, Withdrawals.On(client.Address).FindAll(d => d.Kind == kind && d.Name == name)) +
+                           ". Last answer: " + NotYet(round.Last));
             ConfirmWithdrawals(client, true);
         }
+
+        /// When the app asks <paramref name="client"/>'s server, which a withdrawn scan ran on, again for
+        /// <paramref name="deletes"/> (PendingWithdrawalStore.WhenAsked): the settings may name another server by now. Said
+        /// where it then goes on asking (ConfirmWithdrawals).
+        private string WhenAsked(ScanServerClient client, List<PendingDelete> deletes) =>
+            PendingWithdrawalStore.WhenAsked(deletes, client.Address, _client != null ? _client.Address : null, true);
 
         /// Keeps a withdrawal's delete of <paramref name="name"/> on <paramref name="client"/>'s server until the server
         /// confirms it.
@@ -1623,10 +2492,15 @@ namespace Companion.Capture
         /// What a round of a withdrawal's deletes came to (SendDeletes).
         private sealed class DeleteRound
         {
-            /// Uploaded scans the server confirmed deleted (200 or 404).
+            /// Uploaded scans the server confirmed deleted (the delete route's own 200 or 404).
             public int ScansConfirmed;
             /// Sessions whose frames the server confirmed deleted.
             public int SessionsConfirmed;
+            /// The sessions among them whose server did not say whether a model made from them is left (FramesOnly), and
+            /// the deletes of such a session confirmed later (_framesOnlySessions).
+            public int FramesOnly;
+            /// The sessions among them opened for a cancelled start, which held no frame (_unusedSessions).
+            public int Unused;
             /// The last answer that did not confirm a delete.
             public ApiResult Last;
             /// The deletes the server refused, as the status names them. They are not asked again.
@@ -1637,21 +2511,37 @@ namespace Companion.Capture
 
         /// Asks <paramref name="client"/>'s server once for each of <paramref name="deletes"/>, in their order, and keeps what
         /// each answer means (Withdrawals). One that gets no answer ends the round: the server is not reached, and each of
-        /// the rest would wait out its timeout for nothing.
+        /// the rest would wait out its timeout for nothing. Those that would wait for the person (AskedLater) have not been
+        /// asked then, so they count as not answered, and the next round asks for them too (Due).
         private IEnumerator SendDeletes(ScanServerClient client, List<PendingDelete> deletes, DeleteRound round)
         {
-            foreach (PendingDelete delete in deletes)
+            for (int i = 0; i < deletes.Count; i++)
             {
+                PendingDelete delete = deletes[i];
                 ApiResult result = default;
                 if (delete.Kind == WithdrawnKind.Scan) yield return client.DeleteScan(delete.Name, r => result = r);
                 // With the scans made from the session: one stored after its upload's reply was lost has no name to ask for.
                 else yield return client.DeleteSession(delete.Name, r => result = r, withScans: true);
-                DeleteVerdict verdict = PendingWithdrawalStore.Verdict(result.Ok, result.Status);
+                DeleteVerdict verdict = PendingWithdrawalStore.Verdict(delete.Kind, result.Ok, result.Status, result.Body);
+                // No frame went to a cancelled start's session, so no model can be made from it: its frames are all of it.
+                bool unused = delete.Kind == WithdrawnKind.Session && _unusedSessions.Contains(delete.Name);
+                if (unused && verdict == DeleteVerdict.FramesOnly) verdict = DeleteVerdict.Done;
                 Withdrawals.Settle(delete, verdict, result.Status);
                 if (verdict == DeleteVerdict.Done)
                 {
                     if (delete.Kind == WithdrawnKind.Scan) round.ScansConfirmed++;
                     else round.SessionsConfirmed++;
+                    if (unused) round.Unused++;
+                    // The session's delete left unsaid whether a model is left, and that still holds.
+                    if (delete.ModelMayBeLeft || _framesOnlySessions.Contains(delete.SessionId)) round.FramesOnly++;
+                }
+                else if (verdict == DeleteVerdict.FramesOnly)
+                {
+                    // In this run by this set, and after a restart by the mark on the session's other deletes.
+                    _framesOnlySessions.Add(delete.SessionId);
+                    Withdrawals.MarkModelMayBeLeft(delete.SessionId, client.Address);
+                    round.SessionsConfirmed++;
+                    round.FramesOnly++;
                 }
                 else if (verdict == DeleteVerdict.Refused)
                 {
@@ -1663,26 +2553,33 @@ namespace Companion.Capture
                 {
                     round.Last = result;
                 }
+                bool cut = result.Status <= 0;
+                for (int rest = i + 1; cut && rest < deletes.Count; rest++)
+                {
+                    if (PendingWithdrawalStore.AskedLater(deletes[rest])) Withdrawals.Settle(deletes[rest], DeleteVerdict.TryAgain, 0);
+                }
                 Changed?.Invoke();
-                if (result.Status <= 0) yield break;
+                if (cut) yield break;
             }
         }
 
         /// Asks <paramref name="client"/>'s server again, with a growing wait (PendingWithdrawalStore.RetrySeconds), for the
         /// deletes withdrawals left unconfirmed there, until it has confirmed them all: 202 until the jobs using the scan
-        /// have ended, then 404. Configure and SetClient ask at once (a launch, a server set in Settings), and so does a
-        /// sign-in (<paramref name="signedIn"/>, RetryPendingNow); a withdrawal that has just asked starts it with the
-        /// wait. A delete that waits for a sign-in is asked only at once, or once the person signs in: asked again and
-        /// again, its 401 could open the sign-in page every minute, over a scan. One loop runs per server: a sign-in while
-        /// it runs ends its wait, and its next round asks for those too.
-        private void ConfirmWithdrawals(ScanServerClient client, bool askedJustNow = false, bool signedIn = false)
+        /// have ended, then 404. Configure asks at once (a launch), and so do a server set in Settings (SetClient), a
+        /// sign-in (RetryPendingNow) and the app coming back to the foreground, with <paramref name="everyOne"/>; a
+        /// withdrawal that has just asked starts it with the wait. A delete that waits for a sign-in is asked only at once
+        /// (PendingWithdrawalStore.AskedLater): asked again and again, its 401 could open the sign-in page every minute, over
+        /// a scan. So is one answered by something other than the delete itself, which would only be answered so again. One
+        /// loop runs per server: with <paramref name="everyOne"/> while it runs, its wait ends, and its next round asks for
+        /// those too.
+        private void ConfirmWithdrawals(ScanServerClient client, bool askedJustNow = false, bool everyOne = false)
         {
             if (client == null || !client.IsUsable || !isActiveAndEnabled) return;
             string server = client.Address;
             if (Withdrawals.On(server).Count == 0) return;
             if (_confirming.ContainsKey(server))
             {
-                if (signedIn) _signedInOn.Add(server);
+                if (everyOne) _askEveryOne.Add(server);
                 return;
             }
             _confirming[server] = client;
@@ -1696,42 +2593,66 @@ namespace Companion.Capture
             {
                 if (round > 0)
                 {
-                    if (Due(server, round, _signedInOn.Contains(server)).Count == 0) break;
+                    if (Due(server, round, _askEveryOne.Contains(server)).Count == 0) break;
                     double until = Time.realtimeSinceStartupAsDouble + PendingWithdrawalStore.RetrySeconds(round - 1);
-                    while (Time.realtimeSinceStartupAsDouble < until && !_signedInOn.Contains(server)) yield return null;
+                    while (Time.realtimeSinceStartupAsDouble < until && !_askEveryOne.Contains(server)) yield return null;
                 }
-                List<PendingDelete> due = Due(server, round, _signedInOn.Remove(server));
+                List<PendingDelete> due = Due(server, round, _askEveryOne.Remove(server));
                 if (due.Count == 0) break;
                 yield return SendDeletes(client, due, confirmed);
             }
             _confirming.Remove(server);
-            _signedInOn.Remove(server);
+            _askEveryOne.Remove(server);
             if (Withdrawals.On(server).Count > 0)
             {
-                Debug.Log("[scan] a withdrawal's deletes on " + server + " wait for a sign-in: the app asks again when the person " +
-                          "signs in, when it next starts, or when it is pointed at that server again");
+                Debug.Log("[scan] a withdrawal's deletes on " + server + " wait for a sign-in, or were answered by something other " +
+                          "than the delete itself: the app asks again when it is back in the foreground, when the person signs in, " +
+                          "when it next starts, or when it is pointed at that server again");
             }
             else if (confirmed.Confirmed > 0 && confirmed.Refused.Count == 0)
             {
-                string what = confirmed.ScansConfirmed == 0 ? "frames are" : confirmed.SessionsConfirmed == 0 ? "model is" : "frames and model are";
-                ReportRetry("consent withdrawn: the server confirms now that the withdrawn scan's " + what + " deleted");
+                // A cancelled start's session held no frame, so what is said of its delete speaks of no scan.
+                if (confirmed.Confirmed == confirmed.Unused)
+                {
+                    ReportRetry("the server confirms now that the session opened for the cancelled scan is deleted");
+                }
+                else if (confirmed.FramesOnly > 0)
+                {
+                    ReportRetry(FramesOnlyLine(confirmed.ScansConfirmed > 0));
+                }
+                else
+                {
+                    int sessions = confirmed.SessionsConfirmed - confirmed.Unused;
+                    string what = confirmed.ScansConfirmed == 0 ? "frames are" : sessions == 0 ? "model is" : "frames and model are";
+                    ReportRetry("consent withdrawn: the server confirms now that the withdrawn scan's " + what + " deleted");
+                }
             }
             if (confirmed.Refused.Count > 0) ReportRetry(Refusal(confirmed));
             Changed?.Invoke();
         }
 
         /// The deletes on <paramref name="server"/> to ask for in round <paramref name="round"/>: every one in the first, and
-        /// in a round after a sign-in (<paramref name="signedIn"/>), else those that do not wait for a sign-in.
-        private static List<PendingDelete> Due(string server, int round, bool signedIn)
+        /// with <paramref name="everyOne"/>, else those that neither wait for a sign-in nor were answered by something other
+        /// than the delete itself (PendingWithdrawalStore.AskedLater).
+        private static List<PendingDelete> Due(string server, int round, bool everyOne)
         {
             List<PendingDelete> due = Withdrawals.On(server);
-            if (round > 0 && !signedIn) due.RemoveAll(PendingWithdrawalStore.WaitsForSignIn);
+            if (round > 0 && !everyOne) due.RemoveAll(PendingWithdrawalStore.AskedLater);
             return due;
         }
 
         /// Why the server has not confirmed a delete, from its last answer.
-        private static string NotYet(ApiResult result) =>
-            result.Status == 202 ? "HTTP 202: it deletes them once the jobs using them have ended" : result.Describe();
+        private static string NotYet(ApiResult result)
+        {
+            if (result.Status == 202) return "HTTP 202: it deletes them once the jobs using them have ended";
+            if (result.Ok || result.Status == 404 ||
+                PendingWithdrawalStore.Verdict(WithdrawnKind.Scan, false, result.Status, result.Body) == DeleteVerdict.Unconfirmed)
+            {
+                return "an answer that was not the delete's own (HTTP " + result.Status + "): the server may be too old to delete " +
+                       "it, or something else answers at its address";
+            }
+            return result.Describe();
+        }
 
         /// The status line for deletes the server refused: they are not asked again, and nothing says they are gone.
         private static string Refusal(DeleteRound round) =>
@@ -1781,6 +2702,9 @@ namespace Companion.Capture
             // page opens at most once each time the app is back.
             _nextWaitingTry = 0;
             _refusedBy = null;
+            // So are a withdrawal's deletes, those included that are not asked for over and over. A withdrawal still running
+            // asks for its own, once the scan's upload has ended (Delete).
+            if (_phase != Phase.Withdrawing) ConfirmWithdrawals(_client, everyOne: true);
             // Only the walk that was recording when the app left ends for the time away. One that began meanwhile, where the
             // player loop runs while paused (the Editor), lost none.
             if (_phase != Phase.Recording || _sessionId != _sessionAtPause) return;
@@ -1801,6 +2725,10 @@ namespace Companion.Capture
 
         /// Tests only: a frame is being taken or a keyframe uploaded.
         internal bool KeyframeInFlightForTests => _captureInFlight || _uploadInFlight;
+        /// Tests only: a keyframe that reaches its upload now, as one whose depth map was read meanwhile does
+        /// (UploadWithDepth, which needs a headset).
+        internal IEnumerator UploadForTests(string sessionId, int index, byte[] jpeg, string meta) =>
+            Upload(sessionId, index, jpeg, meta);
 
         /// Tests only: <paramref name="frame"/> reaches the capture as a frame source hands one over, for the scan recording
         /// now. A phone's AR camera gives the Editor no frames, nor a tracked pose to take them at.
@@ -1881,11 +2809,11 @@ namespace Companion.Capture
             else Screen.sleepTimeout = timeout;
         }
 
-        /// The settings key (PlayerPrefs on a device) that holds the sessions not yet finalized.
+        /// The settings key (PlayerPrefs on a device) that holds the sessions a finalize is still to be sent for.
         internal const string PendingFinalizeKey = "Companion.Capture.PendingFinalize";
 
-        /// The sessions this app opened and has not finalized, in the settings store as it is at each call: PlayerPrefs on
-        /// a device, memory in tests.
+        /// The sessions this app opened and has not finalized, and those whose scan has changed since, in the settings store
+        /// as it is at each call: PlayerPrefs on a device, memory in tests.
         internal static readonly PendingFinalizeStore Pending = new PendingFinalizeStore(
             () => ConfigOverrides.Store.GetString(PendingFinalizeKey),
             text =>
@@ -1914,28 +2842,42 @@ namespace Companion.Capture
 
         /// Keeps what is left to do for <paramref name="sessionId"/> on <paramref name="client"/>'s server, so a later
         /// launch finalizes it if this run cannot (suspended, ended by the system, offline), with how many of its
-        /// keyframes wait on the device.
+        /// keyframes wait on the device. What <paramref name="finish"/> leaves unsaid stays as recorded before, a model
+        /// still owed among it, until <paramref name="finish"/> names a model the server holds.
         private void Remember(string sessionId, ScanServerClient client, PendingStage stage, ScanFinish finish)
         {
             if (string.IsNullOrEmpty(sessionId) || client == null || !client.IsUsable) return;
+            PendingFinalize earlier = Pending.Find(sessionId);
+            if (earlier != null && earlier.Server != client.Address) earlier = null;
+            // A copy the record named gives way to a new one once a finalize lands (FinalizeSession).
+            List<string> replaced = earlier?.Replaced;
+            if (!string.IsNullOrEmpty(finish.GlbFilename) && !string.IsNullOrEmpty(earlier?.GlbFilename) &&
+                earlier.GlbFilename != finish.GlbFilename)
+            {
+                replaced = new List<string>(replaced ?? new List<string>()) { earlier.GlbFilename };
+            }
             Pending.Put(new PendingFinalize
             {
                 SessionId = sessionId,
                 Server = client.Address,
                 Stage = stage,
-                GlbFilename = finish.GlbFilename,
-                DetectionCount = finish.DetectionCount,
-                PoseCount = finish.PoseCount,
+                GlbFilename = finish.GlbFilename ?? earlier?.GlbFilename,
+                Replaced = replaced,
+                ChangedAtUtc = earlier?.ChangedAtUtc,
+                Named = earlier?.Named,
+                ModelFile = string.IsNullOrEmpty(finish.GlbFilename) ? earlier?.ModelFile : null,
+                DetectionCount = finish.DetectionCount ?? earlier?.DetectionCount,
+                PoseCount = finish.PoseCount ?? earlier?.PoseCount,
                 SavedAtUtc = DateTime.UtcNow,
                 QueuedFrames = Queue.Count(client.Address, sessionId),
             });
         }
 
-        /// Settles the pending record of a finalize that was answered. True when it is kept, to be sent again at the next
-        /// launch.
+        /// Settles the pending record of a finalize that was answered (PendingFinalizeStore.Verdict). True when it is kept, to
+        /// be sent again at the next launch.
         private static bool Settle(string sessionId, ApiResult result, out PendingVerdict verdict)
         {
-            verdict = PendingFinalizeStore.Verdict(result.Ok, result.Status);
+            verdict = PendingFinalizeStore.Verdict(result.Ok, result.Status, result.Body);
             return Pending.Settle(sessionId, verdict);
         }
 
@@ -1948,7 +2890,8 @@ namespace Companion.Capture
         /// left to Stop, as at every retry.
         public void RetryPendingNow()
         {
-            ConfirmWithdrawals(_client, signedIn: true);
+            _modelBackoff.Clear(); // a sign-in may be what a model's sends waited for
+            ConfirmWithdrawals(_client, everyOne: true);
             // The idle tries of the keyframes kept on the device wait no longer, and a scan recording with its keyframes held
             // for the sign-in looks at the token at its next frame (LookForSignIn).
             _nextWaitingTry = 0;
@@ -1962,8 +2905,8 @@ namespace Companion.Capture
         /// up first. Configure (each launch), SetClient (another server) and RetryPendingNow (a sign-in) start it; a session
         /// on another server waits until the capture points there. Asked while a retry runs, it runs once more when that
         /// one ends, so a token or server that came meanwhile is used. With <paramref name="onlyWaiting"/> (an idle capture
-        /// trying the keyframes on the device again), only the sessions with keyframes waiting are tried, so the others'
-        /// finalizes are sent no more often than before.
+        /// trying what waits on the device again), only the sessions with keyframes or a model waiting are tried, so the
+        /// others' finalizes are sent no more often than before.
         private void RetryPendingFinalizes(bool onlyWaiting = false)
         {
             if (_retrying)
@@ -1981,6 +2924,7 @@ namespace Companion.Capture
 
         /// A new scan (StartScan) stops the keyframes' uploads (StopTries): those left wait for a later idle try. The
         /// finalizes go on, each one short request, so a session whose keyframes are all on the server is finalized now.
+        /// What waits for this server is sent before any of it is given up (GaveUpWaiting, GaveUpAfterKeyframeTries).
         private IEnumerator RetryPending(ScanServerClient client, bool onlyWaiting)
         {
             TryStarted(client);
@@ -1991,20 +2935,36 @@ namespace Companion.Capture
             {
                 if (Withdrawals.HasSession(scan.SessionId, scan.Server)) Pending.Remove(scan.SessionId, scan.Server);
             }
-            foreach (PendingFinalize dropped in Pending.Prune(DateTime.UtcNow))
+            // What waits for a server that may not be sent to (SendingAllowed) is not given up for its age meanwhile.
+            Func<string, bool> allowed = SendingAllowed;
+            if (allowed != null) Pending.Defer(server => !allowed(server), DateTime.UtcNow);
+            var modelsGivenUp = new List<PendingFinalize>();
+            // What is given up is said at once and kept (SayGivenUp), as this try may not come to it again and no later one
+            // knows of it.
+            List<PendingFinalize> droppedScans = Pending.Prune(DateTime.UtcNow, client.Address, modelsGivenUp);
+            foreach (PendingFinalize dropped in droppedScans)
             {
                 int deleted = Queue.RemoveSession(dropped.Server, dropped.SessionId);
                 Debug.LogWarning("[scan] gave up finalizing session " + dropped.SessionId + " on " + dropped.Server + ": " +
                                  (dropped.Attempts >= PendingFinalizeStore.MaxAttempts
                                      ? "the server failed " + dropped.Attempts + " tries"
-                                     : "it waited " + PendingFinalizeStore.MaxAgeDays + " days for that server to take it") +
+                                     : "it waited " + PendingFinalizeStore.MaxUnansweredDays + " days for a server the app does not point at") +
                                  (deleted > 0 ? "; the " + deleted + " keyframes it kept on this device are deleted" : ""));
+                _givenUp.Whole(dropped, GivenUpWhole(dropped, deleted));
             }
-            // The keyframes of a scan on this server that nothing waits to finalize any more (withdrawn, finalized from
-            // elsewhere, or dropped from the record) can never count: they are deleted.
+            foreach (PendingFinalize scan in modelsGivenUp)
+            {
+                Debug.LogWarning("[scan] gave up sending the model of session " + scan.SessionId + " on " + scan.Server +
+                                 " (it waited too long or failed too often): it stays on this device, and the session is finalized " +
+                                 "without it unless it is already");
+                _givenUp.Model(scan.SessionId, GivenUpModel(scan, ModelSend.GivenUp, WaitedTooLong));
+            }
+            if (droppedScans.Count + modelsGivenUp.Count > 0) SayGivenUp();
+            // The keyframes of a scan that nothing waits to finalize any more (withdrawn, finalized from elsewhere, or
+            // dropped from the record, on whichever server) can never count: they are deleted.
             List<PendingFinalize> pending = Pending.All();
             int orphaned = Queue.RemoveSessionsExcept((server, id) =>
-                server != client.Address || id == _sessionId || id == _lastSessionId || pending.Exists(p => p.SessionId == id && p.Server == server));
+                id == _sessionId || id == _lastSessionId || pending.Exists(p => p.SessionId == id && p.Server == server));
             if (orphaned > 0) Debug.Log("[scan] deleted " + orphaned + " keyframes kept on this device for scans nothing waits to finalize");
             _waitingOnDevice = Queue.Count();
 
@@ -2023,51 +2983,144 @@ namespace Companion.Capture
                     Queue.RemoveSession(scan.Server, scan.SessionId);
                     _waitingOnDevice = Queue.Count();
                 }
-                if (Pending.Find(scan.SessionId) == null) continue;
+                // As it is now: the turns before this one yielded, and the record may have changed meanwhile.
+                PendingFinalize now = Pending.Find(scan.SessionId);
+                if (now == null) continue;
+                ModelSend model = modelsGivenUp.Exists(s => s.SessionId == scan.SessionId) ? ModelSend.GivenUp : ModelSend.Nothing;
                 int waiting = Queue.Count(scan.Server, scan.SessionId);
-                if (onlyWaiting && waiting == 0) continue;
+                if (waiting < now.QueuedFrames)
+                {
+                    // Fewer wait than the record says, their files gone (a restored backup leaves them out): what follows
+                    // has all its tries.
+                    NoteWaiting(client, scan.SessionId);
+                    now = Pending.Find(scan.SessionId);
+                    if (now == null) continue;
+                }
+                bool owes = !string.IsNullOrEmpty(now.ModelFile);
+                if (onlyWaiting && waiting == 0 && !owes) continue;
+                // Only while the capture is idle: a scan that is opening or recording sends its own keyframes then (a retry
+                // that follows a change of server can begin while one does). These wait for an idle try, and those of a
+                // server that may not be sent to (SendingAllowed) wait on the device.
+                if ((waiting > 0 || owes) && (_phase != Phase.Idle || !MaySend(client))) continue;
                 if (waiting > 0)
                 {
-                    // Only while the capture is idle: a scan that is opening or recording sends its own keyframes then (a
-                    // retry that follows a change of server can begin while one does). These wait for an idle try.
-                    if (_phase != Phase.Idle) continue;
                     // Its keyframes kept on the device go up first: the server counts the keyframes it holds when it finalizes.
-                    int left = 0;
+                    int left = 0, lost = 0;
                     ApiResult last = default;
                     yield return SendWaiting(run, client, scan.SessionId, false, (l, r) =>
                     {
                         left = l;
                         last = r;
-                    });
+                    }, () => lost++);
+                    if (lost > 0 && !Withdrawn(client, scan.SessionId))
+                    {
+                        // Refused or unreadable, and deleted: nothing else says it.
+                        _givenUp.Lost(scan.SessionId, lost);
+                        SayGivenUp();
+                    }
                     if (left > 0)
                     {
+                        // As it is now: it is not as old once some of its keyframes have gone up (SetQueued).
+                        PendingFinalize still = Pending.Find(scan.SessionId);
+                        if (run == _run && still != null &&
+                            (GaveUpAfterKeyframeTries(still, last) || GaveUpWaiting(still, last, ofKeyframes: true)))
+                        {
+                            SayGivenUp();
+                            if (string.IsNullOrEmpty(still.ModelFile)) continue;
+                            model = ModelSend.GivenUp; // its keyframes wait on
+                        }
                         ReportRetry("a scan from last time (session " + scan.SessionId + ") is not finalized yet: " + left +
                                     (left == 1 ? " keyframe waits" : " keyframes wait") + " on this device for the server (" +
-                                    (run != _run ? "left for later" : last.Describe()) + ")");
+                                    (run != _run ? "left for later" : last.Describe()) + ")" + WithoutIt(model, now),
+                                    GaveUp(model) ? scan.SessionId : null);
                         continue;
                     }
-                    if (Pending.Find(scan.SessionId) == null) continue; // forgotten meanwhile
                 }
+                now = Pending.Find(scan.SessionId);
+                if (now == null) continue; // forgotten meanwhile
+                // The session names a copy of the scan already: only changes to it are sent here.
+                bool changes = now.HasChanges;
+                if (!string.IsNullOrEmpty(now.ModelFile))
+                {
+                    // Sent once the app can read it (Models), the upload of it on its way has ended, and its next send is
+                    // due (BackOffModel). Not while a resave uploads: the client's one upload slot is its, so a
+                    // withdrawal would no longer cancel or wait for it.
+                    if (_models == null || _sendingModels.Contains(scan.SessionId) || _resaving || BacksOff(scan.SessionId)) continue;
+                    ApiResult answer = default;
+                    yield return SendModel(client, scan.SessionId, (m, r) =>
+                    {
+                        model = m;
+                        answer = r;
+                    });
+                    if (model == ModelSend.SessionGone)
+                    {
+                        Pending.Remove(scan.SessionId, scan.Server);
+                        Queue.RemoveSession(scan.Server, scan.SessionId);
+                        _waitingOnDevice = Queue.Count();
+                        // Withdrawn meanwhile: what the withdrawal says stays.
+                        if (Withdrawn(client, scan.SessionId)) continue;
+                        string unsent = LastTime(now) + " could not be sent, as " + NoLongerThere + "; " +
+                                        (changes ? "they stay" : "it stays") + " on this device";
+                        _givenUp.Whole(now, unsent);
+                        SayGivenUp();
+                        ReportRetry(unsent, scan.SessionId);
+                        continue;
+                    }
+                    if (model == ModelSend.Later)
+                    {
+                        PendingFinalize still = Owed(scan.SessionId, client);
+                        if (run != _run || still == null || !GaveUpWaiting(still, answer))
+                        {
+                            ReportRetry(LastTime(now) + (changes ? " still wait" : " still waits") + " on this device for the server (" +
+                                        answer.Describe() + "); the app sends " + (changes ? "them " : "it ") + WhenTaken(answer.Status));
+                            continue;
+                        }
+                        model = ModelSend.GivenUp;
+                    }
+                    // Refused, unreadable or out of its tries (SendModel).
+                    else if (GaveUp(model)) _givenUp.Model(scan.SessionId, GivenUpModel(now, model, answer.Describe()));
+                    if (GaveUp(model)) SayGivenUp(); // before the finalize goes out, which may take a while
+                    now = Pending.Find(scan.SessionId);
+                    // Given up with nothing left to finalize (PendingFinalize.NothingLeft), or forgotten meanwhile.
+                    if (now == null) continue;
+                    // A newer copy kept meanwhile goes at the next try, and the finalize after it.
+                    if (!string.IsNullOrEmpty(now.ModelFile)) continue;
+                }
+                // Nor does a finalize go to a server that may not be sent to (SendingAllowed): its record stays.
+                if (!MaySend(client)) continue;
                 ApiResult result = default;
-                yield return client.FinalizeSession(scan.SessionId, scan.FinalizeJson, r => result = r);
+                string earlier = null;
+                yield return client.FinalizeSession(scan.SessionId, now.FinalizeJson, r => result = r,
+                                                    (copy, became, deleted) => earlier = NoteReplaced(earlier, copy, became, deleted));
                 if (result.Ok)
                 {
                     // The client has forgotten the session already: a finalize that lands leaves nothing pending.
-                    ReportRetry("a scan the app could not finalize last time is finalized now: session " + scan.SessionId +
-                                (scan.Stage == PendingStage.Finishing ? " (its model's upload was cut off, so it names none)" : ""));
+                    ReportRetry((changes
+                        ? "the changes to a scan from last time are " + (earlier == NewerCopyGone ? "not in it" : "saved now") + ": session " + scan.SessionId
+                        : now.Stage == PendingStage.Recording && !string.IsNullOrEmpty(now.GlbFilename)
+                        ? "a walk cut off last time is saved as a scan now: session " + scan.SessionId
+                        : "a scan from last time is finalized now: session " + scan.SessionId +
+                          (now.Stage == PendingStage.Finishing && string.IsNullOrEmpty(now.GlbFilename) && !GaveUp(model)
+                              ? " (its model's upload was cut off, so it names none)"
+                              : "")) + WithoutIt(model, now) + earlier, GaveUp(model) ? scan.SessionId : null);
                     continue;
                 }
                 if (Pending.Find(scan.SessionId) == null) continue; // forgotten meanwhile
                 bool kept = Settle(scan.SessionId, result, out PendingVerdict verdict);
-                if (verdict == PendingVerdict.Gone)
+                if (kept && run == _run && GaveUpWaiting(Pending.Find(scan.SessionId), result))
                 {
-                    Debug.Log("[scan] session " + scan.SessionId + " is no longer on the server: nothing to finalize");
+                    SayGivenUp();
+                    continue;
                 }
-                else
+                string failed = NotFinalized(now, result, verdict, kept);
+                if (!kept)
                 {
-                    ReportRetry("a scan from last time (session " + scan.SessionId + ") is not finalized: " + result.Describe() +
-                                (kept ? "; the app tries again at its next launch or sign-in" : "; given up"));
+                    // Its record is gone (out of its tries, refused, or no session to finalize): kept, as the next record's
+                    // line replaces this one at once.
+                    _givenUp.Whole(now, (verdict == PendingVerdict.TryAgain ? GivenUpWhole(now, 0) : failed) + WithoutIt(model, now));
+                    SayGivenUp();
                 }
+                ReportRetry(failed + WithoutIt(model, now), !kept || GaveUp(model) ? scan.SessionId : null);
             }
             _retrying = false;
             _retryingOn = null;
@@ -2076,6 +3129,196 @@ namespace Companion.Capture
             // Asked for meanwhile: another server (SetClient), or a sign-in whose token the requests above did not carry.
             RetryIfAsked();
         }
+
+        /// What the model owed for <paramref name="scan"/>, which an earlier run left, is, as RetryPending reports it.
+        private static string LastTime(PendingFinalize scan) =>
+            (scan.HasChanges ? "the changes to" : "the model of") + " a scan from last time (session " + scan.SessionId + ")";
+
+        /// What the status says of a failed finalize of <paramref name="scan"/>, an earlier scan by now, with
+        /// <paramref name="result"/> and its <paramref name="verdict"/>; <paramref name="kept"/> when it is sent again.
+        private static string NotFinalized(PendingFinalize scan, ApiResult result, PendingVerdict verdict, bool kept)
+        {
+            bool gone = verdict == PendingVerdict.Gone;
+            return (!scan.HasChanges ? "a scan from last time (session " + scan.SessionId + ") could not be finalized: "
+                    : gone ? LastTime(scan) + " were uploaded, but " // that copy may have been deleted with the session, or not
+                    : LastTime(scan) + " are uploaded, but the session could not be updated: ") +
+                   (gone ? NoLongerThere : result.Describe() + (kept ? "; the app tries again at its next launch or sign-in" : "; given up"));
+        }
+
+        /// Gives up what <paramref name="scan"/>, as its record was just before, has waited too long to send, after a try
+        /// that <paramref name="answer"/> stopped short of its server (PendingFinalizeStore.GiveUpAfterTry). False when the
+        /// answer gives up nothing, as one made on this device does: nothing went out, so it was no try. With
+        /// <paramref name="ofKeyframes"/> the try was its waiting keyframes', and the log says so: a model owed had none.
+        private bool GaveUpWaiting(PendingFinalize scan, ApiResult answer, bool ofKeyframes = false)
+        {
+            if (answer.Unsent) return false;
+            if (!Pending.GiveUpAfterTry(scan.SessionId, answer.Ok, answer.Status, answer.Body, DateTime.UtcNow)) return false;
+            GiveUp(scan, "it waited too long, and " + (ofKeyframes ? "the last try of its waiting keyframes" : "its last try") + " got " +
+                         answer.Describe() + (ofKeyframes ? ModelFirst(scan) : ""));
+            return true;
+        }
+
+        /// What the log adds when the model <paramref name="scan"/> owes is given up for what became of its keyframes.
+        private static string ModelFirst(PendingFinalize scan) =>
+            string.IsNullOrEmpty(scan.ModelFile) ? "" : ", so its model is given up first, without a try of its own";
+
+        /// Counts a try against <paramref name="scan"/> for a send of its waiting keyframes that the server itself failed
+        /// (PendingFinalizeStore.SettleKeyframes), one in a run of the app at most. True when that was its last one, and it
+        /// is given up.
+        private bool GaveUpAfterKeyframeTries(PendingFinalize scan, ApiResult answer)
+        {
+            if (_countedKeyframeTries.Contains(scan.SessionId) ||
+                !Pending.SettleKeyframes(scan.SessionId, answer.Ok, answer.Status, answer.Body, DateTime.UtcNow, out bool last))
+            {
+                return false;
+            }
+            _countedKeyframeTries.Add(scan.SessionId);
+            if (!last) return false;
+            GiveUp(scan, "the server failed " + PendingFinalizeStore.MaxAttempts + " tries of its waiting keyframes, the last with " +
+                         answer.Describe() + ModelFirst(scan));
+            return true;
+        }
+
+        /// What a try has given up of <paramref name="scan"/>, as its record was just before: its model alone when it owed
+        /// one, else the scan whole, whose keyframes kept on this device are deleted here. It is kept to be said (SayGivenUp),
+        /// and <paramref name="why"/> goes to the log.
+        private void GiveUp(PendingFinalize scan, string why)
+        {
+            why = " on " + scan.Server + ": " + why;
+            if (!string.IsNullOrEmpty(scan.ModelFile))
+            {
+                Debug.LogWarning("[scan] gave up sending the model of session " + scan.SessionId + why + "; it stays on this device");
+                _givenUp.Model(scan.SessionId, GivenUpModel(scan, ModelSend.GivenUp, WaitedTooLong));
+                return;
+            }
+            int deleted = Queue.RemoveSession(scan.Server, scan.SessionId);
+            _waitingOnDevice = Queue.Count();
+            Debug.LogWarning("[scan] gave up finalizing session " + scan.SessionId + why +
+                             (deleted > 0 ? "; the " + deleted + " keyframes it kept on this device are deleted" : ""));
+            _givenUp.Whole(scan, GivenUpWhole(scan, deleted));
+        }
+
+        /// What the status says of <paramref name="scan"/> given up whole, with the <paramref name="deleted"/> keyframes it
+        /// kept on this device.
+        private static string GivenUpWhole(PendingFinalize scan, int deleted) =>
+            (scan.HasChanges ? LastTime(scan) + " are uploaded, but the session could not be updated ("
+                             : "a scan from last time (session " + scan.SessionId + ") could not be finalized (") +
+            WaitedTooLong + "); given up" +
+            (deleted == 0 ? "" : deleted == 1 ? ", and the keyframe it kept on this device is deleted"
+                                              : ", and the " + deleted + " keyframes it kept on this device are deleted");
+
+        /// What the status says of the model <paramref name="scan"/> owed given up alone, for <paramref name="why"/>: with a
+        /// copy on the server that is still to be named, what is given up is a change to that one.
+        private static string GivenUpModel(PendingFinalize scan, ModelSend model, string why) =>
+            !string.IsNullOrEmpty(scan.GlbFilename) && Pending.Find(scan.SessionId) != null
+                ? "the last changes to a scan from last time (session " + scan.SessionId + ") could not be sent (" + why + ")" +
+                  (model == ModelSend.Unreadable ? "" : " and stay on this device")
+                : GivenUpLine(LastTime(scan), scan.HasChanges, model, why);
+
+        /// What was given up, as one status line: the first in full and how many more. The scans given up whole come first,
+        /// those not finalized yet before those with changes, then the models given up alone; then the kept keyframes that
+        /// were deleted unsent.
+        private sealed class GivenUpLines
+        {
+            private readonly List<(string SessionId, string Line)> _whole = new List<(string, string)>();
+            /// Stays: the scan's record stays, to be finalized without the model.
+            private readonly List<(string SessionId, string Line, bool Stays)> _models = new List<(string, string, bool)>();
+            private readonly Dictionary<string, int> _lost = new Dictionary<string, int>();
+            private int _unfinalized;
+
+            public void Whole(PendingFinalize scan, string line)
+            {
+                _models.RemoveAll(m => m.SessionId == scan.SessionId); // its model goes with it
+                _whole.Insert(scan.HasChanges ? _whole.Count : _unfinalized++, (scan.SessionId, line));
+            }
+
+            public void Model(string sessionId, string line) => _models.Add((sessionId, line, Pending.Find(sessionId) != null));
+
+            /// Takes back what was said of <paramref name="sessionId"/> (not its lost keyframes, which stay lost).
+            public void Forget(string sessionId)
+            {
+                int at = _whole.FindIndex(w => w.SessionId == sessionId);
+                if (at >= 0)
+                {
+                    if (at < _unfinalized) _unfinalized--;
+                    _whole.RemoveAt(at);
+                }
+                _models.RemoveAll(m => m.SessionId == sessionId);
+            }
+
+            public void Lost(string sessionId, int keyframes) =>
+                _lost[sessionId] = keyframes + (_lost.TryGetValue(sessionId, out int before) ? before : 0);
+
+            public void Clear()
+            {
+                _whole.Clear();
+                _models.Clear();
+                _lost.Clear();
+                _unfinalized = 0;
+            }
+
+            /// The line, without what was given up of <paramref name="except"/>; "" when there is nothing to say.
+            public string ToString(string except)
+            {
+                var lines = new List<(string Line, bool Stays)>();
+                foreach (var whole in _whole)
+                {
+                    if (whole.SessionId != except) lines.Add((whole.Line, false));
+                }
+                foreach (var model in _models)
+                {
+                    if (model.SessionId != except) lines.Add((model.Line, model.Stays));
+                }
+                var text = new StringBuilder();
+                if (lines.Count > 0)
+                {
+                    text.Append(lines[0].Line);
+                    int stay = 0;
+                    for (int i = 1; i < lines.Count; i++)
+                    {
+                        if (lines[i].Stays) stay++;
+                    }
+                    int gone = lines.Count - 1 - stay;
+                    if (gone > 0)
+                    {
+                        text.Append("; what " + gone + " more " + (gone == 1 ? "scan" : "scans") + " still had to send is given up too");
+                    }
+                    if (stay > 0)
+                    {
+                        text.Append(stay == 1 ? "; the model of 1 more scan is given up too" : "; the models of " + stay + " more scans are given up too");
+                    }
+                }
+                int keyframes = 0;
+                string only = null;
+                foreach (KeyValuePair<string, int> lost in _lost)
+                {
+                    keyframes += lost.Value;
+                    only = lost.Key;
+                }
+                if (keyframes > 0)
+                {
+                    text.Append((text.Length > 0 ? "; " : "") + keyframes + (keyframes == 1 ? " keyframe of " : " keyframes of ") +
+                                (_lost.Count == 1 ? "a scan from last time (session " + only + ")" : _lost.Count + " scans from last time") +
+                                " could not be sent");
+                }
+                return text.ToString();
+            }
+        }
+
+        /// What RetryPending adds to what it says of <paramref name="scan"/> when the scan's owed model was given up before its
+        /// finalize (<paramref name="model"/>): nothing says it later.
+        private static string WithoutIt(ModelSend model, PendingFinalize scan) =>
+            !GaveUp(model) ? ""
+            : scan.HasChanges ? "; the last of them " + NotSent(model, "stay")
+            : string.IsNullOrEmpty(scan.GlbFilename) ? "; its model " + NotSent(model, "stays")
+            : "; the changes to it " + NotSent(model, "stay");
+
+        /// Why nothing of a session is sent or finalized that the server answers "Session not found" for.
+        private const string NoLongerThere = "the session is no longer on the server";
+
+        /// Why what is left to its age or its tries is given up (PendingFinalizeStore.Prune, GiveUpAfterTry,
+        /// SettleKeyframes), as RetryPending reports it.
+        private const string WaitedTooLong = "waited too long, or failed too often";
 
         /// Runs the retry asked for while a try of the keyframes kept on the device ran (RetryPendingNow while the last
         /// scan's went up, SetClient or a sign-in while a retry ran), once it has ended.
@@ -2087,11 +3330,26 @@ namespace Companion.Capture
         }
 
         /// What a retry at launch did: on the status line while the capture is idle, else in the log only. A failed finalize
-        /// of this run's last scan keeps the line: the app shows it with that scan.
-        private void ReportRetry(string text)
+        /// of this run's last scan keeps the line: the app shows it with that scan. <paramref name="saidOf"/>: the session
+        /// whose giving up <paramref name="text"/> states itself.
+        private void ReportRetry(string text, string saidOf = null)
         {
-            if (_phase == Phase.Idle && !LastFinalizeFailed) SetStatus(text);
+            if (_phase == Phase.Idle && !LastFinalizeFailed) SetStatus(text, saidOf);
             else Debug.Log("[scan] " + text);
+        }
+
+        /// Says on the status line what a retry has just given up, on its own, or before the line a failed finalize of this
+        /// run's last scan keeps (ReportRetry). While a scan runs it waits for the capture to be idle again (ShowStatus).
+        private void SayGivenUp()
+        {
+            if (_phase != Phase.Idle) return;
+            if (!LastFinalizeFailed)
+            {
+                _line = "";
+                _saidOf = null; // it goes with its line: a line that stays still states that scan
+            }
+            _refusesStart = false; // what is given up now is the news
+            ShowStatus();
         }
 
         private void OnDisable()
@@ -2102,13 +3360,14 @@ namespace Companion.Capture
             _retryAgain = false;
             _retryingOn = null;
             _sendingWaiting = false;
+            _sendingModels.Clear();
             _landedOn = null;
             ReleaseFrames();
             _local?.Dispose();
             _depth?.SetActive(false);
             _arDepth?.SetActive(false);
             _confirming.Clear();
-            _signedInOn.Clear();
+            _askEveryOne.Clear();
         }
 
         private void OnDestroy()
@@ -2131,9 +3390,22 @@ namespace Companion.Capture
             _captureInFlight = false;
         }
 
-        private void SetStatus(string status)
+        private void SetStatus(string status, string saidOf = null, bool refusesStart = false)
         {
-            Status = status ?? "";
+            _line = status ?? "";
+            _saidOf = saidOf;
+            _refusesStart = refusesStart;
+            ShowStatus();
+        }
+
+        /// Status is the latest line, after what was given up (_givenUp) while the capture is idle: that first, as a phone
+        /// cuts a long message short, except before a refusal of Start, which answers the person.
+        private void ShowStatus()
+        {
+            string givenUp = _phase == Phase.Idle ? _givenUp.ToString(_saidOf) : "";
+            Status = givenUp.Length == 0 ? _line
+                     : _line.Length == 0 ? givenUp
+                     : _refusesStart ? _line + "; " + givenUp : givenUp + "; " + _line;
             Debug.Log("[scan] " + Status);
             Changed?.Invoke();
         }

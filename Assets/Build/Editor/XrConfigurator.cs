@@ -150,12 +150,21 @@ namespace Companion.Build
             return loader;
         }
 
+        /// <summary>
+        /// The stereo mode of a group's OpenXR settings: single pass instanced, except for Standalone, which only the
+        /// editor's Meta XR Simulator uses (no standalone build has XR). There, on macOS, single pass instanced does not
+        /// draw what uses a built-in-pipeline shader, so no panels (UI/Default) and no hand rays (Sprites/Default) show,
+        /// while URP materials such as the avatar's draw. Multi pass draws both.
+        /// </summary>
+        internal static OpenXRSettings.RenderMode RenderModeFor(BuildTargetGroup group) =>
+            group == BuildTargetGroup.Standalone ? OpenXRSettings.RenderMode.MultiPass : OpenXRSettings.RenderMode.SinglePassInstanced;
+
         static void ConfigureOpenXR(BuildProfile profile, BuildTargetGroup group, StringBuilder log)
         {
             FeatureHelpers.RefreshFeatures(group);
             var settings = OpenXRSettings.GetSettingsForBuildTargetGroup(group);
             if (settings == null) throw new InvalidOperationException("No OpenXR settings for " + group + ".");
-            settings.renderMode = OpenXRSettings.RenderMode.SinglePassInstanced;
+            settings.renderMode = RenderModeFor(group);
 
             // Feature groups first: they switch on their required features (and hidden helpers).
             OpenXRFeatureSetManager.InitializeFeatureSets();

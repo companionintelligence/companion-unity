@@ -12,9 +12,10 @@ namespace Companion.Apps.Compass.Tests
         [Test]
         public void StackedCards_NeverOverlap_WhateverTheirBands()
         {
-            // Near and mid cards are 64 mm tall at 1 m, far labels 0.6 of that; near and mid stand CardAboveEyeDeg above eye
-            // level and far ones at it. Any two levels of one stack must clear each other by half of both heights.
-            float tall = Mathf.Atan(0.064f) * Mathf.Rad2Deg, small = 0.6f * tall;
+            // Near and mid cards are at most 64 mm tall at 1 m (DepthScale shrinks farther ones), far labels at most
+            // DepthScale(FarM) of that, the size of one just past the far band's edge; near and mid stand CardAboveEyeDeg above
+            // eye level and far ones at it. Any two levels of one stack must clear each other by half of both heights.
+            float tall = Mathf.Atan(0.064f) * Mathf.Rad2Deg, small = PlaceLabel.DepthScale(PlaceLabel.FarM) * tall;
             float[] bases = { PlaceLabel.CardAboveEyeDeg, PlaceLabel.CardAboveEyeDeg, 0f };
             float[] heights = { tall, tall, small };
             for (int a = 0; a < 3; a++)

@@ -5,6 +5,7 @@ using Companion.Core.Devices;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEditor.Build.Reporting;
+using UnityEngine.XR.OpenXR;
 
 namespace Companion.Build.Tests
 {
@@ -17,6 +18,45 @@ namespace Companion.Build.Tests
             Assert.AreEqual(18, all.Count);
             Assert.AreEqual(18, all.Select(p => p.Id).Distinct().Count());
             Assert.AreEqual(18, all.Select(p => p.ArtifactName).Distinct().Count());
+        }
+
+        [Test]
+        public void ScanAndAvatarBuilds_ShowScanUnity_ScanSessions_AndAvatarUnity_EachWithItsIcon()
+        {
+            foreach (var profile in BuildMatrix.All().Where(p => p.Product == CompanionProduct.Scan))
+            {
+                bool viewer = profile.Device == CompanionDevice.MacOS;
+                Assert.AreEqual(viewer ? "Scan Sessions" : "Scan Unity", profile.ProductName, profile.Id);
+                Assert.AreEqual("Assets/Build/Icons/" + (viewer ? "scan-sessions" : "scan") + ".png", profile.IconPath, profile.Id);
+                FileAssert.Exists(profile.IconPath);
+            }
+            foreach (var profile in BuildMatrix.All().Where(p => p.Product == CompanionProduct.Avatar))
+            {
+                Assert.AreEqual("Avatar Unity", profile.ProductName, profile.Id);
+                Assert.AreEqual("Assets/Build/Icons/avatar.png", profile.IconPath, profile.Id);
+                FileAssert.Exists(profile.IconPath);
+            }
+        }
+
+        [Test]
+        public void CompassBuilds_ShowCompassUnity_OnEveryDevice_WithItsIcon()
+        {
+            var compass = BuildMatrix.All().Where(p => p.Product == CompanionProduct.Compass).ToList();
+            Assert.IsNotEmpty(compass);
+            foreach (var profile in compass)
+            {
+                Assert.AreEqual("Compass Unity", profile.ProductName, profile.Id);
+                Assert.AreEqual("Assets/Build/Icons/compass.png", profile.IconPath, profile.Id);
+                FileAssert.Exists(profile.IconPath);
+            }
+        }
+
+        [Test]
+        public void ScanAvatarAndCompassIcons_AreArt_ThatProjectSetUpNeverReplaces()
+        {
+            Assert.IsTrue(IconMaker.HasArt(CompanionProduct.Scan));
+            Assert.IsTrue(IconMaker.HasArt(CompanionProduct.Avatar));
+            Assert.IsTrue(IconMaker.HasArt(CompanionProduct.Compass));
         }
 
         [Test]
@@ -60,6 +100,19 @@ namespace Companion.Build.Tests
             CollectionAssert.AreEqual(new[] { BuildMatrix.OpenXRLoader }, profile.Loaders);
             CollectionAssert.Contains(profile.Features, "com.unity.openxr.feature.input.oculustouch");
             StringAssert.Contains("simulation only", profile.Notes.ToLowerInvariant());
+        }
+
+        [Test]
+        public void OpenXR_IsMultiPassForTheEditorSimulator_AndSinglePassInstancedOnDevices()
+        {
+            // Single pass instanced draws no panels in the Meta XR Simulator on macOS (see XrConfigurator.RenderModeFor).
+            Assert.AreEqual(OpenXRSettings.RenderMode.MultiPass, XrConfigurator.RenderModeFor(BuildTargetGroup.Standalone));
+            Assert.AreEqual(OpenXRSettings.RenderMode.SinglePassInstanced, XrConfigurator.RenderModeFor(BuildTargetGroup.Android));
+            // The committed settings too: tools/launch-xrsim-editor.sh opens the editor without configuring it first.
+            Assert.AreEqual(OpenXRSettings.RenderMode.MultiPass,
+                OpenXRSettings.GetSettingsForBuildTargetGroup(BuildTargetGroup.Standalone).renderMode);
+            Assert.AreEqual(OpenXRSettings.RenderMode.SinglePassInstanced,
+                OpenXRSettings.GetSettingsForBuildTargetGroup(BuildTargetGroup.Android).renderMode);
         }
 
         [Test]
@@ -1005,11 +1058,13 @@ namespace Companion.Build.Tests
         const string CapturePlugin = "Packages/com.companionintelligence.capture/Plugins/iOS/CompanionCapture.mm";
         const string KeychainPlugin = "Packages/com.companionintelligence.core/Plugins/iOS/CompanionKeychain.mm";
         const string KeychainManifest = "Packages/com.companionintelligence.core/Plugins/iOS/CompanionKeychain.xcprivacy";
+        const string KeystorePlugin = "Packages/com.companionintelligence.core/Plugins/Android/CompanionKeystore.java";
 
         static ProductPlugin Geo => ProductPlugins.ProductOnly.Single(p => p.Path == GeoPlugin);
         static ProductPlugin Capture => ProductPlugins.ProductOnly.Single(p => p.Path == CapturePlugin);
         static CommonPlugin Keychain => ProductPlugins.EveryProduct.Single(p => p.Path == KeychainPlugin);
         static CommonPlugin KeychainPrivacy => ProductPlugins.EveryProduct.Single(p => p.Path == KeychainManifest);
+        static CommonPlugin Keystore => ProductPlugins.EveryProduct.Single(p => p.Path == KeystorePlugin);
 
         [Test]
         public void TheGeoPlugin_IsCompassOnly_OnIos()
@@ -1047,7 +1102,7 @@ namespace Companion.Build.Tests
             var keychain = (PluginImporter)AssetImporter.GetAtPath(KeychainPlugin);
             Assert.IsTrue(keychain.isNativePlugin);
             Assert.IsTrue(keychain.GetCompatibleWithPlatform(BuildTarget.iOS));
-            Assert.IsFalse(keychain.GetCompatibleWithPlatform(BuildTarget.Android), "Android keeps the tokens in PlayerPrefs for now");
+            Assert.IsFalse(keychain.GetCompatibleWithPlatform(BuildTarget.Android), "Android has its own: CompanionKeystore.java");
             Assert.IsFalse(keychain.GetCompatibleWithEditor());
             CollectionAssert.IsEmpty(keychain.DefineConstraints.Where(c => !string.IsNullOrWhiteSpace(c)), "every product's builds carry it");
             StringAssert.Contains("Security", keychain.GetPlatformData(BuildTarget.iOS, "FrameworkDependencies"),
@@ -1075,6 +1130,103 @@ namespace Companion.Build.Tests
             Assert.IsFalse(manifest.GetCompatibleWithPlatform(BuildTarget.Android));
             Assert.IsFalse(manifest.GetCompatibleWithEditor());
             CollectionAssert.IsEmpty(manifest.DefineConstraints.Where(c => !string.IsNullOrWhiteSpace(c)), "every product's builds carry it");
+        }
+
+        [Test]
+        public void TheKeystorePlugin_IsEveryProducts_OnAndroid()
+        {
+            // Every product signs in, and on Android (Quest, PICO, the Aura, phones) keeps its tokens sealed with an Android
+            // Keystore key through it rather than in PlayerPrefs; core's AndroidKeystore, in every product's player, calls it.
+            Assert.AreEqual(BuildTarget.Android, Keystore.Platform);
+            Assert.AreEqual("CompanionKeystore.java", Keystore.FileName);
+            Assert.IsFalse(Keystore.IsPrivacyManifest);
+            CollectionAssert.DoesNotContain(ProductPlugins.ProductOnly.Select(p => p.Path).ToArray(), KeystorePlugin, "no product's own");
+        }
+
+        [Test]
+        public void TheKeystorePlugin_HasNoDefineConstraint_AndIsAndroidOnly()
+        {
+            var keystore = (PluginImporter)AssetImporter.GetAtPath(KeystorePlugin);
+            Assert.IsNotNull(keystore, "imported as a plug-in, which Unity copies into the Gradle project");
+            Assert.IsTrue(keystore.isNativePlugin);
+            Assert.IsTrue(keystore.GetCompatibleWithPlatform(BuildTarget.Android));
+            Assert.IsFalse(keystore.GetCompatibleWithPlatform(BuildTarget.iOS));
+            Assert.IsFalse(keystore.GetCompatibleWithPlatform(BuildTarget.StandaloneOSX));
+            Assert.IsFalse(keystore.GetCompatibleWithEditor());
+            CollectionAssert.IsEmpty(keystore.DefineConstraints.Where(c => !string.IsNullOrWhiteSpace(c)), "every product's builds carry it");
+            StringAssert.Contains("not enabled for Android", ProductPlugins.Problem(Keystore, true, true, false, new string[0]));
+            StringAssert.Contains("every product's builds need it", ProductPlugins.Problem(Keystore, true, true, true, new[] { "COMPANION_PRODUCT_COMPASS" }));
+        }
+
+        const string KeystoreClass = "Lcom/companionintelligence/core/CompanionKeystore;";
+        const string UnityActivity = "Lcom/unity3d/player/UnityPlayerActivity;";
+
+        /// <summary>A stand-in APK whose entries each hold a dex header and then one type descriptor.</summary>
+        static string ApkWith(params string[] entriesAndDescriptors)
+        {
+            string apk = Path.Combine(Path.GetTempPath(), "companion-dex-" + System.Guid.NewGuid().ToString("N") + ".apk");
+            using (var stream = File.Create(apk))
+            using (var zip = new System.IO.Compression.ZipArchive(stream, System.IO.Compression.ZipArchiveMode.Create))
+            {
+                for (int i = 0; i + 1 < entriesAndDescriptors.Length; i += 2)
+                {
+                    byte[] bytes = System.Text.Encoding.ASCII.GetBytes("dex\n035\0" + entriesAndDescriptors[i + 1]);
+                    using (var entry = zip.CreateEntry(entriesAndDescriptors[i]).Open())
+                        entry.Write(bytes, 0, bytes.Length);
+                }
+            }
+            return apk;
+        }
+
+        static CLI.BuildRecord QuestRecord() =>
+            new CLI.BuildRecord(BuildMatrix.Create(CompanionProduct.Compass, CompanionDevice.Quest3, XrRoute.KhronosOpenXR), false) { result = "Succeeded" };
+
+        [Test]
+        public void ApkContents_FindsTheKeystoreClass_InAnyOfTheApksDexFiles()
+        {
+            // A large app's classes are split across classes.dex, classes2.dex and on; the plug-in's may land in any.
+            string split = ApkWith("classes.dex", UnityActivity, "classes2.dex", KeystoreClass);
+            string without = ApkWith("classes.dex", UnityActivity,
+                                     "assets/classes3.dex", KeystoreClass, // a file the app carries, not one of its dex files
+                                     "classes2.dex", "Lcom/companionintelligence/core/CompanionKeystore$Entry;"); // another class
+            try
+            {
+                Assert.AreEqual("com.companionintelligence.core.CompanionKeystore", Companion.Core.Auth.AndroidKeystore.PluginClass);
+                Assert.IsTrue(ApkContents.DexHasClass(split, Companion.Core.Auth.AndroidKeystore.PluginClass));
+                Assert.IsFalse(ApkContents.DexHasClass(without, Companion.Core.Auth.AndroidKeystore.PluginClass));
+            }
+            finally
+            {
+                File.Delete(split);
+                File.Delete(without);
+            }
+        }
+
+        [Test]
+        public void TheRecord_FailsAnApk_WithoutTheKeystorePlugin()
+        {
+            // Without it the app would keep its sign-in tokens in PlayerPrefs, and say so only in the device's log.
+            string bundled = ApkWith("classes.dex", UnityActivity + KeystoreClass);
+            string stripped = ApkWith("classes.dex", UnityActivity);
+            try
+            {
+                var record = QuestRecord();
+                record.CheckKeystorePlugin(bundled);
+                Assert.AreEqual("Succeeded", record.result);
+                Assert.AreEqual("bundled", record.keystorePlugin);
+                CollectionAssert.IsEmpty(record.errors);
+
+                var failed = QuestRecord();
+                failed.CheckKeystorePlugin(stripped);
+                Assert.AreEqual("Failed", failed.result);
+                Assert.AreEqual("absent", failed.keystorePlugin);
+                StringAssert.Contains("lacks core's Keystore plug-in", failed.errors.Single());
+            }
+            finally
+            {
+                File.Delete(bundled);
+                File.Delete(stripped);
+            }
         }
 
         [Test]

@@ -247,7 +247,10 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             yield return null;
 
             Assert.AreEqual("Main", app.Page, "no consent page for a server that is not set");
-            StringAssert.Contains("Type address", app.Status.Notice);
+            // Where one comes from: a sign-in, or an address typed in Settings. Until the Companion Account gave the Scan
+            // server (2026-12-05) it named only Settings' "Type address".
+            StringAssert.Contains(ScanApp.NoServerNotice, app.Status.Notice);
+            StringAssert.Contains("type an address (Settings)", app.Status.Notice, "it says where to set one");
             Assert.IsNull(ScanTestScene.Settings.GetString("Companion.Scan.Consent"), "nothing was agreed to");
         }
 

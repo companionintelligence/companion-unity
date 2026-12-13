@@ -54,6 +54,8 @@ namespace Companion.Apps.Scan.Tests.PlayMode
 
             Assert.AreEqual("Consent", app.Page, "a yes to version 3's words is asked again");
             Assert.IsTrue(app.Panel.CardVisible, "the page fills the screen while it is open");
+            Assert.AreEqual(app.Panel.Style.BodySize, app.Panel.Body.resizeTextMaxSize,
+                            "the words at the body size (a size smaller until GAP-09), smaller only where a short screen needs it");
             Assert.AreEqual("Send camera frames and the room?", app.Panel.Title.text);
             string body = app.Panel.Body.text;
             StringAssert.Contains("where the phone was", body);
@@ -145,6 +147,35 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             StringAssert.Contains("battery and temperature", body);
         }
 
+        /// The words a person agrees to, and a tag's sheet, are in the panel's body size (9 mm on the hand panel) and wrap
+        /// at it: they were a size smaller until 2026-12-05 (GAP-09). Both still fit the hand panel.
+        [UnityTest]
+        public IEnumerator OnAQuest3_TheConsentPage_AndATagsSheet_AreInTheBodySize()
+        {
+            yield return ScanTestScene.Load(CompanionDevice.Quest3, ScanTestScene.TestServer);
+            yield return ScanTestScene.WaitForButton("Start");
+            ScanApp app = ScanTestScene.App();
+            int body = app.Panel.Style.BodySize;
+
+            LogAssert.Expect(LogType.Log, "[scan] asking for consent: version 4 of the words, for quest3");
+            ScanTestScene.FindButton("Start").onClick.Invoke();
+            yield return null;
+            Assert.AreEqual("Consent", app.Page);
+            Assert.AreEqual(body, app.Panel.Body.fontSize, "the consent words in the body size, not a size smaller");
+            Assert.IsFalse(app.Panel.Body.resizeTextForBestFit, "and never shrunk on a headset: they wrap");
+            ScanTestScene.AssertAllShown(app.Panel.Body);
+
+            // A tag of the person's own, as one is added while a scan records; the sheet opens as a selected pin opens it.
+            app.Pinner.Book.Recording = true;
+            string tag = app.Pinner.AddManualTag("chair", CompanionRig.Instance.Head.position + new Vector3(0f, -0.3f, 1f), Vector3.up);
+            Assert.IsNotNull(tag, "the tag book took the tag");
+            app.ShowTagForTests(tag);
+            yield return null;
+            Assert.AreEqual("Tag", app.Page);
+            Assert.AreEqual(body, app.Panel.Body.fontSize, "a tag's sheet in the body size too");
+            ScanTestScene.AssertAllShown(app.Panel.Body);
+        }
+
         /// On /detect the photos also go to the detection service, which a yes kept for the Scan server never named
         /// (review of #44, 2026-12-02): Start asks every time, in words that say so, and the page names the service under
         /// the Scan server. Tagging is switched in Settings, as a person does.
@@ -177,7 +208,8 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             StringAssert.DoesNotContain("It all goes only to your Scan server", body);
             StringAssert.Contains("Server: " + ScanTestScene.TestServer, body);
             StringAssert.Contains("Detection: " + detection, body);
-            // The hand panel keeps its text size: the longer page must still fit it.
+            // The hand panel keeps its text size, the full body size since 2026-12-05: the longer page must still fit it.
+            Assert.AreEqual(app.Panel.Style.BodySize, app.Panel.Body.fontSize);
             ScanTestScene.AssertAllShown(app.Panel.Body);
             Assert.AreEqual(kept, ScanTestScene.Settings.GetString(Key), "opening the page answers nothing");
         }

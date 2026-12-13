@@ -3,6 +3,8 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
 using Companion.Capture;
 using Companion.Core.Auth;
 using Companion.Core.Devices;
@@ -58,9 +60,23 @@ namespace Companion.Apps.Scan
         private const string DetectTokenKey = "Companion.Token.Detection";
         private const string DetectTokenEnv = "COMPANION_DETECTION_TOKEN";
 
-        /// What signing in does in Scan, on the sign-in page.
-        internal const string AccountPurpose = "Scan sends this sign-in with every request to this Scan server: sessions, keyframes, " +
-                                               "scans, the session list and deletes. A server that asks for sign-in refuses them without it.";
+        /// What signing in does in Scan, on the sign-in page. The sign-in is the CI Portal's (LOGIN-01): it finds the person's
+        /// Scan server (ScanServerFinder) and goes with every request there, and only there.
+        internal const string AccountPurpose = "Scan finds your Scan server through your Companion Account and sends this sign-in with every " +
+                                               "request to it: sessions, keyframes, scans, the session list and deletes.";
+
+        /// The CI Portal Scan signs in to when no setting, environment or build names one: core's default too
+        /// (CompanionAccount.UsePortalServerOf).
+        internal const string DefaultPortal = "https://hub.ci.computer";
+
+        /// Where a Scan server the Companion Account lists comes from, as Settings says it.
+        internal const string FromAccount = "your Companion Account";
+
+        /// Tests only: the CI Portal's transport for finding the Scan server (an in-memory Portal), set before the app
+        /// starts. The sign-in's own requests go through CompanionAccount.TransportForTests.
+        internal static IHttpTransport PortalTransportForTests;
+
+        private static IHttpTransport s_portalTransport;
 
         /// The hand panel, in millimetres: about 31 by 27 degrees at 55 cm, where it was read while it sat 8 cm beyond the hand
         /// (before that it was 260 by 215 at 45 cm: the same angular size, grown with the distance). PanelOutward since
@@ -92,7 +108,8 @@ namespace Companion.Apps.Scan
         internal static bool? LidarForTests;
 
         /// The button grid (canvas units): a button's height, the tag page's quick-label height, the gap between buttons
-        /// across and up, the label size, the icon size and the corner radius.
+        /// across and up, the label size, the icon size and the corner radius; and the height of the row that holds a
+        /// page's main action (Start scan, Allow, a tag page's Done), which is the bottom row.
         internal readonly struct Layout
         {
             public readonly float Button;
@@ -101,8 +118,9 @@ namespace Companion.Apps.Scan
             public readonly int Font;
             public readonly float Icon;
             public readonly float Corner;
+            public readonly float Primary;
 
-            public Layout(float button, float small, float gap, int font, float icon, float corner)
+            public Layout(float button, float small, float gap, int font, float icon, float corner, float primary = 0f)
             {
                 Button = button;
                 Small = small;
@@ -110,37 +128,50 @@ namespace Companion.Apps.Scan
                 Font = font;
                 Icon = icon;
                 Corner = corner;
+                Primary = Mathf.Max(button, primary);
             }
+
+            /// Meta's height for a headset's primary controls: 60 dp, where 1 dp is 1 mm seen from a metre away.
+            public const float PrimaryDp = 60f;
 
             /// The desktop panel's: 60 mm buttons read from 80 cm.
             public static Layout Wide => new Layout(60f, 52f, 12f, 26, 36f, 12f);
-            /// The pages on a phone's screen, in dp: 52 dp buttons (Android and Material ask for at least 48 dp targets),
-            /// 44 dp quick labels, 8 dp between them, and Material's button sizes, 13 sp labels and 18 dp icons, so the tag
-            /// page's four columns (83 dp each on a phone held upright) keep "Confirm" and "window" on one line.
-            public static Layout Phone => new Layout(52f, 44f, 8f, 13, 18f, 12f);
+            /// The pages on a phone's screen, in dp: 52 dp buttons, 48 dp quick labels (Android and Material ask for at
+            /// least 48 dp targets; they were 44 until G5 of the Scan parity review, 2026-12-04), 8 dp between them, and
+            /// Material's button sizes, 13 sp labels and 18 dp icons, so the tag page's four columns (83 dp each on a phone
+            /// held upright) keep "Confirm" and "window" on one line.
+            public static Layout Phone => new Layout(52f, 48f, 8f, 13, 18f, 12f);
             /// The hand panel's, read from about 55 cm and touched with a fingertip: 30 mm buttons (3.1 degrees; Meta asks
             /// for at least 2.5 to 3 degrees and 22 mm for hands), 26 mm quick labels, 12 mm between targets (Meta's
-            /// minimum spacing for hand tracking), 9 mm labels and 13 mm icons (Meta's 24 dp icon at that distance).
-            public static Layout Handheld => new Layout(30f, 26f, 12f, 9, 13f, 6f);
+            /// minimum spacing for hand tracking), 9 mm labels and 13 mm icons (Meta's 24 dp icon at that distance). The
+            /// main action's row is 33 mm: Meta's 60 dp for primary controls at that distance (it was 30 mm, about 55 dp,
+            /// until G5 of the Scan parity review).
+            public static Layout Handheld => new Layout(30f, 26f, 12f, 9, 13f, 6f, PrimaryDp * PanelStyle.HandheldDistance);
         }
 
         /// The button grid of each page: the rows' heights from the bottom, and the columns. The tag pages have a row of
-        /// buttons and, above it, as many rows of fields or choices as the page shows now (ScanApp.TagSheet.cs).
+        /// buttons and, above it, as many rows of fields or choices as the page shows now (ScanApp.TagSheet.cs). The row
+        /// with the page's main action (Start scan, Allow, Done) is <see cref="Layout.Primary"/> high.
         private float[] RowHeights(Mode mode)
         {
             if (IsTagPage(mode))
             {
                 var rows = new float[1 + PageRows(mode)];
-                rows[0] = _layout.Button;
+                rows[0] = _layout.Primary;
                 for (int i = 1; i < rows.Length; i++) rows[i] = _layout.Small;
                 return rows;
             }
             switch (mode)
             {
                 case Mode.Main:
-                    return new[] { _layout.Button, _layout.Button };
+                    return new[] { _layout.Primary, _layout.Button };
+                case Mode.Consent:
+                    return new[] { _layout.Primary };
                 case Mode.Settings:
                     return new[] { _layout.Button, _layout.Button, _layout.Button };
+                case Mode.Place:
+                    // Back, No Place and More; above them a Place a row (ScanApp.Place.cs).
+                    return new[] { _layout.Button, _layout.Small, _layout.Small };
                 default:
                     return new[] { _layout.Button };
             }
@@ -155,8 +186,11 @@ namespace Companion.Apps.Scan
 
         /// The panel's pages. Status is the phone's: the full status rows, opened from the dock's chip. Account is core's
         /// sign-in page (AccountPage), opened from Settings or when the Scan server asks for a sign-in. Tag is a tag's
-        /// sheet; TagType, TagField, TagAdd and TagNewType are the pages it opens (ScanApp.TagSheet.cs).
-        private enum Mode { Main, Consent, Settings, Tag, Placing, Status, Account, TagType, TagField, TagAdd, TagNewType }
+        /// sheet; TagType, TagField, TagAdd and TagNewType are the pages it opens (ScanApp.TagSheet.cs). Help is how to use
+        /// the app on this device (ScanApp.Help.cs). Moving is a headset's ray moving a tag, from the sheet's Move
+        /// (ScanApp.TagSheet.cs). Place is where the scans go on the Scan server and where the last one is on Earth
+        /// (ScanApp.Place.cs).
+        private enum Mode { Main, Consent, Settings, Tag, Placing, Status, Account, TagType, TagField, TagAdd, TagNewType, Help, Moving, Place }
 
         private CompanionRig _rig;
         private DeviceTraits _traits;
@@ -184,6 +218,50 @@ namespace Companion.Apps.Scan
         /// Tells a sign-in made now from the account's other changes (OnAccountChanged).
         private SignInWatch _signInWatch;
         private AccountPage _accountPage;
+        /// The Scan server the Companion Account's Portal lists for the sign-in (FindAccountServerAsync) and its address
+        /// under the transport policy; null while there is none to use, and then _accountServerProblem may say why.
+        private PortalScanServer _accountServer;
+        private EndpointCheck _accountServerCheck;
+        private string _accountServerProblem;
+        /// The person's Memory on the device the sign-in is for, as the last look-up found it (FindAccountServerAsync; null
+        /// until one answered), and that device's name from the Portal's list of Scan servers, for Settings (MemoryLine).
+        private MemoryLookup _memory;
+        private string _signInDevice;
+        /// The sign-in the account's Scan server was last looked up for (its audience, or NoAudience), the look-up under way,
+        /// and whether one is.
+        private string _lookedUpFor;
+        private CancellationTokenSource _lookup;
+        private bool _findingServer;
+        /// After a look-up that found no Scan server to use, the same sign-in's is looked up again (FindAccountServerAgain):
+        /// at _lookupAgainAt (Time.unscaledTime) while _lookupAgain; at once when the access token has changed since
+        /// (_lookupTokenStamp: a renewal, or a new sign-in for the same server); when the app comes back; and at Start after
+        /// a look-up the Portal gave no answer to (_lookupGotNoAnswer), or whose servers gave none about the sign-in
+        /// (_lookupWasSilent) when there is no address to fall back to. _noAnswersInARow lengthens the wait (LookupWait).
+        /// The last look-up started at _lookupStartedAt and ended at _lookupEndedAt, for Start (WaitsForAccountServer).
+        /// Without this, a look-up made offline, or answered 503, left the typed address in use until the next launch.
+        private bool _lookupAgain;
+        private float _lookupAgainAt;
+        private int _noAnswersInARow;
+        private bool _lookupGotNoAnswer;
+        private bool _lookupWasSilent;
+        private int _lookupTokenStamp;
+        private float _lookupStartedAt;
+        private float _lookupEndedAt;
+        /// The Scan server the capture's client was made for (NewScanClient), the device a sign-in must be addressed to for
+        /// its token to go there (null: a typed or built-in server, which gets no Portal token), and the token its requests
+        /// carry. The client changes only between scans (FollowScanServer); _serverChangeWaits while a change waits.
+        private EndpointCheck _clientServer;
+        private string _clientResource;
+        private bool ClientFromAccount => _clientResource != null;
+        private Func<string> _clientToken;
+        /// The client NewScanClient made last, which the capture and tagging use: a refusal reported by an earlier one is
+        /// for a server no longer in use (OnScanServerUnauthorized).
+        private ScanServerClient _client;
+        private bool _serverChangeWaits;
+        /// A 401 from the account's Scan server renewed the sign-in once (RenewAfterRefusalAsync): the token that gave, so a
+        /// 401 for it too renews no more. _renewing while a renewal is out.
+        private string _tokenAfterRenewal;
+        private bool _renewing;
         /// A sign-in the Scan server asked for while a scan recorded on a phone: the dock's chip asks for it, and the sign-in
         /// page opens once the scan has stopped (AskForSignInAtStop).
         private bool _signInAtStop;
@@ -298,11 +376,12 @@ namespace Companion.Apps.Scan
             }
             if (_buildProblem != null) Debug.LogWarning("[scan] " + _buildProblem);
 
-            // The Companion Account on this Scan server: a kept sign-in is checked with whoami now, and its token goes with
-            // every Scan-server request (NewScanClient).
+            // The Companion Account: a CI Portal sign-in as companion-unity-scan, as Compass and Avatar sign in (LOGIN-01),
+            // renewed as it runs out (CompanionAccount). The Portal lists the person's Scan server for it, and its token goes
+            // with every request there (FollowAccount, NewScanClient); an address typed in Settings or built in is the
+            // fallback, and gets no Portal token.
             _account = CompanionAccount.Attach(gameObject, DeviceClientIds.Scan, AccountPurpose);
-            _account.ServerHint = "Set it in Settings with Type address.";
-            _account.SetServer(_endpoints.Resolve(CompanionService.ScanServer));
+            _account.SetPortalServer(PortalAddress());
 
             // What the device measures besides the camera decides an iPhone's profile: with LiDAR, its keyframes carry
             // ARKit's scene depth and the scan records its room mesh.
@@ -340,7 +419,7 @@ namespace Companion.Apps.Scan
             _pinner.ReportedPermissions = _profile.Permissions.Concat(_profile.ScenePermissions).ToArray();
             _pinner.PinSelected += OnPinSelected;
             // On a phone or tablet (and with the Editor's mouse) a pin held for a second follows the finger. A headset's
-            // rays select pins only.
+            // rays select pins, and move one from its tag sheet's Move (G21).
             _pinner.holdToMove = _rig.LeftRay == null && _rig.RightRay == null;
             _pinner.MoveStarted += OnPinMoveStarted;
             _pinner.MoveEnded += OnPinMoveEnded;
@@ -352,6 +431,8 @@ namespace Companion.Apps.Scan
             _capture.Changed += Refresh;
             Refresh();
             StartCoroutine(WatchServerHealth());
+            // A sign-in kept from an earlier run looks its Scan server up now.
+            FollowAccount();
 
             // The room's scene model needs its permission before its managers start: Meta's providers check it once.
             if (_profile.ScenePermissions.Length > 0)
@@ -373,22 +454,85 @@ namespace Companion.Apps.Scan
             Refresh();
         }
 
-        /// A client for the Scan server the settings name now. Each request carries the Companion Account's token for that
-        /// server (read at the request, so a sign-in during a scan reaches its next keyframe), else the configured token
-        /// (Companion.Token.ScanServer), else none, as before sign-in existed. A 401 may open the sign-in page.
+        /// A client for the Scan server to use now (CurrentServer). The Scan server the Companion Account lists gets the
+        /// account's access token, read at each request (a renewal, or a sign-in during a scan, reaches its next keyframe),
+        /// and only while the sign-in is still addressed to that server's device. An address typed or built in gets the
+        /// configured token (Companion.Token.ScanServer), else none, as before sign-in existed: never the Portal's token,
+        /// which is for the server the person picked. A 401 may renew the sign-in or open the sign-in page.
         private ScanServerClient NewScanClient()
         {
-            EndpointCheck server = _endpoints.Resolve(CompanionService.ScanServer);
-            string configured = Token(ScanTokenKey, ScanTokenEnv);
+            EndpointCheck server = CurrentServer();
+            string resource = _accountServer != null ? _accountServer.Resource : null;
             CompanionAccount account = _account;
-            var client = new ScanServerClient(server, () =>
-            {
-                string signedIn = account != null ? account.TokenFor(server) : null;
-                return !string.IsNullOrEmpty(signedIn) ? signedIn : configured;
-            });
-            client.Unauthorized += OnScanServerUnauthorized;
+            string configured = Token(ScanTokenKey, ScanTokenEnv);
+            Func<string> token = resource != null ? () => AccountToken(account, resource) ?? "" : (Func<string>)(() => configured);
+            var client = new ScanServerClient(server, token);
+            // Each refusal names its client: one from a client replaced since says nothing of the server in use now.
+            client.Unauthorized += refusal => OnScanServerUnauthorized(client, refusal);
+            _client = client;
+            _clientServer = server;
+            _clientResource = resource;
+            _clientToken = token;
             return client;
         }
+
+        /// The Scan server to use now: the one the Companion Account's Portal lists for the sign-in, when it found a usable
+        /// one; otherwise the address typed in Settings, the environment's or the build's (the fallback).
+        private EndpointCheck CurrentServer() => _accountServer != null ? _accountServerCheck : _endpoints.Resolve(CompanionService.ScanServer);
+
+        /// The account's access token while its sign-in is addressed to the device <paramref name="resource"/> names; null
+        /// otherwise (signed out, or signed in again for another server). Never log it.
+        private static string AccountToken(CompanionAccount account, string resource)
+        {
+            PortalSignIn portal = account != null ? account.Portal : null;
+            if (portal == null || !portal.HasSession || !string.Equals(portal.MemoryAudience, resource, StringComparison.Ordinal)) return null;
+            return portal.SignIn.AccessToken;
+        }
+
+        /// The CI Portal the account signs in to: Companion.Url.Portal (PlayerPrefs), COMPANION_PORTAL_URL, the build's or
+        /// this app's asset, else DefaultPortal; each under the transport policy.
+        private EndpointCheck PortalAddress()
+        {
+            EndpointCheck check = _endpoints.Resolve(CompanionService.Portal);
+            return check.Status != EndpointStatus.NotConfigured
+                ? check
+                : CleartextPolicy.Evaluate(DefaultPortal, CleartextPolicy.IsDevelopmentBuild, _endpoints.devCleartextHosts, ConfigOverrides.SourceAsset);
+        }
+
+        private IHttpTransport PortalTransport => PortalTransportForTests ?? (s_portalTransport ?? (s_portalTransport = new UnityHttpTransport()));
+
+        /// Tests only: the token the capture's requests carry now (empty or null for none). Never log it.
+        internal string ScanServerTokenForTests => _clientToken?.Invoke();
+
+        /// Tests only: where the capture's requests go now, and whether that is the Scan server the account lists.
+        internal string ScanServerForTests => _clientServer.IsUsable ? _clientServer.Url.ToString() : null;
+        internal bool ScanServerFromAccountForTests => ClientFromAccount;
+
+        /// Tests only: why the Companion Account gives no Scan server to use (null when it gives one, or is signed out).
+        internal string AccountServerProblemForTests => _accountServerProblem;
+
+        /// Tests only: a change of Scan server waits for the scan to end (FollowScanServer).
+        internal bool ServerChangeWaitsForTests => _serverChangeWaits;
+
+        /// Tests only: seconds until the account's Scan server is looked up again after a look-up that found none
+        /// (LookAgainLater); -1 while none waits.
+        internal float LookupAgainInForTests => LookupWaits ? _lookupAgainAt - Time.unscaledTime : -1f;
+
+        /// Tests only: the look-up's clocks move on <paramref name="seconds"/>, as if that long had passed: the wait for the
+        /// next look-up, and the times Start reads (WaitsForAccountServer). Update looks up again when the wait is over.
+        internal void LookupTimePassesForTests(float seconds)
+        {
+            _lookupAgainAt -= seconds;
+            _lookupStartedAt -= seconds;
+            _lookupEndedAt -= seconds;
+        }
+
+        /// Tests only: the app comes back to the front (OnApplicationPause).
+        internal void ResumeForTests() => OnApplicationPause(false);
+
+        /// Tests only: the Scan server's health as the panel shows it; a test gives it an answer (Apply), since the tests
+        /// send no /health request (HealthChecksOffForTests).
+        internal ScanServerHealth HealthForTests => _health;
 
         private static string Token(string prefsKey, string envKey)
         {
@@ -518,10 +662,13 @@ namespace Companion.Apps.Scan
         /// Setup): a press meant for Settings must not land on it. It takes two presses as well (OnWithdraw).</item>
         /// <item>Consent: Allow, Not now.</item>
         /// <item>Settings: Back, Type address, Use build's; above them the tagging service, across the panel (on /detect,
-        /// beside Detection address and Clear); above that Companion Account.</item>
-        /// <item>Tag: Done, Confirm, Delete (and More when its fields need a second page); above them the tag's fields, a
-        /// row each, and the pages they open (ScanApp.TagSheet.cs).</item>
+        /// beside Detection address and Clear); above that Companion Account and Place.</item>
+        /// <item>Tag: Done, Move, Confirm, Delete (and More when its fields need a second page); above them the tag's fields,
+        /// a row each, and the pages they open (ScanApp.TagSheet.cs). Move arms the ray: the Moving page, with Back.</item>
         /// <item>Placing: Cancel.</item>
+        /// <item>Place (ScanApp.Place.cs): Back, No Place, More; above them two of the Scan server's Places.</item>
+        /// <item>Help (ScanApp.Help.cs): Back, Next. Main and Settings open it from a Help button in the title band, left
+        /// of the badge: neither page's grid has a free place on every headset.</item>
         /// </list>
         /// Phones and tablets get the screen layout instead (<see cref="BuildPhonePanel"/>).
         private void BuildPanel()
@@ -545,9 +692,16 @@ namespace Companion.Apps.Scan
                 _anchor.lift = PanelLift;
                 _anchor.outward = PanelOutward;
             }
-            // Moving or hiding the hand panel is something else than the second press: an armed Withdraw is put back.
+            // Moving or hiding the hand panel is something else than the second press: an armed Withdraw is put back. While
+            // the ray moves a tag (G21), a grip (or the hand's menu gesture) cancels the move: the tag stays where it was.
             if (_anchor != null) _anchor.Toggled += (hand, shown) =>
             {
+                if (_mode == Mode.Moving && _pinner.CancelMove())
+                {
+                    // The grip ends the move rather than hiding the panel: the tag's sheet shows where the panel was.
+                    _anchor.Reveal();
+                    return;
+                }
                 if (DisarmWithdraw()) Refresh();
             };
             UiTheme theme = _panel.Theme;
@@ -561,6 +715,7 @@ namespace Companion.Apps.Scan
             _spaceSetup = Add(Mode.Main, "SpaceSetup", "Space Setup", UiIcon.Room, ButtonTone.Normal, theme, 1, 1, 3, OnSpaceSetup);
             _withdraw = Add(Mode.Main, "Withdraw", "Withdraw", UiIcon.Withdraw, ButtonTone.Caution, theme, 1, 2, 3, OnWithdraw);
             _status = ScanStatusView.Create(_panel, ButtonsTop(Mode.Main));
+            AddHelpButton(Mode.Main, theme);
 
             AddConsentPage(theme);
             Add(Mode.Settings, "Back", "Back", UiIcon.Back, ButtonTone.Normal, theme, 0, 0, 3, () => Show(Mode.Main));
@@ -568,8 +723,13 @@ namespace Companion.Apps.Scan
             Add(Mode.Settings, "ResetServer", "Use build's", UiIcon.Reset, ButtonTone.Normal, theme, 0, 2, 3, () => SetServer(null));
             _backend = Add(Mode.Settings, "Backend", "Tagging: /infer", UiIcon.Swap, ButtonTone.Normal, theme, 1, 0, 3, ToggleBackend, 3);
             AddDetectionButtons(theme);
+            AddHelpButton(Mode.Settings, theme);
             AddAccountPage(theme);
+            // Settings' top row: Companion Account over two columns, and Place, where the scans go (G20).
+            AddPlaceEntry(Mode.Settings, 2, 2);
             AddTagPage(theme);
+            AddHelpPage(theme);
+            AddPlacePage(theme);
             Add(Mode.Placing, "Cancel", "Cancel", UiIcon.Close, ButtonTone.Normal, theme, 0, 0, 3, () => Show(Mode.Main));
             Show(Mode.Main);
         }
@@ -597,12 +757,14 @@ namespace Companion.Apps.Scan
             PlaceInGrid((RectTransform)_accountEntry.transform, Mode.Settings, 2, 0, 3, detect ? 2 : 3);
         }
 
-        /// Settings' "Companion Account" entry, across the top row (a phone on /detect has Withdraw beside it), and the
-        /// sign-in page it opens (core's AccountPage, in this panel's content, measured like the panel's own pages). Cancel or
-        /// Back on it comes back to Settings.
+        /// Settings' "Companion Account" entry, across the top row (a phone on /detect has Withdraw beside it; a headset's has
+        /// Place beside it), and the sign-in page it opens (core's AccountPage, in this panel's content, measured like the
+        /// panel's own pages). Cancel or Back on it comes back to Settings.
         private void AddAccountPage(UiTheme theme)
         {
-            _accountEntry = Add(Mode.Settings, "Account", "Companion Account", UiIcon.Account, ButtonTone.Normal, theme, 2, 0, 3, OpenAccount, 3);
+            // On headsets Place has the row's third column (BuildPanel); a phone's row is laid out by LayoutSettings.
+            _accountEntry = Add(Mode.Settings, "Account", "Companion Account", UiIcon.Account, ButtonTone.Normal, theme, 2, 0, 3, OpenAccount,
+                                _dock != null ? 3 : 2);
             var metrics = AccountPage.Metrics.For(_panel.Style, _layout.Button, _layout.Gap, _layout.Font, _layout.Icon, _layout.Corner);
             _accountPage = AccountPage.Create(_panel.Content, theme, metrics, _account);
             // "Companion Account" once signed in, "Sign in to Companion" until then, as the page changes.
@@ -617,14 +779,20 @@ namespace Companion.Apps.Scan
             if (_dock == null) return;
             // On a phone the code is approved on the phone itself, in its browser: the page's open button, in Sign out's
             // place while a code shows (review of the iOS clients, 2026-12-02, U-06).
-            _accountPage.OpenInBrowserLabel = OpenInBrowserLabel(_traits);
+            _accountPage.OpenInBrowserLabel = OpenInBrowserLabel;
             Register(Mode.Account, _accountPage.OpenInBrowserButton);
         }
 
-        /// The sign-in page's open button on a phone or tablet: iOS opens the address in Safari (the person's default browser,
-        /// unless they chose another); Android in the person's browser, under the name Compass's sign-in page gives the same
-        /// button ("Open in browser" took two lines on a phone held upright).
-        internal static string OpenInBrowserLabel(DeviceTraits traits) => traits.Stack == XrStack.ARKit ? "Open in Safari" : "Open link";
+        /// <summary>
+        /// The sign-in page's open button on a phone or tablet, under the name the sign-in contract gives it on every phone
+        /// (LOGIN-01): it opens the Portal's address with the code in it (verification_uri_complete) in the person's
+        /// default browser, Safari on iOS unless they chose another. It was "Open in Safari" on iOS and "Open link" on
+        /// Android until 2026-12-05.
+        /// <para>In the page's third column it takes two lines on a phone held upright, its words whole: core's page gives
+        /// it a row of its own across the page in the proposals patch (part 1), with the contract's Copy code beside New
+        /// code.</para>
+        /// </summary>
+        internal const string OpenInBrowserLabel = "Open sign-in page";
 
         /// Opens the sign-in page and starts the sign-in (a code, or the account when signed in already).
         private void OpenAccount()
@@ -639,9 +807,10 @@ namespace Companion.Apps.Scan
         /// <list type="bullet">
         /// <item>Main: the dock alone (<see cref="ScanPhoneDock"/>), over the camera view: the bar along the screen's lower
         /// edge (Start or Stop, Add tag, Detect, Settings) and the state chip at the top, which opens the Status page.</item>
-        /// <item>Status: the status rows (as the headsets' main page shows them) and Back.</item>
-        /// <item>Consent, Tag and Placing: as on headsets. Settings: as on headsets, with Withdraw beside the tagging
-        /// service (Space Setup is Quest's).</item>
+        /// <item>Status: the status rows (as the headsets' main page shows them), Back, Place and Help.</item>
+        /// <item>Consent, Tag, Placing, Help and Place: as on headsets, but the tag's sheet has no Move: a finger holds a pin
+        /// to move it. Settings: as on headsets, with Withdraw beside the tagging service (Space Setup is Quest's), no Place
+        /// (it is on the Status page), and no icon before its title, which leaves the title band's room to Help.</item>
         /// </list>
         /// Every page but Main fills the screen's safe area, and only while it is open.
         /// </summary>
@@ -667,6 +836,11 @@ namespace Companion.Apps.Scan
             Register(Mode.Main, _dock.Chip);
 
             Add(Mode.Status, "Back", "Back", UiIcon.Back, ButtonTone.Normal, theme, 0, 0, 3, () => Show(Mode.Main));
+            // Help from the main view: on the page the chip opens. The bar's four buttons keep their labels whole; a fifth
+            // column would shrink "Start scan" below 12 sp on a phone held upright.
+            Add(Mode.Status, "Help", HelpLabel, UiIcon.Book, ButtonTone.Normal, theme, 0, 2, 3, () => OpenHelp(Mode.Status));
+            // Where the scans go (G20), between them: the phone's Settings has no room left for it on /detect.
+            AddPlaceEntry(Mode.Status, 0, 1);
             _status = ScanStatusView.Create(_panel, ButtonsTop(Mode.Status));
 
             AddConsentPage(theme);
@@ -676,8 +850,11 @@ namespace Companion.Apps.Scan
             _backend = Add(Mode.Settings, "Backend", "Tagging: /infer", UiIcon.Swap, ButtonTone.Normal, theme, 1, 0, 3, ToggleBackend, 2);
             _withdraw = Add(Mode.Settings, "Withdraw", "Withdraw", UiIcon.Withdraw, ButtonTone.Caution, theme, 1, 2, 3, OnWithdraw);
             AddDetectionButtons(theme);
+            AddHelpButton(Mode.Settings, theme);
             AddAccountPage(theme);
             AddTagPage(theme);
+            AddHelpPage(theme);
+            AddPlacePage(theme);
             Add(Mode.Placing, "Cancel", "Cancel", UiIcon.Close, ButtonTone.Normal, theme, 0, 0, 3, () => Show(Mode.Main));
             // The capture's start-up summary goes to the log. Its launch may have said more by now, of scans that waited on the
             // device: that is a message.
@@ -800,6 +977,7 @@ namespace Companion.Apps.Scan
             // Another page (or the same one anew) is something else than Withdraw's second press.
             DisarmWithdraw();
             if (IsTagPage(mode) && !IsTagPage(_mode)) _editsBeforeTagPage = _pinner.EditCount;
+            Mode was = _mode;
             _mode = mode;
             if (mode != Mode.Tag) _confirmDelete = false;
             _confirmRemove = null;
@@ -820,12 +998,14 @@ namespace Companion.Apps.Scan
             if (_dock == null || mode != Mode.Main)
                 WorldUi.Stretch(_panel.Body.rectTransform, Vector2.zero, Vector2.one, new Vector2(0, ButtonsTop(mode)), Vector2.zero);
             // The status rows show on the main page (the phone's Status page); the others show their own text (the sign-in
-            // page has its own texts). The long consent text is a size smaller.
+            // page has its own texts).
             bool rows = StatusRowsShown;
             if (_status != null) _status.SetVisible(rows);
             _panel.Body.gameObject.SetActive(!rows && mode != Mode.Account);
-            int body = _panel.Style.BodySize;
-            _panel.Body.fontSize = mode == Mode.Consent || IsTagPage(mode) ? Mathf.Max(1, body - 1) : body;
+            // Every page's text is the panel's body size, and wraps at it. The consent page and the tag pages were a size
+            // smaller: the words a person agrees to, and a tag's fields, in 8 mm text on the hand panel, whose body text is
+            // 9 mm (GAP-09, 2026-12-05).
+            _panel.Body.fontSize = _panel.Style.BodySize;
             if (_dock != null)
             {
                 // A phone shows its main page as the dock alone, over the camera view; every other page fills the screen,
@@ -835,13 +1015,26 @@ namespace Companion.Apps.Scan
                 _dock.SetVisible(!page);
             }
             // A short landscape screen, or a hand panel's Settings with much to say: a long page's text gets a little smaller
-            // rather than lose its last lines.
+            // rather than lose its last lines. Best fit keeps the full size whenever the page holds the text. The consent page
+            // needs it on a phone held sideways, where the line cut off would be the server it asks about; on a phone it never
+            // goes under MinBodySizeOnScreen (G5 of the Scan parity review, 2026-12-04).
             _panel.Body.resizeTextForBestFit = _dock != null || mode == Mode.Settings;
             _panel.Body.resizeTextMaxSize = _panel.Body.fontSize;
-            _panel.Body.resizeTextMinSize = Mathf.Max(1, _panel.Body.fontSize - 3);
+            _panel.Body.resizeTextMinSize = _dock != null ? Mathf.Min(_panel.Body.fontSize, MinBodySizeOnScreen)
+                                                          : Mathf.Max(1, _panel.Body.fontSize - 3);
             _panel.SetTitleIcon(TitleIcon(mode));
+            // The title stops short of the Help button where the page has one in the title band.
+            if (_status != null) _status.KeepTitleClear(_helpInTitle.Contains(mode) ? _helpWidth + _layout.Gap : 0f);
+            // A tag the ray moves stays where it was when its page closes any other way than a drop, Back or a grip (G21): the
+            // sign-in page opening at Stop, say. Ended once the new page shows, so the move's notice and refresh go to it.
+            if (was == Mode.Moving && mode != Mode.Moving) _pinner.CancelMove();
             if (refresh) Refresh();
         }
+
+        /// The smallest a page's text gets on a phone's screen, where best fit may shrink it (a short landscape screen):
+        /// 12 sp, Material's smallest body size (Body small), three under the card's 15 sp. On headsets the text wraps at the
+        /// panel's body size, and only Settings on a hand panel may shrink, by three at most.
+        internal const int MinBodySizeOnScreen = 12;
 
         /// The status rows show on headsets' main page, and on the phone's Status page (its main page is the dock).
         private bool StatusRowsShown => _dock != null ? _mode == Mode.Status : _mode == Mode.Main;
@@ -851,15 +1044,20 @@ namespace Companion.Apps.Scan
             switch (mode)
             {
                 case Mode.Consent: return UiIcon.Keyframes;
-                case Mode.Settings: return UiIcon.Settings;
+                // A phone's title band also holds the Help button and the badge: held upright, "Settings" keeps its full
+                // size only without the icon.
+                case Mode.Settings: return _dock != null ? UiIcon.None : UiIcon.Settings;
                 case Mode.Account: return UiIcon.Account;
+                case Mode.Help: return UiIcon.Book;
                 case Mode.Tag:
                 case Mode.TagType:
                 case Mode.TagField:
                 case Mode.TagAdd:
                 case Mode.TagNewType:
+                case Mode.Moving:
                     return _pinner != null && _pinner.Book.TryGet(_tagKey ?? "", out TaggedObject item) ? TagIcons.For(item.Label) : UiIcon.Tag;
                 case Mode.Placing: return UiIcon.TagAdd;
+                case Mode.Place: return UiIcon.Room;
                 default: return UiIcon.App;
             }
         }
@@ -909,11 +1107,21 @@ namespace Companion.Apps.Scan
 
         private void OnStart()
         {
-            // No address is built in, and with none set there is nothing to ask about. One that is set but cannot be used is
-            // asked about as before, and the consent page says so. A device that only keeps its poses needs no server.
-            if (!PosesOnly && _endpoints.Resolve(CompanionService.ScanServer).Status == EndpointStatus.NotConfigured)
+            // The Companion Account's Scan server is being looked up: the scan waits for it. Until 2026-12-05 a Start in the
+            // meantime sent the whole scan to the typed or built-in address, which the person did not pick on the Portal.
+            if (!PosesOnly && WaitsForAccountServer())
             {
-                _notice = "no Scan server is set: set it in Settings with Type address";
+                _notice = FindingServerNotice;
+                Refresh();
+                return;
+            }
+            // No address is built in, and with none set (and none from the Companion Account) there is nothing to ask about.
+            // One that is set but cannot be used is asked about as before, and the consent page says so. A device that only
+            // keeps its poses needs no server.
+            if (!PosesOnly && _clientServer.Status == EndpointStatus.NotConfigured)
+            {
+                // Signed in, "sign in" would contradict Settings, which says the account is signed in and why it gives none.
+                _notice = SignedInToPortal ? NoAccountServerNotice : NoServerNotice;
                 Refresh();
                 return;
             }
@@ -930,12 +1138,46 @@ namespace Companion.Apps.Scan
             BeginScan();
         }
 
+        /// <summary>
+        /// Whether Start waits for the Companion Account's Scan server (OnStart): while a look-up is under way, and after
+        /// one the Portal gave no answer to, which Start asks again unless it ended under StartAsksAgainSeconds ago. With an
+        /// address to fall back to, a look-up holds Start for StartWaitsForLookupSeconds at most: a Portal that does not
+        /// answer does not keep the person from scanning, and a server found later is used from the next scan on. Nor does
+        /// Start ask again after a look-up whose servers gave no answer about the sign-in from here
+        /// (ScanServerLookup.Silent), while it has an address to fall back to: off the person's tailnet each Start would wait
+        /// out the time a server gets to answer (ScanServerFinder.ProbeTimeoutSeconds). The look-up is asked again in the
+        /// background (LookAgainLater).
+        /// </summary>
+        private bool WaitsForAccountServer()
+        {
+            bool fallBack = _clientServer.Status != EndpointStatus.NotConfigured;
+            if (LookupWaits && _lookupGotNoAnswer && !(_lookupWasSilent && fallBack) && Time.unscaledTime - _lookupEndedAt >= StartAsksAgainSeconds)
+                FindAccountServerAgain();
+            if (!_findingServer) return false;
+            return !fallBack || Time.unscaledTime - _lookupStartedAt < StartWaitsForLookupSeconds;
+        }
+
+        /// How long Start waits for a look-up of the account's Scan server when there is an address to fall back to, and how
+        /// soon after one the Portal gave no answer to Start asks again.
+        internal const float StartWaitsForLookupSeconds = 10f;
+        internal const float StartAsksAgainSeconds = 5f;
+
+        /// Signed in to the CI Portal, whether or not the account gives a Scan server.
+        private bool SignedInToPortal => _account != null && _account.Portal != null && _account.Portal.HasSession;
+
+        /// What Start says with no Scan server to send to: signed out, and signed in to an account that gives none this
+        /// device can use; and while it waits for the Companion Account's.
+        internal const string NoServerNotice = "no Scan server is set: sign in to your Companion Account, or type an address (Settings)";
+        internal const string NoAccountServerNotice = "your Companion Account gives no Scan server this device can use: Settings says why, and an address can be typed there";
+        internal const string FindingServerNotice = "finding your Scan server through your Companion Account: press Start again in a moment";
+
         private void BeginScan()
         {
             if (ScanConsent.TryGetGrant(_capture.ServerAddress, out string agreedAt))
             {
                 _pinner.SetConsent(ScanConsent.RecordVersion(OnDetect), agreedAt, _capture.ServerAddress);
             }
+            TakePlaceForScan();
             _notice = StartNotice();
             _capture.StartScan();
         }
@@ -1104,6 +1346,9 @@ namespace Companion.Apps.Scan
         {
             if (paused || _profile == null) return;
             _checkHealthNow = true;
+            // The network may be back, or the person set their Scan server up while away: a look-up that found none asks
+            // again now (FindAccountServerAgain does nothing when none waits).
+            FindAccountServerAgain();
             bool granted = (_roomRefused.Count > 0 || _roomUnanswered.Count > 0) &&
                            _profile.ScenePermissions.All(RuntimePermissions.IsGranted);
             if (!granted && !_sceneCaptureRequested) return;
@@ -1122,7 +1367,9 @@ namespace Companion.Apps.Scan
 
         private void OnPinSelected(string key)
         {
-            if (_mode == Mode.Consent || _mode == Mode.Placing) return;
+            // While the ray moves a tag, a pin's card under it is not a press to open that tag (G21), nor is the press that
+            // dropped it, whose click comes on release, once the sheet is back (DropPressHeld).
+            if (_mode == Mode.Consent || _mode == Mode.Placing || _mode == Mode.Moving || DropPressHeld) return;
             if (!_pinner.Book.TryGet(key, out TaggedObject item) || !item.IsListed) return;
             _tagKey = key;
             ResetTagPages();
@@ -1133,10 +1380,17 @@ namespace Companion.Apps.Scan
             else _panel.PlaceInFront();
         }
 
-        /// A pin was held for a second: it follows the finger until the finger lifts (DetectionPinner, PinDrag).
+        /// A pin was held for a second: it follows the finger until the finger lifts (DetectionPinner, PinDrag). On a
+        /// headset the sheet's Move armed the ray instead: the pin follows the ray until the trigger drops it (G21).
         private void OnPinMoveStarted(string key)
         {
             string label = _pinner.Book.TryGet(key, out TaggedObject item) ? item.Label : "the tag";
+            if (RayMoves)
+            {
+                // The Moving page, which opens next, says how (RefreshMoving); the press on Move clicked already.
+                _notice = "";
+                return;
+            }
             if (_rig.Sounds != null) _rig.Sounds.Play(UiSound.Click);
             _notice = "moving " + label + ": drag it onto its object, then lift your finger";
             Refresh();
@@ -1151,13 +1405,15 @@ namespace Companion.Apps.Scan
                     _notice = "moved " + label + (item != null && item.Origin == ObjectOrigin.Vision ? ": it stays there when the vision model sees it again" : "");
                     break;
                 case DetectionPinner.PinMove.NoSurface:
-                    _notice = "not moved: no surface under your finger within " + SceneProbe.MaxDistance + " m";
+                    _notice = "not moved: no surface " + (RayMoves ? "where the ray points" : "under your finger") + " within " + SceneProbe.MaxDistance + " m";
                     break;
                 case DetectionPinner.PinMove.Unmoved:
                     _notice = "not moved: " + label + " stays where it was";
                     break;
                 case DetectionPinner.PinMove.NotRecording:
-                    _notice = "tags move while a scan records: start a scan, then hold a tag for a second and drag it";
+                    _notice = RayMoves
+                        ? "tags move while a scan records: start a scan, then select a tag's pin and choose Move"
+                        : "tags move while a scan records: start a scan, then hold a tag for a second and drag it";
                     break;
                 case DetectionPinner.PinMove.Measured:
                     _notice = "Space Setup objects stay where the headset measured them";
@@ -1354,7 +1610,9 @@ namespace Companion.Apps.Scan
         }
 
         /// Stores the Scan server's address as the in-app setting (PlayerPrefs, which comes before the build's), or clears
-        /// it with null, and points the capture and tagging at it. Only while no scan is running.
+        /// it with null, and points the capture and tagging at it. Only while no scan is running. While the Companion
+        /// Account gives a Scan server, a typed address is kept as the fallback: the account's server stays in use, and the
+        /// account's sign-in is never sent to the typed one.
         private void SetServer(string url)
         {
             // Asked before anything changes: where the capture would keep its server (SetClient), the setting, the sign-in
@@ -1374,14 +1632,31 @@ namespace Companion.Apps.Scan
                 return;
             }
             ConfigOverrides.SetOverride(ServiceEndpoints.PrefsKey(CompanionService.ScanServer), url);
-            // The sign-in follows the server: a token is kept per server, so a new one has its own (or none yet).
-            _account.SetServer(_endpoints.Resolve(CompanionService.ScanServer));
-            ScanServerClient client = NewScanClient();
+            // The Companion Account is the CI Portal's: it stays as it is whatever the address.
+            if (_accountServer == null)
+            {
+                UseClient(NewScanClient());
+                _notice = string.IsNullOrWhiteSpace(url) ? "using the build's address" : "the Scan server is set";
+            }
+            else
+            {
+                // "Use build's" (null) cleared the typed address: none is kept, the build's is the fallback now.
+                _notice = string.IsNullOrWhiteSpace(url) ? TypedAddressClearedNotice : TypedAddressKeptNotice;
+            }
+            Refresh();
+        }
+
+        /// What Settings says when an address is typed, or cleared with "Use build's", while the Companion Account gives the
+        /// Scan server.
+        internal const string TypedAddressKeptNotice = "the typed address is kept: Scan uses it while your Companion Account lists no Scan server";
+        internal const string TypedAddressClearedNotice = "the typed address is cleared: the build's address is used when your Companion Account lists no Scan server";
+
+        /// Points the capture and tagging at <paramref name="client"/>'s server, and checks its health at once.
+        private void UseClient(ScanServerClient client)
+        {
             _capture.SetClient(client);
             _pinner.SetInferClient(new InferClient(client));
-            _notice = string.IsNullOrWhiteSpace(url) ? "using the build's address" : "the Scan server is set";
             _checkHealthNow = true;
-            Refresh();
         }
 
         private void OnEditDetection()
@@ -1435,18 +1710,111 @@ namespace Companion.Apps.Scan
         // ── The Companion Account ────────────────────────────────────────────────────────────────────────────────────
 
         /// A Scan-server request came back 401, or an upload's sign-in check found the token refused (whoami's 401
-        /// or 403: ScanServerClient.Unauthorized). If the server has sign-in on (and the kept sign-in, if any, no
-        /// longer holds), the sign-in page opens in place of a plain error; otherwise the refusal stays the request's
-        /// own error.
-        private void OnScanServerUnauthorized(ApiResult result)
+        /// or 403: ScanServerClient.Unauthorized).
+        /// <list type="bullet">
+        /// <item>Signed out: the sign-in page opens in place of a plain error (on a phone recording, at Stop).</item>
+        /// <item>Signed in, and the server is the one the account lists: the sign-in is renewed once and the next request
+        /// carries the new token (RenewAfterRefusalAsync). A renewed token refused again renews no more: the panel says the
+        /// server does not take the sign-in.</item>
+        /// <item>Signed in, and the server is a typed or built-in one: signing in again would change nothing, since the
+        /// account's token never goes there, so the panel says so instead.</item>
+        /// <item>A refusal of a request <paramref name="client"/> sent before the token was renewed or replaced (a keyframe
+        /// or an /infer sent with the token a renewal has replaced since, answered after it), or one from a client replaced
+        /// since: nothing. The next request goes to the server in use with the token kept now, so it says nothing of
+        /// either (ScanServerClient.RefusedAnEarlierToken). It was read as a refusal of the renewed token until
+        /// 2026-12-05.</item>
+        /// </list>
+        private void OnScanServerUnauthorized(ScanServerClient client, ApiResult result)
         {
             if (_account == null || _account.SignIn == null) return;
+            if (client != _client || client.RefusedAnEarlierToken(result)) return;
+            PortalSignIn portal = _account.Portal;
+            if (portal != null && portal.HasSession)
+            {
+                // The client sends the account's token only while the sign-in is addressed to its server's device.
+                if (ClientFromAccount && string.Equals(_clientResource, portal.MemoryAudience, StringComparison.Ordinal)) RenewAfterRefusal(portal);
+                else ShowNotice(TypedServerRefusedNotice);
+                return;
+            }
             _account.SignIn.HandleUnauthorized(needsSignIn =>
             {
-                if (!needsSignIn) return;
-                if (_dock != null && Recording) AskForSignInAtStop();
-                else PromptSignIn();
+                if (needsSignIn) AskForSignIn();
             });
+        }
+
+        /// What the panel says when a typed or built-in Scan server refuses a request while the account is signed in, and
+        /// when the account's own server refuses a renewed sign-in.
+        internal const string TypedServerRefusedNotice =
+            "this Scan server refused the request: your Companion Account's sign-in goes only to the Scan server the account lists (Settings)";
+        internal const string AccountSignInRefusedNotice =
+            "the Scan server refused your Companion Account's sign-in: ask whoever runs it to accept CI Portal sign-ins, or sign in again and pick another";
+
+        private void ShowNotice(string notice)
+        {
+            if (_notice == notice) return;
+            _notice = notice;
+            Refresh();
+        }
+
+        /// The sign-in page, now or (on a phone recording a scan) at Stop.
+        private void AskForSignIn()
+        {
+            if (_dock != null && Recording) AskForSignInAtStop();
+            else PromptSignIn();
+        }
+
+        /// The account's Scan server refused the token kept now (OnScanServerUnauthorized drops refusals of earlier ones): one
+        /// renewal for it, unless it is the token a renewal for an earlier refusal gave and it has not run out (then the
+        /// server does not take this sign-in, and renewing again would only spend refresh tokens, once per keyframe). One
+        /// that has run out, or is about to, is renewed as any other: its renewals in the background failed meanwhile (no
+        /// network, say), and the server refused it for its age.
+        private void RenewAfterRefusal(PortalSignIn portal)
+        {
+            string refused = portal.SignIn.AccessToken;
+            if (_renewing || string.IsNullOrEmpty(refused)) return;
+            if (string.Equals(refused, _tokenAfterRenewal, StringComparison.Ordinal) && !RunningOut(portal))
+            {
+                ShowNotice(AccountSignInRefusedNotice);
+                return;
+            }
+            _ = RenewAfterRefusalAsync(portal, refused);
+        }
+
+        /// Whether the access token kept now has run out, or has PortalSignIn.RefreshMarginSeconds or less left: the margin
+        /// at which the account renews it (CompanionAccount), read on this device's clock as PortalSignIn reads it.
+        private static bool RunningOut(PortalSignIn portal)
+        {
+            long expiresAt = portal.AccessTokenExpiresAtUnixMs;
+            return expiresAt > 0 && DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() >= expiresAt - PortalSignIn.RefreshMarginSeconds * 1000L;
+        }
+
+        private async Task RenewAfterRefusalAsync(PortalSignIn portal, string refused)
+        {
+            _renewing = true;
+            bool renewed = false;
+            try
+            {
+                renewed = await portal.RenewAfterUnauthorizedAsync(refused);
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning("[scan] renewing the Companion Account's sign-in failed: " + e.GetBaseException().Message);
+            }
+            finally
+            {
+                _renewing = false;
+            }
+            // The app ended while the Portal answered.
+            if (this == null) return;
+            if (renewed)
+            {
+                _tokenAfterRenewal = portal.SignIn.AccessToken;
+                Debug.Log("[scan] the Scan server refused the Companion Account's sign-in; it was renewed for the next request");
+                return;
+            }
+            // The Portal refused the refresh token: the sign-in has ended, so it is asked for again.
+            if (!portal.HasSession) AskForSignIn();
+            else if (!string.IsNullOrEmpty(portal.RenewalMessage)) ShowNotice(portal.RenewalMessage);
         }
 
         /// <summary>
@@ -1502,8 +1870,14 @@ namespace Companion.Apps.Scan
         /// Tests only: whether a sign-in asked for while recording on a phone waits for Stop (AskForSignInAtStop).
         internal bool SignInAtStopForTests => _signInAtStop;
 
-        /// Tests only: a Scan-server request was refused with 401, as ScanServerClient reports one.
-        internal void UnauthorizedForTests() => OnScanServerUnauthorized(ApiResult.Refused("HTTP 401"));
+        /// Tests only: a Scan-server request was refused with 401, as ScanServerClient reports one: a request sent with the
+        /// token the client sends now, or with <paramref name="sentWith"/> when given (a token; empty for none).
+        internal void UnauthorizedForTests(string sentWith = null)
+        {
+            ApiResult refusal = ApiResult.Refused("HTTP 401");
+            if (sentWith != null) refusal.TokenStamp = ScanServerClient.StampOf(sentWith);
+            OnScanServerUnauthorized(_client, refusal);
+        }
 
         /// <summary>
         /// Tells, at each change of the account, whether it is a sign-in made just now (OnAccountChanged): the sign-in the
@@ -1553,6 +1927,7 @@ namespace Companion.Apps.Scan
                 _signInAtStop = false;
                 if (_notice == SignInAtStopNotice) _notice = "";
             }
+            FollowAccount();
             if (!_signInWatch.SignedInJustNow(signIn, state, signIn != null && signIn.HasToken) || _capture == null) return;
             SignInRetries++;
             _capture.RetryPendingNow();
@@ -1569,8 +1944,212 @@ namespace Companion.Apps.Scan
                 case DeviceSignInState.NotNeeded: return "this server needs no sign-in";
                 case DeviceSignInState.ShowingCode: return "waiting for the code to be approved";
                 case DeviceSignInState.Checking: return "checking…";
-                default: return signIn.Problem == DeviceSignInProblem.NoServer ? "needs a Scan server address" : "not signed in";
+                default: return signIn.Problem == DeviceSignInProblem.NoServer ? "needs a CI Portal address" : "not signed in";
             }
+        }
+
+        // ── The Companion Account's Scan server ──────────────────────────────────────────────────────────────────────
+
+        /// The look-up key of a sign-in addressed to no device (the person picked no Scan server).
+        private const string NoAudience = "(none)";
+
+        /// The account changed: a sign-in addressed to a device (kept from an earlier run, or made now) has its Scan server
+        /// looked up on the Portal (ScanServerFinder), once for each sign-in's audience, so a renewal asks nothing once the
+        /// server is found; signed out, the account's server is forgotten and the typed or built-in address is used again
+        /// (FollowScanServer). A look-up that found none is asked again (LookAgainLater).
+        private void FollowAccount()
+        {
+            if (_capture == null || _account == null) return;
+            PortalSignIn portal = _account.Portal;
+            bool signedIn = portal != null && portal.HasSession;
+            string audience = signedIn ? portal.MemoryAudience : null;
+            string key = !signedIn ? null : audience ?? NoAudience;
+            if (key == _lookedUpFor)
+            {
+                // The same sign-in, after a look-up that found none: its token changed since (a renewal once the network is
+                // back, when the look-up had no token to ask with; or a code approved again for the same server), so the
+                // Portal is asked again now rather than at the look-up's next time.
+                if (LookupWaits && AccessTokenStamp(portal) != _lookupTokenStamp) FindAccountServerAgain();
+                return;
+            }
+            ForgetAccountServer();
+            _lookedUpFor = key;
+            if (audience != null)
+            {
+                _ = FindAccountServerAsync(portal, audience);
+                return;
+            }
+            if (signedIn) _accountServerProblem = ScanServerFinder.NoServerPicked;
+            FollowScanServer();
+        }
+
+        private async Task FindAccountServerAsync(PortalSignIn portal, string audience)
+        {
+            var lookup = new CancellationTokenSource();
+            _lookup = lookup;
+            _findingServer = true;
+            _lookupAgain = false;
+            _lookupStartedAt = Time.unscaledTime;
+            RefreshSoon();
+            ScanServerLookup found;
+            MemoryLookup memory = null;
+            string device = null;
+            try
+            {
+                found = await ScanServerFinder.FindAsync(PortalTransport, portal.Portal, portal, audience, lookup.Token);
+                if (found.Candidates.Count > 0) device = found.Candidates[0].Name;
+                // The person's Memory on the same device, which the shells name too ("Memory: <name>"), unless the Portal gave
+                // no answer or no longer takes the sign-in. One request after the other, with the same token.
+                if (!found.Transient && !found.Unauthorized && !lookup.IsCancellationRequested)
+                    memory = await ScanServerFinder.FindMemoryAsync(PortalTransport, portal.Portal, portal, audience, lookup.Token);
+                // Of the addresses listed for the device, the first that answers from here, as the shells pick: until
+                // 2026-12-06 the best-ranked was used unasked, and a Quest off the person's tailnet sent its scans nowhere.
+                if (found.Ok && !lookup.IsCancellationRequested)
+                    found = await ScanServerFinder.FirstThatAnswersAsync(PortalTransport, found, portal, UnusableHere, lookup.Token);
+            }
+            catch (Exception e)
+            {
+                // No answer from the Portal either: asked again as one (LookAgainLater).
+                found = ScanServerLookup.Failed("Could not ask the CI Portal for your Scan server: " + e.GetBaseException().Message, transient: true);
+            }
+            // The app ended, or the person signed out or in again for another server, while the Portal answered: this answer
+            // is for nobody now.
+            if (this == null || lookup.IsCancellationRequested || _lookup != lookup) return;
+            _lookup = null;
+            _findingServer = false;
+            _lookupEndedAt = Time.unscaledTime;
+            if (device != null) _signInDevice = device;
+            // A list the Portal did not give keeps the Memory named before, if any.
+            if (memory != null && (memory.Answered || _memory == null)) _memory = memory;
+            TakeAccountServer(found, portal);
+            _lookupWasSilent = found.Silent;
+            LookAgainLater(found.Transient, portal);
+            FollowScanServer();
+        }
+
+        /// Keeps what the look-up found when its address passes the transport policy (https, or plain http to an allowed
+        /// local host in a development build); otherwise why there is none to use.
+        private void TakeAccountServer(ScanServerLookup found, PortalSignIn portal)
+        {
+            _accountServer = null;
+            _accountServerProblem = null;
+            if (!found.Ok)
+            {
+                // No token to ask with while signed in: its renewal did not go through (no network at the start, say). The
+                // renewal's own words say so; "Not signed in" would contradict Settings' line for the account.
+                bool renewalFailed = found.Unauthorized && found.Transient && portal.HasSession && !string.IsNullOrEmpty(portal.RenewalMessage);
+                _accountServerProblem = renewalFailed ? portal.RenewalMessage : found.Error;
+                Debug.Log("[scan] the Companion Account gives no Scan server: " + _accountServerProblem);
+                return;
+            }
+            EndpointCheck check = CleartextPolicy.Evaluate(found.Server.Url, CleartextPolicy.IsDevelopmentBuild, _endpoints.devCleartextHosts, FromAccount);
+            if (!check.IsUsable)
+            {
+                _accountServerProblem = ScanServerFinder.CannotUse + check.Message;
+                Debug.Log("[scan] the Companion Account's Scan server is not usable here (" + check.Status + ")");
+                return;
+            }
+            _accountServer = found.Server;
+            _accountServerCheck = check;
+            // Not its address: the device log names no host (as BuildOverrides.DescribeWithoutHost).
+            Debug.Log("[scan] the Companion Account gives the Scan server (" + (found.Server.SelfHosted ? "self-hosted" : "on a Hub") +
+                      (found.Server.Reach.Length > 0 ? ", " + found.Server.Reach : "") + ")");
+        }
+
+        /// <summary>
+        /// Why the Scan server address <paramref name="url"/> from the Portal cannot be used on this device (the transport
+        /// policy: https, or plain http to an allowed local host in a development build), or null when it can. The look-up
+        /// asks no such address (ScanServerFinder.FirstThatAnswersAsync), so the sign-in's token never goes there.
+        /// </summary>
+        private string UnusableHere(string url)
+        {
+            EndpointCheck check = CleartextPolicy.Evaluate(url, CleartextPolicy.IsDevelopmentBuild, _endpoints.devCleartextHosts, FromAccount);
+            return check.IsUsable ? null : check.Message;
+        }
+
+        private void ForgetAccountServer()
+        {
+            // Cancelled, not disposed: the look-up it stops may still register on its token while it unwinds.
+            _lookup?.Cancel();
+            _lookup = null;
+            _findingServer = false;
+            _lookedUpFor = null;
+            _accountServer = null;
+            _accountServerProblem = null;
+            _memory = null;
+            _signInDevice = null;
+            _lookupAgain = false;
+            _noAnswersInARow = 0;
+            _lookupGotNoAnswer = false;
+            _lookupWasSilent = false;
+        }
+
+        /// <summary>
+        /// After a look-up: none waits when it found a server to use. Otherwise the same sign-in's server is looked up again
+        /// when LookupWait is over (Update), or sooner (FindAccountServerAgain). A look-up the Portal gave no answer to
+        /// (<paramref name="noAnswer"/>: no network, no token to ask with, a timeout, 408, 429 or 5xx) may pass by itself, so
+        /// it is asked again soon, then less often; one it answered (none listed, none usable here) every few minutes, so a
+        /// server set up or let answer on the network meanwhile is found without a relaunch or a new sign-in.
+        /// </summary>
+        private void LookAgainLater(bool noAnswer, PortalSignIn portal)
+        {
+            if (_accountServer != null)
+            {
+                _lookupAgain = false;
+                _noAnswersInARow = 0;
+                return;
+            }
+            _noAnswersInARow = noAnswer ? _noAnswersInARow + 1 : 0;
+            _lookupGotNoAnswer = noAnswer;
+            _lookupTokenStamp = AccessTokenStamp(portal);
+            _lookupAgainAt = Time.unscaledTime + LookupWait(_noAnswersInARow);
+            _lookupAgain = true;
+            Debug.Log("[scan] the Companion Account's Scan server is looked up again in " + Mathf.RoundToInt(LookupWait(_noAnswersInARow)) + " s");
+        }
+
+        /// The wait before the next look-up after <paramref name="noAnswersInARow"/> look-ups in a row the Portal gave no
+        /// answer to: LookupAgainFirstSeconds after the first, twice as long after each next, up to LookupAgainMostSeconds;
+        /// LookupAgainMostSeconds after one it answered (none).
+        internal static float LookupWait(int noAnswersInARow) =>
+            noAnswersInARow <= 0 ? LookupAgainMostSeconds
+                : Mathf.Min(LookupAgainFirstSeconds * Mathf.Pow(2f, Mathf.Min(noAnswersInARow - 1, 16)), LookupAgainMostSeconds);
+
+        internal const float LookupAgainFirstSeconds = 5f;
+        internal const float LookupAgainMostSeconds = 300f;
+
+        /// A look-up found no Scan server for the sign-in kept now, and the next one waits (LookAgainLater).
+        private bool LookupWaits => _lookupAgain && !_findingServer;
+
+        /// Looks the account's Scan server up again after a look-up that found none (LookupWaits; nothing otherwise): when
+        /// its wait is over (Update), after a renewal (FollowAccount), when the app comes back (OnApplicationPause) and at
+        /// Start (WaitsForAccountServer).
+        private void FindAccountServerAgain()
+        {
+            PortalSignIn portal = _account != null ? _account.Portal : null;
+            if (!LookupWaits || _capture == null || portal == null || !portal.HasSession) return;
+            if (!string.Equals(portal.MemoryAudience, _lookedUpFor, StringComparison.Ordinal)) return;
+            _ = FindAccountServerAsync(portal, _lookedUpFor);
+        }
+
+        /// The stamp of the access token <paramref name="portal"/> keeps now (ScanServerClient.StampOf, as the capture's
+        /// requests are stamped): it changes with a renewal or a new sign-in, and keeps no token.
+        private static int AccessTokenStamp(PortalSignIn portal) => ScanServerClient.StampOf(portal != null ? portal.SignIn.AccessToken : null);
+
+        /// Points the capture and tagging at the Scan server to use now (CurrentServer) when their client was made for
+        /// another. Only between scans: a scan keeps its server to the end, and the change waits for it (Update).
+        private void FollowScanServer()
+        {
+            if (_capture == null || _pinner == null) return;
+            EndpointCheck server = CurrentServer();
+            string resource = _accountServer != null ? _accountServer.Resource : null;
+            bool same = resource == _clientResource && server.Status == _clientServer.Status && server.Url.ToString() == _clientServer.Url.ToString();
+            _serverChangeWaits = !same && Phase != ScanCapture.Phase.Idle;
+            if (!same && !_serverChangeWaits)
+            {
+                UseClient(NewScanClient());
+                Debug.Log(ClientFromAccount ? "[scan] scanning to the Companion Account's Scan server" : "[scan] scanning to the typed or built-in Scan server");
+            }
+            RefreshSoon();
         }
 
         // ── The Scan server's health ─────────────────────────────────────────────────────────────────────────────────
@@ -1662,13 +2241,25 @@ namespace Companion.Apps.Scan
             UpdateKeyboard();
             // Withdraw's time for a second press ran out: it is put back.
             if (_withdrawArmedUntil >= 0f && !WithdrawArmed && DisarmWithdraw()) Refresh();
+            // A change of Scan server waited for the scan to end (FollowScanServer).
+            if (_serverChangeWaits && Phase == ScanCapture.Phase.Idle) FollowScanServer();
+            // A look-up that found no Scan server for the account is asked again when its wait is over (LookAgainLater).
+            if (LookupWaits && Time.unscaledTime >= _lookupAgainAt) FindAccountServerAgain();
             if (_mode == Mode.Placing) UpdatePlacing();
+            UpdateDropPress();
+            if (_mode == Mode.Moving) UpdateMoving();
             RoomMeshFollowsTheScan();
             float now = Time.unscaledTime;
             if (_status != null && StatusRowsShown && _panel.ContentVisible) _status.Animate(now);
             if (_dock != null) _dock.Tick(now);
             if (_panel == null || now < _nextRefresh) return;
             Refresh();
+        }
+
+        private void OnDestroy()
+        {
+            // A look-up of the account's Scan server still out is for nobody now.
+            _lookup?.Cancel();
         }
 
         /// The scene and the tagging change often (a runtime may report its planes every frame): the panel redraws at most
@@ -1743,6 +2334,15 @@ namespace Companion.Apps.Scan
                 case Mode.Status:
                     RefreshMain();
                     _panel.Title.text = "Scan status";
+                    break;
+                case Mode.Help:
+                    RefreshHelp();
+                    break;
+                case Mode.Moving:
+                    RefreshMoving();
+                    break;
+                case Mode.Place:
+                    RefreshPlace();
                     break;
                 case Mode.Account:
                     // The page keeps itself up to date (AccountPage). Not RefreshMain: on headsets it would show the main
@@ -2215,7 +2815,8 @@ namespace Companion.Apps.Scan
                 foreach (string line in words.Details) sb.AppendLine(line);
                 // Start opens this page whatever the server's state, and it named the stand-in address
                 // (https://scan-server.endpoint-unavailable.invalid) when none was usable (code review of #27, 2026-12-02).
-                sb.AppendLine("Server: " + ServerShown(_endpoints.Resolve(CompanionService.ScanServer), "not usable (Settings says why)"));
+                // The server this scan goes to: the Companion Account's, or the typed or built-in one (NewScanClient).
+                sb.AppendLine("Server: " + ServerShown(_clientServer, "not usable (Settings says why)"));
                 if (detect) sb.AppendLine("Detection: " + DetectionShown(_endpoints.Resolve(CompanionService.Detection)));
             }
             _panel.Body.text = sb.ToString();
@@ -2238,19 +2839,26 @@ namespace Companion.Apps.Scan
         {
             var sb = new StringBuilder();
             _panel.Title.text = "Settings";
-            EndpointCheck check = _endpoints.Resolve(CompanionService.ScanServer);
-            string source = check.Source == ConfigOverrides.SourceAsset && _serverFromBuild ? "this build" : check.Source == ConfigOverrides.SourcePlayerPrefs ? "typed in this app" : check.Source;
+            // The server the scans go to now (NewScanClient): the Companion Account's, else the typed or built-in one.
+            EndpointCheck check = _clientServer;
+            string source = ClientFromAccount ? FromAccount + (_accountServer != null && _accountServer.Name != null ? " (" + _accountServer.Name + ")" : "")
+                : check.Source == ConfigOverrides.SourceAsset && _serverFromBuild ? "this build" : check.Source == ConfigOverrides.SourcePlayerPrefs ? "typed in this app" : check.Source;
             // The lines below say why there is none.
             sb.AppendLine("Scan server: " + ServerShown(check, "not usable (see below)"));
-            sb.AppendLine("From: " + source);
+            string answered = AccountServerCheckLine();
+            sb.AppendLine("From: " + source + (answered != null ? ". " + answered : ""));
             sb.AppendLine("Connection: " + _health.Describe());
             if (!check.IsUsable) sb.AppendLine(check.ToString());
+            string accountServer = AccountServerLine();
+            if (accountServer != null) sb.AppendLine(accountServer);
             if (_buildProblem != null) sb.AppendLine(_buildProblem);
             // A withdrawal stays here until its server confirms every delete, also after a restart (review 2026-12-02,
             // C-01): the status line moves on, and nothing may say the scan is deleted before then.
             string withdrawal = _capture.WithdrawalStatus;
             if (withdrawal != null) sb.AppendLine(withdrawal);
             sb.AppendLine("Companion Account: " + AccountLine());
+            string memory = MemoryLine();
+            if (memory != null) sb.AppendLine(memory);
             string problem = DetectionProblem();
             if (problem != null)
             {
@@ -2273,6 +2881,58 @@ namespace Companion.Apps.Scan
             _withdraw.interactable = _capture.CanWithdraw;
             _panel.Body.text = sb.ToString();
         }
+
+        /// What Settings says of the Companion Account's Scan server when it is not the one in use: a change waiting for the
+        /// scan to end, the look-up under way, or why the account gives none (the typed or built-in address is used meanwhile),
+        /// and that Scan asks again when the Portal gave no answer.
+        private string AccountServerLine()
+        {
+            if (_serverChangeWaits) return "The Scan server to use has changed: this scan keeps its own, and the next goes to the new one.";
+            if (_findingServer) return "Finding your Scan server through your Companion Account…";
+            if (ClientFromAccount || _accountServerProblem == null) return null;
+            return LookupWaits && _lookupGotNoAnswer ? _accountServerProblem + " " + LookupAgainLine : _accountServerProblem;
+        }
+
+        /// What Settings adds to a look-up the Portal gave no answer to: nothing needs doing for it.
+        internal const string LookupAgainLine = "Scan asks the CI Portal again by itself.";
+
+        /// <summary>
+        /// What the Companion Account's Scan server in use said when asked who the sign-in is (ScanServerFinder.CheckOf),
+        /// when that was not a plain yes, in the shells' words; null otherwise.
+        /// </summary>
+        private string AccountServerCheckLine()
+        {
+            if (!ClientFromAccount || _accountServer == null || _serverChangeWaits) return null;
+            switch (_accountServer.Check)
+            {
+                case ScanServerCheck.Open: return "It has sign-in off.";
+                case ScanServerCheck.Refused: return "It does not take this sign-in yet, and may need an update.";
+                case ScanServerCheck.NotAllowed: return "It does not let this account in.";
+                default: return null;
+            }
+        }
+
+        /// <summary>
+        /// The person's Memory, for Settings: "Memory: &lt;name&gt;." as the shells say it, or that the Portal lists none on the
+        /// device this sign-in is for, or why the one listed cannot be reached from here. Nothing while signed out, or while
+        /// the Portal has given no list. A device app's sign-in lists only the device it is addressed to (the Portal's
+        /// ListMyApps), so the line names that device rather than saying the account has none: the person may keep a
+        /// Memory on another.
+        /// </summary>
+        private string MemoryLine()
+        {
+            if (_memory == null || !SignedInToPortal) return null;
+            if (_memory.Found) return "Memory: " + _memory.Name + ".";
+            if (!_memory.Answered) return null;
+            if (_memory.Problem != null) return _memory.Problem;
+            return _signInDevice != null ? "No Memory on " + _signInDevice + "." : "No Memory on the device this sign-in is for.";
+        }
+
+        /// Tests only: Settings' line for the person's Memory (null when it has none).
+        internal string MemoryLineForTests => MemoryLine();
+
+        /// Tests only: what the account's Scan server in use said when asked who the sign-in is.
+        internal string AccountServerCheckForTests => _accountServer != null ? _accountServer.Check.ToString() : null;
 
         private static string Origin(TaggedObject item)
         {

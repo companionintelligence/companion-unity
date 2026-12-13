@@ -2,7 +2,8 @@
 // GET /sessions/:id, POST /sessions/:id/keyframes (multipart image and meta, and depth when there is one), POST /sessions/:id/finalize and
 // DELETE /sessions/:id (with ?withScans=1, the scans whose sidecar names the session too), and the scan's POST
 // /upload-scan, HEAD and DELETE /scans/:name, with the replies Companion-Scan's server/main.ts gives, and GET
-// /authenticate/status and /authenticate/whoami. It records what it receives; nothing leaves this Mac.
+// /authenticate/status and /authenticate/whoami. GET /projects and GET /worlds/:slug/scans/:scanId/geo-pose answer what
+// a test sets (PlacesJson, SetScanGeoPose). It records what it receives; nothing leaves this Mac.
 
 using System;
 using System.Collections.Generic;
@@ -119,6 +120,9 @@ namespace Companion.Capture.Tests.PlayMode
         private int _heldUploadReplies;
         private bool _holdSignInChecks;
         private int _heldSignInChecks;
+        private string _placesJson = "[]";
+        private readonly Dictionary<string, string> _geoPoses = new Dictionary<string, string>();
+        private readonly List<string> _geoPoseRequests = new List<string>();
         private bool _holdSessions;
         private int _heldSessions;
         private bool _holdScanDeletes;
@@ -342,6 +346,23 @@ namespace Companion.Capture.Tests.PlayMode
         {
             lock (_lock) _failScanUploads = count;
         }
+
+        /// What `GET /projects` answers: the Places as Companion-Scan's server lists them (an empty list at first).
+        public string PlacesJson
+        {
+            get { lock (_lock) return _placesJson; }
+            set { lock (_lock) _placesJson = value; }
+        }
+
+        /// What `GET /worlds/<paramref name="worldSlug"/>/scans/<paramref name="scanId"/>/geo-pose` answers (200); any other
+        /// world or scan is answered 404, as the route answers one it does not hold.
+        public void SetScanGeoPose(string worldSlug, string scanId, string replyJson)
+        {
+            lock (_lock) _geoPoses[worldSlug + "/" + scanId] = replyJson;
+        }
+
+        /// The world and the scan of each geo-pose request, "slug/scanId", unescaped, in order.
+        public string[] GeoPoseRequests { get { lock (_lock) return _geoPoseRequests.ToArray(); } }
 
         /// While set (not 0), scan uploads are read, answer with this status and store nothing, as a server that will not
         /// take the scan (413: too large) would.
@@ -674,6 +695,26 @@ namespace Companion.Capture.Tests.PlayMode
                     if (!_running) return; // disposed while held: the listener closes the connection
                 }
                 Reply(context, 201, "{\"sessionId\":\"" + id + "\",\"startedAt\":\"2026-11-25T00:00:00.000Z\",\"keyframeCount\":0}");
+                return;
+            }
+            if (method == "GET" && parts.Length == 1 && parts[0] == "projects")
+            {
+                string places;
+                lock (_lock) places = _placesJson;
+                Reply(context, 200, places);
+                return;
+            }
+            if (method == "GET" && parts.Length == 5 && parts[0] == "worlds" && parts[2] == "scans" && parts[4] == "geo-pose")
+            {
+                string key = Uri.UnescapeDataString(parts[1]) + "/" + Uri.UnescapeDataString(parts[3]);
+                string reply;
+                lock (_lock)
+                {
+                    _geoPoseRequests.Add(key);
+                    _geoPoses.TryGetValue(key, out reply);
+                }
+                if (reply != null) Reply(context, 200, reply);
+                else Reply(context, 404, "{\"error\":\"Scan not found in this Place.\"}");
                 return;
             }
             if (method == "POST" && parts.Length == 1 && parts[0] == "upload-scan")

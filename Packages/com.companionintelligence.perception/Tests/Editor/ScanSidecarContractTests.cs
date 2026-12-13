@@ -125,6 +125,38 @@ namespace Companion.Perception.Tests
             }
         }
 
+        /// G20: the Place a scan was started for (a projectId of the Scan server's `GET /projects`) is its sidecar's
+        /// `projectId`, which the contract types "string|null", and its scene's; with no Place, null as before.
+        [TestCase("proj-2", "proj-2")]
+        [TestCase("", null)]
+        [TestCase(null, null)]
+        public void TheScansPlace_IsItsProjectId_OrNull(string projectId, string written)
+        {
+            ScanExportResult result = ScanExport.Build(new ScanExportInput
+            {
+                SessionId = "sess-42",
+                CapturedAt = At,
+                ExportedAt = At,
+                ScanName = "quest-scan-2026-12-02T10-15-30",
+                ProjectId = projectId,
+                Objects = ScanExport.FromBook(Book()),
+                Scene = Scene(SceneGraph.MetaOpenXrSource),
+                CameraPath = Path,
+                Device = new JObject { ["model"] = "iPhone16,1", ["os"] = "iOS 26.1" },
+                EnabledFeatures = new string[0],
+                RoomSetupOffered = true,
+            });
+            object sidecar = Sidecar(result);
+            var contract = ScanContract.Load("scan-sidecar.json");
+            ScanContract.AssertFits(sidecar, ScanContract.Fields(contract, "fields"), true, "the sidecar of a scan for a Place",
+                                    ScanContract.Values(contract, "values"));
+            Assert.AreEqual(written, ScanContract.At(sidecar, "projectId"), "the sidecar names the Place");
+            Assert.IsTrue(GlbFile.TryRead(result.Glb, out GlbFile file, out string error), error);
+            JToken scene = file.Json["scenes"][0]["extras"]["projectId"];
+            Assert.IsNotNull(scene, "the scene's extras have a projectId");
+            Assert.AreEqual(written, scene.Type == JTokenType.Null ? null : (string)scene, "and so does the scene");
+        }
+
         [Test]
         public void EverySourceTheAppWrites_IsOneTheServerTakes()
         {

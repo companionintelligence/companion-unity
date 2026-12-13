@@ -6,12 +6,15 @@ using System.Text;
 using Companion.Capture;
 using Companion.Core.Settings;
 using Companion.Core.UI;
+using Companion.Core.XR;
 using Companion.Perception;
 using Companion.Perception.Facts;
 using Companion.Perception.Tagging;
 using Companion.Perception.Vocabulary;
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.UI;
+using UnityEngine.XR.Interaction.Toolkit.Interactors;
 
 namespace Companion.Apps.Scan
 {
@@ -38,8 +41,10 @@ namespace Companion.Apps.Scan
         /// Where the device keeps what a person put on tags (TagFieldMemory), in the settings store (PlayerPrefs on a device).
         internal const string FieldMemoryKey = "Companion.Scan.TagFields";
 
-        /// The phone's tag pages, in dp: a sheet along the screen's lower edge. A screen too short for it gets the whole page.
-        internal const float PhoneSheetHeight = 500f;
+        /// The phone's tag pages, in dp: a sheet at most this high along the screen's lower edge. A screen too short for it gets
+        /// the whole page. Six of the sheet's rows fit above the buttons: a chair's own five and a field a person adds (500 dp
+        /// until the rows went from 44 to 48 dp, which left room for five).
+        internal const float PhoneSheetHeight = 524f;
 
         /// The most words a colour or material list keeps, the main one first (as the vision model gives them).
         private const int MaxWords = 4;
@@ -220,13 +225,17 @@ namespace Companion.Apps.Scan
 
         // ── Building the pages ───────────────────────────────────────────────────────────────────────────────────────
 
-        /// The sheet's bottom row, Done, Confirm and Delete, built once and always in the same places; the sheet's rows and
-        /// the other tag pages are built when they open (BuildTagPage).
+        /// The sheet's bottom row, Done, Confirm and Delete, built once and always in the same places; on a headset Move is
+        /// beside Done, with the Moving page it opens (G21). The sheet's rows and the other tag pages are built when they open
+        /// (BuildTagPage).
         private void AddTagPage(UiTheme theme)
         {
-            Add(Mode.Tag, "Done", "Done", UiIcon.Back, ButtonTone.Normal, theme, 0, 0, 3, OnTagDone);
-            Add(Mode.Tag, "Confirm", "Confirm", UiIcon.Confirm, ButtonTone.Normal, theme, 0, 1, 3, OnTagConfirm);
-            _deleteTag = Add(Mode.Tag, "Delete", "Delete", UiIcon.Delete, ButtonTone.Caution, theme, 0, 2, 3, OnDeleteTag);
+            int columns = RayMoves ? 4 : 3, column = 0;
+            Add(Mode.Tag, "Done", "Done", UiIcon.Back, ButtonTone.Normal, theme, 0, column++, columns, OnTagDone);
+            if (RayMoves) Add(Mode.Tag, "Move", "Move", UiIcon.Detect, ButtonTone.Normal, theme, 0, column++, columns, OnTagMove);
+            Add(Mode.Tag, "Confirm", "Confirm", UiIcon.Confirm, ButtonTone.Normal, theme, 0, column++, columns, OnTagConfirm);
+            _deleteTag = Add(Mode.Tag, "Delete", "Delete", UiIcon.Delete, ButtonTone.Caution, theme, 0, column, columns, OnDeleteTag);
+            if (RayMoves) Add(Mode.Moving, "Back", "Back", UiIcon.Back, ButtonTone.Normal, theme, 0, 0, 3, OnMovingBack);
             foreach (Mode page in new[] { Mode.TagType, Mode.TagField, Mode.TagAdd, Mode.TagNewType })
             {
                 if (!_buttons.ContainsKey(page)) _buttons[page] = new List<Button>();
@@ -243,7 +252,7 @@ namespace Companion.Apps.Scan
         {
             float content = _panel.Content.rect.height;
             float text = _panel.Style.BodySize * 3.6f;
-            float room = content - _layout.Button - _layout.Gap - text;
+            float room = content - _layout.Primary - _layout.Gap - text;
             return Mathf.Clamp(Mathf.FloorToInt((room + 0.5f) / (_layout.Small + _layout.Gap)), 2, 7);
         }
 
@@ -1536,6 +1545,131 @@ namespace Companion.Apps.Scan
                 Show(Mode.Tag);
             });
             Chip(Mode.TagField, "Clear", "Clear size", UiIcon.Delete, ButtonTone.Caution, 0, 1, 2, ClearEdit);
+        }
+
+        // ── Moving a tag with the ray (G21) ──────────────────────────────────────────────────────────────────────────
+
+        /// A headset's rays cannot hold a pin to move it, as a finger does on a phone (PinDrag): the tag's sheet has Move,
+        /// which arms the ray instead.
+        private bool RayMoves => _pinner != null && !_pinner.holdToMove;
+
+        /// Move, on a headset: the tag's pin follows the ray until the trigger (or a pinch) drops it where the ray meets the
+        /// room, the hit's point and normal going to the tag book as a finger's drop does (DetectionPinner.BeginRayMove). The
+        /// Moving page says how; its Back, or a grip, leaves the tag where it was.
+        private void OnTagMove()
+        {
+            TaggedObject item = TagItem;
+            if (item == null)
+            {
+                Show(Mode.Main);
+                return;
+            }
+            if (_pinner.BeginRayMove(_tagKey))
+            {
+                Show(Mode.Moving);
+                return;
+            }
+            // After Stop, or for a Space Setup object, the pinner said why (OnPinMoveEnded), and the sheet shows it. Otherwise
+            // the tag's pin is not drawn yet: the pinner draws it on its next frame.
+            if (_pinner.Book.CanMove(item))
+            {
+                _notice = "not moved: " + item.Label + " has no pin to move yet";
+                Refresh();
+            }
+        }
+
+        /// Back on the Moving page: the tag stays where it was. OnPinMoveEnded says so, and the refresh it makes opens the
+        /// sheet again (RefreshMoving).
+        private void OnMovingBack()
+        {
+            if (!_pinner.CancelMove()) Show(Mode.Tag);
+        }
+
+        /// The Moving page: how to drop the tag, and what just happened. Once the move has ended (a drop, Back, a grip) the
+        /// tag's sheet is back; a scan that stops meanwhile ends it where it was, as Stop ends a finger's.
+        private void RefreshMoving()
+        {
+            TaggedObject item = TagItem;
+            if (_pinner.MovingKey == null)
+            {
+                Show(item != null && item.IsListed ? Mode.Tag : Mode.Main);
+                return;
+            }
+            if (item == null || !item.IsListed || !Recording)
+            {
+                // OnPinMoveEnded says so, and its refresh comes back here with no move: the sheet, or the main page.
+                _pinner.CancelMove();
+                return;
+            }
+            _panel.Title.text = "Move " + TagTitle(item);
+            _panel.SetTitleIcon(TagIcons.For(item.Label));
+            var sb = new StringBuilder();
+            if (!string.IsNullOrEmpty(_notice)) sb.AppendLine(_notice);
+            sb.AppendLine("Point a ray where " + TagTitle(item) + " goes: its pin follows the ray.");
+            sb.AppendLine("Pull the trigger (or pinch) to put it there. Back, or a grip, leaves it where it was.");
+            _panel.Body.text = sb.ToString().TrimEnd();
+        }
+
+        /// While a ray moves a tag: the pin follows the ray of the hand that does not hold the panel, and the first trigger
+        /// press (or pinch) of a ray that is not on the panel drops it there. A ray on the panel presses its buttons (Back)
+        /// and moves nothing. The pins' cards do not stop the ray: a drop on a card is a drop on the room behind it. That
+        /// press is the UI's press too (core's RigInput binds the trigger and the pinch to both), so a card under the ray
+        /// takes it, and its click would come when the trigger is let go, by when the sheet is back (RefreshMoving):
+        /// OnPinSelected takes no card while a tag moves, nor until the dropping ray's trigger is let go (DropPressHeld).
+        private void UpdateMoving()
+        {
+            bool panelOnRight = _anchor != null && _anchor.Hand == PanelHand.Right;
+            XRRayInteractor aim = null;
+            bool aimFound = false;
+            foreach (XRRayInteractor ray in panelOnRight ? new[] { _rig.LeftRay, _rig.RightRay } : new[] { _rig.RightRay, _rig.LeftRay })
+            {
+                if (ray == null || !ray.isActiveAndEnabled) continue;
+                bool onPanel = ray.TryGetCurrentUIRaycastResult(out RaycastResult ui) && ui.gameObject != null &&
+                               ui.gameObject.transform.IsChildOf(_panel.transform);
+                // The pointing hand's ray aims, unless it is on the panel: then the pin waits where it is.
+                if (!aimFound)
+                {
+                    aimFound = true;
+                    if (!onPanel) aim = ray;
+                }
+                if (onPanel || !ray.selectInput.ReadWasPerformedThisFrame()) continue;
+                _dropPress = ray;
+                _dropReleasedFrame = -1;
+                _pinner.DropMove(RayOf(ray));
+                return;
+            }
+            if (aim != null) _pinner.AimMove(RayOf(aim));
+        }
+
+        // The ray whose trigger (or pinch) dropped a moved tag, until it is let go, and the frame it was let go in
+        // (UpdateDropPress): the pins' cards take no selection meanwhile (DropPressHeld).
+        private XRRayInteractor _dropPress;
+        private int _dropReleasedFrame = -1;
+
+        /// <summary>
+        /// True while the trigger (or pinch) that dropped a moved tag is held, and in the frame it is let go and the next:
+        /// a card's click then is that press's, not a selection (UpdateMoving). The frame it is let go in covers either
+        /// order of XRI's UI input module (its own Update, at execution order -200, clicks on release) and this app's
+        /// Update, which notes the release; the next is a margin, as a new press and release take longer than that.
+        /// </summary>
+        private bool DropPressHeld =>
+            _dropPress != null || (_dropReleasedFrame >= 0 && Time.frameCount - _dropReleasedFrame <= 1);
+
+        /// Each frame (Update): once the dropping ray's trigger, or pinch, is let go (both its select and its UI press), or
+        /// the ray is gone or off, the release is noted and the cards take selections again from the frame after next.
+        private void UpdateDropPress()
+        {
+            if (_dropPress == null) return;
+            if (_dropPress.isActiveAndEnabled && (_dropPress.selectInput.ReadIsPerformed() || _dropPress.uiPressInput.ReadIsPerformed())) return;
+            _dropPress = null;
+            _dropReleasedFrame = Time.frameCount;
+        }
+
+        /// The ray an interactor casts, in Unity's world, as UpdatePlacing reads it.
+        private static Ray RayOf(XRRayInteractor ray)
+        {
+            Transform origin = ray.rayOriginTransform != null ? ray.rayOriginTransform : ray.transform;
+            return new Ray(origin.position, origin.forward);
         }
 
         // ── The pages' words ─────────────────────────────────────────────────────────────────────────────────────────

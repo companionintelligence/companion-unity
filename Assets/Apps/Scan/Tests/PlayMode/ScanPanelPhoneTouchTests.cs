@@ -560,12 +560,119 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             Assert.IsNotNull(ScanTestScene.FindButton("ClearDetection"));
             StringAssert.Contains("/detect has no address", app.Panel.Body.text);
             ScanTestScene.AssertAllShown(app.Panel.Body);
+            // Best fit may shrink a long page's text on a phone, never under Material's smallest body size (G5).
+            Assert.IsTrue(app.Panel.Body.resizeTextForBestFit);
+            Assert.AreEqual(ScanApp.MinBodySizeOnScreen, app.Panel.Body.resizeTextMinSize, "12 sp at the least");
+            Assert.AreEqual(app.Panel.Style.BodySize, app.Panel.Body.resizeTextMaxSize, "and 15 sp wherever the page holds the text");
 
             yield return Tap("EditDetection");
             app.TypeForTests("detect.example.org");
             yield return null;
             StringAssert.Contains("not a server address", app.Panel.Body.text);
             ScanTestScene.AssertAllShown(app.Panel.Body);
+        }
+
+        [UnityTest]
+        public IEnumerator Help_IsOnTheStatusPage_AndOnSettings_InPortrait() => HelpOnThePhone(true);
+
+        [UnityTest]
+        public IEnumerator Help_IsOnTheStatusPage_AndOnSettings_InLandscape() => HelpOnThePhone(false);
+
+        /// Help (W4 gap G2) on a phone: from the Status page the chip opens and from Settings' title band, while the dock's
+        /// bar keeps its four buttons. Each topic is whole on the screen, in a phone's words (taps, the chip, holding a pin),
+        /// and Back returns to the page Help was opened from.
+        private IEnumerator HelpOnThePhone(bool portrait)
+        {
+            yield return LoadPhone(portrait);
+            ScanApp app = ScanTestScene.App();
+            Assert.AreEqual(new[] { "Start", "AddTag", "Detect", "Settings" },
+                            app.ButtonsByPage()["Main"].Where(b => b != app.Dock.Chip && b.name != "Stop").Select(b => b.name).ToArray(),
+                            "the bar keeps its four buttons");
+
+            yield return Tap(app.Dock.Chip, "the state chip");
+            Assert.AreEqual("Status", app.Page);
+            yield return Tap("Help");
+            Assert.AreEqual("Help", app.Page, "a tap on Help opens it");
+            for (int topic = 0; topic < ScanApp.HelpTopics.Length; topic++)
+            {
+                StringAssert.StartsWith("Help: " + ScanApp.HelpTopics[topic] + " (", app.Panel.Title.text);
+                Assert.AreEqual(app.HelpTextForTests(topic), app.Panel.Body.text);
+                ScanTestScene.AssertAllShown(app.Panel.Body);
+                yield return Tap("NextTopic");
+            }
+            Assert.AreEqual(0, app.HelpTopicForTests, "Next comes round to the first topic");
+            StringAssert.Contains(AccountPageOpenLabel, app.HelpTextForTests(0), "a phone opens the sign-in page itself");
+            StringAssert.Contains("It is in Settings.", app.HelpTextForTests(1), "a phone's Withdraw is in Settings");
+            StringAssert.Contains("where the camera looks", app.HelpTextForTests(1), "a phone has no ray to aim");
+            StringAssert.Contains("hold a pin for a second, then drag it", app.HelpTextForTests(2));
+            StringAssert.DoesNotContain("grip", app.HelpTextForTests(2), "no controllers on a phone");
+            yield return Tap("Back");
+            Assert.AreEqual("Status", app.Page, "Back returns to the status page");
+            yield return Tap("Back");
+
+            yield return Tap("Settings");
+            Button help = ScanTestScene.FindButton("Help");
+            Assert.IsNotNull(help, "Settings has Help");
+            Canvas.ForceUpdateCanvases();
+            Rect helpRect = ScanTestScene.ScreenRect((RectTransform)help.transform);
+            Rect badge = ScanTestScene.ScreenRect((RectTransform)app.Panel.Fill.transform.Find("Badge"));
+            Rect title = ScanTestScene.ScreenRect(app.Panel.Title.rectTransform);
+            Assert.IsFalse(helpRect.Overlaps(badge), "Help is beside the badge: " + helpRect + ", " + badge);
+            Assert.IsFalse(helpRect.Overlaps(title), "and the title stops short of it: " + helpRect + ", " + title);
+            ScanTestScene.AssertAllShown(app.Panel.Title);
+            yield return Tap("Help");
+            Assert.AreEqual("Help", app.Page);
+            yield return Tap("Back");
+            Assert.AreEqual("Settings", app.Page, "Back returns to Settings");
+        }
+
+        /// The sign-in page's open button on a phone, as the Help names it.
+        private const string AccountPageOpenLabel = ScanApp.OpenInBrowserLabel;
+
+        [UnityTest]
+        public IEnumerator Place_IsOnTheStatusPage_AndItsTextIsWhole_InPortrait() => PlaceOnThePhone(true);
+
+        [UnityTest]
+        public IEnumerator Place_IsOnTheStatusPage_AndItsTextIsWhole_InLandscape() => PlaceOnThePhone(false);
+
+        /// Where the scans go and where the last one is on Earth (G20 and G30) on a phone: Place is on the Status page the
+        /// chip opens, as Settings has no room left for it on /detect. Its text is whole in its longest state (the scan still
+        /// being saved keeps another Place than the one chosen, with its pose and the map editor's address), and Back
+        /// returns to the Status page. The test answers for the server; the Places and coordinates are made up. A phone's
+        /// tag sheet has no Move: a finger holds a pin to move it (G21 is the headsets').
+        private IEnumerator PlaceOnThePhone(bool portrait)
+        {
+            yield return LoadPhone(portrait, scanServer: ScanTestScene.TestServer);
+            ScanApp app = ScanTestScene.App();
+            yield return Tap(app.Dock.Chip, "the state chip");
+            Assert.AreEqual("Status", app.Page);
+            yield return Tap("Place");
+            Assert.AreEqual("Place", app.Page, "a tap on Place opens it");
+            Assert.IsTrue(app.Panel.CardVisible, "the page fills the screen");
+            app.PlacesForTests("[{\"projectId\":\"proj-1\",\"name\":\"Kitchen\"},{\"projectId\":\"proj-2\",\"name\":\"Hall\"}," +
+                               "{\"projectId\":\"proj-3\",\"name\":\"Office\"}]");
+            yield return null;
+            yield return Tap("Place 2");
+            Assert.AreEqual("proj-2", ScanPlaceMemory.For(ScanTestScene.TestServer).ProjectId, "a tap on a Place keeps it");
+
+            app.TakePlaceForScanForTests();
+            app.Pinner.ExportForTests(DetectionPinner.ExportStep.Uploaded, "uploaded", "scan-test.glb");
+            app.SetPhaseForTests("Finalizing");
+            yield return Tap("Place 1");
+            app.GeoPoseForTests("{\"pose\":{\"lat\":10.25,\"lng\":-20.5,\"headingDeg\":87.5,\"accuracyM\":3,\"source\":\"georeference\"," +
+                                "\"registered\":true},\"poseProblem\":null}");
+            yield return null;
+            StringAssert.StartsWith("Your scans go to Kitchen.", app.Panel.Body.text);
+            StringAssert.Contains("The scan under way keeps Hall.", app.Panel.Body.text);
+            StringAssert.Contains("facing 88° from true north", app.Panel.Body.text);
+            StringAssert.Contains("Map editor: " + ScanTestScene.TestServer + "/editor?world=project-proj-2", app.Panel.Body.text);
+            ScanTestScene.AssertAllShown(app.Panel.Body);
+            yield return Tap("Back");
+            Assert.AreEqual("Status", app.Page, "Back returns to the status page");
+
+            Assert.IsTrue(app.Pinner.holdToMove, "a finger moves a pin");
+            CollectionAssert.DoesNotContain(app.ButtonsByPage()["Tag"].Select(b => b.name).ToArray(), "Move", "no ray to move a tag with");
+            Assert.IsFalse(app.ButtonsByPage().ContainsKey("Moving"));
         }
 
         [UnityTest]
@@ -621,7 +728,8 @@ namespace Companion.Apps.Scan.Tests.PlayMode
                     Vector4 pad = button.targetGraphic != null ? button.targetGraphic.raycastPadding : Vector4.zero;
                     float width = r.width / dp - pad.x - pad.z, height = r.height / dp - pad.y - pad.w;
                     Assert.IsTrue(screen.Contains(r.min) && screen.Contains(r.max - Vector2.one * 0.01f), what + " is not wholly on the screen: " + r + " in " + screen);
-                    Assert.GreaterOrEqual(Mathf.Min(width, height), 44f - 0.01f, what + " is smaller than a fingertip's 44 dp: " + width + " by " + height + " dp");
+                    // Android's and Material's 48 dp touch target (the tag pages' rows were 44 dp until G5, 2026-12-04).
+                    Assert.GreaterOrEqual(Mathf.Min(width, height), 48f - 0.01f, what + " is smaller than Android's 48 dp touch target: " + width + " by " + height + " dp");
                     yield return Tap(button, what);
                     Vector2 at = ScanTestScene.ScreenPoint((RectTransform)button.transform);
                     Assert.AreEqual(1, clicks, what + " was not pressed by a tap at " + at + " (" + r + "): the UI there is " + HitsAt(at));
@@ -775,7 +883,8 @@ namespace Companion.Apps.Scan.Tests.PlayMode
         }
 
         /// U-06 of the 2026-12-02 iOS review: the sign-in page opens the address with the code in it in the phone's browser,
-        /// and keeps polling while the browser has the screen.
+        /// and keeps polling while the browser has the screen. The address is the CI Portal's verification_uri_complete
+        /// since the sign-in moved to the Portal (LOGIN-01).
         [UnityTest]
         public IEnumerator TheSignInPage_OpensTheAddressInThePhonesBrowser_AndIsSignedInOnReturn()
         {
@@ -785,16 +894,20 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             {
                 yield return LoadPhone(true, default, ScanTestScene.TestServer);
                 ScanApp app = ScanTestScene.App();
-                FakeSignInServer server = ScanTestScene.SignInServer;
-                server.Interval = 1;
+                FakePortal portal = ScanTestScene.Portal;
                 yield return Tap("Settings");
                 yield return Tap("Account");
                 yield return Until(() => app.Account.SignIn.State == DeviceSignInState.ShowingCode, 5f, "the code");
-                string label = _device == CompanionDevice.IPhone ? "Open in Safari" : "Open link";
+                // The sign-in contract's name for it on every phone (LOGIN-01); "Open in Safari" or "Open link" until 2026-12-05.
+                const string label = "Open sign-in page";
                 Button open = ScanTestScene.FindButton(AccountPage.OpenInBrowserName);
                 Assert.IsNotNull(open, "the open button shows with the code");
-                Assert.AreEqual(label, open.GetComponent<IconButton>().Label.text);
-                Assert.IsTrue(open.GetComponent<IconButton>().FitsOnOneLine(label), "its label on one line");
+                IconButton openButton = open.GetComponent<IconButton>();
+                Assert.AreEqual(label, openButton.Label.text);
+                // In the page's third column a phone held upright gives it two lines, until core's page gives it a row of its
+                // own (proposals patch, part 1): no word broken in two, and nothing cut off.
+                foreach (string word in label.Split(' ')) Assert.IsTrue(openButton.FitsOnOneLine(word), "\"" + word + "\" broken in two");
+                ScanTestScene.AssertAllShown(openButton.Label);
                 StringAssert.StartsWith("Tap " + label + " to approve on this device", app.AccountPage.AddressText.text);
                 Rect screen = ScanTestScene.ScreenOf(app.Panel.Canvas);
                 Graphic[] parts = { app.AccountPage.CodeText, app.AccountPage.QrImage, app.AccountPage.AddressText, app.AccountPage.UriText, app.AccountPage.StatusText };
@@ -802,9 +915,9 @@ namespace Companion.Apps.Scan.Tests.PlayMode
                     Assert.IsTrue(Within(ScanTestScene.ScreenRect(part.rectTransform), screen), part.name + " is not wholly on the screen");
 
                 yield return Tap(AccountPage.OpenInBrowserName);
-                CollectionAssert.AreEqual(new[] { ScanTestScene.TestServer + "/authenticate/device?user_code=WDJBMJHT" }, opened, "the address with the code");
+                CollectionAssert.AreEqual(new[] { ScanTestScene.TestPortal + "/device?user_code=WDJBMJHT" }, opened, "the Portal's address with the code");
                 Assert.AreEqual("Account", app.Page, "the page stays, and polls, while the browser has the screen");
-                server.Approve();
+                portal.Approve();
                 yield return Until(() => app.Account.SignIn.State == DeviceSignInState.SignedIn, 5f, "the sign-in, once approved");
                 Assert.IsNull(ScanTestScene.FindButton(AccountPage.OpenInBrowserName), "signed in: nothing to open");
                 Assert.IsNotNull(ScanTestScene.FindButton(AccountPage.SignOutName), "Sign out in its place");
@@ -822,8 +935,7 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             // the chip stops asking, and Stop opens no page.
             yield return LoadPhone(true, default, ScanTestScene.TestServer);
             ScanApp app = ScanTestScene.App();
-            FakeSignInServer server = ScanTestScene.SignInServer;
-            server.Interval = 1;
+            FakePortal portal = ScanTestScene.Portal;
             app.SetPhaseForTests("Recording");
             app.UnauthorizedForTests();
             yield return Until(() => app.SignInAtStopForTests, 2f, "the sign-in asked for at Stop");
@@ -832,7 +944,7 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             yield return Tap("Account");
             Assert.AreEqual("Account", app.Page, "the person's own choice opens the page while the scan records");
             yield return Until(() => app.Account.SignIn.State == DeviceSignInState.ShowingCode, 5f, "the code");
-            server.Approve();
+            portal.Approve();
             yield return Until(() => app.Account.SignIn.State == DeviceSignInState.SignedIn, 5f, "the approved sign-in");
             Assert.IsFalse(app.SignInAtStopForTests, "nothing is left to ask at Stop");
             yield return Tap(AccountPage.CancelName);

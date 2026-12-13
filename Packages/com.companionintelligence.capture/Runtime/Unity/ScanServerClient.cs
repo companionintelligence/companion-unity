@@ -15,6 +15,10 @@ namespace Companion.Capture
         public long Status;
         public string Error;
         public string Body;
+        /// The stamp of the token the request carried (ScanServerClient.StampOf; the empty token's when it carried none),
+        /// on the results of ScanServerClient's requests that may carry one; null on the others. Not the token: it can be
+        /// compared, never sent or shown (ScanServerClient.RefusedAnEarlierToken).
+        public int? TokenStamp;
         /// Nothing was sent (Refused): Error says why, and no server failed to answer.
         public bool Unsent;
 
@@ -110,7 +114,18 @@ namespace Companion.Capture
 
         /// A number that changes with the token the requests carry (a sign-in, a sign-out, another account), without
         /// keeping the token: ScanCapture holds the keyframes a sign-in refused until it changes.
-        internal int TokenStamp => (_bearerToken() ?? "").GetHashCode();
+        internal int TokenStamp => StampOf(_bearerToken());
+
+        /// The stamp of <paramref name="token"/> (null or empty: none), as TokenStamp and ApiResult.TokenStamp give it.
+        public static int StampOf(string token) => (token ?? "").GetHashCode();
+
+        /// <summary>
+        /// Whether the request <paramref name="refusal"/> reports was sent with another token than this client sends now:
+        /// one renewed or replaced since it was sent (a keyframe or an /infer sent before a renewal, and answered after it).
+        /// The next request carries the token kept now, so such a refusal says nothing of it. False when the request
+        /// carried the token sent now, and for a result that does not say which token it carried.
+        /// </summary>
+        public bool RefusedAnEarlierToken(ApiResult refusal) => refusal.TokenStamp.HasValue && refusal.TokenStamp.Value != TokenStamp;
 
         /// POST /sessions with an empty JSON body, as the web client sends it. Calls back with the new session id.
         public IEnumerator CreateSession(Action<ApiResult, string> done)
@@ -126,10 +141,10 @@ namespace Companion.Capture
                 request.downloadHandler = new DownloadHandlerBuffer();
                 request.SetRequestHeader("Content-Type", ScanServer.JsonContentType);
                 request.timeout = UploadPolicy.ControlTimeoutSeconds;
-                Authorize(request);
+                int stamp = Authorize(request);
                 yield return Send(request);
 
-                ApiResult result = Seen(ApiResult.From(request));
+                ApiResult result = Seen(ApiResult.From(request), stamp);
                 string sessionId = null;
                 if (result.Ok && !ScanServer.TryParseSessionId(result.Body, out sessionId))
                 {
@@ -168,11 +183,11 @@ namespace Companion.Capture
                 using (UnityWebRequest request = UnityWebRequest.Post(url, form))
                 {
                     request.timeout = UploadPolicy.UploadTimeoutSeconds;
-                    Authorize(request);
+                    int stamp = Authorize(request);
                     _inflight = request;
                     yield return Send(request);
                     _inflight = null;
-                    result = Seen(ApiResult.From(request));
+                    result = Seen(ApiResult.From(request), stamp);
                 }
 
                 if (result.Ok || generation != _cancelGeneration || !UploadPolicy.IsRetryable(result.Status)) break;
@@ -237,9 +252,9 @@ namespace Companion.Capture
                 request.downloadHandler = new DownloadHandlerBuffer();
                 request.SetRequestHeader("Content-Type", ScanServer.JsonContentType);
                 request.timeout = UploadPolicy.ControlTimeoutSeconds;
-                Authorize(request);
+                int stamp = Authorize(request);
                 yield return Send(request);
-                ApiResult result = Seen(ApiResult.From(request));
+                ApiResult result = Seen(ApiResult.From(request), stamp);
                 if (result.Ok && !ScanServer.IsFinalizedRecord(result.Body, sessionId))
                 {
                     result.Ok = false;
@@ -299,9 +314,9 @@ namespace Companion.Capture
             using (UnityWebRequest request = UnityWebRequest.Head(url))
             {
                 request.timeout = UploadPolicy.ControlTimeoutSeconds;
-                Authorize(request);
+                int stamp = Authorize(request);
                 yield return Send(request);
-                ApiResult result = Seen(ApiResult.From(request));
+                ApiResult result = Seen(ApiResult.From(request), stamp);
                 string type = request.GetResponseHeader("Content-Type") ?? "";
                 if (result.Ok && type.StartsWith(ScanServer.GlbType, StringComparison.OrdinalIgnoreCase)) done(true);
                 else done(result.Status == 404 ? false : (bool?)null);
@@ -349,7 +364,7 @@ namespace Companion.Capture
                 {
                     request.timeout = ScanUploadTimeoutSeconds;
                     request.SetRequestHeader(ScanServer.UploadKeyHeader, key);
-                    Authorize(request);
+                    int stamp = Authorize(request);
                     _scanUpload = request;
                     UnityWebRequestAsyncOperation sending = Send(request);
                     // Let go when the request ends, as RequestsInFlight is, whatever becomes of this coroutine.
@@ -359,7 +374,7 @@ namespace Companion.Capture
                     };
                     yield return sending;
                     if (_scanUpload == request) _scanUpload = null; // before the request is disposed, whichever comes first
-                    result = Seen(ApiResult.From(request));
+                    result = Seen(ApiResult.From(request), stamp);
                 }
                 if (result.Ok || generation != _cancelGeneration || !UploadPolicy.IsRetryable(result.Status)) break;
                 noResponses = result.Status == 0 ? noResponses + 1 : 0;
@@ -400,9 +415,9 @@ namespace Companion.Capture
             {
                 request.downloadHandler = new DownloadHandlerBuffer();
                 request.timeout = UploadPolicy.DeleteTimeoutSeconds;
-                Authorize(request);
+                int stamp = Authorize(request);
                 yield return Send(request);
-                done(Seen(ApiResult.From(request)));
+                done(Seen(ApiResult.From(request), stamp));
             }
         }
 
@@ -433,9 +448,9 @@ namespace Companion.Capture
             using (UnityWebRequest request = UnityWebRequest.Post(url, form))
             {
                 request.timeout = timeoutSeconds;
-                Authorize(request);
+                int stamp = Authorize(request);
                 yield return Send(request);
-                done(Seen(ApiResult.From(request)));
+                done(Seen(ApiResult.From(request), stamp));
             }
         }
 
@@ -456,9 +471,9 @@ namespace Companion.Capture
             {
                 request.downloadHandler = new DownloadHandlerBuffer();
                 request.timeout = UploadPolicy.DeleteTimeoutSeconds;
-                Authorize(request);
+                int stamp = Authorize(request);
                 yield return Send(request);
-                done(Seen(ApiResult.From(request)));
+                done(Seen(ApiResult.From(request), stamp));
             }
         }
 
@@ -475,6 +490,19 @@ namespace Companion.Capture
             yield return Get(ScanServer.SessionPath(sessionId), done);
         }
 
+        /// GET /projects: the server's Places, as JSON text (ScanServer.TryParsePlaces reads them): where the app's scans go.
+        public IEnumerator ListPlaces(Action<ApiResult> done)
+        {
+            yield return Get(ScanServer.ProjectsPath, done);
+        }
+
+        /// GET /worlds/:slug/scans/:scanId/geo-pose: where a scan is on Earth, as JSON text (ScanServer.TryParseScanGeoPose
+        /// reads it). The scan is named by its id or its uploaded file name.
+        public IEnumerator GetScanGeoPose(string worldSlug, string scanId, Action<ApiResult> done)
+        {
+            yield return Get(ScanServer.ScanGeoPosePath(worldSlug, scanId), done);
+        }
+
         /// GET /sessions/:id/keyframes/kf-NNNNN.jpg: one keyframe's JPEG, in the result's bytes callback.
         public IEnumerator GetKeyframeImage(string sessionId, int index, Action<ApiResult, byte[]> done)
         {
@@ -486,9 +514,9 @@ namespace Companion.Capture
             using (UnityWebRequest request = UnityWebRequest.Get(url))
             {
                 request.timeout = UploadPolicy.ControlTimeoutSeconds;
-                Authorize(request);
+                int stamp = Authorize(request);
                 yield return Send(request);
-                ApiResult result = Seen(ApiResult.From(request));
+                ApiResult result = Seen(ApiResult.From(request), stamp);
                 result.Body = null;
                 done(result, result.Ok ? request.downloadHandler.data : null);
             }
@@ -542,9 +570,9 @@ namespace Companion.Capture
             using (UnityWebRequest request = UnityWebRequest.Get(url))
             {
                 request.timeout = UploadPolicy.ControlTimeoutSeconds;
-                Authorize(request);
+                int stamp = Authorize(request);
                 yield return Send(request);
-                done(Seen(ApiResult.From(request)));
+                done(Seen(ApiResult.From(request), stamp));
             }
         }
 
@@ -580,11 +608,13 @@ namespace Companion.Capture
             using (UnityWebRequest request = UnityWebRequest.Get(url))
             {
                 request.timeout = UploadPolicy.ControlTimeoutSeconds;
-                if (authorize) Authorize(request);
+                int? stamp = authorize ? Authorize(request) : (int?)null;
                 _inflight = request;
                 yield return Send(request);
                 if (_inflight == request) _inflight = null;
-                done(ApiResult.From(request));
+                ApiResult result = ApiResult.From(request);
+                result.TokenStamp = stamp;
+                done(result);
             }
         }
 
@@ -630,15 +660,19 @@ namespace Companion.Capture
             return sending;
         }
 
-        private void Authorize(UnityWebRequest request)
+        /// Puts the token on <paramref name="request"/> (none when there is none), and gives the stamp of the token it put.
+        private int Authorize(UnityWebRequest request)
         {
             string token = _bearerToken();
             if (!string.IsNullOrEmpty(token)) request.SetRequestHeader("Authorization", "Bearer " + token);
+            return StampOf(token);
         }
 
-        /// Reports a 401 before the request's own callback sees it.
-        private ApiResult Seen(ApiResult result)
+        /// Notes on <paramref name="result"/> which token its request carried (<paramref name="stamp"/>), and reports a 401
+        /// before the request's own callback sees it.
+        private ApiResult Seen(ApiResult result, int stamp)
         {
+            result.TokenStamp = stamp;
             if (result.Status == 401) Unauthorized?.Invoke(result);
             return result;
         }

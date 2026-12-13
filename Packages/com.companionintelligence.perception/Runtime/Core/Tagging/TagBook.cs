@@ -65,17 +65,28 @@ namespace Companion.Perception.Tagging
     /// </summary>
     public sealed class TaggedObject
     {
-        internal TaggedObject(string key, int order, ObjectOrigin origin)
+        internal TaggedObject(string key, int order, ObjectOrigin origin, string objectId)
         {
             Key = key;
             Order = order;
             Origin = origin;
+            ObjectId = objectId;
             Facts = new SourcedFacts();
             Rotation = Quat.Identity;
         }
 
         /// <summary>"track-7", "volume-&lt;id&gt;" or "user-&lt;id&gt;": stable for the session.</summary>
         public string Key { get; }
+
+        /// <summary>
+        /// The object's id in the scan's GLB and sidecar: the detection node's name, its <c>extras.objectId</c> and the
+        /// sidecar's <c>detections[].objectId</c> (ScanExport). Made when the tag book first lists the object (a random UUID
+        /// in the scanner, whose tag book is given the source) and kept for its life, so renaming it, deleting another
+        /// object or sending the scan again leaves it as it was, and the editor's edits, hides and Thing links keyed to it
+        /// still find it (TAM-4). Until 2026-12-05 the export named each object by its label and place ("sofa_001"), which a
+        /// rename or a delete changed. Null in a tag book made without ids: the export numbers the object as before.
+        /// </summary>
+        public string ObjectId { get; }
         /// <summary>The order objects were first seen in; the export numbers them in this order.</summary>
         public int Order { get; }
         public ObjectOrigin Origin { get; internal set; }
@@ -175,7 +186,24 @@ namespace Companion.Perception.Tagging
         private readonly Dictionary<string, TaggedObject> _byKey = new Dictionary<string, TaggedObject>(StringComparer.Ordinal);
         private readonly List<TaggedObject> _ordered = new List<TaggedObject>();
         private readonly List<TagEdit> _edits = new List<TagEdit>();
+        private readonly Func<string> _newObjectId;
         private int _nextOrder;
+
+        /// <summary>A tag book whose objects have no <see cref="TaggedObject.ObjectId"/>: the export numbers them by label and
+        /// place, as gltf.ts does.</summary>
+        public TagBook() : this(null)
+        {
+        }
+
+        /// <summary>
+        /// A tag book whose objects each take an <see cref="TaggedObject.ObjectId"/> from <paramref name="newObjectId"/> when
+        /// it first lists them: the scanner gives random UUIDs (DetectionPinner), tests ids they can name. This assembly
+        /// reads no random numbers itself, so the same input gives the same output; null gives no ids.
+        /// </summary>
+        public TagBook(Func<string> newObjectId)
+        {
+            _newObjectId = newObjectId;
+        }
 
         /// <summary>Every object, in the order first seen, deleted ones too.</summary>
         public IReadOnlyList<TaggedObject> All => _ordered;
@@ -682,7 +710,7 @@ namespace Companion.Perception.Tagging
 
         private TaggedObject Add(string key, ObjectOrigin origin)
         {
-            var item = new TaggedObject(key, _nextOrder++, origin);
+            var item = new TaggedObject(key, _nextOrder++, origin, _newObjectId?.Invoke());
             _byKey[key] = item;
             _ordered.Add(item);
             return item;

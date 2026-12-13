@@ -21,9 +21,14 @@ namespace Companion.Capture
     /// | `DELETE /scans/:filename` | none | removes the scan, its sidecar and the sessions only it names; `202` while a job still uses it, `404` once gone |
     /// | `GET /authenticate/status` | none | `{ enabled }`: whether sign-in is on (open) |
     /// | `GET /authenticate/whoami` | none | who the bearer token signs in, or `401` |
+    /// | `GET /projects` | none | the Places, most recently changed first: `[{ projectId, name, … }]` |
+    /// | `GET /worlds/:slug/scans/:scanId/geo-pose` | none | where a scan is on Earth: `{ pose, poseProblem, … }`, or `404` |
     ///
     /// Companion-Scan keeps these calls as data in tests/fixtures/scan-contract, which tools/sync-scan-contract.sh copies
-    /// to Tests/Fixtures~/scan-contract; Tests/Editor/ScanContractTests.cs builds each request here against it.
+    /// to Tests/Fixtures~/scan-contract; Tests/Editor/ScanContractTests.cs builds each request here against it. The last
+    /// two are not in the contract's fixtures yet (contract version 1): they are written to Companion-Scan's server/main.ts
+    /// (`GET /projects`, projectWorldSlug) and server/world/scan_geo_routes.ts, and tested in Tests/Editor/ScanPlaceTests.cs.
+    /// A scan's Place goes in its sidecar's `projectId`, which the contract has.
     ///
     /// A scan reaches the Spatial Editor as a GLB and its sidecar through `/upload-scan`; finalize then names that GLB
     /// (`glbFilename`) with the counts, as the web client's stream does.
@@ -113,6 +118,112 @@ namespace Companion.Capture
         /// behind the sign-in guard) and cheap, so the app reads it to show whether the server is reachable.
         /// </summary>
         public const string HealthPath = "/health";
+
+        /// `GET /projects`: the server's Places (Companion-Scan's Project records), the list the web scanner's Place picker
+        /// shows, most recently changed first. Behind the sign-in guard, as the session routes are.
+        public const string ProjectsPath = "/projects";
+
+        /// The world a scan with no Place goes to (server/main.ts: `default`).
+        public const string DefaultWorld = "default";
+
+        /// <summary>
+        /// The slug of the world the scans of Place <paramref name="projectId"/> go to: `project-` and its id, made safe as
+        /// the server makes it (projectWorldSlug in Companion-Scan server/main.ts, safeSlug in server/scan_id.ts: lower case,
+        /// every character but a-z, 0-9, _ and - made a -, runs of - made one, and a - at either end taken off). With no
+        /// Place, <see cref="DefaultWorld"/>. A Place the server no longer knows has its scans in the default world too.
+        /// </summary>
+        public static string WorldSlug(string projectId)
+        {
+            if (string.IsNullOrEmpty(projectId)) return DefaultWorld;
+            string raw = ("project-" + projectId).ToLowerInvariant();
+            var sb = new StringBuilder(raw.Length);
+            foreach (char c in raw)
+            {
+                char kept = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-' ? c : '-';
+                if (kept == '-' && sb.Length > 0 && sb[sb.Length - 1] == '-') continue;
+                sb.Append(kept);
+            }
+            string slug = sb.ToString().Trim('-');
+            return slug.Length > 0 ? slug : DefaultWorld;
+        }
+
+        /// <summary>
+        /// `GET /worlds/:slug/scans/:scanId/geo-pose`: where a scan of world <paramref name="worldSlug"/> is on Earth
+        /// (Companion-Scan's server/world/scan_geo_routes.ts, which the map editor reads too). The scan is named by its id or
+        /// by its file name, the `/upload-scan` reply's `filename`.
+        /// </summary>
+        public static string ScanGeoPosePath(string worldSlug, string scanId)
+        {
+            if (string.IsNullOrEmpty(worldSlug)) throw new ArgumentException("a world is required", nameof(worldSlug));
+            if (string.IsNullOrEmpty(scanId)) throw new ArgumentException("a scan is required", nameof(scanId));
+            return "/worlds/" + Uri.EscapeDataString(worldSlug) + "/scans/" + Uri.EscapeDataString(scanId) + "/geo-pose";
+        }
+
+        /// The Spatial Editor's page for a world, where a scan is put on the map (server/main.ts: `/editor?world=<slug>`).
+        public static string EditorPath(string worldSlug)
+        {
+            return "/editor?world=" + Uri.EscapeDataString(string.IsNullOrEmpty(worldSlug) ? DefaultWorld : worldSlug);
+        }
+
+        /// <summary>
+        /// The Places of a `GET /projects` reply, in its order; false when the reply is not a list. An entry without a
+        /// `projectId`, or with one listed before, is passed over; one without a name is named by its id.
+        /// </summary>
+        public static bool TryParsePlaces(string replyJson, out List<ScanPlace> places)
+        {
+            places = null;
+            if (!JsonText.TryParse(replyJson, out object parsed, out _) || !(parsed is List<object> list)) return false;
+            places = new List<ScanPlace>(list.Count);
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (object entry in list)
+            {
+                if (!(entry is Dictionary<string, object> project)) continue;
+                if (!project.TryGetValue("projectId", out object id) || !(id is string projectId) || projectId.Length == 0 || !seen.Add(projectId)) continue;
+                project.TryGetValue("name", out object name);
+                places.Add(new ScanPlace(projectId, name as string));
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// Where a `GET /worlds/:slug/scans/:scanId/geo-pose` reply puts the scan: its `pose` (latitude and longitude, the
+        /// true heading or none, the accuracy, what it is read from, and whether the Place's georeference registers it), or
+        /// no pose, with the reply's `poseProblem.message`. False when the reply is not the route's (neither), or its position
+        /// is not one on Earth. A heading is given from 0 to under 360.
+        /// </summary>
+        public static bool TryParseScanGeoPose(string replyJson, out ScanGeoPose pose)
+        {
+            pose = null;
+            if (!JsonText.TryParse(replyJson, out object parsed, out _) || !(parsed is Dictionary<string, object> reply)) return false;
+            reply.TryGetValue("pose", out object poseValue);
+            if (poseValue is Dictionary<string, object> at)
+            {
+                if (!(Finite(at, "lat") is double lat) || !(Finite(at, "lng") is double lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180)
+                {
+                    return false;
+                }
+                double? heading = Finite(at, "headingDeg");
+                if (heading.HasValue) heading = ((heading.Value % 360.0) + 360.0) % 360.0;
+                double? accuracy = Finite(at, "accuracyM");
+                if (accuracy.HasValue && accuracy.Value < 0) accuracy = null;
+                at.TryGetValue("source", out object source);
+                bool registered = at.TryGetValue("registered", out object r) && r is bool yes && yes;
+                pose = ScanGeoPose.At(lat, lng, heading, accuracy, source as string, registered);
+                return true;
+            }
+            if (poseValue != null) return false;
+            if (!reply.TryGetValue("poseProblem", out object problemValue) || !(problemValue is Dictionary<string, object> problem)) return false;
+            problem.TryGetValue("message", out object message);
+            pose = ScanGeoPose.NotPlaced(message as string);
+            return true;
+        }
+
+        /// A finite number at <paramref name="key"/>, or null.
+        private static double? Finite(Dictionary<string, object> value, string key)
+        {
+            if (!value.TryGetValue(key, out object v) || !(v is double d) || double.IsNaN(d) || double.IsInfinity(d)) return null;
+            return d;
+        }
 
         /// The path that deletes one uploaded scan (`DELETE /scans/:filename`).
         public static string ScanPath(string filename)

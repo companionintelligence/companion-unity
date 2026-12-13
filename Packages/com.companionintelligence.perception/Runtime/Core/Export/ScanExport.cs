@@ -18,6 +18,13 @@ namespace Companion.Perception.Export
     /// </summary>
     public sealed class ExportObject
     {
+        /// <summary>
+        /// The object's stable id (<see cref="TaggedObject.ObjectId"/>, a UUID), which names its detection node and is its
+        /// <c>objectId</c> in the node's extras and the sidecar. Null, or not usable as one
+        /// (<see cref="ScanExport.IsUsableObjectId"/>): the export numbers the object by label and place instead, as
+        /// gltf.ts does (<see cref="ScanExport.ObjectId(string, int)"/>).
+        /// </summary>
+        public string ObjectId { get; set; }
         public string Label { get; set; } = string.Empty;
         public double Confidence { get; set; }
         public string Description { get; set; } = string.Empty;
@@ -77,6 +84,7 @@ namespace Companion.Perception.Export
         {
             var result = new ExportObject
             {
+                ObjectId = item.ObjectId,
                 Label = item.Label ?? string.Empty,
                 Confidence = item.Confidence,
                 Description = item.Description ?? string.Empty,
@@ -111,6 +119,11 @@ namespace Companion.Perception.Export
         public string ExportedAt { get; set; }
         /// <summary>The file's stem ("quest-scan-2026-11-28T10-15-30").</summary>
         public string ScanName { get; set; }
+        /// <summary>
+        /// The Place the scan is for, a <c>projectId</c> from the Scan server's <c>GET /projects</c> (G20): the sidecar and the
+        /// scene name it, and the server files the scan in that Place's world. Null or empty: no Place (the contract's null).
+        /// </summary>
+        public string ProjectId { get; set; }
         public IReadOnlyList<ExportObject> Objects { get; set; } = new ExportObject[0];
         public SceneGraph Scene { get; set; }
         /// <summary>The camera path in the scan frame.</summary>
@@ -217,10 +230,35 @@ namespace Companion.Perception.Export
             return safe.Length > 0 ? safe : "Object";
         }
 
-        /// <summary>The detection node's name and objectId: the safe label, "_" and its 1-based place among the boxes, three digits.</summary>
+        /// <summary>
+        /// The name and objectId of a detection node without a stable id (<see cref="ExportObject.ObjectId"/>), as gltf.ts
+        /// names every box: the safe label, "_" and its 1-based place among the boxes, three digits. A tag book's objects
+        /// have stable ids since 2026-12-05 (TAM-4); before, every Unity scan was numbered this way.
+        /// </summary>
         public static string ObjectId(string label, int index)
         {
             return SafeName(label) + "_" + index.ToString("D3", CultureInfo.InvariantCulture);
+        }
+
+        private static readonly Regex UsableId = new Regex("^[A-Za-z0-9_.-]{1,128}$");
+
+        /// <summary>
+        /// Whether an object's own id can name its node: 1 to 128 letters, digits, "_", "." or "-", as a UUID is. Nothing
+        /// that would need escaping in a URL, or split the editor's <c>scanId:name:lod</c> ids at a colon.
+        /// </summary>
+        public static bool IsUsableObjectId(string id) => id != null && UsableId.IsMatch(id);
+
+        /// <summary>
+        /// A box's node name and objectId: the object's own stable id, else (none, not usable, or one an earlier box of this
+        /// export took) its label and place (<see cref="ObjectId(string, int)"/>), made unique in the export.
+        /// </summary>
+        private static string NodeId(ExportObject o, int index, HashSet<string> taken)
+        {
+            if (IsUsableObjectId(o.ObjectId) && taken.Add(o.ObjectId)) return o.ObjectId;
+            string numbered = ObjectId(o.Label, index);
+            string id = numbered;
+            for (int n = 2; !taken.Add(id); n++) id = numbered + "_" + n.ToString(CultureInfo.InvariantCulture);
+            return id;
         }
 
         /// <summary>The broad semantic class gltf.ts infers from a label.</summary>
@@ -240,6 +278,12 @@ namespace Companion.Perception.Export
         public static string TagOf(string label)
         {
             return Spaces.Replace((label ?? string.Empty).ToLowerInvariant(), "_");
+        }
+
+        /// <summary>The scan's Place as the sidecar and the scene write it: the id, or null when there is none (<see cref="ScanExportInput.ProjectId"/>).</summary>
+        private static JToken ProjectIdJson(string projectId)
+        {
+            return string.IsNullOrEmpty(projectId) ? JValue.CreateNull() : (JToken)projectId;
         }
 
         public static ScanExportResult Build(ScanExportInput input)
@@ -293,8 +337,11 @@ namespace Companion.Perception.Export
                 glb.AddChild(roomGroup, node);
             }
 
-            // 2. The detections, numbered as the server numbers the sidecar's entries.
+            // 2. The detections, in the order the server lists the sidecar's entries, each node named by its object's stable id
+            // (one without falls back to gltf.ts's label and place). The node's name, its extras' objectId and the sidecar's
+            // objectId are the same, as the editor's ids (scanId:name:lod) and the server's Thing matching expect.
             var objectIds = new List<string>();
+            var takenIds = new HashSet<string>(StringComparer.Ordinal);
             var sidecarDetections = new JArray();
             if (boxes.Count > 0)
             {
@@ -307,7 +354,7 @@ namespace Companion.Perception.Export
                 for (int i = 0; i < boxes.Count; i++)
                 {
                     ExportObject o = boxes[i];
-                    string objectId = ObjectId(o.Label, i + 1);
+                    string objectId = NodeId(o, i + 1, takenIds);
                     objectIds.Add(objectId);
                     bounds.Add(o.WorldPos);
 
@@ -483,7 +530,7 @@ namespace Companion.Perception.Export
                 ["scanName"] = input.ScanName,
                 ["floorName"] = FloorName,
                 ["roomName"] = RoomName,
-                ["projectId"] = JValue.CreateNull(),
+                ["projectId"] = ProjectIdJson(input.ProjectId),
                 ["areaId"] = JValue.CreateNull(),
                 ["autoSaved"] = input.AutoSaved,
                 ["pointCount"] = 0,
@@ -509,7 +556,7 @@ namespace Companion.Perception.Export
                 ["capturedAt"] = capturedAt,
                 ["sessionId"] = sessionId != null ? (JToken)sessionId : JValue.CreateNull(),
                 ["scanName"] = input.ScanName,
-                ["projectId"] = JValue.CreateNull(),
+                ["projectId"] = ProjectIdJson(input.ProjectId),
                 ["areaId"] = JValue.CreateNull(),
                 ["floorId"] = JValue.CreateNull(),
                 ["roomId"] = JValue.CreateNull(),

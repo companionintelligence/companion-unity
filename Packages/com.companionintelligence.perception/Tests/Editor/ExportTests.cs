@@ -98,10 +98,26 @@ namespace Companion.Perception.Tests
 
         private static readonly Vec2[] Square = { new Vec2(-2, -1.5), new Vec2(2, -1.5), new Vec2(2, 1.5), new Vec2(-2, 1.5) };
 
-        /// A book with a vision sofa, a Space Setup table with a person's label, and a hand-placed tag; Unity's frame.
-        private static TagBook Book()
+        // The ids Book() gives its objects, in the order it lists them (the scanner's tag book makes random UUIDs).
+        private const string SofaId = "6f1c2a0e-3b4d-4e5f-8a9b-0c1d2e3f4a01";
+        private const string TableId = "6f1c2a0e-3b4d-4e5f-8a9b-0c1d2e3f4a02";
+        private const string TagId = "6f1c2a0e-3b4d-4e5f-8a9b-0c1d2e3f4a03";
+
+        /// A random UUID, as DetectionPinner's tag book makes one for each object (the engine-free runtime reads no random numbers).
+        private static string NewUuid() => Guid.NewGuid().ToString("D");
+
+        /// Hands out the given ids in turn, then random ones, as a tag book takes an id for each object it lists first.
+        private static Func<string> Ids(params string[] ids)
         {
-            var book = new TagBook();
+            var queue = new Queue<string>(ids);
+            return () => queue.Count > 0 ? queue.Dequeue() : NewUuid();
+        }
+
+        /// A book with a vision sofa, a Space Setup table with a person's label, and a hand-placed tag; Unity's frame. Their
+        /// ids are SofaId, TableId and TagId, or <paramref name="ids"/>'s.
+        private static TagBook Book(Func<string> ids = null)
+        {
+            var book = new TagBook(ids ?? Ids(SofaId, TableId, TagId));
             NormalizedBox.TryCreate(0.1, 0.2, 0.5, 0.6, out NormalizedBox box);
             book.ObserveTrack(1, "sofa", 0.85, new Vec3(1, 0.4, 2), new Vec3(0, 1, 0), new VisionSighting
             {
@@ -199,12 +215,12 @@ namespace Companion.Perception.Tests
         {
             ScanExportResult result = Export(Book(), Scene());
             JObject json = Read(result);
-            CollectionAssert.AreEqual(new[] { "sofa_001", "dining_table_002", "fire_extinguisher_003" }, ChildrenOf(json, "detections").Select(n => (string)n["name"]),
-                                      "the safe label and the 1-based place, as gltf.ts names them");
-            CollectionAssert.AreEqual(new[] { "sofa_001", "dining_table_002", "fire_extinguisher_003" }, result.ObjectIds);
+            CollectionAssert.AreEqual(new[] { SofaId, TableId, TagId }, ChildrenOf(json, "detections").Select(n => (string)n["name"]),
+                                      "each node named by its object's own id, in the book's order (TAM-4)");
+            CollectionAssert.AreEqual(new[] { SofaId, TableId, TagId }, result.ObjectIds);
 
-            JObject sofa = (JObject)Node(json, "sofa_001")["extras"];
-            Assert.AreEqual("sofa_001", (string)sofa["objectId"]);
+            JObject sofa = (JObject)Node(json, SofaId)["extras"];
+            Assert.AreEqual(SofaId, (string)sofa["objectId"], "the node's name and its objectId are one, as the editor's ids need");
             Assert.AreEqual("detection", (string)sofa["objectType"]);
             Assert.AreEqual("furniture", (string)sofa["class"]);
             Assert.AreEqual("sofa", (string)sofa["label"]);
@@ -228,7 +244,7 @@ namespace Companion.Perception.Tests
             Assert.IsFalse((bool)sofa["reviewedByUser"]);
             CollectionAssert.AreEqual(new[] { Session }, sofa["sourceScanIds"].Select(t => (string)t));
 
-            JObject table = (JObject)Node(json, "dining_table_002")["extras"];
+            JObject table = (JObject)Node(json, TableId)["extras"];
             Assert.AreEqual("scene", (string)table["origin"]);
             Assert.AreEqual("user", (string)table["labelSource"], "the person renamed it");
             Assert.IsTrue((bool)table["reviewedByUser"]);
@@ -244,7 +260,7 @@ namespace Companion.Perception.Tests
             Assert.AreEqual(-1.0, (double)table["worldPos"]["z"], 1e-9);
             Assert.IsNull(table["bbox"], "no image box for a scene object");
 
-            JObject tag = (JObject)Node(json, "fire_extinguisher_003")["extras"];
+            JObject tag = (JObject)Node(json, TagId)["extras"];
             Assert.AreEqual("user", (string)tag["origin"]);
             Assert.AreEqual("manual", (string)tag["placement"]);
             Assert.IsNull(tag["obb"]);
@@ -255,7 +271,8 @@ namespace Companion.Perception.Tests
         }
 
         // gltf.ts: measured = usableBox(obb) && isMeasuredBox(obb); dimensionsEstimated and placeholder are both !measured,
-        // dimensionsBasis is the usable box's basis or 'placeholder', and only a usable box is written as obb.
+        // dimensionsBasis is the usable box's basis or 'placeholder', and only a usable box is written as obb. These objects
+        // have no id of their own, so they are numbered as gltf.ts numbers its boxes.
         [Test]
         public void TheObbFlags_AreTheWebExportersExactly()
         {
@@ -304,7 +321,7 @@ namespace Companion.Perception.Tests
         {
             JObject json = Read(Export(Book(), Scene()));
             Assert.IsTrue(GlbFile.TryRead(Export(Book(), Scene()).Glb, out GlbFile file, out _));
-            JObject table = Node(json, "dining_table_002");
+            JObject table = Node(json, TableId);
             CollectionAssert.AreEqual(new[] { -1.0, 0.375, -1.0 }, table["translation"].Select(t => Math.Round((double)t, 6)), "the node sits at the box's centre");
             JObject primitive = (JObject)json["meshes"][(int)table["mesh"]]["primitives"][0];
             float[] p = file.Floats((int)primitive["attributes"]["POSITION"]);
@@ -412,7 +429,7 @@ namespace Companion.Perception.Tests
             Assert.IsFalse(sidecar.Properties().Any(p => p.Name.StartsWith("geo", StringComparison.Ordinal)), "no geo fields");
 
             JArray detections = (JArray)sidecar["detections"];
-            CollectionAssert.AreEqual(result.ObjectIds, detections.Select(d => (string)d["objectId"]), "the sidecar's order is the nodes' numbering");
+            CollectionAssert.AreEqual(result.ObjectIds, detections.Select(d => (string)d["objectId"]), "the sidecar names the nodes, in their order");
             JObject sofa = (JObject)detections[0];
             CollectionAssert.IsSubsetOf(new[] { "label", "confidence", "worldPos", "objectId", "description", "facts", "factSources", "aiLabel",
                                                 "labelSource", "origin", "placement", "obb", "worldRot", "captureIndex" },
@@ -436,13 +453,75 @@ namespace Companion.Perception.Tests
         }
 
         [Test]
-        public void ADeletedObject_IsLeftOut_AndTheNumbersCloseUp()
+        public void ADeletedObject_IsLeftOut_AndTheOthersKeepTheirIds()
         {
             TagBook book = Book();
             book.Delete("track-1", At);
             ScanExportResult result = Export(book, Scene());
-            CollectionAssert.AreEqual(new[] { "dining_table_001", "fire_extinguisher_002" }, result.ObjectIds);
+            CollectionAssert.AreEqual(new[] { TableId, TagId }, result.ObjectIds,
+                                      "until TAM-4 the others were numbered again, dining_table_001 and fire_extinguisher_002");
             Assert.AreEqual(2, result.DetectionCount);
+        }
+
+        // TAM-4: an object's id is its own, a UUID the tag book makes when it first lists the object, so renaming it,
+        // deleting an object before it and exporting again (a resave) leave the id as it was. Until 2026-12-05 the id was the
+        // label and the place ("sofa_001"), and the editor's edits, hides and Thing links keyed to it lost the object.
+        [Test]
+        public void AnObjectsId_IsAUuid_ThatARenameADeleteAndAResaveKeep()
+        {
+            TagBook book = Book(NewUuid);
+            ScanExportResult first = Export(book, Scene());
+            Assert.AreEqual(3, first.ObjectIds.Count);
+            foreach (string id in first.ObjectIds) Assert.IsTrue(Guid.TryParseExact(id, "D", out _), id + " is a UUID in its usual form");
+            CollectionAssert.AllItemsAreUnique(first.ObjectIds);
+            string tag = book.All.Single(i => i.Key == "user-u1").ObjectId;
+            Assert.AreEqual(tag, first.ObjectIds[2], "the node is named by the tag book's id");
+
+            Assert.IsTrue(book.Rename("user-u1", "smoke detector", At));
+            Assert.IsTrue(book.Delete("track-1", At));
+            ScanExportResult second = Export(book, Scene());
+            CollectionAssert.AreEqual(new[] { first.ObjectIds[1], tag }, second.ObjectIds, "renamed, and with the sofa before it deleted, each keeps its id");
+            JObject node = (JObject)Node(Read(second), tag)["extras"];
+            Assert.AreEqual(tag, (string)node["objectId"]);
+            Assert.AreEqual("smoke detector", (string)node["label"], "the label is apart from the id");
+            JObject entry = (JObject)second.Sidecar["detections"].Single(d => (string)d["label"] == "smoke detector");
+            Assert.AreEqual(tag, (string)entry["objectId"], "and the sidecar names the same node");
+
+            Assert.IsNull(new TagBook().AddUser("u2", "lamp", new Vec3(0, 0.5, -1), null, 1764324001000, At).ObjectId,
+                          "a tag book made without an id source gives none, and the export numbers its objects as gltf.ts does");
+        }
+
+        // An object without a usable id of its own (none, one that would need escaping or holds a colon, or one an earlier
+        // box of the export took) is numbered by its label and place, as gltf.ts numbers every box; no two nodes share a name.
+        [Test]
+        public void AnObjectWithoutAUsableId_IsNumbered_AndNoTwoNodesShareAName()
+        {
+            const string own = "a1b2c3d4-0000-4000-8000-000000000001";
+            var objects = new List<ExportObject>
+            {
+                new ExportObject { ObjectId = own, Label = "chair", WorldPos = new Vec3(0, 0, 1) },
+                new ExportObject { ObjectId = "has space", Label = "chair", WorldPos = new Vec3(1, 0, 1) },
+                new ExportObject { ObjectId = own, Label = "lamp", WorldPos = new Vec3(2, 0, 1) },
+                new ExportObject { Label = "lamp", WorldPos = new Vec3(3, 0, 1) },
+                new ExportObject { ObjectId = "lamp_004", Label = "desk", WorldPos = new Vec3(4, 0, 1) },
+                new ExportObject { ObjectId = "scan:desk", Label = "desk", WorldPos = new Vec3(5, 0, 1) },
+            };
+            ScanExportResult result = ScanExport.Build(new ScanExportInput { SessionId = Session, CapturedAt = At, ScanName = "s", Objects = objects });
+            CollectionAssert.AreEqual(new[] { own, "chair_002", "lamp_003", "lamp_004", "desk_005", "desk_006" }, result.ObjectIds);
+            CollectionAssert.AreEqual(result.ObjectIds, ChildrenOf(Read(result), "detections").Select(n => (string)n["name"]));
+
+            // A number an object's own id already took gets a suffix rather than a second node of that name.
+            ScanExportResult taken = ScanExport.Build(new ScanExportInput
+            {
+                SessionId = Session, CapturedAt = At, ScanName = "s",
+                Objects = new[] { new ExportObject { ObjectId = "chair_002", Label = "sofa" }, new ExportObject { Label = "chair" } },
+            });
+            CollectionAssert.AreEqual(new[] { "chair_002", "chair_002_2" }, taken.ObjectIds);
+
+            Assert.IsTrue(ScanExport.IsUsableObjectId(NewUuid()));
+            Assert.IsFalse(ScanExport.IsUsableObjectId(null));
+            Assert.IsFalse(ScanExport.IsUsableObjectId(""));
+            Assert.IsFalse(ScanExport.IsUsableObjectId(new string('a', 129)), "at most 128 characters");
         }
 
         // The server's floor plan (buildScenePlan) draws every sceneGraph volume that no detection names, so a deleted
@@ -482,7 +561,7 @@ namespace Companion.Perception.Tests
         [Test]
         public void AfterAWithdrawal_TheNextScanCarriesNothingTheModelSaidOfAVolume()
         {
-            var book = new TagBook();
+            var book = new TagBook(NewUuid);
             NormalizedBox.TryCreate(0.1, 0.2, 0.5, 0.6, out NormalizedBox box);
             book.SetVolume("vol-s", "sofa", "COUCH", new OrientedBox(new Vec3(1, 0.4, 2), Quat.Identity, new Vec3(2, 0.8, 0.9)), 1764324000000);
             book.ObserveTrack(1, "sofa", 0.9, new Vec3(1, 0.6, 2), null, new VisionSighting
@@ -497,7 +576,8 @@ namespace Companion.Perception.Tests
                 Placement = "scene-plane",
             });
             Assert.IsTrue(book.Adopt(1, "vol-s"));
-            JObject withdrawn = (JObject)Export(book, Scene()).Sidecar["detections"].Single();
+            ScanExportResult before = Export(book, Scene());
+            JObject withdrawn = (JObject)before.Sidecar["detections"].Single();
             Assert.AreEqual("grey fabric sofa", (string)withdrawn["description"], "the withdrawn scan carried the model's words");
             Assert.AreEqual("vision", (string)withdrawn["factSources"]["massG"]);
 
@@ -512,7 +592,8 @@ namespace Companion.Perception.Tests
             Assert.IsNull(sofa["facts"]["massG"]);
             Assert.AreEqual(2000, (int)sofa["facts"]["lengthMm"], "the measured size is");
             CollectionAssert.AreEqual(new[] { "measured" }, ((JObject)sofa["factSources"]).Properties().Select(p => (string)p.Value).Distinct());
-            JObject node = (JObject)Node(Read(next), "sofa_001")["extras"];
+            Assert.AreEqual(before.ObjectIds.Single(), next.ObjectIds.Single(), "the Space Setup sofa keeps its id from scan to scan");
+            JObject node = (JObject)Node(Read(next), next.ObjectIds.Single())["extras"];
             Assert.IsNull(node["bbox"], "nor the withdrawn frame's box");
             Assert.IsNull(node["captureIndex"]);
             Assert.IsNull(node["aiLabel"]);
@@ -551,7 +632,7 @@ namespace Companion.Perception.Tests
             Assert.IsTrue(book.SetField("track-1", "Fragile", FieldType.Boolean, false, At));
 
             ScanExportResult result = Export(book, Scene());
-            JObject node = (JObject)Node(Read(result), "sofa_001")["extras"];
+            JObject node = (JObject)Node(Read(result), SofaId)["extras"];
             JObject entry = (JObject)result.Sidecar["detections"].Single(d => (string)d["label"] == "sofa");
 
             foreach (JObject extras in new[] { node, entry })

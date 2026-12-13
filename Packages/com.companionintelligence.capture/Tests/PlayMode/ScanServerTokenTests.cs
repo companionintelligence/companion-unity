@@ -123,6 +123,40 @@ namespace Companion.Capture.Tests.PlayMode
             Assert.AreEqual(1, _unauthorized);
         }
 
+        /// A 401 that comes back after the token was renewed (a keyframe or an /infer sent before the renewal) is no refusal
+        /// of the renewed token: each result says which token its request carried, by its stamp, so the app can tell
+        /// (ScanApp.OnScanServerUnauthorized). The stamp is not the token.
+        [UnityTest]
+        public IEnumerator ARefusal_SaysWhichTokenItsRequestCarried_SoOneOfAnEarlierTokenIsToldApart()
+        {
+            _server.RequiredToken = "session-token-for-tests-2";
+            _token = "session-token-for-tests-1";
+            ScanServerClient client = Client();
+            ApiResult reported = default;
+            client.Unauthorized += r => reported = r;
+            ApiResult refused = default;
+            yield return client.CreateSession((r, _) => refused = r);
+            Assert.AreEqual(401, refused.Status, refused.Describe());
+            Assert.AreEqual(ScanServerClient.StampOf("session-token-for-tests-1"), reported.TokenStamp, "the report names the token the request carried");
+            Assert.AreEqual(reported.TokenStamp, refused.TokenStamp, "and so does the request's own result");
+            Assert.IsFalse(client.RefusedAnEarlierToken(reported), "the token sent now was refused");
+
+            _token = "session-token-for-tests-2"; // renewed while the refusal was on its way
+            Assert.IsTrue(client.RefusedAnEarlierToken(reported), "a refusal of the token before: the next request carries the new one");
+            ApiResult next = default;
+            yield return client.CreateSession((r, _) => next = r);
+            Assert.IsTrue(next.Ok, next.Describe());
+            Assert.AreEqual(ScanServerClient.StampOf("session-token-for-tests-2"), next.TokenStamp);
+            Assert.IsFalse(client.RefusedAnEarlierToken(ApiResult.Refused("no request")), "a result that names no token is no earlier token's");
+
+            // Signed out: a request with no token carries the empty token's stamp.
+            _token = null;
+            ApiResult none = default;
+            yield return client.CreateSession((r, _) => none = r);
+            Assert.AreEqual(ScanServerClient.StampOf(""), none.TokenStamp);
+            Assert.AreEqual(ScanServerClient.StampOf(null), none.TokenStamp, "null and empty are both no token");
+        }
+
         // ── An upload that gets no answer (UploadPolicy.ShouldCheckSignIn) ───────────────────────────────────────────
 
         private int Count(string route)

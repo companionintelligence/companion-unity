@@ -153,7 +153,8 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             ScanApp app = ScanTestScene.App();
             app.Capture.placeholderFrames = false;
             app.ShowForTests("Main");
-            yield return null;
+            // Showing a page this way does not check it against the device: the panel's next refresh does, within half a second.
+            yield return new WaitForSecondsRealtime(0.6f);
             Assert.IsNull(ScanTestScene.FindButton("Detect"), "this headset has no Detect");
 
             string signingIn = app.HelpTextForTests(0);

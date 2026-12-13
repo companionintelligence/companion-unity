@@ -248,6 +248,9 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             wall.transform.SetPositionAndRotation(point, Quaternion.LookRotation(CompanionRig.Instance.Camera.transform.forward));
             wall.transform.localScale = new Vector3(6f, 6f, 0.001f);
             wall.GetComponent<Renderer>().enabled = false;
+            // Physics takes a moved collider at its next step, which a few quick frames may not reach: without this the wall
+            // is still a one-metre cube at the origin, around the controller, and the ray goes through to the floor.
+            Physics.SyncTransforms();
             _made.Add(wall);
         }
 

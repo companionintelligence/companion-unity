@@ -119,7 +119,7 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             app.Capture.FinalizeFailedForTests(true);
             Assert.AreEqual("NOT FINALIZED", app.Status.Badge, "the model is there, but the session does not name it");
             Assert.AreEqual(StatusTone.Bad, app.Status.BadgeTone);
-            StringAssert.Contains("but the session was not finalized", app.Status.Value(ScanStatusView.Upload));
+            Assert.AreEqual("uploaded, but not finalized", app.Status.Value(ScanStatusView.Upload), "one short line; the message says why");
             app.Capture.FinalizeFailedForTests(false);
             Assert.AreEqual("SAVED", app.Status.Badge);
 

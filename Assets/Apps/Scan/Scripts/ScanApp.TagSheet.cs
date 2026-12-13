@@ -41,8 +41,10 @@ namespace Companion.Apps.Scan
         /// Where the device keeps what a person put on tags (TagFieldMemory), in the settings store (PlayerPrefs on a device).
         internal const string FieldMemoryKey = "Companion.Scan.TagFields";
 
-        /// The phone's tag pages, in dp: a sheet along the screen's lower edge. A screen too short for it gets the whole page.
-        internal const float PhoneSheetHeight = 500f;
+        /// The phone's tag pages, in dp: a sheet at most this high along the screen's lower edge. A screen too short for it gets
+        /// the whole page. Six of the sheet's rows fit above the buttons: a chair's own five and a field a person adds (500 dp
+        /// until the rows went from 44 to 48 dp, which left room for five).
+        internal const float PhoneSheetHeight = 524f;
 
         /// The most words a colour or material list keeps, the main one first (as the vision model gives them).
         private const int MaxWords = 4;

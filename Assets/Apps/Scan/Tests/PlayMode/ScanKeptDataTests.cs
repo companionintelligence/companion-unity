@@ -7,6 +7,7 @@ using Companion.Capture;
 using Companion.Capture.Tests.PlayMode;
 using Companion.Core.Devices;
 using Companion.Core.Settings;
+using Companion.Core.UI;
 using Companion.Core.XR;
 using Companion.Perception;
 using Companion.Perception.Scene;
@@ -31,6 +32,7 @@ namespace Companion.Apps.Scan.Tests.PlayMode
         private MockScanServer _server;
         private string _root;
         private string _queueBefore;
+        private ScreenTestSurface _surface;
 
         public override void Setup()
         {
@@ -48,6 +50,9 @@ namespace Companion.Apps.Scan.Tests.PlayMode
         public override void TearDown()
         {
             ScanTestScene.Unload();
+            WorldUi.ScreenForTests = null;
+            _surface?.Release();
+            _surface = null;
             ScanCapture.WaitingRetrySecondsForTests = null;
             ScanCapture.SleepTimeoutForTests = null;
             ScanCapture.QueueFolderForTests = _queueBefore;
@@ -888,6 +893,81 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             Assert.IsNull(ScanCapture.Pending.Find(session), "given up before the panel was there");
             StringAssert.StartsWith("the changes to a scan from last time (session " + session + ") could not be sent (", app.Dock.MessageText);
             Assert.IsTrue(app.Dock.MessageShown);
+        }
+
+        [UnityTest]
+        public IEnumerator WhatAChangeOfServerGivesUp_IsSaid_WhereTheChangeIsMade(
+            [Values(CompanionDevice.AndroidPhone, CompanionDevice.Quest3)] CompanionDevice device)
+        {
+            // The app's own notice, "the Scan server is set", was shown in its place everywhere.
+            if (device == CompanionDevice.AndroidPhone) // a phone's own screen, held sideways: its Settings page is short
+            {
+                WorldUi.ScreenForTests = _surface = new ScreenTestSurface(ScreenTestSurface.PhoneLongSide, ScreenTestSurface.PhoneShortSide,
+                                                                          ScreenTestSurface.PhonePixelsPerDp, default);
+            }
+            yield return ScanTestScene.Load(device, ScanTestScene.TestServer);
+            yield return ScanTestScene.WaitForButton("Start");
+            ScanApp app = ScanTestScene.App();
+            const string session = "sess-test-old";
+            // For the server the person is about to leave, and past the longest wait by then.
+            ScanCapture.Pending.Put(new PendingFinalize
+            {
+                SessionId = session, Server = app.Capture.ServerAddress, Stage = PendingStage.Finalizing,
+                SavedAtUtc = DateTime.UtcNow.AddDays(-PendingFinalizeStore.MaxUnansweredDays - 1),
+            });
+            app.ShowForTests("Settings");
+            app.KeyboardStandInForTests = true;
+            ScanTestScene.FindButton("EditServer").onClick.Invoke();
+            app.TypeForTests("https://other.example.org:5173");
+            yield return null;
+
+            Assert.IsNull(ScanCapture.Pending.Find(session));
+            string givenUp = "a scan from last time (session " + session + ") could not be finalized (waited too long, or failed too often); given up";
+            StringAssert.Contains(givenUp, app.Panel.Body.text);
+            StringAssert.Contains("the Scan server is set", app.Panel.Body.text);
+            ScanTestScene.AssertAllShown(app.Panel.Body);
+            ScanTestScene.FindButton("Back").onClick.Invoke();
+            yield return null;
+            string said = app.Dock != null ? app.Dock.MessageText : app.Status.Notice;
+            StringAssert.StartsWith(givenUp + "; the Scan server is set", said);
+            // A headset's main page holds it whole; a phone's dock shows its start, and its Status page the rest.
+            if (app.Dock == null) ScanTestScene.AssertAllShown(GameObject.Find("Notice").GetComponent<UnityEngine.UI.Text>());
+        }
+
+        [UnityTest]
+        public IEnumerator AGiveUp_LeavesWhyAnAddressIsRefused_OnAHandPanelsSettings()
+        {
+            // The give-up, above the notice, pushed it off the page.
+            yield return ScanTestScene.Load(CompanionDevice.Quest3, ScanTestScene.TestServer);
+            yield return ScanTestScene.WaitForButton("Start");
+            ScanApp app = ScanTestScene.App();
+            string session = "sess-" + Guid.NewGuid(); // as long as the Scan server's ids
+            const string left = "http://127.0.0.1:9/";
+            var queue = new KeyframeQueue(ScanCapture.QueueFolderForTests);
+            for (int index = 0; index < 12; index++)
+            {
+                Assert.IsTrue(queue.TryAdd(left, session, index, new byte[] { 0xFF, 0xD8, 0xFF, 0xD9 }, "{\"index\":" + index + "}", null,
+                                           out string why), why);
+            }
+            // For a server the app does not point at, and past the longest wait.
+            ScanCapture.Pending.Put(new PendingFinalize
+            {
+                SessionId = session, Server = left, Stage = PendingStage.Finalizing, QueuedFrames = 12,
+                SavedAtUtc = DateTime.UtcNow.AddDays(-PendingFinalizeStore.MaxUnansweredDays - 1),
+            });
+            app.Capture.RetryPendingNow();
+            yield return Until(() => ScanCapture.Pending.Find(session) == null, "the record to be given up");
+
+            app.ShowForTests("Settings");
+            app.KeyboardStandInForTests = true;
+            ScanTestScene.FindButton("EditServer").onClick.Invoke();
+            app.TypeForTests("http://example.org:5173");
+            yield return null;
+
+            StringAssert.Contains("uses plain http://", app.Panel.Body.text);
+            ScanTestScene.AssertAllShown(app.Panel.Body);
+            // Last on the page: were it still too long, it is the give-up that would be cut.
+            StringAssert.EndsWith("and the 12 keyframes it kept on this device are deleted", app.Panel.Body.text.TrimEnd());
         }
 
         [UnityTest]

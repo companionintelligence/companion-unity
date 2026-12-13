@@ -833,11 +833,12 @@ namespace Companion.Apps.Scan
                 bool page = mode != Mode.Main;
                 _panel.SetCardVisible(page);
                 _dock.SetVisible(!page);
-                // A short landscape screen: a long page's text gets a little smaller rather than lose its last lines.
-                _panel.Body.resizeTextForBestFit = true;
-                _panel.Body.resizeTextMaxSize = _panel.Body.fontSize;
-                _panel.Body.resizeTextMinSize = Mathf.Max(1, _panel.Body.fontSize - 3);
             }
+            // A short landscape screen, or a hand panel's Settings with much to say: a long page's text gets a little smaller
+            // rather than lose its last lines.
+            _panel.Body.resizeTextForBestFit = _dock != null || mode == Mode.Settings;
+            _panel.Body.resizeTextMaxSize = _panel.Body.fontSize;
+            _panel.Body.resizeTextMinSize = Mathf.Max(1, _panel.Body.fontSize - 3);
             _panel.SetTitleIcon(TitleIcon(mode));
             if (refresh) Refresh();
         }
@@ -2144,13 +2145,18 @@ namespace Companion.Apps.Scan
         }
 
         /// The latest message: the app's own notice, else the capture's; while Start waits for a permission's prompt, the
-        /// capture's wait, which says where the prompt may be, comes first. On a phone's 3DoF fallback the capture's first
+        /// capture's wait, which says where the prompt may be, comes first. What the capture has given up is said before the
+        /// notice too, which would hide it (ScanCapture.GivenUp). On a phone's 3DoF fallback the capture's first
         /// line names the AR path it would use, which is not running (the Status page said "ARCore's CPU image and camera
         /// pose through AR Foundation" with ARCore failed, phone emulator 2026-12-01): the fallback's line stands in for it.
         private string LatestMessage()
         {
             if (_capture.AwaitingPermission != null) return _capture.Status;
-            if (!string.IsNullOrEmpty(_notice)) return _notice;
+            if (!string.IsNullOrEmpty(_notice))
+            {
+                string givenUp = _capture.GivenUp;
+                return givenUp.Length == 0 ? _notice : givenUp + "; " + _notice;
+            }
             string fallback = TrackingFallbackLine();
             if (fallback != null && (string.IsNullOrEmpty(_capture.Status) || (_profile != null && _capture.Status == _profile.Summary))) return fallback;
             return _capture.Status;
@@ -2258,6 +2264,10 @@ namespace Companion.Apps.Scan
                 sb.AppendLine("Tagging: " + (EndpointCheck.IsUnavailableUrl(tagging) ? "needs a usable Scan server" : tagging + (_pinner.BackendUsable ? "" : " (not usable)")));
             }
             if (!string.IsNullOrEmpty(_notice)) sb.AppendLine(_notice);
+            // A change of server made on this page gives up what waited too long for the one it leaves. Last, so that it
+            // never pushes off the answer to what was just done here, such as why an address is refused.
+            string givenUp = _capture.GivenUp;
+            if (givenUp.Length > 0) sb.AppendLine(givenUp);
             SetLabel(_backend, "Tagging: " + (_pinner.backend == DetectionPinner.Backend.Infer ? "/infer (vision model)" : "/detect"));
             // The phone's Withdraw is on this page.
             _withdraw.interactable = _capture.CanWithdraw;

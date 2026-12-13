@@ -614,6 +614,47 @@ namespace Companion.Capture.Tests
             Assert.IsFalse(_store.SettleKeyframes("sess-9", false, 500, OwnFailure, T0, out last), "not pending");
         }
 
+        [Test]
+        public void NineFailuresOfItsKeyframes_KeepTheSession_AndTheTenthEndsIt()
+        {
+            PendingFinalize scan = Scan("sess-1", PendingStage.Finalizing, T0.AddDays(-(PendingFinalizeStore.MaxAgeDays + 1)));
+            scan.QueuedFrames = 2;
+            _store.Put(scan);
+            for (int i = 1; i < PendingFinalizeStore.MaxAttempts; i++)
+            {
+                Assert.IsTrue(_store.SettleKeyframes("sess-1", false, 500, OwnFailure, T0, out bool last), "failure " + i);
+                Assert.IsFalse(last, "failure " + i);
+                Assert.AreEqual(i, _store.Find("sess-1").Attempts);
+            }
+            Assert.IsTrue(_store.SettleKeyframes("sess-1", false, 500, OwnFailure, T0, out bool theLast));
+            Assert.IsTrue(theLast);
+            Assert.IsNull(_store.Find("sess-1"));
+        }
+
+        [Test]
+        public void SetQueued_SomeGoingUp_StartsTheTriesAgain()
+        {
+            PendingFinalize scan = Scan("sess-1", PendingStage.Finalizing);
+            scan.Attempts = PendingFinalizeStore.MaxAttempts - 1;
+            scan.QueuedFrames = 3;
+            _store.Put(scan);
+            _store.SetQueued("sess-1", Server, 2, T0.AddDays(1));
+            Assert.AreEqual(0, _store.Find("sess-1").Attempts);
+        }
+
+        [Test]
+        public void AModelGivenUp_LeavesNoUploadCutOff()
+        {
+            // A finalize after it said the model's upload was cut off, so it named none: the app had given the model up.
+            PendingFinalize cut = Scan("sess-1", PendingStage.Finishing, T0.AddDays(-(PendingFinalizeStore.MaxUnansweredDays + 1)));
+            cut.ModelFile = "quest-scan.glb";
+            _store.Put(cut);
+            var given = new List<PendingFinalize>();
+            Assert.IsEmpty(_store.Prune(T0, Elsewhere, given));
+            Assert.AreEqual(1, given.Count);
+            Assert.AreEqual(PendingStage.Finalizing, _store.Find("sess-1").Stage);
+        }
+
         [TestCase(0L, null)]
         [TestCase(200L, "<!doctype html><title>Sign in</title>")]
         [TestCase(401L, OwnFailure)]
@@ -690,7 +731,7 @@ namespace Companion.Capture.Tests
             int writes = _writes;
             Assert.IsFalse(_store.GiveUpAfterTry("sess-1", false, status, OwnFailure, T0));
             Assert.IsFalse(_store.GiveUpAfterTry("sess-1", true, 200, "{}", T0));
-            Assert.IsFalse(_store.GiveUpAfterTry("sess-9", false, 503, OwnFailure, T0), "not pending");
+            Assert.IsFalse(_store.GiveUpAfterTry("sess-9", false, 0, null, T0), "not pending");
             Assert.AreEqual(writes, _writes);
         }
 

@@ -152,9 +152,11 @@ nowhere: their own servers (Companion Memory, the LLM and speech) do not take it
 ## The panel on Quest 3
 
 The panel hovers above the left hand instead of floating in front, so it never stands in the way while the person walks
-the room. Since 2026-11-29 it sits 8 cm beyond the hand, away from the body (it was 2 cm towards the head: 10 cm farther
-out, as the owner asked), and is read from about 55 cm instead of 45; it grew with the distance, to 30 by 26 cm with
-9 mm text, so it looks as large as before. Core's `HandPanelAnchor` places it:
+the room. Since 2026-12-05 its lower edge sits 2 cm above the grip and its centre 3 cm beyond the hand, away from the
+body (`ScanApp.PanelLift` and `PanelOutward`, the values Scan for Quest uses), because the owner found it too high and
+asked for it closer to the hand. From 2026-11-29 it had core's own placement, 7 cm above the grip and 8 cm beyond the
+hand, which Compass and Avatar keep. It is still 30 by 26 cm with 9 mm text. The XREAL Aura has the same panel. Core's
+`HandPanelAnchor` places it:
 
 | Input | Does |
 | --- | --- |

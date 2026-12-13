@@ -62,9 +62,19 @@ namespace Companion.Apps.Scan
         internal const string AccountPurpose = "Scan sends this sign-in with every request to this Scan server: sessions, keyframes, " +
                                                "scans, the session list and deletes. A server that asks for sign-in refuses them without it.";
 
-        /// The hand panel, in millimetres: about 31 by 27 degrees at 55 cm, where it is read now that it sits 10 cm beyond
-        /// the hand (it was 260 by 215 at 45 cm: the same angular size, grown with the distance).
+        /// The hand panel, in millimetres: about 31 by 27 degrees at 55 cm, where it was read while it sat 8 cm beyond the hand
+        /// (before that it was 260 by 215 at 45 cm: the same angular size, grown with the distance). PanelOutward since
+        /// brought it nearer, and it kept this size.
         public static readonly Vector2 HandPanelSize = new Vector2(300f, 260f);
+
+        /// Metres between the grip and the hand panel's lower edge on headsets. Core's anchor puts it 7 cm up; the owner
+        /// found that "too high" and asked for it closer to the hand (2026-12-05), so Scan sets 2 cm, as Scan for Quest does.
+        public const float PanelLift = 0.02f;
+        /// Metres the hand panel's centre sits beyond the hand, away from the head. Core's default is 8 cm, from the
+        /// owner's 2026-11-29 "10 cm farther from my body"; on 2026-12-05 the owner chose 3 cm, as Scan for Quest uses, to
+        /// bring the panel closer to the hand. It now sits about 5 cm nearer the eyes, so it reads a little larger.
+        public const float PanelOutward = 0.03f;
+
         /// The desktop panel, in millimetres, read from about 80 cm. Phones had it too, until it was seen to cover most of
         /// the camera view (about 58 by 52 degrees at 80 cm; in portrait wider than the view): they dock to the screen now.
         public static readonly Vector2 WidePanelSize = new Vector2(900f, 780f);
@@ -527,7 +537,14 @@ namespace Companion.Apps.Scan
                                        handheld ? PanelStyle.Handheld : PanelStyle.Wide);
             _panel.transform.SetParent(transform, false);
             _panel.distance = _traits.IsHeadset ? 1.2f : 0.8f;
-            if (handheld) _anchor = HandPanelAnchor.Attach(_panel, _rig, PanelHand.Left, shown: true);
+            if (handheld)
+            {
+                _anchor = HandPanelAnchor.Attach(_panel, _rig, PanelHand.Left, shown: true);
+                // Scan's own placement, closer to the hand than core's default (see PanelLift and PanelOutward). The anchor
+                // reads both every frame, so the panel settles there within its follow time.
+                _anchor.lift = PanelLift;
+                _anchor.outward = PanelOutward;
+            }
             // Moving or hiding the hand panel is something else than the second press: an armed Withdraw is put back.
             if (_anchor != null) _anchor.Toggled += (hand, shown) =>
             {

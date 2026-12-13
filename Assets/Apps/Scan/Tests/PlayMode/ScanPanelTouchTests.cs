@@ -228,18 +228,22 @@ namespace Companion.Apps.Scan.Tests.PlayMode
         }
 
         [UnityTest]
-        public IEnumerator ThePanel_SitsTenCentimetresFartherFromTheBody_ThanItDid()
+        public IEnumerator ThePanel_SitsCloserToTheHand_ThanFromNovember29()
         {
             ScanApp app = null;
             yield return LoadWithThePanelOnTheLeftController((a, _) => app = a);
             CompanionRig rig = CompanionRig.Instance;
             Vector3 head = rig.Head.position, grip = rig.LeftGrip.position;
             float height = app.Anchor.PanelHeight;
-            Pose before = HandPanelPlacement.AboveHand(grip, head, height, app.Anchor.lift, HandPanelPlacement.FormerOutward);
-            Pose now = HandPanelPlacement.AboveHand(grip, head, height, app.Anchor.lift, HandPanelPlacement.DefaultOutward);
+            Assert.AreEqual(ScanApp.PanelLift, app.Anchor.lift, "Scan sets its own lift on the anchor");
+            Assert.AreEqual(ScanApp.PanelOutward, app.Anchor.outward, "and its own outward");
+            // From 2026-11-29 to 2026-12-05 the panel sat at core's 7 cm lift and its "10 cm farther" outward.
+            Pose before = HandPanelPlacement.AboveHand(grip, head, height, 0.07f, HandPanelPlacement.DefaultOutward);
+            Pose now = HandPanelPlacement.AboveHand(grip, head, height, ScanApp.PanelLift, ScanApp.PanelOutward);
             Assert.Less(Vector3.Distance(now.position, app.Panel.transform.position), 0.005f, "the panel is where the new placement puts it");
             float Flat(Vector3 p) => new Vector2(p.x - head.x, p.z - head.z).magnitude;
-            Assert.AreEqual(0.10f, Flat(app.Panel.transform.position) - Flat(before.position), 0.005f, "10 cm farther out along the floor");
+            Assert.AreEqual(0.05f, before.position.y - app.Panel.transform.position.y, 0.005f, "5 cm lower");
+            Assert.AreEqual(0.05f, Flat(before.position) - Flat(app.Panel.transform.position), 0.005f, "5 cm nearer along the floor");
             TestContext.WriteLine("grip {0} m from the eyes: panel centre {1:0.000} m away before, {2:0.000} m now",
                                   Vector3.Distance(head, grip).ToString("0.000"), Vector3.Distance(head, before.position), Vector3.Distance(head, app.Panel.transform.position));
         }

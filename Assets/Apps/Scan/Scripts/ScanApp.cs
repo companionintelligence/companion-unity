@@ -48,7 +48,7 @@ namespace Companion.Apps.Scan
         public ServiceEndpoints endpoints;
         [Tooltip("In the Editor, send generated frames: the Editor has no AR camera.")]
         public bool placeholderFramesInEditor = true;
-        [Tooltip("Draw the planes the XR runtime finds (never on see-through glasses, where they would cover the room).")]
+        [Tooltip("Draw the planes the XR runtime finds: a faint fill, and on see-through glasses small dots, where a fill would cover the room.")]
         public bool showPlanes = true;
         [Tooltip("Draw Space Setup's room mesh as a faint surface.")]
         public bool showRoomMesh;
@@ -399,7 +399,7 @@ namespace Companion.Apps.Scan
                 if (_planes == null)
                 {
                     _planes = origin.AddComponent<ARPlaneManager>();
-                    _planes.planePrefab = PlanePrefab(showPlanes && _traits.Display != DisplayKind.OpticalSeeThrough);
+                    _planes.planePrefab = PlanePrefab(PlaneLookFor(showPlanes, _traits.Display));
                 }
                 _raycasts = origin.GetComponent<ARRaycastManager>();
                 if (_raycasts == null) _raycasts = origin.AddComponent<ARRaycastManager>();
@@ -2274,10 +2274,33 @@ namespace Companion.Apps.Scan
 
         // ── Scene templates ──────────────────────────────────────────────────────────────────────────────────────────
 
-        /// A plane prefab: the plane's mesh (for a collider, so detection rays can meet it) and, where wanted, a faint fill.
-        /// AR Foundation gives each plane the prefab's own active state, so the prefab stays active and is kept under an
+        /// How a plane the XR runtime found is drawn.
+        internal enum PlaneLook
+        {
+            /// Not drawn: the plane keeps its mesh and collider, so detection rays meet it, and has no renderer.
+            Hidden,
+            /// A faint fill (a phone's screen, a passthrough headset's view of the room).
+            Fill,
+            /// Small dots in a loose grid (see-through glasses, where a fill would cover the room).
+            Dots,
+        }
+
+        /// The look of the planes: none when they are off, small dots on see-through glasses, a faint fill elsewhere.
+        internal static PlaneLook PlaneLookFor(bool showPlanes, DisplayKind display)
+        {
+            if (!showPlanes) return PlaneLook.Hidden;
+            return display == DisplayKind.OpticalSeeThrough ? PlaneLook.Dots : PlaneLook.Fill;
+        }
+
+        /// A plane prefab: the plane's mesh (for a collider, so detection rays can meet it) and, where wanted, a faint fill or
+        /// dots. AR Foundation gives each plane the prefab's own active state, so the prefab stays active and is kept under an
         /// inactive holder instead, where its components do not run.
-        private static GameObject PlanePrefab(bool visible)
+        ///
+        /// A plane that is not drawn has no MeshRenderer at all. AR Foundation's ARPlaneMeshVisualizer switches a plane's
+        /// MeshRenderer on while the plane is tracked, whatever the prefab said, and a renderer with no material draws in
+        /// Unity's error pink: on the Aura every wall, floor and table top was drawn pink that way. So a renderer is added only
+        /// with its material, and a look whose material is not there (its shader is missing or unsupported) is not drawn.
+        internal static GameObject PlanePrefab(PlaneLook look)
         {
             GameObject holder = TemplateHolder();
             var prefab = new GameObject("Scan Plane");
@@ -2286,17 +2309,29 @@ namespace Companion.Apps.Scan
             prefab.AddComponent<MeshFilter>();
             prefab.AddComponent<MeshCollider>();
             prefab.AddComponent<ARPlaneMeshVisualizer>();
-            var renderer = prefab.AddComponent<MeshRenderer>();
-            Shader shader = visible ? Shader.Find("Sprites/Default") : null;
-            if (shader != null)
-            {
-                renderer.sharedMaterial = new Material(shader) { name = "Scan Plane", color = new Color(0.56f, 0.94f, 0.83f, 0.18f) };
-            }
-            else
-            {
-                renderer.enabled = false;
-            }
+            Material material = look == PlaneLook.Dots ? SurfaceDots.CreateMaterial()
+                              : look == PlaneLook.Fill ? FaintFill("Scan Plane", 0.18f)
+                              : null;
+            if (material != null) AddSurfaceRenderer(prefab, material);
             return prefab;
+        }
+
+        /// A faint mint fill, drawn by the sprite shader; null where that shader is not there.
+        private static Material FaintFill(string name, float alpha)
+        {
+            Shader shader = Shader.Find("Sprites/Default");
+            return shader != null ? new Material(shader) { name = name, color = new Color(0.56f, 0.94f, 0.83f, alpha) } : null;
+        }
+
+        /// A renderer for a plane or a mesh part, with its material and none of the lighting work a flat unlit surface skips.
+        private static void AddSurfaceRenderer(GameObject surface, Material material)
+        {
+            var renderer = surface.AddComponent<MeshRenderer>();
+            renderer.sharedMaterial = material;
+            renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            renderer.receiveShadows = false;
+            renderer.lightProbeUsage = UnityEngine.Rendering.LightProbeUsage.Off;
+            renderer.reflectionProbeUsage = UnityEngine.Rendering.ReflectionProbeUsage.Off;
         }
 
         /// The room mesh's manager, a child of the XR Origin as AR Foundation requires, built inactive so it starts
@@ -2331,7 +2366,7 @@ namespace Companion.Apps.Scan
             Debug.Log(recording ? "[scan] building the room mesh: a scan records" : "[scan] no longer building the room mesh: the scan stopped");
         }
 
-        private static MeshFilter MeshPrefab(bool visible)
+        internal static MeshFilter MeshPrefab(bool visible)
         {
             GameObject holder = TemplateHolder();
             var prefab = new GameObject("Room Mesh Part");
@@ -2339,16 +2374,9 @@ namespace Companion.Apps.Scan
             var filter = prefab.AddComponent<MeshFilter>();
             prefab.AddComponent<MeshCollider>();
             prefab.AddComponent<SceneMeshSurface>();
-            var renderer = prefab.AddComponent<MeshRenderer>();
-            Shader shader = visible ? Shader.Find("Sprites/Default") : null;
-            if (shader != null)
-            {
-                renderer.sharedMaterial = new Material(shader) { name = "Room Mesh", color = new Color(0.56f, 0.94f, 0.83f, 0.08f) };
-            }
-            else
-            {
-                renderer.enabled = false;
-            }
+            // A renderer only with its material: with none it would draw in Unity's error pink.
+            Material material = visible ? FaintFill("Room Mesh", 0.08f) : null;
+            if (material != null) AddSurfaceRenderer(prefab, material);
             return filter;
         }
 
@@ -2359,8 +2387,26 @@ namespace Companion.Apps.Scan
             if (_templates != null) return _templates;
             _templates = new GameObject("Scan Templates");
             _templates.SetActive(false);
-            DontDestroyOnLoad(_templates);
+            // DontDestroyOnLoad is for a running app; a test in the Editor builds the templates without playing.
+            if (Application.isPlaying) DontDestroyOnLoad(_templates);
             return _templates;
+        }
+
+        /// Drops the templates and the materials their renderers use (made for them, and the dots material is not unloaded on
+        /// its own), for a test that built some.
+        internal static void DropTemplates()
+        {
+            if (_templates != null)
+            {
+                var materials = new HashSet<Material>();
+                foreach (Renderer renderer in _templates.GetComponentsInChildren<Renderer>(true))
+                {
+                    if (renderer.sharedMaterial != null) materials.Add(renderer.sharedMaterial);
+                }
+                DestroyImmediate(_templates);
+                foreach (Material material in materials) DestroyImmediate(material);
+            }
+            _templates = null;
         }
     }
 }

@@ -304,6 +304,17 @@ the URP asset for the build only): before this the URP mobile asset's 0.8 and no
 | iPhone | keyframes: ARKit's image with the camera pose and intrinsics, the battery and the temperature (iOS's thermal state); with LiDAR, ARKit's scene depth with each keyframe; the scan's GLB and sidecar, `ios-scan-<time>.glb` (objects with facts, ARKit's planes, the camera path, and with LiDAR ARKit's room mesh) | `extras.json` (frames, objects, planes, consent, edits), a copy of the GLB and sidecar | yes |
 | macOS | nothing: the session viewer | nothing | no |
 
+The planes the runtime finds are drawn lightly, so a person can see what the scan has found: a faint mint fill on a
+phone, a tablet, a Quest 3 and a PICO 4 Pro, and on an XREAL Aura small dots instead. The Aura's display adds light to
+the room, so a fill would cover the walls; its planes are a loose grid of round dots (`SurfaceDots`: one every 12 cm
+of the plane, about three pixels wide at any distance and round at any slant, fading out where neighbours would be
+less than six pixels apart on the screen, so a far wall is clear). The grid is the room's, not the plane's: a runtime
+moves a plane's centre as the plane grows, and the dots stay where they were. A plane keeps its mesh and collider
+whatever it looks like, and `showPlanes` on `ScanApp` turns the drawing off; a plane that is not drawn has no
+renderer, because AR Foundation switches a plane's renderer on while the plane is tracked and a renderer with no
+material draws in Unity's error pink (that was the Aura's walls before). `Tests/Editor/ScanPlaneLookTests.cs` and
+`SurfaceDotsRenderTests.cs` hold this.
+
 While Start waits for a system permission prompt, the badge says WAITING, Start says "Waiting…", and the message says
 what is waited for; on an XREAL Aura it adds that the prompt may be on the puck's own screen (the camera's prompt,
 asked for from the immersive view, was drawn there and not in the glasses, 2026-12-03). A prompt nobody answers within

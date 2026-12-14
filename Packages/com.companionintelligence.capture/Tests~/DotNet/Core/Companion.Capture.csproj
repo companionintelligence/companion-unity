@@ -3,6 +3,8 @@
   <PropertyGroup>
     <TargetFramework>netstandard2.1</TargetFramework>
     <AssemblyName>Companion.Capture</AssemblyName>
+    <!-- Tests/Editor exercises the Editor's placeholder source. This project is only for the standalone tests. -->
+    <DefineConstants>$(DefineConstants);UNITY_EDITOR</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../../Runtime/Core/**/*.cs" />

@@ -209,9 +209,10 @@ give no XR Operator.
    it switched off; switching it on changes tracked settings like the rest of this list, so never commit that. A player
    build leaves its entry out: Unity lists the feature in the Standalone OpenXR settings, which a macOS build reads, and
    the feature's script exists only in the Editor, so `SimulatorRoomPlayerExclusion` marks the entry
-   `HideFlags.DontSaveInBuild` while a build runs (in memory, no file changes). It has two options, both on and
-   serialized on the feature (Project Settings > XR Plug-in Management > OpenXR, the feature's settings icon): set the
-   status structure's type, and pad an empty plane boundary. It logs one `[sim-room]` line per Play, and
+   `HideFlags.DontSaveInBuild` while a build runs (in memory, no file changes; a Library whose cached player data
+   already holds the entry needs one step, see "Seen on macOS"). It has two options, both on and serialized on the
+   feature (Project Settings > XR Plug-in Management > OpenXR, the feature's settings icon): set the status
+   structure's type, and pad an empty plane boundary. It logs one `[sim-room]` line per Play, and
    `Companion.Build.XrSimulator.SimulatorRoomFeature.Report()` (through `script eval`) gives its counts.
 7. **Open the scene and play**, with the simulator's frontend started as in step 3 above (or one that is already
    running):
@@ -306,8 +307,13 @@ first controller call). Aim poses read before then are stale: a press aimed with
   and the app logs the same start-up lines. Without `SimulatorRoomPlayerExclusion` the player was 512 bytes larger and
   logged at every start `The referenced script (Unknown) on this Behaviour is missing!` and `A scripted object (probably
   Companion.Build.XrSimulator.SimulatorRoomFeature?) has a different serialization layout when loading`. With it the
-  player is 16 bytes larger. Builds from the Editor's Build Settings window were not tried; they run the same build
-  steps.
+  player is 16 bytes larger and the app's log is the same as `main`'s, in a fresh Library and in one that had built
+  `main` before. Builds from the Editor's Build Settings window were not tried; they run the same build steps.
+  - One case needs a step. Unity reuses a Library's cached player data when only Editor code changed, so a Library that
+    had already built a player from a commit that lists the feature but has no `SimulatorRoomPlayerExclusion` (an
+    earlier commit of this branch) keeps the entry: a build there was the same size as one without the exclusion and
+    logged the same lines. Deleting `Library/PlayerDataCache/OSXUniversal2`, the macOS cache, once with the Editor
+    closed gave the result above. Other platforms keep theirs in a sibling directory.
 - The mesh path logged `Failed setting triangles. Some indices are referencing out of bounds vertices. IndexCount:
   45138, VertexCount: 0` (twice in one Play). The mesh still ended with 10,309 vertices, as the Room row shows.
 - One OpenXR error per Play run: `Failed to suggest bindings for interaction profile

@@ -901,6 +901,7 @@ MonoBehaviour:
   - {fileID: 3061555317173926474}
   - {fileID: 1208081770053367284}
   - {fileID: -8171459981461569475}
+  - {fileID: 2795479364266822376}
   customLoaderName: 
   m_renderMode: 0
   m_latencyOptimization: 0
@@ -1733,6 +1734,30 @@ MonoBehaviour:
   targetOpenXRApiVersion: 
   required: 0
   customRuntimeLoaderName: 
+--- !u!114 &2795479364266822376
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 0fc9baf066cf4616ac2f7ebbc5083e44, type: 3}
+  m_Name: SimulatorRoomFeature Standalone
+  m_EditorClassIdentifier: Companion.Build.XrSimulator::Companion.Build.XrSimulator.SimulatorRoomFeature
+  m_enabled: 0
+  nameUi: 'Companion: Meta XR Simulator room (Editor only)'
+  version: 1.0.0
+  featureIdInternal: com.companionintelligence.openxr.feature.simulator-room
+  openxrExtensionStrings: 
+  company: Companion Intelligence
+  priority: 1000000
+  targetOpenXRApiVersion: 
+  required: 0
+  customRuntimeLoaderName: 
+  m_SetStatusType: 1
+  m_PadEmptyBoundaries: 1
 --- !u!114 &2989122029063355207
 MonoBehaviour:
   m_ObjectHideFlags: 0

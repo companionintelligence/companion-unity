@@ -114,6 +114,7 @@ namespace Companion.Apps.Compass
         private string _typedUrl;
         private string _typedKey;
         private float _nextStatus;
+        private float _refreshNoticeUntil;
         private float _nextLayout;
         private bool _isHeadset;
         private bool IsSteamFrame => _rig.Traits.Device == CompanionDevice.SteamFrame;
@@ -275,6 +276,9 @@ namespace Companion.Apps.Compass
 
         private void OnDestroy()
         {
+            if (_portal != null) _portal.Changed -= OnPortalChanged;
+            _viewer?.Clear();
+            _media?.Clear();
             foreach (XRInputSubsystem s in _inputSubsystems) s.trackingOriginUpdated -= OnRecentred;
             // The copy of the addresses the Portal's was resolved from (WithPublicPortal), never the asset itself.
             if (_portalEndpoints != null) Destroy(_portalEndpoints);
@@ -355,12 +359,10 @@ namespace Companion.Apps.Compass
         /// </summary>
         private void ApplyMemoryCredentials()
         {
-            string url = _memory.ServerUrl;
-            bool portal = _memory.UsesPortalSignIn;
-            string key = _memory.ApiKey;
+            int generation = _memory.Generation;
             if (_portal != null && _portal.Memory != null) _memory.UseBearer(_portal.Memory.Url, _portal.SignIn);
             else _memory.Configure(_typedUrl, _typedKey);
-            if (url != _memory.ServerUrl || portal != _memory.UsesPortalSignIn || key != _memory.ApiKey) MemoryChanged();
+            if (generation != _memory.Generation) MemoryChanged();
         }
 
         /// <summary>The sign-in or its Memory changed: the connection follows, and the page or Settings says so.</summary>
@@ -429,6 +431,9 @@ namespace Companion.Apps.Compass
             if (_session == null) return;
             _keyboard.Update();
             _portal?.Tick();
+            // The tall position panel and keypad occupy the guide's lower field of view.
+            _arrow.HiddenByPanel = _mode == Mode.Position && !_ui.Minimised;
+            _search.UpdateGuideHint();
             GeoPoint? here = _session.DevicePosition;
             if (here.HasValue && _feed.NeedsRefresh(here.Value)) _ = _feed.RefreshAsync(here.Value);
 
@@ -514,7 +519,11 @@ namespace Companion.Apps.Compass
         private void LayOutLabels()
         {
             GeoPoint? here = _session.DevicePosition;
-            if (!here.HasValue) return;
+            if (!here.HasValue)
+            {
+                foreach (string id in _labels.Keys.ToList()) RemoveLabel(id);
+                return;
+            }
             var options = new SelectionOptions
             {
                 MaxLabels = settings != null ? settings.maxLabels : 30,
@@ -549,11 +558,16 @@ namespace Companion.Apps.Compass
                 label.Selected = _selected != null && l.Place.Id == _selected.Id;
                 _labels[l.Place.Id] = label;
             }
-            foreach (string id in _labels.Keys.Where(id => !keep.Contains(id)).ToList())
-            {
-                Destroy(_labels[id].gameObject);
-                _labels.Remove(id);
-            }
+            foreach (string id in _labels.Keys.Where(id => !keep.Contains(id)).ToList()) RemoveLabel(id);
+        }
+
+        private void RemoveLabel(string id)
+        {
+            PlaceLabel label = _labels[id];
+            label.Clicked -= OnLabelClicked;
+            label.gameObject.SetActive(false);
+            Destroy(label.gameObject);
+            _labels.Remove(id);
         }
 
         /// <summary>The feed's places the filters let through.</summary>
@@ -642,6 +656,13 @@ namespace Companion.Apps.Compass
             _mode = Mode.Home;
             _ui.ReticleVisible = false;
             var screen = new CompassUi.Screen { Title = "Companion Compass", Body = HomeBody() };
+            if (_selected != null)
+                screen.Actions.Add(("Clear destination", () =>
+                {
+                    ClearSelection();
+                    _message = null;
+                    ShowHome();
+                }));
 
             if (IsSteamFrame)
                 screen.Actions.Add(("I face north", () => ConfirmAim(AimTarget.At(0, 20), "north")));
@@ -685,6 +706,11 @@ namespace Companion.Apps.Compass
             {
                 GeoPoint? here = _session.DevicePosition;
                 if (here.HasValue) _ = _feed.RefreshAsync(here.Value);
+                else
+                {
+                    _refreshNoticeUntil = Time.unscaledTime + 5f;
+                    _ui.SetBody(HomeBody());
+                }
             }));
             screen.Actions.Add(("Settings", () =>
             {
@@ -825,13 +851,30 @@ namespace Companion.Apps.Compass
         /// </summary>
         private void MemoryChanged()
         {
+            _trail?.Reset();
+            bool paired = _session.ForgetPairedPosition();
             EnsureTrailSource();
-            _history?.ForgetAnswers();
-            _feed?.ForgetMemories();
-            if (_session == null || _feed == null) return;
+            _history.ForgetAnswers();
+            _history.HideTrail();
+            _search.ForgetResults();
+            _filtersPages.ForgetKinds();
+            _viewer.Clear();
+            _media.Clear();
+            if (_selected != null) ClearSelection();
+            _message = null;
+            _aimPlace = null;
+            if (paired) _feed.ForgetPosition();
+            else _feed.ForgetMemories();
+            bool filtersChanged = _filters.ForgetMemory();
+
+            // Dismiss cards, photos and rows with closures over the old account. The credential
+            // pages refresh themselves so that a user can finish a sign-in or edit their settings.
+            if (_mode != Mode.Settings && _mode != Mode.Account) ShowHome();
+            _ui.SetStatus(StatusLine());
             GeoPoint? here = _session.DevicePosition;
-            // A refresh running now asked with the old address or key: once more after it.
-            if (here.HasValue && _memory.IsConfigured && settings != null && settings.memories) _ = _feed.RefreshAfterChangeAsync(here.Value);
+            // A change of filters already scheduled the refresh with the new credentials.
+            if (!filtersChanged && here.HasValue && _feed.Memory != null && _memory.IsConfigured)
+                _feed.RefreshAfterChangeAsync(here.Value).Forget();
         }
 
         /// <summary>The ground's height in the geo session's content frame (east-up-north): see <see cref="GroundModel"/>.</summary>
@@ -880,9 +923,10 @@ namespace Companion.Apps.Compass
         private string HomeBody()
         {
             string next = NextStep();
-            if (string.IsNullOrEmpty(_message)) return next ?? (IsSteamFrame
-                ? "Point at a label and press the trigger for details."
-                : "Tap a label to aim at it if the labels sit off their places.");
+            if (_refreshNoticeUntil > Time.unscaledTime && !_session.Estimate.HasPosition)
+                return "Set your position before refreshing places.\n" + next;
+            if (next == null && IsSteamFrame) next = "Point at a label and press the trigger for details.";
+            if (string.IsNullOrEmpty(_message)) return next ?? "Tap a label to aim at it if the labels sit off their places.";
             return next == null ? _message : _message + "\n" + next;
         }
 

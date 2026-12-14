@@ -32,6 +32,7 @@ namespace Companion.Geo.Unity
         private DateTime _lastEndUtc;
         private string _status = "not started";
         private bool _started;
+        private int _generation;
 
         public TrailLocationSource(MemoryConnection connection)
         {
@@ -47,18 +48,31 @@ namespace Companion.Geo.Unity
         public void Start()
         {
             _started = true;
-            _cancel = new CancellationTokenSource();
-            _nextPollUtc = DateTime.UtcNow;
+            Reset();
         }
 
         public void Stop()
         {
             _started = false;
+            Reset();
+        }
+
+        /// <summary>Drop pending and queued positions, even when the next account uses the same server.</summary>
+        public void Reset()
+        {
             _cancel?.Cancel();
+            _cancel = _started ? new CancellationTokenSource() : null;
+            _inFlight = null;
+            _generation = _connection?.Generation ?? -1;
+            _queue.Clear();
+            _lastEndUtc = default;
+            _nextPollUtc = DateTime.UtcNow;
+            _status = _started ? "waiting for a trail point" : "not started";
         }
 
         public bool TryDequeue(out LocationReading reading)
         {
+            if (_generation != (_connection?.Generation ?? -1)) Reset();
             if (_queue.Count > 0)
             {
                 reading = _queue.Dequeue();
@@ -77,6 +91,7 @@ namespace Companion.Geo.Unity
 
         public void Tick()
         {
+            if (_generation != (_connection?.Generation ?? -1)) Reset();
             if (!_started || _connection == null || !_connection.IsConfigured) return;
             if (_inFlight != null && !_inFlight.IsCompleted) return;
             DateTime now = DateTime.UtcNow;
@@ -87,7 +102,9 @@ namespace Companion.Geo.Unity
 
         private async Task PollAsync(DateTime now)
         {
-            var (found, point, endUtc, error) = await _connection.LatestPositionAsync(now - MaxAge, _cancel.Token);
+            CancellationToken cancel = _cancel.Token;
+            var (found, point, endUtc, error) = await _connection.LatestPositionAsync(now - MaxAge, cancel);
+            if (cancel.IsCancellationRequested || _generation != _connection.Generation) return;
             if (error != null)
             {
                 _status = error;

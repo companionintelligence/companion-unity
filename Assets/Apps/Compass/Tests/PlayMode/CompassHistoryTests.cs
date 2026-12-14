@@ -438,6 +438,207 @@ namespace Companion.Apps.Compass.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator MemoryDisconnect_ClearsTheSelectedSearchResultAndItsGuide()
+        {
+            yield return StartCompass();
+            yield return FaceNorth();
+            yield return Press("Search");
+            _app.TypedSearchForTests("palace");
+            yield return Until(() => ListButtons().Any(b => b.name.StartsWith("Photo at Palac", StringComparison.Ordinal)),
+                5f, "the fake Memory search result");
+            yield return Press(ListButtons().First(b => b.name.StartsWith("Photo at Palac", StringComparison.Ordinal)));
+            Assert.AreEqual(PlaceSource.Memory, _app.Selected.Source);
+            string id = _app.Selected.Id;
+            Assert.AreEqual(id, _app.Arrow.Target.Id);
+            yield return Press("Back");
+            yield return Press("Back");
+            yield return Press("Settings");
+            _app.TypedMemoryKeyForTests("");
+            yield return null;
+            yield return null;
+            Assert.IsFalse(_app.Memory.IsConfigured);
+            var stale = new List<string>();
+            if (_app.Selected != null) stale.Add("selection");
+            if (_app.Arrow.Target != null) stale.Add("guide");
+            if (_app.Feed.Places().Any(p => p.Id == id)) stale.Add("feed pin");
+            if (_app.Search.Results.Any(r => r.Place.Id == id)) stale.Add("search result");
+            Assert.IsEmpty(stale, "Memory disconnected but retained " + string.Join(", ", stale));
+        }
+
+        [UnityTest]
+        public IEnumerator DelayedFailedDays_StaysOnTheErrorUntilRefresh()
+        {
+            const string operation = "CompanionCompassActivityDays";
+            yield return StartCompass();
+            _server.Held.Add(operation);
+            _server.Failing.Add(operation);
+            yield return Press("History");
+            Assert.AreEqual(1, _server.Operations(operation).Count(), "one initial request");
+            // The fake captures its response before waiting. Keep the next request held,
+            // so a bug cannot run an unbounded retry loop, even on a very fast machine.
+            _server.Failing.Remove(operation);
+            _server.Release();
+            yield return Until(() => Body().Contains("did not answer") || _server.Operations(operation).Count() > 1,
+                5f, "a visible failure or a duplicate request");
+            for (int i = 0; i < 3; i++) yield return null;
+            int calls = _server.Operations(operation).Count();
+            string errorBody = Body();
+            _server.Held.Remove(operation);
+            _server.Release();
+            yield return null;
+            Assert.AreEqual(1, calls, "History requested days again before the user pressed Refresh");
+            StringAssert.Contains("did not answer", errorBody);
+            yield return Press("Refresh");
+            yield return Until(() => ListButtons().Count > 0, 5f, "the days after deliberate refresh");
+            Assert.AreEqual(2, _server.Operations(operation).Count());
+        }
+
+        [UnityTest]
+        public IEnumerator DelayedKindsRefusal_WaitsForRefresh_AndSwitchingKeysDropsTheKinds()
+        {
+            const string kinds = "CompanionCompassEventTypes";
+            yield return StartCompass();
+            yield return Press("Filters");
+            _server.AcceptedKey = "different";
+            _server.Held.Add(kinds);
+            yield return Press("Kinds of memory");
+            _server.Release();
+            yield return Until(() => Body().Contains("refused the key") || _server.Operations(kinds).Count > 1,
+                5f, "the refusal of the old key");
+            for (int i = 0; i < 3; i++) yield return null;
+            Assert.AreEqual(1, _server.Operations(kinds).Count);
+            _server.AcceptedKey = FakeMemoryServer.Key;
+            _server.Held.Clear();
+            yield return Press("Refresh");
+            Assert.AreEqual(2, _server.Operations(kinds).Count);
+            yield return Press("photo");
+            Assert.IsNotNull(_app.Filters.EventTypes);
+            _app.TypedMemoryKeyForTests("different");
+            yield return null;
+            Assert.IsNull(_app.Filters.EventTypes);
+            Assert.IsNull(_settings.GetString(CompassFilters.EventTypesKey));
+            yield return Press("Filters");
+            yield return Press("Kinds of memory");
+            Assert.AreEqual(3, _server.Operations(kinds).Count);
+            Assert.IsEmpty(ListButtons());
+            StringAssert.Contains("refused the key", Body());
+        }
+
+        [UnityTest]
+        public IEnumerator ASecondKeyAtTheSameAddress_CannotReceiveOldHistoryOrAnIdenticalSearch()
+        {
+            yield return StartCompass();
+            _server.Held.Add("CompanionCompassActivityDays");
+            _server.Held.Add("CompanionCompassSearch");
+            yield return Press("History");
+            yield return Press("Back");
+            yield return Press("Search");
+            _app.TypedSearchForTests("palace");
+            Assert.AreEqual(1, _server.Operations("CompanionCompassSearch").Count);
+            _app.TypedMemoryKeyForTests("different");
+            yield return null;
+            Assert.IsNull(_app.Search.Query);
+            _server.Held.Clear();
+            yield return Press("Search");
+            _app.TypedSearchForTests("palace");
+            yield return Until(() => Body().Contains("refused the key"), 5f, "the second key's response");
+            _server.Release();
+            for (int i = 0; i < 4; i++) yield return null;
+            Assert.IsNull(_app.History.Days);
+            Assert.IsEmpty(_app.Search.Results);
+            StringAssert.Contains("refused the key", Body());
+        }
+
+        [UnityTest]
+        public IEnumerator ReplacingATrail_ClearsOldPinsAndGeometry_AndIgnoresLateEvents()
+        {
+            const string events = "CompanionCompassEvents";
+            yield return StartCompass();
+            yield return Press("History");
+            yield return Press("Trail");
+            yield return Press("Last 30 days");
+            Assert.IsTrue(_app.History.Ribbon.IsShown);
+            Assert.IsNotEmpty(_app.Feed.Places());
+            _server.Failing.Add("CompanionCompassTrail");
+            yield return Press("Last hour");
+            Assert.IsFalse(_app.History.Ribbon.IsShown);
+            Assert.IsEmpty(_app.Feed.Places());
+            Assert.AreEqual(1, _server.Operations(events).Count, "failed trail did not ask for pins");
+            _server.Failing.Clear();
+            _server.Held.Add(events);
+            yield return Press("Last 30 days");
+            Assert.AreEqual(2, _server.Operations(events).Count);
+            _server.TrailPointsOnServer = 1;
+            yield return Press("Last hour");
+            _server.Release();
+            for (int i = 0; i < 4; i++) yield return null;
+            Assert.IsFalse(_app.History.Ribbon.IsShown);
+            Assert.IsEmpty(_app.Feed.Places());
+            StringAssert.Contains("no trail", Body());
+        }
+
+        [UnityTest]
+        public IEnumerator DisconnectWhileTrailPinsArePending_DropsTheWholeWindow()
+        {
+            yield return StartCompass();
+            _server.Held.Add("CompanionCompassEvents");
+            yield return Press("History");
+            yield return Press("Trail");
+            yield return Press("Last 30 days");
+            Assert.AreEqual(1, _server.Operations("CompanionCompassEvents").Count);
+            _app.TypedMemoryKeyForTests("");
+            _server.Release();
+            for (int i = 0; i < 4; i++) yield return null;
+            Assert.IsNull(_app.History.TrailNote);
+            Assert.IsFalse(_app.History.Ribbon.IsShown);
+            Assert.IsEmpty(_app.Feed.Places());
+            Assert.AreEqual("Companion Compass", Title());
+        }
+
+        [UnityTest]
+        public IEnumerator ChangingKeys_DropsPreloadedPhotos_AndNeverFetchesTheOldResignedLink()
+        {
+            yield return StartCompass();
+            yield return OpenTodaysFirstEvent();
+            yield return Until(() => _app.Ui.Picture.texture != null, 5f, "the first thumbnail");
+            string path = _server.StaticRequests().Single().Path;
+            _server.NowUtc = _server.NowUtc.AddMinutes(6);
+            _server.Held.Add("CompanionCompassRefreshMedia");
+            yield return Press("Photos");
+            Assert.AreEqual(1, _server.Operations("CompanionCompassRefreshMedia").Count);
+            _server.AcceptedKey = "second";
+            _app.TypedMemoryKeyForTests("second");
+            _server.Release();
+            for (int i = 0; i < 4; i++) yield return null;
+            Assert.AreEqual(0, _app.Viewer.Count);
+            Assert.AreEqual(0, _app.Media.Count);
+            Assert.IsNull(_app.Ui.Picture.texture);
+            Assert.AreEqual(1, _server.StaticRequests().Count(), "no old link was fetched");
+            yield return OpenTodaysFirstEvent();
+            yield return Until(() => _app.Ui.Picture.texture != null, 5f, "the second thumbnail");
+            Assert.AreEqual(2, _server.StaticRequests().Count(r => r.Path == path), "same file key was fetched anew");
+        }
+
+        [UnityTest]
+        public IEnumerator PairedPosition_IsRemovedOnDisconnect_AndLateReadingsCannotRestoreIt()
+        {
+            const string latest = "CompanionCompassLatestPosition";
+            _server.HasPhonePosition = true;
+            yield return StartCompass(withPosition: false);
+            yield return Until(() => _app.Session.DevicePosition.HasValue, 5f, "the paired position");
+            _server.NowUtc = _server.NowUtc.AddSeconds(1);
+            _server.Held.Add(latest);
+            _app.Session.LocationSources.OfType<TrailLocationSource>().Single().PollNow();
+            Assert.AreEqual(2, _server.Operations(latest).Count);
+            _app.TypedMemoryKeyForTests("");
+            Assert.IsFalse(_app.Session.DevicePosition.HasValue);
+            _server.Release();
+            for (int i = 0; i < 4; i++) yield return null;
+            Assert.IsFalse(_app.Session.DevicePosition.HasValue);
+            Assert.IsNull(_app.Feed.LastCentre);
+        }
+
+        [UnityTest]
         public IEnumerator AKeyMemoryRefuses_SaysSo()
         {
             _server.AcceptedKey = "another key";

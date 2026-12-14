@@ -67,6 +67,24 @@ namespace Companion.Apps.Compass.Tests.PlayMode
 
         // ---- The flows ---------------------------------------------------------------------------------------------
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public void MissingSystemKeyboard_LeavesNoPendingField(bool throws)
+        {
+            bool secureRequested = false;
+            var keyboard = new SystemKeyboard((text, type, secure, placeholder) =>
+            {
+                secureRequested = secure;
+                if (throws) throw new NotSupportedException();
+                return null;
+            });
+            Assert.IsFalse(keyboard.Open("memory key", "", TouchScreenKeyboardType.Default, true, "", _ => Assert.Fail("No input")));
+            keyboard.Update();
+            Assert.IsTrue(secureRequested);
+            Assert.IsFalse(keyboard.IsOpen);
+            Assert.IsNull(keyboard.Field);
+        }
+
         // Frame traits and the Touch fallback with synthetic ray input. No physical Lepton runtime is involved.
         [UnityTest]
         public IEnumerator SteamFrame_RequiresPositionAndNorth_AndAcceptsSignedControllerInput()
@@ -76,6 +94,8 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             Assert.IsFalse(_app.Session.Estimate.HasYaw, "no automatic north");
             Assert.IsNull(FindButton("Aim at the sun"));
             Assert.IsNull(FindButton("Aim at a place"));
+            yield return Press("Refresh");
+            StringAssert.Contains("Set your position", _app.Ui.Panel.Body.text);
             yield return Press("Position");
             yield return Press("Enter coordinates");
             Assert.AreEqual(12, ListButtons().Count);
@@ -102,6 +122,8 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             yield return Press("Back");
             yield return Press("I face north");
             Assert.IsTrue(_app.Session.Estimate.IsPlaced);
+            StringAssert.Contains("press the trigger", _app.Ui.Panel.Body.text);
+            StringAssert.Contains("±20.0°", _app.Ui.Panel.Body.text);
             _app.RecentredForTests();
             yield return null;
             Assert.IsTrue(_app.Session.Estimate.HasPosition);

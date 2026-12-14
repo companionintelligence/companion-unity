@@ -258,6 +258,12 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             yield return Press("Back");
             yield return Press("Position");
             yield return CaptureShown(device, "26-position-with-ground-and-depth");
+            Assert.IsNotNull(_app.Arrow.Target, "opening Position keeps the destination");
+            Assert.IsFalse(_app.Arrow.IsShown, "the guide must not cover the position controls");
+            _app.Ui.Minimised = true;
+            yield return null;
+            yield return null;
+            Assert.IsTrue(_app.Arrow.IsShown, "putting away the panel restores guidance");
         }
 
         [UnityTest]

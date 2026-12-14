@@ -12,6 +12,15 @@ namespace Companion.Apps.Compass
     {
         private TouchScreenKeyboard _keyboard;
         private Action<string> _done;
+        private readonly Func<string, TouchScreenKeyboardType, bool, string, TouchScreenKeyboard> _open;
+
+        internal SystemKeyboard(Func<string, TouchScreenKeyboardType, bool, string, TouchScreenKeyboard> open = null)
+        {
+            _open = open ?? OpenNative;
+        }
+
+        private static TouchScreenKeyboard OpenNative(string text, TouchScreenKeyboardType type, bool secure, string placeholder) =>
+            IsSupported ? TouchScreenKeyboard.Open(text, type, false, false, secure, false, placeholder) : null;
 
         /// <summary>What is being typed ("position", "memory key"), or null when the keyboard is closed.</summary>
         public string Field { get; private set; }
@@ -24,8 +33,17 @@ namespace Companion.Apps.Compass
         /// <summary>Opens the keyboard for <paramref name="field"/>; false (and nothing opened) where there is none.</summary>
         public bool Open(string field, string text, TouchScreenKeyboardType type, bool secure, string placeholder, Action<string> done)
         {
-            if (!IsSupported) return false;
-            _keyboard = TouchScreenKeyboard.Open(text ?? string.Empty, type, false, false, secure, false, placeholder ?? string.Empty);
+            Close();
+            try
+            {
+                _keyboard = _open(text ?? string.Empty, type, secure, placeholder ?? string.Empty);
+            }
+            catch (Exception e) when (e is UnityException || e is InvalidOperationException || e is NotSupportedException)
+            {
+                // A platform may advertise support without an available keyboard. Never log the field contents.
+                return false;
+            }
+            if (_keyboard == null) return false;
             _done = done;
             Field = field;
             return true;

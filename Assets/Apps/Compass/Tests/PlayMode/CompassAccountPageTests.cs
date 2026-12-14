@@ -213,6 +213,35 @@ namespace Companion.Apps.Compass.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator OlderPortalMemory_StaysOnTheForbiddenKindsMessage_AndSignOutClearsHistory()
+        {
+            const string kinds = "CompanionCompassEventTypes";
+            yield return StartCompass(Portal);
+            var controller = _driver.AddTouchPlusController(right: true);
+            yield return Press(controller, "Settings");
+            yield return Press(controller, "Companion Account");
+            _portal.Approve();
+            yield return Until(() => _app.Memory.UsesPortalSignIn, 5f, "the approved sign-in");
+            yield return Press(controller, "Back");
+            yield return Press(controller, "Back");
+            yield return Press(controller, "History");
+            yield return Until(() => _app.History.Days != null, 5f, "the first account's days");
+            yield return Press(controller, "Back");
+            yield return Press(controller, "Filters");
+            _memory.Held.Add(kinds);
+            yield return Press(controller, "Kinds of memory");
+            _memory.Release();
+            yield return Until(() => Body.Contains("needs a Memory key") || _memory.Operations(kinds).Count > 1, 5f, "the refusal");
+            for (int i = 0; i < 4; i++) yield return null;
+            Assert.AreEqual(1, _memory.Operations(kinds).Count);
+            _app.Portal.SignOut();
+            yield return null;
+            Assert.IsNull(_app.History.Days);
+            Assert.IsFalse(_app.Memory.IsConfigured);
+            Assert.AreEqual("Companion Compass", Title);
+        }
+
+        [UnityTest]
         public IEnumerator WithNoPortalNamed_SignInGoesStraightToACode_OnThePublicPortal()
         {
             yield return StartCompass(null);

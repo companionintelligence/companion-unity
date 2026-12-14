@@ -60,6 +60,7 @@ namespace Companion.Geo.Unity
         private string _lastFixSource = "none";
         private string _manualSource = "none";
         private LocationReading? _lastReading;
+        private bool _hasPairedReading;
         // The last position a source gave as set by hand (a launch option), as it was added: Forget puts it back.
         private PositionFix? _givenFix;
         private string _givenFixSource;
@@ -162,6 +163,7 @@ namespace Companion.Geo.Unity
                     var fix = new PositionFix(reading.Position, reading.HorizontalAccuracyM, reading.VerticalAccuracyM,
                         viewerPosition, now, reading.Kind);
                     registration.AddFix(fix);
+                    if (reading.Kind == FixKind.Paired) _hasPairedReading = true;
                     string name = source.Name + " (" + reading.Provider + ")";
                     if (reading.Kind == FixKind.Manual) _manualSource = name;
                     else _lastFixSource = name;
@@ -195,6 +197,23 @@ namespace Companion.Geo.Unity
             }
             if (estimate.IsPlaced && !_wasPlaced) Placed?.Invoke();
             _wasPlaced = estimate.IsPlaced;
+        }
+
+        /// <summary>When changing accounts, drop every position contributed by the previous phone's trail.</summary>
+        public bool ForgetPairedPosition()
+        {
+            if (!_hasPairedReading) return false;
+            _hasPairedReading = false;
+            Registration.ClearPairedPosition(Now);
+            if (_lastReading?.Kind == FixKind.Paired)
+            {
+                _lastReading = null;
+                _lastFixSource = "device";
+            }
+            _declinationAt = null;
+            _declination = new Declination(DeclinationStatus.NotYetValid, double.NaN, double.NaN, double.NaN);
+            UpdateDeclination();
+            return true;
         }
 
         private void UpdateDeclination()
@@ -273,6 +292,8 @@ namespace Companion.Geo.Unity
             }
             double yaw = HeadingMath.YawFromBearing(target.BearingDeg, HeadingMath.ForwardAzimuthDeg(q));
             Registration.SetAim(yaw, target.SigmaDeg, Now);
+            // The confirmation screen reads Estimate in this frame, before the next Update.
+            Registration.Solve(Now);
             return true;
         }
 

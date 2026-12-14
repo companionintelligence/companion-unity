@@ -66,7 +66,9 @@ namespace Companion.Geo.Unity
         public bool PinsBySearch => _pinsBySearch;
 
         /// <summary>Changes with every change of address or credentials: an answer asked before it changed belongs to the old ones.</summary>
-        internal int Generation => _generation;
+        public int Generation => _generation;
+
+        private static WebReply Superseded => new WebReply(0, null, "Memory changed");
 
         public bool IsConfigured => ServerUrl != null && (ApiKey != null || _username != null || _bearer != null);
 
@@ -84,7 +86,7 @@ namespace Companion.Geo.Unity
         {
             string url = CiServerMemories.NormalizeServerUrl(serverUrl);
             string key = string.IsNullOrWhiteSpace(apiKey) ? null : apiKey.Trim();
-            if (url != ServerUrl || key != ApiKey || _bearer != null) Forget();
+            if (url != ServerUrl || key != ApiKey || _bearer != null || _username != null) Forget();
             ServerUrl = url;
             ApiKey = key;
             _bearer = null;
@@ -111,6 +113,8 @@ namespace Companion.Geo.Unity
         private void Forget()
         {
             _generation++;
+            _username = _password = _token = null;
+            _signIn = null;
             Status = "not used yet";
             _refusedToken = null;
             _pinsBySearch = false;
@@ -119,7 +123,7 @@ namespace Companion.Geo.Unity
         /// <summary>Keeps a login in memory and signs in with it now.</summary>
         public Task<bool> SignInAsync(string username, string password, CancellationToken cancel = default)
         {
-            if (_bearer != null) Forget();
+            Forget();
             _bearer = null;
             _username = username;
             _password = password;
@@ -128,9 +132,7 @@ namespace Companion.Geo.Unity
 
         public void SignOut()
         {
-            _username = null;
-            _password = null;
-            _token = null;
+            Forget();
             Status = "signed out";
         }
 
@@ -146,9 +148,11 @@ namespace Companion.Geo.Unity
         public async Task<MemoriesResult> MemoriesAsync(double latDeg, double lonDeg, double radiusM, DateTime? sinceUtc, DateTime? untilUtc,
             IEnumerable<string> eventTypes, CancellationToken cancel = default)
         {
+            int generation = _generation;
             Task<MemoriesResult> places = PlacesNearAsync(latDeg, lonDeg, radiusM, cancel);
             Task<MemoriesResult> pins = PinsAsync(latDeg, lonDeg, radiusM, sinceUtc, untilUtc, eventTypes, cancel);
             MemoriesResult result = MemoriesResult.Combine(await places, await pins);
+            if (generation != _generation) return new MemoriesResult(null, 0, false, "Memory changed", null);
             SetStatus(result);
             return result;
         }
@@ -156,8 +160,9 @@ namespace Companion.Geo.Unity
         /// <summary>The places the user knows around a point (<c>placesNear</c>), in a document of their own.</summary>
         public async Task<MemoriesResult> PlacesNearAsync(double latDeg, double lonDeg, double radiusM, CancellationToken cancel = default)
         {
+            int generation = _generation;
             MemoriesResult result = Read(await GraphqlAsync(CiServerMemories.BuildPlacesRequest(latDeg, lonDeg, radiusM), cancel), CiServerMemories.ParseMemories);
-            SetStatus(result);
+            if (generation == _generation) SetStatus(result);
             return result;
         }
 
@@ -170,13 +175,14 @@ namespace Companion.Geo.Unity
         public async Task<MemoriesResult> PinsAsync(double latDeg, double lonDeg, double radiusM, DateTime? sinceUtc, DateTime? untilUtc,
             IEnumerable<string> eventTypes, CancellationToken cancel = default)
         {
+            int generation = _generation;
             MemoriesResult result;
             if (!_pinsBySearch)
             {
-                int generation = _generation;
                 result = Read(await GraphqlAsync(CiServerMemories.BuildPinsRequest(latDeg, lonDeg, radiusM, sinceUtc, untilUtc, eventTypes), cancel),
                     CiServerMemories.ParseMemories);
-                if (!result.IsForbidden || result.Places.Count > 0 || generation != _generation)
+                if (generation != _generation) return result;
+                if (!result.IsForbidden || result.Places.Count > 0)
                 {
                     SetStatus(result);
                     return result;
@@ -185,7 +191,7 @@ namespace Companion.Geo.Unity
             }
             result = Read(await GraphqlAsync(CiServerMemories.BuildPinsSearchRequest(latDeg, lonDeg, radiusM, sinceUtc, untilUtc, eventTypes), cancel),
                 CiServerMemories.ParsePinsSearch);
-            SetStatus(result);
+            if (generation == _generation) SetStatus(result);
             return result;
         }
 
@@ -301,17 +307,21 @@ namespace Companion.Geo.Unity
         /// </summary>
         public async Task<WebReply> MediaAsync(MediaLink link, CancellationToken cancel = default)
         {
+            int generation = _generation;
             if (link == null) return new WebReply(0, null, "no media link");
             if (MediaLinks.NeedsResign(link.IssuedUtc, UtcNow())) await ResignAsync(link, cancel);
+            if (generation != _generation) return Superseded;
             string url = MediaLinks.Resolve(ServerUrl, link.Value);
             if (url == null) return new WebReply(0, null, "the media link cannot be fetched from here");
             WebReply reply = await GeoWeb.GetBytesAsync(url, cancel);
+            if (generation != _generation) return Superseded;
             if ((reply.Status == 401 || reply.Status == 403) && await ResignAsync(link, cancel))
             {
+                if (generation != _generation) return Superseded;
                 url = MediaLinks.Resolve(ServerUrl, link.Value);
                 if (url != null) reply = await GeoWeb.GetBytesAsync(url, cancel);
             }
-            return reply;
+            return generation == _generation ? reply : Superseded;
         }
 
         /// <summary>Re-signs one link in place; false when Memory would not (the file is gone, or the key is refused).</summary>
@@ -344,11 +354,14 @@ namespace Companion.Geo.Unity
         {
             if (ServerUrl == null) return new WebReply(0, null, "no CI-Server address");
             if (_bearer != null) return await BearerGraphqlAsync(_bearer, GraphqlUrl, body, cancel);
+            int generation = _generation;
             WebReply reply = await GeoWeb.PostAsync(CiServerMemories.GraphqlUrl(ServerUrl), body, "application/json", cancel, Credentials());
+            if (generation != _generation) return Superseded;
             if (reply.Status == 401 && _username != null && await RenewAsync(cancel))
             {
                 reply = await GeoWeb.PostAsync(CiServerMemories.GraphqlUrl(ServerUrl), body, "application/json", cancel, Credentials());
             }
+            if (generation != _generation) return Superseded;
             if (reply.Status == 401) Status = "session expired";
             else if (reply.NetworkError != null) Status = "unreachable: " + reply.NetworkError;
             return reply;
@@ -365,6 +378,7 @@ namespace Companion.Geo.Unity
         {
             int generation = _generation;
             string token = await TokenAsync(bearer, cancel);
+            if (generation != _generation) return Superseded;
             _noToken = token == null;
             if (token == null)
             {
@@ -373,6 +387,7 @@ namespace Companion.Geo.Unity
                 return new WebReply(401, null, "not signed in to the CI Portal");
             }
             WebReply reply = await GeoWeb.PostAsync(url, body, "application/json", cancel, Bearer(token));
+            if (generation != _generation) return Superseded;
             if (Unauthorized(reply) && !string.Equals(token, _refusedToken, StringComparison.Ordinal))
             {
                 bool renewed;
@@ -384,13 +399,16 @@ namespace Companion.Geo.Unity
                 {
                     return reply;
                 }
+                if (generation != _generation) return Superseded;
                 string fresh = renewed ? await TokenAsync(bearer, cancel) : null;
+                if (generation != _generation) return Superseded;
                 if (fresh != null)
                 {
                     token = fresh;
                     reply = await GeoWeb.PostAsync(url, body, "application/json", cancel, Bearer(token));
                 }
-                if (Unauthorized(reply) && generation == _generation) _refusedToken = token;
+                if (generation != _generation) return Superseded;
+                if (Unauthorized(reply)) _refusedToken = token;
             }
             if (Unauthorized(reply)) Status = "sign-in refused";
             else if (reply.NetworkError != null) Status = "unreachable: " + reply.NetworkError;
@@ -437,7 +455,9 @@ namespace Companion.Geo.Unity
         private async Task<bool> RenewOnceAsync(CancellationToken cancel)
         {
             if (ServerUrl == null || _username == null) return false;
+            int generation = _generation;
             WebReply csrf = await GeoWeb.GetAsync(ServerUrl + CiServerMemories.CsrfPath, cancel);
+            if (generation != _generation) return false;
             if (!csrf.Ok || !CiServerMemories.TryParseCsrfToken(csrf.Body, out string csrfToken))
             {
                 Status = "could not prepare sign-in: " + csrf.Describe();
@@ -445,6 +465,7 @@ namespace Companion.Geo.Unity
             }
             WebReply login = await GeoWeb.PostAsync(ServerUrl + CiServerMemories.LoginPath, CiServerMemories.BuildLoginBody(_username, _password),
                 "application/json", cancel, new Dictionary<string, string> { { "X-CSRF-Token", csrfToken } });
+            if (generation != _generation) return false;
             if (login.Status == 401)
             {
                 // The server refused the login itself: trying it again would only feed its throttle.

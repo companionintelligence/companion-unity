@@ -148,6 +148,27 @@ namespace Companion.Apps.Compass.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator KindsBeyondTheFirstTwelve_AreReachableAndKeepTheirFullFilterKey()
+        {
+            yield return StartCompass(memories: false);
+            const string last = "z-a-long-kind-of-memory-from-travel";
+            _server.EventTypes = Enumerable.Range(1, 12).Select(n => "kind-" + n).Concat(new[] { last }).ToArray();
+            yield return Press("Filters");
+            yield return Press("Kinds of memory");
+            yield return Until(() => ListButtons().Count == 12, 5f, "the first page");
+            yield return Press("Next");
+            StringAssert.Contains("Page 2 of 2", Body());
+            Assert.AreEqual(1, ListButtons().Count);
+            StringAssert.Contains("…", ListNames()[0]);
+            yield return Press(ListButtons()[0]);
+            Assert.IsFalse(_app.Filters.ShowsEventType(last));
+            yield return Press("Previous");
+            Assert.AreEqual(12, CheckedButtons().Count);
+            yield return Press("All");
+            Assert.IsTrue(_app.Filters.ShowsEventType(last));
+        }
+
+        [UnityTest]
         public IEnumerator AFilterChangedWhileMemoryIsAsked_IsAskedForOnceItAnswers()
         {
             yield return StartCompass(memories: true);
@@ -233,7 +254,12 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             PutPlaces();
             yield return FaceNorth();
             yield return Press("Search");
-            if (!SystemKeyboard.IsSupported) StringAssert.Contains("no system keyboard here", Body());
+            if (!SystemKeyboard.IsSupported)
+            {
+                StringAssert.Contains("keyboard", Body());
+                StringAssert.Contains("Type to retry", Body());
+                StringAssert.DoesNotContain("needs a headset", Body());
+            }
 
             _app.TypedSearchForTests("east");
             yield return null;
@@ -280,6 +306,31 @@ namespace Companion.Apps.Compass.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator GuideHint_FollowsPlacementAndRecentering()
+        {
+            yield return StartCompass(memories: false);
+            PutPlaces();
+            yield return Press("Search");
+            _app.TypedSearchForTests("east pier");
+            yield return null;
+            yield return Press(ListButtons()[0]);
+            StringAssert.Contains("north", Body());
+            Assert.IsFalse(_app.Arrow.IsShown);
+            yield return Press("Back");
+            yield return Press("Back");
+            yield return FaceNorth();
+            yield return Press("Search");
+            yield return Press(ListButtons()[0]);
+            StringAssert.Contains("arrow below", Body());
+            _app.RecentredForTests();
+            yield return null;
+            yield return null;
+            StringAssert.Contains("north", Body());
+            StringAssert.DoesNotContain("arrow below", Body());
+            Assert.IsFalse(_app.Arrow.IsShown);
+        }
+
+        [UnityTest]
         public IEnumerator TheGuideArrow_TurnsTowardsThePlace()
         {
             yield return StartCompass(memories: false);
@@ -319,6 +370,14 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             StringAssert.StartsWith("ciserver_event_ev-0-1", _app.Selected.Id);
             yield return null;
             Assert.IsTrue(_app.Arrow.IsShown);
+            yield return Press("Back");
+            yield return Press("Back");
+            yield return Press("Back");
+            yield return Press("Clear destination");
+            yield return null;
+            Assert.IsNull(_app.Selected);
+            Assert.IsFalse(_app.Arrow.IsShown);
+            Assert.IsFalse(_app.Feed.Places().Any(p => p.Id == "ciserver_event_ev-0-1"));
         }
 
         // ---- Helpers -----------------------------------------------------------------------------------------------

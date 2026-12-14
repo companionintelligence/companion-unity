@@ -87,6 +87,24 @@ namespace Companion.Apps.Compass.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator SteamFrame_CoordinateEntryAndAlignment()
+        {
+            yield return StartCompass(CompanionDevice.SteamFrame, memoryAddress: false);
+            yield return CaptureQuest("steamframe", "01-align");
+            yield return Press("Position");
+            yield return Press("Enter coordinates");
+            yield return Press("3");
+            yield return Press("7");
+            yield return CaptureQuest("steamframe", "02-latitude");
+            yield return Press("Next");
+            yield return CaptureQuest("steamframe", "03-longitude");
+            yield return Press("Cancel");
+            yield return Press("Back");
+            yield return Press("I face north");
+            yield return CaptureQuest("steamframe", "04-aligned");
+        }
+
+        [UnityTest]
         public IEnumerator HistoryAndPhotos_OnAQuest()
         {
             yield return StartCompass(CompanionDevice.Quest3);

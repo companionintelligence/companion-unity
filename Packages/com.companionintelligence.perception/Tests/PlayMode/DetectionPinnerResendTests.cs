@@ -14,6 +14,7 @@ using Companion.Core.Devices;
 using Companion.Core.Settings;
 using Companion.Core.UI;
 using Companion.Perception.Export;
+using Newtonsoft.Json.Linq;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.TestTools;
@@ -336,6 +337,87 @@ namespace Companion.Perception.Tests.PlayMode
             MockScanServer.Upload upload = _server.Uploads.Single();
             StringAssert.Contains("\"chair\"", upload.Metadata);
             AssertFinalizedNaming(session, upload.StoredName);
+        }
+
+        // Play the same path on slow and fast Editors: advance only when the loopback server has the last pose.
+        // Read back the bytes the app actually uploaded. A server and a GLB that both flipped the wrong axis
+        // would agree with one another, so check each against the independent Unity-space waypoints.
+        [UnityTest]
+        public IEnumerator AReplayedCameraWalk_ExportsTheUploadedKeyframesInScanCoordinates()
+        {
+            Vector3[] path =
+            {
+                new Vector3(0f, 1.5f, 0f), new Vector3(0.5f, 1.5f, 0f),
+                new Vector3(0.5f, 1.25f, 0.75f), new Vector3(-0.25f, 1.5f, 0.75f),
+            };
+            _server.KeepImages = true;
+            _camera.position = path[0];
+            string session = null;
+            yield return Record(id => session = id);
+            for (int i = 0; i < path.Length; i++)
+            {
+                _camera.position = path[i];
+                yield return Until(() => _server.Keyframes.Length > i, 20f, "waypoint " + i);
+            }
+            _capture.StopScan();
+            yield return Until(() => _capture.CurrentPhase == ScanCapture.Phase.Idle, 20f, "the walk to finish");
+
+            MockScanServer.Upload upload = _server.Uploads.Single();
+            AssertFinalizedNaming(session, upload.StoredName);
+            Assert.IsTrue(GlbFile.TryRead(upload.Bytes, out GlbFile glb, out string error), error);
+            JToken node = glb.Json["nodes"].Single(n => (string)n["name"] == "camera-path");
+            JToken primitive = glb.Json["meshes"][(int)node["mesh"]]["primitives"][0];
+            Assert.AreEqual(GlbWriter.ModeLineStrip, (int)primitive["mode"]);
+            float[] positions = glb.Floats((int)primitive["attributes"]["POSITION"]);
+            // The GLB also samples the camera on a timer, so a waypoint held during an upload may occur
+            // several times. All those samples must remain on the walk, in order, however long a frame took.
+            Assert.AreEqual(0, positions.Length % 3);
+            int waypoint = -1;
+            Vector3 last = default;
+            for (int offset = 0; offset < positions.Length; offset += 3)
+            {
+                var point = new Vector3(positions[offset], positions[offset + 1], positions[offset + 2]);
+                if (waypoint >= 0 && point.Equals(last)) continue;
+                last = point;
+                Assert.Less(++waypoint, path.Length, "extra GLB waypoint");
+                Vector3 position = path[waypoint];
+                Assert.AreEqual(new Vector3(position.x, position.y, -position.z), point, "GLB " + waypoint);
+            }
+            Assert.AreEqual(path.Length, waypoint + 1, "all waypoints in the GLB");
+            JObject sidecar = JObject.Parse(upload.Metadata);
+            Assert.AreEqual(session, (string)sidecar["sessionId"]);
+            Assert.AreEqual(positions.Length / 3, (int)sidecar["poseCount"]);
+            MockScanServer.Keyframe[] frames = _server.Keyframes;
+            Assert.AreEqual(path.Length, frames.Length);
+            for (int i = 0; i < frames.Length; i++)
+            {
+                Assert.AreEqual(session, frames[i].SessionId);
+                Assert.AreEqual("image/jpeg", frames[i].ImageType);
+                Assert.Greater(frames[i].ImageBytes, 1000);
+                JObject meta = JObject.Parse(frames[i].Meta);
+                Assert.AreEqual(i, (int)meta["index"]);
+                var image = new Texture2D(2, 2);
+                try
+                {
+                    Assert.IsTrue(image.LoadImage(frames[i].Image), "JPEG " + i);
+                    Assert.AreEqual((int)meta["intrinsics"]["width"], image.width, "width " + i);
+                    Assert.AreEqual((int)meta["intrinsics"]["height"], image.height, "height " + i);
+                }
+                finally { UnityEngine.Object.DestroyImmediate(image); }
+                JToken p = meta["pose"]["position"];
+                var expected = new Vector3(path[i].x, path[i].y, -path[i].z);
+                Assert.AreEqual(expected, new Vector3((float)p["x"], (float)p["y"], (float)p["z"]), "frame " + i);
+            }
+
+            // Optional artifacts for a viewer or a second decoder. Ordinary runs leave only the fixture's temporary files.
+            string output = Environment.GetEnvironmentVariable("SCAN_TEST_EXPORT_DIR");
+            if (string.IsNullOrWhiteSpace(output)) yield break;
+            Directory.CreateDirectory(output);
+            File.WriteAllBytes(Path.Combine(output, "walk.glb"), upload.Bytes);
+            File.WriteAllText(Path.Combine(output, "walk.json"), upload.Metadata);
+            File.WriteAllLines(Path.Combine(output, "keyframes.jsonl"), frames.Select(frame => frame.Meta));
+            for (int i = 0; i < frames.Length; i++)
+                File.WriteAllBytes(Path.Combine(output, "kf-" + i + ".jpg"), frames[i].Image);
         }
 
         [UnityTest]

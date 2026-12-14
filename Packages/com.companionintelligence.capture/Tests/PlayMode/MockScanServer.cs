@@ -22,6 +22,8 @@ namespace Companion.Capture.Tests.PlayMode
             public string SessionId;
             public string Meta;
             public int ImageBytes;
+            /// The actual image part only when KeepImages is enabled for a playback test.
+            public byte[] Image;
             public string ImageName;
             public string ImageType;
             /// The depth map's PNG (the `depth` part), when one went with the keyframe.
@@ -89,6 +91,7 @@ namespace Companion.Capture.Tests.PlayMode
         private readonly List<string> _deleted = new List<string>();
         private readonly List<Upload> _uploads = new List<Upload>();
         private readonly List<string> _deletedScans = new List<string>();
+        private bool _keepImages;
         private int _failKeyframes;
         private int _failFinalizes;
         private int _failFinalizeStatus;
@@ -165,6 +168,7 @@ namespace Companion.Capture.Tests.PlayMode
         public string BaseUrl { get; }
 
         public string[] Sessions { get { lock (_lock) return _sessions.ToArray(); } }
+        public bool KeepImages { set { lock (_lock) _keepImages = value; } }
         public Keyframe[] Keyframes { get { lock (_lock) return _keyframes.ToArray(); } }
         public string[] Finalized { get { lock (_lock) return _finalized.ToArray(); } }
         /// The JSON bodies of the finalize calls, in order.
@@ -923,6 +927,7 @@ namespace Companion.Capture.Tests.PlayMode
                             SessionId = id,
                             Meta = metaText,
                             ImageBytes = image.Data.Length,
+                            Image = _keepImages ? image.Data : null,
                             ImageName = image.FileName,
                             ImageType = image.ContentType,
                             DepthBytes = form.TryGetValue("depth", out Part depth) ? depth.Data : null,

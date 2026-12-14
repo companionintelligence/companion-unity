@@ -89,6 +89,9 @@ The Editor's Play mode runs an app against Meta XR Simulator, and Meta XR Operat
 it found the 2026-12-01 Compass bugs (far labels out of the rays' reach, the panel blocking pins, overlapping cards, the
 status band cutting the credit, a recentre message at every launch).
 
+On a Mac (Apple silicon) step 2 differs, and a shell can drive the whole run: see
+[On macOS](#on-macos-apple-silicon-with-the-unity-cli), after the limits below.
+
 The set-up changes project files that must never be committed, so make it in a scratch worktree:
 
 1. Add the Meta XR Core SDK the Quest development build uses (`BuildMatrix.MetaXrCoreSdk`, `com.meta.xr.sdk.core`), so
@@ -117,6 +120,129 @@ The simulator has limits:
 - Version 207.1 has no MP4 recorder (`metavr xrsim record` refuses); capture frames instead.
 
 Captures show only the simulator's synthetic rooms.
+
+### On macOS (Apple silicon), with the Unity CLI
+
+On a Mac, step 2 above has nothing to register or copy (see "No layer to register" below), and a shell can drive the
+rest: `unity` (the Unity CLI) drives the Editor, `metavr` the simulator, and XR Operator's MCP server the app. Observed
+on 2026-12-13 on macOS 27.2.1 (Apple silicon) with Unity 6000.6.10f1, Meta XR Core SDK 209.0.0, Meta XR Simulator 207.1,
+Unity CLI 1.0.1 and `metavr` 1.12; that is what it ran on, not a list of supported versions.
+
+For a person at the keyboard, `tools/configure-xrsim.sh` and `tools/launch-xrsim-editor.sh` are shorter (see the
+[Avatar's README](../../Assets/Apps/Avatar/README.md#meta-xr-simulator-in-unity-editor)). They add no Core SDK, so they
+give no XR Operator.
+
+1. **A scratch worktree with a cloned `Library/`.** From a checkout that has been opened in Unity before, with no Editor
+   open on it:
+
+   ```
+   git worktree add --detach <scratch> origin/main
+   cp -cR Library <scratch>/Library
+   ```
+
+   `cp -c` makes an APFS clone: 14 GB took about 13 s, and takes no space until files change. Everything below changes
+   tracked files (`Packages/manifest.json`, `Assets/XR/`, `ProjectSettings/`; the Console also shows Meta's Project
+   Setup Tool fixing settings, as `[Project Setup Tool] Fixed task …`), so never commit from it. Run the `unity`
+   commands from `<scratch>`, or add `--project-path <scratch>`, so that they cannot reach an Editor open on another
+   checkout.
+2. **Add the Meta XR Core SDK before the Editor starts**: `"com.meta.xr.sdk.core": "209.0.0"` under `dependencies` in
+   `<scratch>/Packages/manifest.json` (`BuildMatrix.MetaXrCoreSdk`). Meta's 207.1 release notes list a known issue:
+   updating the Unity OpenXR package while the Editor is open leaves the simulator unable to connect until the Editor
+   restarts. `com.unity.pipeline` is already declared in that manifest (1.0.1); it is the package that lets the Unity
+   CLI reach a running Editor.
+3. **Start the Editor binary** with the simulator as the OpenXR runtime of that process only, as in step 4 above:
+
+   ```
+   SIM=/Applications/MetaXRSimulator.app/Contents/Resources/MetaXRSimulator/meta_openxr_simulator.json
+   XR_RUNTIME_JSON=$SIM XR_SELECTED_RUNTIME_JSON=$SIM OTHER_XR_RUNTIME_JSON=$SIM \
+     /Applications/Unity/Hub/Editor/6000.6.10f1/Unity.app/Contents/MacOS/Unity \
+     -projectPath <scratch> -logFile <editor log> &
+   ```
+
+   The version in the path is the one in `ProjectSettings/ProjectVersion.txt`. (`unity open` was not tried.)
+4. **Wait with the CLI, don't poll**: `unity status --until-ready --timeout 900`. Adding the Core SDK causes a compile
+   of about 2,350 steps. While it runs, `unity status` says "unreachable" and `unity command script eval` times out.
+   Both are normal here.
+5. **Configure once, in the live Editor.** Note the console cursor first (`unity command console status`), so that you
+   read only your own entries later. Then:
+
+   ```
+   unity command script eval --code \
+     'System.Environment.SetEnvironmentVariable("COMPANION_XR_SIMULATOR_DEVICE","quest3")'
+   unity command script eval --code 'Companion.Build.XrConfigurator.ApplyMetaXrSimulator()'
+   ```
+
+   `ApplyMetaXrSimulator()` applies the project's own simulator profile (`BuildMatrix.MetaXrSimulator`): OpenXR becomes
+   the only Standalone loader, exactly that profile's standard controller and hand profiles are on and every other
+   visible OpenXR feature is off, Standalone renders Multi Pass, and OpenXR's project validation runs with its automatic
+   fixes (it throws if errors remain). It returns what it did. `COMPANION_XR_SIMULATOR_DEVICE=quest3` makes
+   `BuildIdentity` report a Quest 3, so that the scene builds the world-space Quest rig and controls instead of the
+   desktop rig; it has to be in the Editor's own environment, set here or exported before the Editor starts, as
+   `tools/launch-xrsim-editor.sh` does. Do not call `Companion.Build.CLI.ConfigureXrSimulator` here: it is the batch
+   entry point behind `tools/configure-xrsim.sh`, and it ends in `Exit`, which quits an Editor that was started with
+   `-batchmode`.
+6. **Open the scene and play**, with the simulator's frontend started as in step 3 above (or one that is already
+   running):
+
+   ```
+   unity command scene open --path Assets/Apps/Scan/Scenes/Scan.unity
+   unity command editor.playmode start
+   ```
+7. **Stop what you started**: `unity command editor.playmode stop`, `unity close <scratch>`, and, for a frontend you
+   started and no other, `metavr xrsim --port <port> app quit`. In the run described here, the adb server that had been
+   running during Play was gone after the Editor closed, and a stopped adb server drops its ADB forwards, so make again
+   any you still need. Then `git worktree remove --force <scratch>`.
+
+**No layer to register.** On Windows the XR Operator layer goes into OpenXR's API Layers list (step 2 above). The Core
+SDK's source says Unity's API Layers feature has no macOS support, so it does this another way, and Meta's setup page
+says there is nothing to register by hand: when Play mode starts and the Editor preference
+`Meta.XR.MetaXROperator.Activated` is true, it sets `XR_API_LAYER_PATH` (to the SDK's `Editor/MetaXROperator/mac-arm64`
+folder, hence Apple silicon) and `XR_ENABLE_API_LAYERS=XR_APILAYER_METAX_operator` in the Editor's process, and clears
+them when Play ends. The Console says `[MetaXROperator] XR_APILAYER_METAX_operator enabled for Play Mode.` at each
+start; without that line XR Operator is not on for that run. Unity keeps an Editor preference per user (on macOS in
+`~/Library/Preferences/`), not in the project, so this one is set once: **Activate XR Operator** in the AI Tools panel
+(Window > Meta > Meta XR SDK, then AI Tools), or Window > Meta > Meta XR Operator > Activate.
+
+**Talking to XR Operator.** Meta's setup page connects an agent through an MCP proxy (`metavr mcp install <agent>`) and
+documents the SSE endpoint, `/sse`, for direct use. This run used the streamable HTTP endpoint, `POST /mcp`: a client
+sends `initialize`, then `notifications/initialized`, then `tools/list` and `tools/call`, passes back the
+`Mcp-Session-Id` header if a reply has one, and reads a reply as JSON or as a `text/event-stream`. The layer binds
+`127.0.0.1:8720` and `[::1]:8720`. When something else already holds `127.0.0.1:8720`, such as the ADB forward that
+**Set up headset** makes (see [The AI Tools panel and port 8720](#the-ai-tools-panel-and-port-8720)), the IPv4 bind
+fails and the Editor answers on `[::1]:8720` alone, while `127.0.0.1:8720` reaches whatever holds it, which for an ADB
+forward is the headset. So address the Editor as `[::1]`, which is right in both cases, not as the `127.0.0.1` at the
+top of this section, and do not use `localhost` or `metavr xroperator` for the Editor while a headset is plugged in:
+they may reach the IPv4 address.
+
+```
+curl -sS -i -X POST 'http://[::1]:8720/mcp' \
+  -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05",
+      "capabilities":{},"clientInfo":{"name":"curl","version":"0"}}}'
+```
+
+That is the request a small Python client sent in the run (the layer logged `POST /mcp` from `::1`, protocol
+2024-11-05); the curl form of it has not been run against an Editor. The layer's own log says which addresses it bound
+(`Failed to bind server on 127.0.0.1:8720`, `MCP server IPv6 started successfully at [::1]:8720`): it is `api_layer.log`
+in a folder under `~/Library/Logs/meta-xr-operator/`, and the Console prints its path at the start of Play.
+
+**The panel moves.** The hand panel hangs in front of the wearer (`panel infront` in the `[xr-input]` state line) until
+its hand is tracked, then it sits above that hand (`panel onhand (left)`). In the simulator that happens about a second
+after the session starts, and again when the simulated hands give way to controllers (here right after XR Operator's
+first controller call). Aim poses read before then are stale: a press aimed with them landed on the panel's background
+(`[xr-input] click …/Fill`), and the next one, aimed from a fresh read, landed on the button. So read
+`Companion_Buttons` again once the controllers are there, set the right controller from `aimRight`
+(`openxr_set_controller_pose`, `hand` `right`, `pose_type` `aim`, `base_space` `local_floor`), check that
+`Companion_InputState` says the ray is over the button, then press with `openxr_set_controller_input` (`component`
+`Trigger`, `value` 1, `auto_release` true).
+
+**Seen on macOS:**
+- No camera images. AR Foundation read 0 planes and 0 volumes in a room that XR Operator listed with 30 spatial entities
+  (`openxr_list_spatial_entities`), also with the Meta plane, bounding-box, session, raycast and anchor OpenXR features
+  switched on for Standalone. The cause is not known yet.
+- One OpenXR error per Play run: `Failed to suggest bindings for interaction profile
+  '/interaction_profiles/microsoft/hand_interaction' with result 'XR_ERROR_HANDLE_INVALID'`. The session still reached
+  `FOCUSED`, the simulated hands and controllers appeared, and controller presses reached the buttons.
 
 ## The AI Tools panel and port 8720
 

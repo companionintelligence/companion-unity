@@ -198,16 +198,21 @@ give no XR Operator.
    It is `ApplyMetaXrSimulator()` and then Meta's session, planes, bounding boxes, mesh and raycast features (with Space
    Setup's plane provider, as on a Quest build) and the Editor-only feature "Companion: Meta XR Simulator room"
    (`Companion.Build.XrSimulator.SimulatorRoomFeature`), which answers the two faults described under "Seen on macOS".
-   For Scan it can stand in for step 5's call. It sets exactly that list of features, so running it again changes
-   nothing, and `ApplyMetaXrSimulator()` switches them off again.
+   When the Core SDK is installed it also switches on Meta's own OpenXR feature, "Meta XR Feature", which XR Operator's
+   tools need (step 7); without the SDK it leaves that out and goes on. For Scan it can stand in for step 5's call. It
+   sets exactly that list of features, so running it again changes nothing, and `ApplyMetaXrSimulator()` switches them
+   off again.
 
    The feature is for the Editor's Play mode alone. Its assembly is Editor-only, it declares only the Standalone build
    target group, it acts only when the OpenXR runtime's name contains `Simulator` and forwards every call untouched on
    any other runtime, and a build fails while it is switched on (`SimulatorRoomBuildGuard`). The committed settings have
-   it switched off; switching it on changes tracked settings like the rest of this list, so never commit that. It has
-   two options, both on and serialized on the feature (Project Settings > XR Plug-in Management > OpenXR, the feature's
-   settings icon): set the status structure's type, and pad an empty plane boundary. It logs one `[sim-room]` line per
-   Play, and `Companion.Build.XrSimulator.SimulatorRoomFeature.Report()` (through `script eval`) gives its counts.
+   it switched off; switching it on changes tracked settings like the rest of this list, so never commit that. A player
+   build leaves its entry out: Unity lists the feature in the Standalone OpenXR settings, which a macOS build reads, and
+   the feature's script exists only in the Editor, so `SimulatorRoomPlayerExclusion` marks the entry
+   `HideFlags.DontSaveInBuild` while a build runs (in memory, no file changes). It has two options, both on and
+   serialized on the feature (Project Settings > XR Plug-in Management > OpenXR, the feature's settings icon): set the
+   status structure's type, and pad an empty plane boundary. It logs one `[sim-room]` line per Play, and
+   `Companion.Build.XrSimulator.SimulatorRoomFeature.Report()` (through `script eval`) gives its counts.
 7. **Open the scene and play**, with the simulator's frontend started as in step 3 above (or one that is already
    running):
 
@@ -221,16 +226,13 @@ give no XR Operator.
    planes and the 14 volumes, with the couch and the table among both. That held with Meta's own OpenXR feature
    ("Meta XR Feature", the Core SDK's) off and on.
 
-   That feature matters for XR Operator's tools. Both `ApplyMetaXrSimulator()` and `ApplyMetaXrSimulatorRoom()` switch
-   it off, like every feature outside their list, and with it off Play logs 13 errors, `[MetaXRFeature] Feature is
-   unavailable.`, and XR Operator lists no `Companion_*` and no `unity_*` tool. The project plays without reloading
-   the domain, and `XrOperatorTools` registers its tools once per domain, from the first Play, so a second Play with
-   the feature switched on did not add them. Switch it on before the first Play of an Editor session (Project
-   Settings > XR Plug-in Management > OpenXR, Standalone), or restart the Editor after:
-
-   ```
-   unity command script eval --code 'var f = UnityEngine.XR.OpenXR.OpenXRSettings.GetSettingsForBuildTargetGroup(UnityEditor.BuildTargetGroup.Standalone).GetFeature<Meta.XR.MetaXRFeature>(); f.enabled = true; UnityEditor.EditorUtility.SetDirty(f); f.enabled'
-   ```
+   That feature matters for XR Operator's tools, so `ApplyMetaXrSimulatorRoom()` switches it on when the Core SDK is
+   installed. With it on, the first Play logged none of the 13 errors below, and XR Operator listed 54 tools instead of
+   42: the four `Companion_*` tools, seven `unity_*` scene tools and two more conversion tools. `ApplyMetaXrSimulator()`
+   leaves it off, like every feature outside its list, and with it off Play logs 13 errors, `[MetaXRFeature] Feature is
+   unavailable.`, and XR Operator lists no `Companion_*` and no `unity_*` tool. The project plays without reloading the
+   domain, and `XrOperatorTools` registers its tools once per domain, from the first Play, so a second Play after
+   switching the feature on does not add them: switch it on before the first Play, or restart the Editor.
 8. **Stop what you started**: `unity command editor.playmode stop`, `unity close <scratch>`, and, for a frontend you
    started and no other, `metavr xrsim --port <port> app quit`. In the run described here, the adb server that had been
    running during Play was gone after the Editor closed, and a stopped adb server drops its ADB forwards, so make again
@@ -297,8 +299,15 @@ first controller call). Aim poses read before then are stale: a press aimed with
   own list to 0.0001 m.
   - Still open: the couch's volume was 0.29 m from the simulator's list, as if one in-plane offset of its box were
     mirrored. Only one box has such an offset, so this is one sample.
-  - A Player build was not tested. No headset was used, so whether a Quest's runtime ignores the unset field is not
-    known. The Windows route was not run.
+  - No headset was used, so whether a Quest's runtime ignores the unset field is not known. The Windows route was not
+    run.
+- A macOS player build (`tools/build.sh scan macos`, the "Scan Sessions" viewer) of this project matches one built from
+  `main`: both succeed with 0 errors and the same 3 warnings and 242 files, the build logs hold the same warning lines,
+  and the app logs the same start-up lines. Without `SimulatorRoomPlayerExclusion` the player was 512 bytes larger and
+  logged at every start `The referenced script (Unknown) on this Behaviour is missing!` and `A scripted object (probably
+  Companion.Build.XrSimulator.SimulatorRoomFeature?) has a different serialization layout when loading`. With it the
+  player is 16 bytes larger. Builds from the Editor's Build Settings window were not tried; they run the same build
+  steps.
 - The mesh path logged `Failed setting triangles. Some indices are referencing out of bounds vertices. IndexCount:
   45138, VertexCount: 0` (twice in one Play). The mesh still ended with 10,309 vertices, as the Room row shows.
 - One OpenXR error per Play run: `Failed to suggest bindings for interaction profile

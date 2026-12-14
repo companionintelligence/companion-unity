@@ -227,10 +227,13 @@ namespace Companion.Build
         /// <see cref="MetaXrSimulator"/> and what reads the simulator's room: Meta's session, planes, bounding boxes, mesh and
         /// raycasts, with Space Setup's plane provider as on a Quest, and <see cref="SimulatorRoomFeatureId"/>, without which
         /// Unity's Meta providers report no plane or volume there. Simulation only, like the profile it extends.
+        /// With <paramref name="metaXrFeature"/> it also lists <see cref="MetaXrFeature"/>, the Core SDK's own OpenXR feature,
+        /// which XR Operator needs to register its tools (<see cref="XrConfigurator.ApplyMetaXrSimulatorRoom"/> asks for it
+        /// only when the SDK is installed, since a listed feature that is not installed stops the configuration).
         /// </summary>
-        public static BuildProfile MetaXrSimulatorRoom(CompanionProduct product) =>
+        public static BuildProfile MetaXrSimulatorRoom(CompanionProduct product, bool metaXrFeature = false) =>
             new BuildProfile(product, CompanionDevice.MacOS, XrRoute.KhronosOpenXR, new[] { OpenXRLoader }, null,
-                KhronosFeatures.Concat(SimulatorRoomFeatures), null,
+                KhronosFeatures.Concat(SimulatorRoomFeatures).Concat(metaXrFeature ? new[] { MetaXrFeature } : new string[0]), null,
                 "Meta XR Simulator editor profile with the simulator's room (simulation only): Quest 3 input profiles, Meta's " +
                 "session, planes, bounding boxes, mesh and raycasts, and the Editor-only room feature.",
                 new[] { FeatureSetting.Enum(MetaPlaneFeature, "m_PlaneProviderType", "XrFbScene") });

@@ -136,6 +136,27 @@ namespace Companion.Build.Tests
             StringAssert.Contains("simulation only", room.Notes.ToLowerInvariant());
         }
 
+        [Test]
+        public void TheRoomConfiguration_SwitchesOnMetaXrFeature_OnlyWhenTheCoreSdkOffersIt()
+        {
+            var asked = new System.Collections.Generic.List<string>();
+            var with = XrConfigurator.SimulatorRoomProfile(id =>
+            {
+                asked.Add(id);
+                return true;
+            });
+            CollectionAssert.AreEqual(new[] { BuildMatrix.MetaXrFeature }, asked, "asked once, about that feature alone");
+            CollectionAssert.Contains(with.Features, BuildMatrix.MetaXrFeature);
+            Assert.AreEqual(with.Features.Count, with.Features.Distinct().Count(), "each feature once");
+
+            var without = XrConfigurator.SimulatorRoomProfile(id => false);
+            CollectionAssert.DoesNotContain(without.Features, BuildMatrix.MetaXrFeature, "no SDK: nothing listed that cannot be found");
+            CollectionAssert.AreEqual(without.Features, with.Features.Where(id => id != BuildMatrix.MetaXrFeature).ToList(), "otherwise the same");
+            CollectionAssert.AreEqual(without.FeatureSettings.Select(s => s.ToString()), with.FeatureSettings.Select(s => s.ToString()));
+            CollectionAssert.DoesNotContain(BuildMatrix.MetaXrSimulatorRoom(CompanionProduct.Scan).Features, BuildMatrix.MetaXrFeature, "off unless asked");
+            CollectionAssert.DoesNotContain(BuildMatrix.MetaXrSimulator(CompanionProduct.Avatar).Features, BuildMatrix.MetaXrFeature);
+        }
+
         [TestCase("Meta XR Simulator", true)]
         [TestCase("Meta XR Simulator 207.1.0", true)]
         [TestCase("Oculus", false)]

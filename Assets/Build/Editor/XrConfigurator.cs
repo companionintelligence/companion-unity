@@ -77,11 +77,26 @@ namespace Companion.Build
         /// <summary>
         /// <see cref="ApplyMetaXrSimulator"/> and the features that read the simulator's room for Scan: Meta's session, planes,
         /// bounding boxes, mesh and raycasts, and the Editor-only room feature that Unity's Meta providers need there
-        /// (<see cref="BuildMatrix.SimulatorRoomFeatureId"/>). Safe to run again, and after <see cref="ApplyMetaXrSimulator"/>,
-        /// which switches them off. Like it, this changes tracked settings: do it in a scratch worktree (tools/quest/README.md).
+        /// (<see cref="BuildMatrix.SimulatorRoomFeatureId"/>). When the Meta XR Core SDK is installed it also switches on
+        /// Meta's own OpenXR feature, which XR Operator's tools need (see <see cref="SimulatorRoomProfile"/>). Safe to run
+        /// again, and after <see cref="ApplyMetaXrSimulator"/>, which switches them off. Like it, this changes tracked
+        /// settings: do it in a scratch worktree (tools/quest/README.md).
         /// </summary>
-        public static string ApplyMetaXrSimulatorRoom() =>
-            ApplySimulatorProfile(BuildMatrix.MetaXrSimulatorRoom(Companion.Core.Devices.CompanionProduct.Scan));
+        public static string ApplyMetaXrSimulatorRoom() => ApplySimulatorProfile(SimulatorRoomProfile(IsFeatureInstalled));
+
+        /// <summary>
+        /// The room profile, with Meta's own OpenXR feature (<see cref="BuildMatrix.MetaXrFeature"/>) when
+        /// <paramref name="featureInstalled"/> says the Core SDK offers it: XR Operator registers no tool while it is off.
+        /// Without the SDK the profile is the same without it, and nothing stops.
+        /// </summary>
+        internal static BuildProfile SimulatorRoomProfile(Func<string, bool> featureInstalled) =>
+            BuildMatrix.MetaXrSimulatorRoom(Companion.Core.Devices.CompanionProduct.Scan, featureInstalled(BuildMatrix.MetaXrFeature));
+
+        static bool IsFeatureInstalled(string featureId)
+        {
+            FeatureHelpers.RefreshFeatures(BuildTargetGroup.Standalone);
+            return FeatureHelpers.GetFeatureWithIdForBuildTarget(BuildTargetGroup.Standalone, featureId) != null;
+        }
 
         static string ApplySimulatorProfile(BuildProfile profile)
         {

@@ -38,6 +38,8 @@ namespace Companion.Core.Devices
                 return CompanionDevice.Pico4Pro;
 #elif COMPANION_DEVICE_AURA
                 return CompanionDevice.XrealAura;
+#elif COMPANION_DEVICE_STEAMFRAME
+                return CompanionDevice.SteamFrame;
 #elif COMPANION_DEVICE_ANDROID
                 return CompanionDevice.AndroidPhone;
 #elif COMPANION_DEVICE_IOS
@@ -79,6 +81,7 @@ namespace Companion.Core.Devices
                     if (model.Contains("quest") || model.Contains("oculus")) return CompanionDevice.Quest3;
                     if (model.Contains("pico")) return CompanionDevice.Pico4Pro;
                     if (model.Contains("xreal") || model.Contains("aura")) return CompanionDevice.XrealAura;
+                    // [VERIFY] Steam Frame's model string is not in Valve's docs, so a build made without the builder reads as a phone.
                     return CompanionDevice.AndroidPhone;
                 default:
                     return CompanionDevice.Unknown;

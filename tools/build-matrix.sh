@@ -12,7 +12,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 mkdir -p "$out"
 out=$(cd "$out" && pwd)
 products=${PRODUCTS:-"scan avatar compass"}
-devices=${DEVICES:-"quest3 pico4pro aura android ios macos"}
+devices=${DEVICES:-"quest3 pico4pro aura steamframe android ios macos"}
 max_load=${MAX_LOAD:-150}
 
 wait_for_load() {

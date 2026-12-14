@@ -25,6 +25,7 @@ namespace Companion.Core.Devices
         XrealAura,
         AndroidPhone,
         IPhone,
+        SteamFrame,
     }
 
     /// <summary>How the device shows the world behind the app.</summary>
@@ -95,10 +96,10 @@ namespace Companion.Core.Devices
     {
         public static readonly CompanionProduct[] Products = { CompanionProduct.Scan, CompanionProduct.Avatar, CompanionProduct.Compass };
 
-        /// <summary>The six build devices, in the order of the build matrix.</summary>
+        /// <summary>The seven build devices, in the order of the build matrix.</summary>
         public static readonly CompanionDevice[] BuildDevices =
         {
-            CompanionDevice.Quest3, CompanionDevice.Pico4Pro, CompanionDevice.XrealAura,
+            CompanionDevice.Quest3, CompanionDevice.Pico4Pro, CompanionDevice.XrealAura, CompanionDevice.SteamFrame,
             CompanionDevice.AndroidPhone, CompanionDevice.IPhone, CompanionDevice.MacOS,
         };
 
@@ -113,6 +114,10 @@ namespace Companion.Core.Devices
                     return new DeviceTraits(device, "pico4pro", "PICO 4 Pro", true, DisplayKind.VideoPassthrough, XrStack.OpenXR, xrInputs);
                 case CompanionDevice.XrealAura:
                     return new DeviceTraits(device, "aura", "XREAL Aura", true, DisplayKind.OpticalSeeThrough, XrStack.OpenXR, InputKinds.Hands | InputKinds.Controllers);
+                case CompanionDevice.SteamFrame:
+                    // [VERIFY] Valve's Steam Frame docs name no camera passthrough and no hand tracking. VideoPassthrough gives the
+                    // headset's opaque card theme here; confirm on a device and correct the display kind and the inputs.
+                    return new DeviceTraits(device, "steamframe", "Steam Frame", true, DisplayKind.VideoPassthrough, XrStack.OpenXR, InputKinds.Controllers);
                 case CompanionDevice.AndroidPhone:
                     return new DeviceTraits(device, "android", "Android phone or tablet", false, DisplayKind.Screen, XrStack.ARCore, InputKinds.Touch);
                 case CompanionDevice.IPhone:

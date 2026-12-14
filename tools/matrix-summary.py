@@ -6,7 +6,7 @@ import os
 import sys
 
 PRODUCTS = ["scan", "avatar", "compass"]
-DEVICES = ["quest3", "pico4pro", "aura", "android", "ios", "macos"]
+DEVICES = ["quest3", "pico4pro", "aura", "steamframe", "android", "ios", "macos"]
 
 
 def sha256(path):

@@ -23,7 +23,7 @@ references `Companion.Core.Shared`, where `EndpointCheck` lives. The namespaces 
 
 ## Devices and the rig
 
-`DeviceCatalog` lists the six build devices (`quest3`, `pico4pro`, `aura`, `android`, `ios`, `macos`) with their
+`DeviceCatalog` lists the seven build devices (`quest3`, `pico4pro`, `aura`, `steamframe`, `android`, `ios`, `macos`) with their
 display kind, XR stack and inputs. The builder passes one product define and one device define to every player
 (`COMPANION_PRODUCT_SCAN`, `COMPANION_DEVICE_QUEST3`, ...); `BuildIdentity` reads them.
 

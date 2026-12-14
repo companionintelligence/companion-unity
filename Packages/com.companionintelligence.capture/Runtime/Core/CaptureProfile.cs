@@ -13,8 +13,11 @@ namespace Companion.Capture
         /// Unity's WebCamTexture, which is Camera2 on Android: the Aura's camera 0, which Unity's Android XR camera
         /// subsystem does not expose (it supports passthrough and light estimation, not image capture).
         WebCam,
-        /// Generated frames, to test the upload path without a camera. They show no room.
+#if UNITY_EDITOR
+        /// Generated frames, to test the upload path without a camera. They show no room. The Editor's only (this member is
+        /// compiled out of player builds): a player has no placeholder profile, so no device can send generated frames.
         Placeholder,
+#endif
     }
 
     /// Where a device's pose comes from.
@@ -29,8 +32,8 @@ namespace Companion.Capture
     }
 
     /// What the capture layer does on one device: the capture path, decided once, in one table. Keyed by Companion Core's
-    /// device ids (Companion.Core.Devices.DeviceCatalog: quest3, pico4pro, aura, android, ios, macos, editor), so there is
-    /// one device list in the project.
+    /// device ids (Companion.Core.Devices.DeviceCatalog: quest3, pico4pro, aura, steamframe, android, ios, macos, and editor
+    /// in the Editor only), so there is one device list in the project.
     public sealed class CaptureProfile
     {
         /// Companion Core's device id.
@@ -136,8 +139,9 @@ namespace Companion.Capture
         /// Android XR's hand joints (XR Hands). The hand interaction profile's aim and pinch need no permission.
         public const string AndroidXrHandTracking = "android.permission.HAND_TRACKING";
 
-        /// The profile for a Companion Core device id; the Editor's (placeholder frames) for an unknown id. Nothing besides
-        /// the camera is taken to be measured (DeviceSensing.None): an iPhone's profile is one without LiDAR.
+        /// The profile for a Companion Core device id. An unknown id is refused with an ArgumentException that names it: no
+        /// profile means no capture and no upload, and a device this table does not know never gets placeholder frames.
+        /// Nothing besides the camera is taken to be measured (DeviceSensing.None): an iPhone's profile is one without LiDAR.
         public static CaptureProfile ForDeviceId(string deviceId)
         {
             return ForDeviceId(deviceId, DeviceSensing.None);
@@ -148,7 +152,8 @@ namespace Companion.Capture
         /// ARKit's scene depth and the scan records ARKit's room mesh.
         public static CaptureProfile ForDeviceId(string deviceId, DeviceSensing sensing)
         {
-            switch ((deviceId ?? "").Trim().ToLowerInvariant())
+            string id = (deviceId ?? "").Trim().ToLowerInvariant();
+            switch (id)
             {
                 case "quest3":
                     return new CaptureProfile("quest3", FrameSourceKind.ArCpuImage, PoseSourceKind.XrHead, true,
@@ -183,6 +188,16 @@ namespace Companion.Capture
                         CameraPermission = AndroidCamera,
                         PromptElsewhere = "the prompt may be on the puck's own screen, not in the glasses",
                     };
+                case "steamframe":
+                    // [VERIFY] Valve's Steam Frame docs name no camera feed for apps, and no run on the hardware has read one. Until
+                    // one does, Steam Frame is pose-only, as the PICO 4 Pro is: no frames are read, nothing is uploaded, and the poses
+                    // stay on the device. Its thermal reading is the PICO's too, kept in the extras on the device [VERIFY] that it works.
+                    return new CaptureProfile("steamframe", FrameSourceKind.None, PoseSourceKind.XrHead, false,
+                        PoseSource.Head, IntrinsicsSource.None, new string[0], false,
+                        "Steam Frame (unverified): no camera frames read, so poses only, kept on the device")
+                    {
+                        ThermalState = true,
+                    };
                 case "android":
                     return new CaptureProfile("android", FrameSourceKind.ArCpuImage, PoseSourceKind.ArCamera, false,
                         PoseSource.Camera, IntrinsicsSource.Runtime, new[] { AndroidCamera }, true,
@@ -213,10 +228,16 @@ namespace Companion.Capture
                     return new CaptureProfile("macos", FrameSourceKind.None, PoseSourceKind.None, false,
                         PoseSource.Head, IntrinsicsSource.None, new string[0], false,
                         "macOS: the viewer only (sessions and keyframes on the Scan server); no capture");
-                default:
+#if UNITY_EDITOR
+                case "editor":
                     return new CaptureProfile("editor", FrameSourceKind.Placeholder, PoseSourceKind.ArCamera, false,
                         PoseSource.Camera, IntrinsicsSource.AssumedFieldOfView, new string[0], true,
                         "Editor: generated frames and the scene camera's pose, to test the upload path");
+#endif
+                default:
+                    throw new ArgumentException("No capture profile for the device id " + (id.Length == 0 ? "(none)" : "'" + id + "'") +
+                                                ": the scan refuses to run here rather than send placeholder frames. Give the device a profile in CaptureProfile.ForDeviceId.",
+                                                nameof(deviceId));
             }
         }
 

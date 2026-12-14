@@ -106,6 +106,10 @@ namespace Companion.Build
                     PlayerSettings.Android.resizeableActivity = true;
                     PlayerSettings.runInBackground = true;
                     break;
+                case CompanionDevice.SteamFrame:
+                    // Valve's Unity guide: a minimum of Android 10 (API 29) or 11 (API 30), and Automatic as the target.
+                    SetSdk(29, 0);
+                    break;
                 default:
                     // ARCore itself needs API 24, but Unity 6.5 and later build for API 26 and up and raise a lower value
                     // ("Minimum supported Android API level is 26", seen in a 6000.6.10f1 build on 2026-11-30).

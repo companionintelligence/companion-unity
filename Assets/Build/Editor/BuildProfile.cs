@@ -97,7 +97,7 @@ namespace Companion.Build
         public override string ToString() => "scale " + RenderScale.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) + ", MSAA " + MsaaSamples + "x";
     }
 
-    /// <summary>Everything one of the 18 builds needs: target, XR route, loader, features, scenes, ids and icon.</summary>
+    /// <summary>Everything one of the 21 builds needs: target, XR route, loader, features, scenes, ids and icon.</summary>
     public sealed class BuildProfile
     {
         public CompanionProduct Product { get; }

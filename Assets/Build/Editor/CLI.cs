@@ -17,7 +17,7 @@ namespace Companion.Build
     /// <code>
     /// Unity -batchmode -quit -projectPath . -buildTarget &lt;Android|iOS|StandaloneOSX&gt; \
     ///   -executeMethod Companion.Build.CLI.Build -product &lt;scan|avatar|compass&gt; \
-    ///   -device &lt;quest3|pico4pro|aura|android|ios|macos&gt; -out &lt;dir&gt; [-development]
+    ///   -device &lt;quest3|pico4pro|aura|steamframe|android|ios|macos&gt; -out &lt;dir&gt; [-development]
     /// </code>
     /// Exit codes: 0 built; 1 the build failed; 2 bad arguments; 3 the package set was changed for this device's
     /// vendor SDK, so run the same command again (<c>tools/build.sh</c> does). Each run writes
@@ -228,7 +228,7 @@ namespace Companion.Build
             outDir = null;
             development = args.Any(a => string.Equals(a, "-development", StringComparison.OrdinalIgnoreCase));
             usage = "Usage: -executeMethod Companion.Build.CLI.Build -product <scan|avatar|compass> " +
-                    "-device <quest3|pico4pro|aura|android|ios|macos> -out <dir> [-development]";
+                    "-device <quest3|pico4pro|aura|steamframe|android|ios|macos> -out <dir> [-development]";
 
             string productArg = Value(args, "-product"), deviceArg = Value(args, "-device");
             outDir = Value(args, "-out");
@@ -757,6 +757,17 @@ namespace Companion.Build
                     }
                     break;
                 case XrRoute.KhronosOpenXR:
+                    if (profile.Device == CompanionDevice.SteamFrame)
+                    {
+                        yield return "Steam Frame: Valve's Steam Frame Controller profile is not added; it comes in Valve's OpenXR Utilities package.";
+                        yield return "Steam Frame: passthrough is not in Valve's docs, so the display kind is a placeholder; hand tracking is not either, so no hand inputs are declared.";
+                        yield return "Steam Frame: not run on a device, and Valve's Lepton validation (its OpenXR Utilities package) is not run.";
+                        if (profile.Product == CompanionProduct.Scan)
+                            yield return "Scan on Steam Frame: poses only. No camera frames are read and nothing is uploaded; the poses stay on the device. Whether the Frame gives apps camera frames is not verified.";
+                        if (profile.Product == CompanionProduct.Compass)
+                            yield return "Compass: no Steam Frame location source yet, so it would stand at the simulated position.";
+                        break;
+                    }
                     yield return "No passthrough: generic OpenXR has no PICO camera provider. PICO's SDK or a blend-mode feature is needed.";
                     yield return "No PICO controller profile: Khronos Simple, Oculus Touch and hand interaction only.";
                     break;

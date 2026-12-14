@@ -182,6 +182,7 @@ namespace Companion.Capture.Tests
         [TestCase("quest3", FrameSourceKind.ArCpuImage, PoseSourceKind.XrHead, true)]
         [TestCase("pico4pro", FrameSourceKind.None, PoseSourceKind.XrHead, false)]
         [TestCase("aura", FrameSourceKind.WebCam, PoseSourceKind.XrHead, true)]
+        [TestCase("steamframe", FrameSourceKind.None, PoseSourceKind.XrHead, false)]
         [TestCase("android", FrameSourceKind.ArCpuImage, PoseSourceKind.ArCamera, true)]
         [TestCase("ios", FrameSourceKind.ArCpuImage, PoseSourceKind.ArCamera, true)]
         [TestCase("macos", FrameSourceKind.None, PoseSourceKind.None, false)]
@@ -199,7 +200,7 @@ namespace Companion.Capture.Tests
         [Test]
         public void ADeviceWithoutFrames_NeverUploadsKeyframes()
         {
-            foreach (string id in new[] { "quest3", "pico4pro", "aura", "android", "ios", "macos", "editor" })
+            foreach (string id in new[] { "quest3", "pico4pro", "aura", "steamframe", "android", "ios", "macos", "editor" })
             {
                 CaptureProfile profile = CaptureProfile.ForDeviceId(id);
                 if (profile.Frames == FrameSourceKind.None) Assert.IsFalse(profile.UploadsKeyframes, id + ": the keyframe route needs an image");
@@ -207,11 +208,54 @@ namespace Companion.Capture.Tests
         }
 
         [Test]
-        public void AnUnknownDevice_GetsTheEditorsProfile()
+        public void AnUnknownDevice_UploadsNoKeyframes_AndIsRefusedNamingTheId()
         {
-            Assert.AreEqual("editor", CaptureProfile.ForDeviceId("toaster").DeviceId);
-            Assert.AreEqual("editor", CaptureProfile.ForDeviceId(null).DeviceId);
+            // No profile is made, so nothing is captured or uploaded. Placeholder frames are the Editor's alone, so an
+            // unknown device never gets them.
+            foreach (string id in new[] { "toaster", "unknown", "steam frame", "" })
+            {
+                var refused = Assert.Throws<System.ArgumentException>(() => CaptureProfile.ForDeviceId(id));
+                StringAssert.Contains("refuses to run", refused.Message, id);
+                StringAssert.Contains(id.Length == 0 ? "(none)" : "'" + id + "'", refused.Message, id);
+            }
+            Assert.Throws<System.ArgumentException>(() => CaptureProfile.ForDeviceId(null));
             Assert.AreEqual("quest3", CaptureProfile.ForDeviceId(" Quest3 ").DeviceId, "ids are trimmed and case-blind");
+        }
+
+        [Test]
+        public void SteamFrame_ReadsNoCameraFrames_AndUploadsNoKeyframes()
+        {
+            // [VERIFY] Until a device run shows a camera feed for apps, Steam Frame is pose-only, as the PICO 4 Pro is.
+            CaptureProfile frame = CaptureProfile.ForDeviceId("steamframe");
+            Assert.AreEqual("steamframe", frame.DeviceId);
+            Assert.AreEqual(FrameSourceKind.None, frame.Frames);
+            Assert.IsFalse(frame.UploadsKeyframes, "no keyframe goes to the server");
+            Assert.IsNull(frame.CameraPermission, "no camera permission is asked for");
+            CollectionAssert.IsEmpty(frame.Permissions);
+            CollectionAssert.IsEmpty(frame.ScenePermissions);
+            Assert.IsFalse(frame.EnvironmentDepth);
+            Assert.IsFalse(frame.ArDepthImage);
+            Assert.IsFalse(frame.SendsArDepth);
+            Assert.IsFalse(frame.RoomMesh);
+            Assert.AreEqual(PoseSource.Head, frame.PoseSourceFor(false));
+            StringAssert.Contains("unverified", frame.Summary);
+        }
+
+        [TestCase("quest3", FrameSourceKind.ArCpuImage, PoseSourceKind.XrHead, true, "horizonos.permission.HEADSET_CAMERA")]
+        [TestCase("pico4pro", FrameSourceKind.None, PoseSourceKind.XrHead, false, null)]
+        [TestCase("aura", FrameSourceKind.WebCam, PoseSourceKind.XrHead, true, "android.permission.CAMERA")]
+        [TestCase("android", FrameSourceKind.ArCpuImage, PoseSourceKind.ArCamera, true, "android.permission.CAMERA")]
+        [TestCase("ios", FrameSourceKind.ArCpuImage, PoseSourceKind.ArCamera, true, "ios.camera")]
+        [TestCase("macos", FrameSourceKind.None, PoseSourceKind.None, false, null)]
+        [TestCase("editor", FrameSourceKind.Placeholder, PoseSourceKind.ArCamera, true, null)]
+        public void TheExistingDevices_KeepTheirCaptureProfiles(string device, FrameSourceKind frames, PoseSourceKind pose, bool uploads,
+                                                                string camera)
+        {
+            CaptureProfile profile = CaptureProfile.ForDeviceId(device);
+            Assert.AreEqual(frames, profile.Frames, device);
+            Assert.AreEqual(pose, profile.Pose, device);
+            Assert.AreEqual(uploads, profile.UploadsKeyframes, device);
+            Assert.AreEqual(camera, profile.CameraPermission, device);
         }
 
         [Test]

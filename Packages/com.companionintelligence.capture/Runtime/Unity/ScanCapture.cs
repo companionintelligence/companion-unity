@@ -841,7 +841,11 @@ namespace Companion.Capture
             PoseF headFromCamera = PoseF.Identity;
             bool lensKnown = false;
             _lens = null;
+#if UNITY_EDITOR
             FrameSourceKind kind = placeholderFrames ? FrameSourceKind.Placeholder : _profile.Frames;
+#else
+            FrameSourceKind kind = _profile.Frames;
+#endif
             switch (kind)
             {
                 case FrameSourceKind.ArCpuImage:
@@ -880,9 +884,11 @@ namespace Companion.Capture
                         _lens = Lens(webcam.Facts);
                     }
                     break;
+#if UNITY_EDITOR
                 case FrameSourceKind.Placeholder:
                     _frames = new PlaceholderFrameSource(1280, 720, jpegQuality);
                     break;
+#endif
                 default:
                     _frames = null;
                     break;

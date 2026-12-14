@@ -23,9 +23,9 @@ namespace Companion.Core.Tests
         }
 
         [Test]
-        public void TheMatrixIsThreeProductsBySixDevices()
+        public void TheMatrixIsThreeProductsBySevenDevices()
         {
-            CollectionAssert.AreEqual(new[] { "quest3", "pico4pro", "aura", "android", "ios", "macos" },
+            CollectionAssert.AreEqual(new[] { "quest3", "pico4pro", "aura", "steamframe", "android", "ios", "macos" },
                 System.Array.ConvertAll(DeviceCatalog.BuildDevices, DeviceCatalog.DeviceId));
             CollectionAssert.AreEqual(new[] { "scan", "avatar", "compass" },
                 System.Array.ConvertAll(DeviceCatalog.Products, DeviceCatalog.ProductId));
@@ -35,6 +35,7 @@ namespace Companion.Core.Tests
         public void Defines()
         {
             Assert.AreEqual("COMPANION_DEVICE_PICO4PRO", DeviceCatalog.DeviceDefine(CompanionDevice.Pico4Pro));
+            Assert.AreEqual("COMPANION_DEVICE_STEAMFRAME", DeviceCatalog.DeviceDefine(CompanionDevice.SteamFrame));
             Assert.AreEqual("COMPANION_PRODUCT_COMPASS", DeviceCatalog.ProductDefine(CompanionProduct.Compass));
             Assert.AreEqual("Companion Avatar", DeviceCatalog.ProductName(CompanionProduct.Avatar));
         }
@@ -53,6 +54,14 @@ namespace Companion.Core.Tests
             Assert.IsFalse(phone.IsHeadset);
 
             Assert.AreEqual(XrStack.None, DeviceCatalog.Traits(CompanionDevice.MacOS).Stack);
+
+            var frame = DeviceCatalog.Traits(CompanionDevice.SteamFrame);
+            Assert.AreEqual("steamframe", frame.Id);
+            Assert.AreEqual("Steam Frame", frame.DisplayName);
+            Assert.IsTrue(frame.IsHeadset);
+            Assert.AreEqual(XrStack.OpenXR, frame.Stack);
+            Assert.IsTrue(frame.Has(InputKinds.Controllers));
+            Assert.IsFalse(frame.UsesArFoundation);
         }
 
         [TestCase(RuntimePlatform.Android, "Oculus Quest", CompanionDevice.Quest3)]

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds one product for one device: tools/build.sh <scan|avatar|compass> <quest3|pico4pro|aura|android|ios|macos> <out-dir> [extra Unity args]
+# Builds one product for one device: tools/build.sh <scan|avatar|compass> <quest3|pico4pro|aura|steamframe|android|ios|macos> <out-dir> [extra Unity args]
 # Runs Companion.Build.CLI.Build, and runs it again when the first run changed the package set (exit code 3).
 # UNITY overrides the editor (default: the version in ProjectSettings/ProjectVersion.txt under /Applications/Unity/Hub/Editor).
 set -euo pipefail
@@ -15,7 +15,7 @@ unity=${UNITY:-/Applications/Unity/Hub/Editor/$version/Unity.app/Contents/MacOS/
 case "$device" in
   ios) target=iOS ;;
   macos) target=StandaloneOSX ;;
-  quest3|pico4pro|aura|android) target=Android ;;
+  quest3|pico4pro|aura|steamframe|android) target=Android ;;
   *) echo "unknown device: $device" >&2; exit 2 ;;
 esac
 mkdir -p "$out"

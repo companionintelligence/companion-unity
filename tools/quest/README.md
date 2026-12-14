@@ -127,7 +127,8 @@ Captures show only the simulator's synthetic rooms.
 On a Mac, step 2 above has nothing to register or copy (see "No layer to register" below), and a shell can drive the
 rest: `unity` (the Unity CLI) drives the Editor, `metavr` the simulator, and XR Operator's MCP server the app. Observed
 on 2026-12-13 on macOS 27.2.1 (Apple silicon) with Unity 6000.6.10f1, Meta XR Core SDK 209.0.0, Meta XR Simulator 207.1,
-Unity CLI 1.0.1 and `metavr` 1.12; that is what it ran on, not a list of supported versions.
+Unity CLI 1.0.1 and `metavr` 1.12; that is what it ran on, not a list of supported versions. Steps 6 and 7 were run on
+2026-12-14 with the same Editor, SDK and simulator, and Unity CLI 1.3.0.
 
 For a person at the keyboard, `tools/configure-xrsim.sh` and `tools/launch-xrsim-editor.sh` are shorter (see the
 [Avatar's README](../../Assets/Apps/Avatar/README.md#meta-xr-simulator-in-unity-editor)). They add no Core SDK, so they
@@ -163,7 +164,12 @@ give no XR Operator.
    The version in the path is the one in `ProjectSettings/ProjectVersion.txt`. (`unity open` was not tried.)
 4. **Wait with the CLI, don't poll**: `unity status --until-ready --timeout 900`. Adding the Core SDK causes a compile
    of about 2,350 steps. While it runs, `unity status` says "unreachable" and `unity command script eval` times out.
-   Both are normal here.
+   Both are normal here. A new worktree also opens a modal dialog from the Core SDK, "Enable Meta XR Feature Set", and
+   until it is answered the Editor's main thread is blocked: `unity status` stays `starting`, and `unity command` says
+   that main-thread commands are not serviceable. A stack sample of the Editor then shows `NSAlert runModal`. Answer
+   "Not Now" in the Editor, or stop the Editor, set `metaXrFeaturePromptDeclined: 1` in
+   `<scratch>/Assets/Oculus/OculusProjectConfig.asset` (the SDK writes it at the first start) and start it again. Give
+   `--until-ready` a short `--timeout` (a few minutes) so that a blocked Editor is noticed.
 5. **Configure once, in the live Editor.** Note the console cursor first (`unity command console status`), so that you
    read only your own entries later. Then:
 
@@ -193,13 +199,15 @@ give no XR Operator.
    Setup's plane provider, as on a Quest build) and the Editor-only feature "Companion: Meta XR Simulator room"
    (`Companion.Build.XrSimulator.SimulatorRoomFeature`), which answers the two faults described under "Seen on macOS".
    For Scan it can stand in for step 5's call. It sets exactly that list of features, so running it again changes
-   nothing, and `ApplyMetaXrSimulator()` switches them off again. The feature has two options, both on, serialized on it (Project Settings > XR Plug-in Management >
-   OpenXR, the feature's settings icon): set the status structure's type, and pad an empty plane boundary. It logs one
-   `[sim-room]` line per Play, and `Companion.Build.XrSimulator.SimulatorRoomFeature.Report()` (through `script eval`)
-   gives its counts. It is for the Editor's Play mode alone: its assembly is Editor-only, it declares only the Standalone
-   build target group, it acts only when the OpenXR runtime's name contains `Simulator` and forwards every call untouched
-   on any other runtime, and a build fails while it is switched on (`SimulatorRoomBuildGuard`). The committed settings
-   have it switched off. Switching it on changes tracked settings like the rest of this list, so never commit that.
+   nothing, and `ApplyMetaXrSimulator()` switches them off again.
+
+   The feature is for the Editor's Play mode alone. Its assembly is Editor-only, it declares only the Standalone build
+   target group, it acts only when the OpenXR runtime's name contains `Simulator` and forwards every call untouched on
+   any other runtime, and a build fails while it is switched on (`SimulatorRoomBuildGuard`). The committed settings have
+   it switched off; switching it on changes tracked settings like the rest of this list, so never commit that. It has
+   two options, both on and serialized on the feature (Project Settings > XR Plug-in Management > OpenXR, the feature's
+   settings icon): set the status structure's type, and pad an empty plane boundary. It logs one `[sim-room]` line per
+   Play, and `Companion.Build.XrSimulator.SimulatorRoomFeature.Report()` (through `script eval`) gives its counts.
 7. **Open the scene and play**, with the simulator's frontend started as in step 3 above (or one that is already
    running):
 
@@ -210,7 +218,19 @@ give no XR Operator.
 
    In Scan's panel the Room row then reads `18 planes, 14 volumes, 1 meshes (10309 vertices)` in the simulator's living
    room (`ScanApp.SceneLine`'s own words). XR Operator's `openxr_list_spatial_entities` lists 30 entities there: the 18
-   planes and the 14 volumes, with the couch and the table among both.
+   planes and the 14 volumes, with the couch and the table among both. That held with Meta's own OpenXR feature
+   ("Meta XR Feature", the Core SDK's) off and on.
+
+   That feature matters for XR Operator's tools. Both `ApplyMetaXrSimulator()` and `ApplyMetaXrSimulatorRoom()` switch
+   it off, like every feature outside their list, and with it off Play logs 13 errors, `[MetaXRFeature] Feature is
+   unavailable.`, and XR Operator lists no `Companion_*` and no `unity_*` tool. The project plays without reloading
+   the domain, and `XrOperatorTools` registers its tools once per domain, from the first Play, so a second Play with
+   the feature switched on did not add them. Switch it on before the first Play of an Editor session (Project
+   Settings > XR Plug-in Management > OpenXR, Standalone), or restart the Editor after:
+
+   ```
+   unity command script eval --code 'var f = UnityEngine.XR.OpenXR.OpenXRSettings.GetSettingsForBuildTargetGroup(UnityEditor.BuildTargetGroup.Standalone).GetFeature<Meta.XR.MetaXRFeature>(); f.enabled = true; UnityEditor.EditorUtility.SetDirty(f); f.enabled'
+   ```
 8. **Stop what you started**: `unity command editor.playmode stop`, `unity close <scratch>`, and, for a frontend you
    started and no other, `metavr xrsim --port <port> app quit`. In the run described here, the adb server that had been
    running during Play was gone after the Editor closed, and a stopped adb server drops its ADB forwards, so make again
@@ -265,20 +285,22 @@ first controller call). Aim poses read before then are stale: a press aimed with
   entities (`openxr_list_spatial_entities`), also with the Meta plane, bounding-box, session, raycast and anchor OpenXR
   features switched on for Standalone. Two things in Unity's Meta provider (`com.unity.xr.meta-openxr` 2.7.0) cause it:
   - The provider passes `xrGetSpaceComponentStatusFB` a status structure that it never initialised. The OpenXR
-    specification requires its `type` to be `XR_TYPE_SPACE_COMPONENT_STATUS_FB`, and the simulator checks it, so every call
-    returned `XR_ERROR_VALIDATION_FAILURE` (the simulator's log repeats `status should have type
+    specification requires its `type` to be `XR_TYPE_SPACE_COMPONENT_STATUS_FB`, and the simulator checks it, so
+    every call returned `XR_ERROR_VALIDATION_FAILURE` (the simulator's log repeats `status should have type
     'XR_TYPE_SPACE_COMPONENT_STATUS_FB'`). No space was ever reported locatable, so no plane or volume was created.
   - Once those calls succeed, a plane whose space has a bounding rectangle but no boundary polygon (the living room's
     couch and table) makes the provider's `GetBoundary` throw a `NullReferenceException`, and AR Foundation stops that
     update: the planes after it in the batch are never created, and `trackablesChanged` is not raised for the ones
     before it, so Scan's recorder hears of none.
-- With the room feature on (step 6), Scan read every entity the simulator lists in the living room: 18 planes, 14 volumes
-  and, with Meshing on, one mesh of 10,309 vertices. The planes and 13 of the 14 volumes match the simulator's own list
-  to 0.0001 m.
+- With the room feature on (step 6), Scan read every entity the simulator lists in the living room: 18 planes, 14
+  volumes and, with Meshing on, one mesh of 10,309 vertices. The planes and 13 of the 14 volumes match the simulator's
+  own list to 0.0001 m.
   - Still open: the couch's volume was 0.29 m from the simulator's list, as if one in-plane offset of its box were
     mirrored. Only one box has such an offset, so this is one sample.
   - A Player build was not tested. No headset was used, so whether a Quest's runtime ignores the unset field is not
     known. The Windows route was not run.
+- The mesh path logged `Failed setting triangles. Some indices are referencing out of bounds vertices. IndexCount:
+  45138, VertexCount: 0` (twice in one Play). The mesh still ended with 10,309 vertices, as the Room row shows.
 - One OpenXR error per Play run: `Failed to suggest bindings for interaction profile
   '/interaction_profiles/microsoft/hand_interaction' with result 'XR_ERROR_HANDLE_INVALID'`. The session still reached
   `FOCUSED`, the simulated hands and controllers appeared, and controller presses reached the buttons.

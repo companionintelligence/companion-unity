@@ -221,11 +221,16 @@ namespace Companion.Core.XR
 
         private void BuildXr(DeviceTraits traits)
         {
-            // AR Foundation's session drives ARCore and ARKit, and the AR features of Meta OpenXR and Android XR.
-            var sessionGo = new GameObject("AR Session");
-            sessionGo.transform.SetParent(transform, false);
-            Session = sessionGo.AddComponent<ARSession>();
-            sessionGo.AddComponent<ARInputManager>();
+            // The Compass Frame profile uses the OpenXR poses directly. Lepton has no AR Foundation
+            // session or camera provider in this build, so leave tracking to the OpenXR loader.
+            bool opaque = traits.Device == CompanionDevice.SteamFrame && BuildIdentity.Product == CompanionProduct.Compass;
+            if (!opaque)
+            {
+                var sessionGo = new GameObject("AR Session");
+                sessionGo.transform.SetParent(transform, false);
+                Session = sessionGo.AddComponent<ARSession>();
+                sessionGo.AddComponent<ARInputManager>();
+            }
 
             // Build the origin inactive, so XR Origin's Awake sees its camera and offset already set.
             var originGo = new GameObject("XR Origin");
@@ -269,8 +274,8 @@ namespace Companion.Core.XR
                 Origin.CameraYOffset = 0f;
                 // Transparent black: passthrough shows through on Quest (Meta asks for alpha 0), and black is clear on
                 // an additive see-through display.
-                Camera.backgroundColor = new Color(0f, 0f, 0f, 0f);
-                if (traits.Display == DisplayKind.VideoPassthrough) CameraManager = cameraGo.AddComponent<ARCameraManager>();
+                Camera.backgroundColor = opaque ? UiTheme.Hex(0x101917) : new Color(0f, 0f, 0f, 0f);
+                if (!opaque && traits.Display == DisplayKind.VideoPassthrough) CameraManager = cameraGo.AddComponent<ARCameraManager>();
 
                 var manager = new GameObject("XR Interaction Manager").AddComponent<XRInteractionManager>();
                 manager.transform.SetParent(transform, false);

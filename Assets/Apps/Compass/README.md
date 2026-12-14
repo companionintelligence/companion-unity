@@ -27,11 +27,29 @@ This folder holds only what the Compass app uses; the geodesy, placement and pla
 | Android phone or tablet | GPS and network (LocationManager over JNI, double precision) | Magnetometer (Input System) + WMM2025, the walk, an aim | AR Foundation (ARCore) tracks in between |
 | iPhone | CoreLocation (geo plug-in) | CoreMotion's calibrated magnetometer + WMM2025, the walk, an aim | AR Foundation (ARKit) |
 | Quest 3, PICO 4 Pro, XREAL Aura | The OS's network location if any; the user's phone's trail on their CI-Server; a typed position; "I am at" a place; a launch option; nudges | An aim at the sun or a place, or "I face north" | No GPS on any of them |
+| [Steam Frame](#steam-frame) | Controller keypad, saved or launch coordinates, configured phone trail | Face north and confirm | Standalone Lepton preview, opaque VR, hardware validation pending |
 | macOS, Editor | The simulated position in `CompassSettings` or `-compassPosition lat,lon` | Straight ahead (+z) | Mouse look; labels all round |
+
+## Steam Frame
+
+Build with `tools/build.sh compass steamframe ./out/frame`. The standalone Android APK runs through
+[Lepton](https://partner.steamgames.com/doc/steamhardware/steamframe/engines/unity). The controller profile is
+covered by `BuildMatrixTests.SteamFrame_UsesKhronosOpenXR_WithValveUtilitiesOnlyForCompass`.
+
+1. Use **Position → Enter coordinates**. Enter latitude, then longitude in decimal degrees. Use **+/−** for
+   south or west. **Set** saves both fields. Launch coordinates or a configured phone trail can supply the position instead.
+2. Face a known north direction and press **I face north** on Home. Repeat after recentering. This is a rough
+   user alignment. Compass supplies no default position or heading on Frame.
+3. Point a controller at a label and select it to open its place card. The view is opaque. Camera passthrough,
+   real-world aiming, depth occlusion and hand input are off. Search and account text fields still use the system keyboard.
+
+Hardware checks remain open for cold launch, both controller rays, signed coordinate entry, north after recentering,
+label selection, keyboard access, tracking, readability and sustained frame rate. No SteamVR desktop player or
+[Valve compatibility rating](https://partner.steamgames.com/doc/steamhardware/steamframe/compat) is implied.
 
 ## Your position
 
-Home > Position shows where the device is and what says so. Type position (every device but the desktop) opens the
+Home > Position shows where the device is and what says so. Type position (phones and headsets other than Frame) opens the
 system keyboard for `latitude, longitude` and an optional accuracy in metres, as a map app shows them for a long press:
 it is the one way to set a position in the app when there is none yet. Once there is one, "I am at" the four nearest
 places and the moves of 10 m set it by hand too. A position set by hand is remembered for the next launch (the
@@ -202,7 +220,7 @@ adb shell am start -n com.companionintelligence.compass.unity/com.unity3d.player
   --es position "37.8047,-122.443,20" --es memoryUrl "https://memory.example"
 ```
 
-The activity is the build's own: `UnityPlayerGameActivity` in the Quest 3, PICO 4 Pro and Aura builds,
+The activity is the build's own: `UnityPlayerGameActivity` in the Quest 3, PICO 4 Pro, Steam Frame and Aura builds,
 `UnityPlayerActivity` in the phone build. `adb shell cmd package resolve-activity --brief com.companionintelligence.compass.unity`
 prints it.
 
@@ -260,6 +278,6 @@ given at launch are used again once signed out, or when the sign-in finds no Mem
 memories shown and asks again.
 
 The tokens are kept per Portal and app where core's `SignInStores` says (on an iPhone in the Keychain; on Quest, PICO,
-the Aura and Android phones sealed with a key in the Android Keystore; on a Mac in PlayerPrefs, plain text), and are
+Steam Frame, the Aura and Android phones sealed with a key in the Android Keystore; on a Mac in PlayerPrefs, plain text), and are
 never logged or shown. Sign out forgets them here;
 the Portal is not called.

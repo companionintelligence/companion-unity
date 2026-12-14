@@ -20,6 +20,7 @@ namespace Companion.Apps.Compass
         {
             public string Title;
             public string Body;
+            public int ListColumns = 2;
             public readonly List<(string label, Action action)> List = new List<(string, Action)>();
             public readonly List<(string label, Action action)> Actions = new List<(string, Action)>();
 
@@ -209,11 +210,8 @@ namespace Companion.Apps.Compass
             var list = new GameObject("List", typeof(RectTransform), typeof(GridLayoutGroup)).GetComponent<RectTransform>();
             list.SetParent(panel.Content, false);
             var grid = list.GetComponent<GridLayoutGroup>();
-            // Two columns that fill the content's width exactly (two 246 mm cells and their gap were 8 mm too wide).
-            grid.cellSize = new Vector2((panel.Content.rect.width - ColumnGap) / 2f, RowHeight);
             grid.spacing = new Vector2(ColumnGap, RowGap);
             grid.constraint = GridLayoutGroup.Constraint.FixedColumnCount;
-            grid.constraintCount = 2;
 
             // The actions: one row of up to ActionsPerRow equal buttons across the content, wrapping onto a second row.
             var actions = new GameObject("Actions", typeof(RectTransform), typeof(GridLayoutGroup)).GetComponent<RectTransform>();
@@ -280,7 +278,11 @@ namespace Companion.Apps.Compass
             _lead.text = screen.Lead ?? string.Empty;
             Fill(_list, screen.List, 18, screen.Checked, screen.ListCategories);
             Fill(_actions, screen.Actions, 22, null, null);
-            _rows = (screen.List.Count + 1) / 2;
+            int columns = Mathf.Max(1, screen.ListColumns);
+            var grid = _list.GetComponent<GridLayoutGroup>();
+            grid.constraintCount = columns;
+            grid.cellSize = new Vector2((_panel.Content.rect.width - (columns - 1) * ColumnGap) / columns, RowHeight);
+            _rows = (screen.List.Count + columns - 1) / columns;
             _actionCount = screen.Actions.Count;
             _pictureShown = screen.HasPicture;
             _pictureLarge = screen.PictureLarge;

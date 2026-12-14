@@ -35,6 +35,30 @@ namespace Companion.Build
         internal static List<string> PostBuildProblems { get; } = new List<string>();
     }
 
+    /// <summary>Keep Valve's BSD notice with the APK that includes its OpenXR utilities.</summary>
+    public sealed class ValveOpenXRNotice : IPostGenerateGradleAndroidProject
+    {
+        public int callbackOrder => 60;
+
+        public void OnPostGenerateGradleAndroidProject(string path)
+        {
+            var profile = BuildContext.Current;
+            if (profile == null) return;
+            string assets = Path.Combine(path, BuildOverridesWriter.StreamingAssetsFolder(BuildTarget.Android));
+            string destination = Path.Combine(assets, "Valve-OpenXR-LICENSE.txt");
+            if (!profile.Packages.Any(p => p.Name == BuildMatrix.ValveOpenXR.Name))
+            {
+                // Unity can reuse a generated Gradle project across targets.
+                if (File.Exists(destination)) File.Delete(destination);
+                return;
+            }
+            var package = UnityEditor.PackageManager.PackageInfo.GetAllRegisteredPackages()
+                .Single(p => p.name == BuildMatrix.ValveOpenXR.Name);
+            Directory.CreateDirectory(assets);
+            File.Copy(Path.Combine(package.resolvedPath, "LICENSE.md"), destination, true);
+        }
+    }
+
     /// <summary>
     /// Writes the build's addresses (<see cref="BuildContext.Overrides"/>) where the player reads its streaming assets, so
     /// a test build points at the test server while every committed asset stays as it is. The app reads the file at start

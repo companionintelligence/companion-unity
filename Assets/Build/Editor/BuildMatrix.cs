@@ -188,13 +188,17 @@ namespace Companion.Build
             "com.unity.openxr.feature.input.handtracking",
         };
 
-        /// <summary>
-        /// Steam Frame: Unity's OpenXR loader and the Oculus Touch profile, which Valve's Unity guide says the Frame's controllers
-        /// show to games by default. Not added: Valve's Steam Frame Controller profile, which comes in its OpenXR Utilities package
-        /// (its feature id and a pinned commit are not in Valve's docs) [VERIFY], and a hand profile (Valve's docs do not say the
-        /// Frame tracks hands) [VERIFY]. No vendor feature group, so every Meta feature stays off, as Valve asks.
-        /// </summary>
+        // Valve OpenXR Utilities 1.1.0 is resolved only for Compass on Steam Frame. Keep the Touch fallback
+        // Valve exposes on Lepton, without enabling the Meta Quest feature group or its loader.
+        public static readonly VendorPackage ValveOpenXR = new VendorPackage(
+            "com.valvesoftware.openxr.utils",
+            "https://github.com/ValveSoftware/Unity.git?path=com.valvesoftware.openxr.utils#7e842352310fc2cb458ac6b127ce1afc233173a1");
         static readonly string[] SteamFrameFeatures = { "com.unity.openxr.feature.input.oculustouch" };
+        static readonly string[] CompassFrameFeatures =
+        {
+            "com.valvesoftware.openxr.utils.frame_controller",
+            "com.valvesoftware.openxr.utils.validation",
+        };
 
         /// <summary>
         /// The Quest 3's eye buffers: render scale 1.25 with 4x MSAA. Scale 1.0 is the runtime's default 1680x1760 per eye,
@@ -270,6 +274,10 @@ namespace Companion.Build
                         "Android XR feature group: support and session, hand interaction and joints, the additive blend mode " +
                         "(never Faces, which can crash the Aura).");
                 case CompanionDevice.SteamFrame:
+                    if (product == CompanionProduct.Compass)
+                        return new BuildProfile(product, device, XrRoute.KhronosOpenXR, new[] { OpenXRLoader }, null,
+                            SteamFrameFeatures.Concat(CompassFrameFeatures), new[] { ValveOpenXR },
+                            "Steam Frame controllers and Lepton validation with Unity OpenXR and the Khronos loader.");
                     return new BuildProfile(product, device, XrRoute.KhronosOpenXR, new[] { OpenXRLoader }, null,
                         SteamFrameFeatures.Concat(ProductFeatures(product, device)), null,
                         "OpenXR with the Khronos loader and the Oculus Touch profile; Valve's Android route through Lepton, no vendor SDK.",
@@ -293,7 +301,7 @@ namespace Companion.Build
             DeviceCatalog.Products.SelectMany(p => DeviceCatalog.BuildDevices.Select(d => Get(p, d)));
 
         /// <summary>Every vendor package any route can add: a build removes those its own route does not use.</summary>
-        public static IEnumerable<VendorPackage> AllVendorPackages() => new[] { PicoIntegrationSdk, MetaXrCoreSdk };
+        public static IEnumerable<VendorPackage> AllVendorPackages() => new[] { PicoIntegrationSdk, MetaXrCoreSdk, ValveOpenXR };
 
         public static string AppFolder(CompanionProduct product) => "Assets/Apps/" + product;
 

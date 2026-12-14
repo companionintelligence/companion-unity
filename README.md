@@ -60,7 +60,7 @@ When a second app needs something, move it into a package.
 | Meta Quest 3 | OpenXR, Meta OpenXR | yes | yes | yes |
 | PICO 4 Pro | OpenXR, PICO (see Packages) | yes | yes | yes |
 | XREAL Aura | OpenXR, Android XR | yes | yes | yes |
-| Steam Frame | OpenXR, Khronos loader (Android APK) | planned | planned | planned |
+| Steam Frame | OpenXR, Khronos loader (Android APK via Lepton) | planned | planned | [Controller preview, hardware pending](Assets/Apps/Compass/README.md#steam-frame) |
 | Android phone or tablet | AR Foundation, ARCore | yes | yes | yes |
 | iPhone | AR Foundation, ARKit | yes | yes | yes |
 | macOS | none: editor and desktop test builds | viewer only | yes | map only |

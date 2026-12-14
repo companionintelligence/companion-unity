@@ -759,13 +759,17 @@ namespace Companion.Build
                 case XrRoute.KhronosOpenXR:
                     if (profile.Device == CompanionDevice.SteamFrame)
                     {
+                        if (profile.Product == CompanionProduct.Compass)
+                        {
+                            yield return "Compass on Steam Frame requires a manual position, launch coordinates or a phone trail. No simulated position or automatic north. Verify controller input, text entry and tracking on Lepton.";
+                            yield return "Compass uses an opaque VR view without camera passthrough, depth or hand tracking.";
+                            break;
+                        }
                         yield return "Steam Frame: Valve's Steam Frame Controller profile is not added; it comes in Valve's OpenXR Utilities package.";
-                        yield return "Steam Frame: passthrough is not in Valve's docs, so the display kind is a placeholder; hand tracking is not either, so no hand inputs are declared.";
+                        yield return "Steam Frame: app passthrough is unverified and no hand inputs are declared.";
                         yield return "Steam Frame: not run on a device, and Valve's Lepton validation (its OpenXR Utilities package) is not run.";
                         if (profile.Product == CompanionProduct.Scan)
                             yield return "Scan on Steam Frame: poses only. No camera frames are read and nothing is uploaded; the poses stay on the device. Whether the Frame gives apps camera frames is not verified.";
-                        if (profile.Product == CompanionProduct.Compass)
-                            yield return "Compass: no Steam Frame location source yet, so it would stand at the simulated position.";
                         break;
                     }
                     yield return "No passthrough: generic OpenXR has no PICO camera provider. PICO's SDK or a blend-mode feature is needed.";

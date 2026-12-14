@@ -282,7 +282,7 @@ namespace Companion.Apps.Compass
             bool picture = place.Source == PlaceSource.Wikipedia || (place.Source == PlaceSource.Memory && CompassFilters.IsEvent(place) && _memory.IsConfigured);
             if (picture) screen.PictureExpected = true;
             if (picture) screen.Actions.Add(("Photos", () => ShowPhotos(place, () => ShowCard(place, back))));
-            screen.Actions.Add(("Aim here", () => _aim(place)));
+            if (_aim != null) screen.Actions.Add(("Aim here", () => _aim(place)));
             screen.Actions.Add(("Clear", () =>
             {
                 _clear();

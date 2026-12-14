@@ -221,40 +221,34 @@ namespace Companion.Build.Tests
             }
         }
 
-        // True when this runtime reports the bytes a thread allocated: a 4 KB array has to show.
-        static bool CanCountAllocations()
-        {
-            try
-            {
-                long before = GC.GetAllocatedBytesForCurrentThread();
-                var calibration = new byte[4096];
-                return GC.GetAllocatedBytesForCurrentThread() - before >= calibration.Length;
-            }
-            catch (Exception)
-            {
-                return false;
-            }
-        }
+        static object s_Sink;
 
+        // Unity's Mono reports no per-thread allocation counts, so this counts the collections of a million calls. A control
+        // loop that allocates 48 bytes a time must show some, or this runtime cannot tell and the test says so.
         [Test]
         public void TheStatusCall_AllocatesNothing()
         {
-            if (!CanCountAllocations()) Assert.Ignore("This runtime does not report the bytes a thread has allocated.");
+            const int calls = 1000000;
+            int before = GC.CollectionCount(0);
+            for (int i = 0; i < calls; i++) s_Sink = new byte[48];
+            int control = GC.CollectionCount(0) - before;
+            s_Sink = null;
+            if (control < 3) Assert.Ignore("The collections of 48 MB of garbage did not show: " + control + ".");
 
             IntPtr status = UninitialisedStatus();
             try
             {
                 SimulatorRoomFeature.GetSpaceComponentStatus strict = StrictStatus;
                 SimulatorRoomFeature.CallStatus(strict, 1, 0, status, setType: true);
-                Marshal.WriteInt32(status, 0, 0);
-                long start = GC.GetAllocatedBytesForCurrentThread();
-                for (int i = 0; i < 10000; i++)
+                GC.Collect();
+                before = GC.CollectionCount(0);
+                for (int i = 0; i < calls; i++)
                 {
                     Marshal.WriteInt32(status, 0, 0);
                     SimulatorRoomFeature.CallStatus(strict, 1, 0, status, setType: true);
                 }
-                long allocated = GC.GetAllocatedBytesForCurrentThread() - start;
-                Assert.AreEqual(0, allocated, "bytes allocated by 10,000 calls");
+                int collections = GC.CollectionCount(0) - before;
+                Assert.LessOrEqual(collections, 1, "collections during a million calls that each set the type and forward the call (the control loop had " + control + ")");
             }
             finally
             {

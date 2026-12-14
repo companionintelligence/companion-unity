@@ -227,12 +227,12 @@ give no XR Operator.
    ("Meta XR Feature", the Core SDK's) off and on.
 
    That feature matters for XR Operator's tools, so `ApplyMetaXrSimulatorRoom()` switches it on when the Core SDK is
-   installed. With it on, the first Play logged none of the 13 errors below, and XR Operator listed 54 tools instead of
-   42: the four `Companion_*` tools, seven `unity_*` scene tools and two more conversion tools. `ApplyMetaXrSimulator()`
-   leaves it off, like every feature outside its list, and with it off Play logs 13 errors, `[MetaXRFeature] Feature is
-   unavailable.`, and XR Operator lists no `Companion_*` and no `unity_*` tool. The project plays without reloading the
-   domain, and `XrOperatorTools` registers its tools once per domain, from the first Play, so a second Play after
-   switching the feature on does not add them: switch it on before the first Play, or restart the Editor.
+   installed. With it on, the first Play logged none of the 13 `[MetaXRFeature] Feature is unavailable.` errors and XR
+   Operator listed 54 tools, among them the four `Companion_*` tools and seven `unity_*` scene tools.
+   `ApplyMetaXrSimulator()` leaves it off, like every feature outside its list, and with it off Play logs those 13
+   errors and XR Operator lists no `Companion_*` and no `unity_*` tool. The project plays without reloading the domain,
+   and `XrOperatorTools` registers its tools once per domain, from the first Play, so a second Play after switching the
+   feature on does not add them: switch it on before the first Play, or restart the Editor.
 8. **Stop what you started**: `unity command editor.playmode stop`, `unity close <scratch>`, and, for a frontend you
    started and no other, `metavr xrsim --port <port> app quit`. In the run described here, the adb server that had been
    running during Play was gone after the Editor closed, and a stopped adb server drops its ADB forwards, so make again

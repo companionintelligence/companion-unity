@@ -18,23 +18,34 @@ namespace Companion.Capture
         public int Count { get; private set; }
 
         /// Opens a new local session; false (with a reason) when the folder cannot be written.
-        public bool Begin(string device, out string error)
+        public bool Begin(string device, out string error) =>
+            Begin(device, Path.Combine(Application.persistentDataPath, "scan-sessions"), DateTime.UtcNow, out error);
+
+        internal bool Begin(string device, string root, DateTime startUtc, out string error)
         {
             error = null;
             End(null);
-            SessionId = "local-" + DateTime.UtcNow.ToString("yyyyMMdd-HHmmss", System.Globalization.CultureInfo.InvariantCulture);
-            Folder = Path.Combine(Application.persistentDataPath, "scan-sessions", SessionId);
+            SessionId = "local-" + startUtc.ToString("yyyyMMdd-HHmmss", System.Globalization.CultureInfo.InvariantCulture);
+            Folder = Path.Combine(root, SessionId);
+            // A quick restart or a clock change can repeat a second. A local recording is the only copy.
+            if (Directory.Exists(Folder))
+            {
+                SessionId += "-" + Guid.NewGuid().ToString("N");
+                Folder = Path.Combine(root, SessionId);
+            }
             try
             {
                 Directory.CreateDirectory(Folder);
-                _poses = new StreamWriter(Path.Combine(Folder, "poses.jsonl"), false, new UTF8Encoding(false));
-                WriteSessionJson(device, null);
+                var poses = new FileStream(Path.Combine(Folder, "poses.jsonl"), FileMode.CreateNew, FileAccess.Write, FileShare.Read);
+                _poses = new StreamWriter(poses, new UTF8Encoding(false));
                 Count = 0;
+                WriteSessionJson(device, null);
                 return true;
             }
             catch (Exception e)
             {
                 error = "the recording could not be opened in " + Folder + ": " + e.Message;
+                _poses?.Dispose();
                 _poses = null;
                 return false;
             }

@@ -5,7 +5,7 @@ its addresses and its UI. The capture and the detection are in `com.companionint
 `com.companionintelligence.perception`.
 
 On a device the app is **Scan Unity**, and the macOS build, which only shows sessions, is **Scan Sessions**; their icons
-are the Scan reticle with a UNITY or VIEW badge. Companion-Scan's README, "Builds", lists every Scan app.
+are the Scan room icon with a UNITY or VIEW badge. Companion-Scan's README, "Builds", lists every Scan app.
 
 | Path | What |
 | --- | --- |

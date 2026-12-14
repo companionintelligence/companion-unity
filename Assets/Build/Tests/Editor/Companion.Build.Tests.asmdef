@@ -3,6 +3,7 @@
     "rootNamespace": "Companion.Build.Tests",
     "references": [
         "Companion.Build",
+        "Companion.Build.XrSimulator",
         "Companion.Core",
         "Companion.Core.Shared",
         "Companion.Core.OpenXR",

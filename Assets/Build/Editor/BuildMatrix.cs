@@ -108,6 +108,17 @@ namespace Companion.Build
         public const string MetaCameraFeature = "com.unity.openxr.feature.arfoundation-meta-camera";
         public const string MetaPlaneFeature = "com.unity.openxr.feature.arfoundation-meta-plane";
         public const string MetaOcclusionFeature = "com.unity.openxr.feature.arfoundation-meta-occlusion";
+        public const string MetaSessionFeature = "com.unity.openxr.feature.arfoundation-meta-session";
+        public const string MetaRaycastFeature = "com.unity.openxr.feature.arfoundation-meta-raycast";
+        public const string MetaBoundingBoxFeature = "com.unity.openxr.feature.arfoundation-meta-bounding-boxes";
+        public const string MetaMeshFeature = "com.unity.openxr.feature.arfoundation-meta-mesh";
+
+        /// <summary>
+        /// The Editor-only feature that lets Unity's Meta providers read Meta XR Simulator's room (Companion.Build.XrSimulator).
+        /// Only <see cref="MetaXrSimulatorRoom"/> lists it. No device or release build may have it on
+        /// (<see cref="Companion.Build.XrSimulator.SimulatorRoomBuildGuard"/>).
+        /// </summary>
+        public const string SimulatorRoomFeatureId = Companion.Build.XrSimulator.SimulatorRoomFeature.FeatureId;
 
         /// <summary>
         /// What one product adds on one device. The scanner needs scene data and pins: planes and raycasts on Quest and
@@ -158,6 +169,17 @@ namespace Companion.Build
             yield return new FeatureSetting(MetaOcclusionFeature, "m_EnableHandRemoval", true);
         }
 
+        /// <summary>What reads a room in the simulator, as on a Scan build for Quest (no camera: the simulator offers none).</summary>
+        static readonly string[] SimulatorRoomFeatures =
+        {
+            MetaSessionFeature,
+            MetaPlaneFeature,
+            MetaBoundingBoxFeature,
+            MetaMeshFeature,
+            MetaRaycastFeature,
+            SimulatorRoomFeatureId,
+        };
+
         static readonly string[] KhronosFeatures =
         {
             "com.unity.openxr.feature.input.khrsimpleprofile",
@@ -200,6 +222,18 @@ namespace Companion.Build
         public static BuildProfile MetaXrSimulator(CompanionProduct product) =>
             new BuildProfile(product, CompanionDevice.MacOS, XrRoute.KhronosOpenXR, new[] { OpenXRLoader }, null,
                 KhronosFeatures, null, "Meta XR Simulator editor profile (simulation only): Standalone OpenXR with Quest 3 input profiles.");
+
+        /// <summary>
+        /// <see cref="MetaXrSimulator"/> and what reads the simulator's room: Meta's session, planes, bounding boxes, mesh and
+        /// raycasts, with Space Setup's plane provider as on a Quest, and <see cref="SimulatorRoomFeatureId"/>, without which
+        /// Unity's Meta providers report no plane or volume there. Simulation only, like the profile it extends.
+        /// </summary>
+        public static BuildProfile MetaXrSimulatorRoom(CompanionProduct product) =>
+            new BuildProfile(product, CompanionDevice.MacOS, XrRoute.KhronosOpenXR, new[] { OpenXRLoader }, null,
+                KhronosFeatures.Concat(SimulatorRoomFeatures), null,
+                "Meta XR Simulator editor profile with the simulator's room (simulation only): Quest 3 input profiles, Meta's " +
+                "session, planes, bounding boxes, mesh and raycasts, and the Editor-only room feature.",
+                new[] { FeatureSetting.Enum(MetaPlaneFeature, "m_PlaneProviderType", "XrFbScene") });
 
         public static BuildProfile Create(CompanionProduct product, CompanionDevice device, XrRoute picoRoute, bool development = false)
         {

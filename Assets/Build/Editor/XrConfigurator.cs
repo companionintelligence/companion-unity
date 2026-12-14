@@ -71,9 +71,20 @@ namespace Companion.Build
         }
 
         /// <summary>Configures Standalone OpenXR for Meta XR Simulator Play Mode without changing Android device builds.</summary>
-        public static string ApplyMetaXrSimulator()
+        public static string ApplyMetaXrSimulator() =>
+            ApplySimulatorProfile(BuildMatrix.MetaXrSimulator(Companion.Core.Devices.CompanionProduct.Avatar));
+
+        /// <summary>
+        /// <see cref="ApplyMetaXrSimulator"/> and the features that read the simulator's room for Scan: Meta's session, planes,
+        /// bounding boxes, mesh and raycasts, and the Editor-only room feature that Unity's Meta providers need there
+        /// (<see cref="BuildMatrix.SimulatorRoomFeatureId"/>). Safe to run again, and after <see cref="ApplyMetaXrSimulator"/>,
+        /// which switches them off. Like it, this changes tracked settings: do it in a scratch worktree (tools/quest/README.md).
+        /// </summary>
+        public static string ApplyMetaXrSimulatorRoom() =>
+            ApplySimulatorProfile(BuildMatrix.MetaXrSimulatorRoom(Companion.Core.Devices.CompanionProduct.Scan));
+
+        static string ApplySimulatorProfile(BuildProfile profile)
         {
-            var profile = BuildMatrix.MetaXrSimulator(Companion.Core.Devices.CompanionProduct.Avatar);
             var log = Apply(profile);
             var issues = ValidationIssues(profile.Group, applyAutomaticFixes: true, out int errors);
             if (errors > 0) throw new InvalidOperationException("Meta XR Simulator OpenXR validation failed: " + string.Join("; ", issues));

@@ -189,8 +189,9 @@ give no XR Operator.
    unity command editor.playmode start
    ```
 7. **Stop what you started**: `unity command editor.playmode stop`, `unity close <scratch>`, and, for a frontend you
-   started and no other, `metavr xrsim --port <port> app quit`. Closing the Editor also stopped the adb server it had
-   started, and a stopped adb server drops its ADB forwards. Then `git worktree remove --force <scratch>`.
+   started and no other, `metavr xrsim --port <port> app quit`. In the run described here, the adb server that had been
+   running during Play was gone after the Editor closed, and a stopped adb server drops its ADB forwards, so make again
+   any you still need. Then `git worktree remove --force <scratch>`.
 
 **No layer to register.** On Windows the XR Operator layer goes into OpenXR's API Layers list (step 2 above). The Core
 SDK's source says Unity's API Layers feature has no macOS support, so it does this another way, and Meta's setup page

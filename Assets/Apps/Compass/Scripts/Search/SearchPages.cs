@@ -104,7 +104,7 @@ namespace Companion.Apps.Compass
             ShowResults();
             if (!_keyboard.Open("search", _query ?? string.Empty, TouchScreenKeyboardType.Search, false, "Search places and memories", Run))
             {
-                _memoryNote = "The keyboard couldn't open. Choose Type to retry or go Back to browse nearby labels.";
+                _memoryNote = "Keyboard unavailable. Choose Letters or Type to retry.";
                 ShowResults();
             }
         }
@@ -120,7 +120,7 @@ namespace Companion.Apps.Compass
                 return;
             }
             GeoPoint? here = _session.DevicePosition;
-            if (here.HasValue) _results.AddRange(MatchPlaces(_feed.Places(), _query, here.Value));
+            if (here.HasValue) _results.AddRange(LocalResults(here.Value));
             if (_memory.IsConfigured && here.HasValue)
             {
                 _memoryLoading = true;
@@ -130,6 +130,28 @@ namespace Companion.Apps.Compass
             {
                 _memoryNote = "Your memories are not searched: set your Memory in Settings.";
             }
+            ShowResults();
+        }
+
+        // Local labels can come from cached or still-loading feeds. Search hidden sources too, but apply
+        // the same distance, time and Memory-kind limits to these results as to a live Memory query.
+        private IEnumerable<Result> LocalResults(GeoPoint here)
+        {
+            DateTime now = DateTime.UtcNow;
+            return MatchPlaces(_feed.Places().Where(p => _filters.MatchesMemoryFilters(p, now)), _query, here)
+                .Where(r => r.DistanceM <= _filters.RadiusM);
+        }
+
+        internal void RefreshLocalResults()
+        {
+            if (!_onResults || _ui.ScreenVersion != _shownVersion || string.IsNullOrEmpty(_query)) return;
+            GeoPoint? here = _session.DevicePosition;
+            if (!here.HasValue) return;
+            var local = LocalResults(here.Value).ToList();
+            var ids = new HashSet<string>(local.Select(r => r.Place.Id), StringComparer.Ordinal);
+            local.AddRange(_results.Where(r => r.FromMemory && ids.Add(r.Place.Id)));
+            _results.Clear();
+            _results.AddRange(local);
             ShowResults();
         }
 
@@ -169,6 +191,7 @@ namespace Companion.Apps.Compass
             screen.Body = string.Join("\n", lines);
 
             screen.Actions.Add(("Type", Begin));
+            screen.Actions.Add(("Letters", ShowLetters));
             if (_page > 0) screen.Actions.Add(("Previous", () =>
             {
                 _page--;
@@ -186,6 +209,38 @@ namespace Companion.Apps.Compass
             }));
             _ui.Show(screen);
             _shownVersion = _ui.ScreenVersion;
+        }
+
+        // A headset can advertise a keyboard but never display its overlay. Keep a ray-operated
+        // alternative available even when the platform reported success. Nothing is sent until Find.
+        private void ShowLetters()
+        {
+            _keyboard.Close();
+            _onResults = false;
+            string draft = _query ?? string.Empty;
+            var screen = new CompassUi.Screen { Title = "Search places and memories", ListColumns = 6 };
+            void Draw() => _ui.SetBody(draft.Length == 0 ? "Choose letters, then Find." : draft + "▏");
+            void Add(string value)
+            {
+                if (draft.Length >= 64) return;
+                draft += value;
+                Draw();
+            }
+            foreach (char key in "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")
+                screen.List.Add((key.ToString(), () => Add(char.ToLowerInvariant(key).ToString())));
+            screen.Actions.Add(("Space", () => Add(" ")));
+            screen.Actions.Add(("Delete", () =>
+            {
+                if (draft.Length == 0) return;
+                int[] starts = StringInfo.ParseCombiningCharacters(draft);
+                draft = draft.Substring(0, starts[starts.Length - 1]);
+                Draw();
+            }));
+            screen.Actions.Add(("Clear", () => { draft = string.Empty; Draw(); }));
+            screen.Actions.Add(("Cancel", ShowResults));
+            screen.Actions.Add(("Find", () => Run(draft)));
+            _ui.Show(screen);
+            Draw();
         }
 
         private async Task SearchMemoryAsync(string query, GeoPoint here)

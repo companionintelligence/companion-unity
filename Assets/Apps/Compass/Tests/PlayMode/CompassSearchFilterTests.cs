@@ -306,6 +306,47 @@ namespace Companion.Apps.Compass.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator Search_RespectsRadiusForLocalResultsAndDropsOldResultsWhenTheRadiusChanges()
+        {
+            yield return StartCompass(memories: false);
+            PutPlaces();
+            yield return FaceNorth();
+            yield return Press("Search");
+            _app.TypedSearchForTests("east");
+            Assert.IsTrue(_app.Search.Results.Any(r => r.Place.Id == "wiki_pier"));
+            yield return Press("Back");
+            _app.Filters.SetRadius(0.5);
+            yield return Press("Search");
+            Assert.IsFalse(_app.Search.Results.Any(r => r.Place.Id == "wiki_pier"), "a previous search must not outlive a filter change");
+            _app.TypedSearchForTests("east");
+            Assert.IsFalse(_app.Search.Results.Any(r => r.Place.Id == "wiki_pier"), "a 600 m local result is outside the 500 m radius");
+        }
+
+        [UnityTest]
+        public IEnumerator ControllerSearch_RefreshesLatePlacesWithoutResubmittingToMemory()
+        {
+            yield return StartCompass(memories: false);
+            yield return FaceNorth();
+            yield return Press("Search");
+            yield return Press("Letters");
+            foreach (string key in new[] { "X", "Clear", "E", "A", "S", "T", "Space", "P", "9", "Delete" })
+                yield return Press(key);
+            Assert.IsEmpty(_server.Operations("CompanionCompassSearch"));
+            yield return Press("Find");
+            Assert.AreEqual("east p", _app.Search.Query);
+            Assert.IsEmpty(_app.Search.Results);
+            PutPlaces();
+            yield return null;
+            Assert.AreEqual("wiki_pier", _app.Search.Results.Single().Place.Id);
+            Assert.AreEqual(1, _server.Operations("CompanionCompassSearch").Count);
+            yield return Press("Letters");
+            yield return Press("Clear");
+            yield return Press("Cancel");
+            Assert.AreEqual("east p", _app.Search.Query);
+            Assert.AreEqual("wiki_pier", _app.Search.Results.Single().Place.Id);
+        }
+
+        [UnityTest]
         public IEnumerator GuideHint_FollowsPlacementAndRecentering()
         {
             yield return StartCompass(memories: false);

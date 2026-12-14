@@ -594,7 +594,7 @@ namespace Companion.Apps.Compass.Tests
             Assert.AreEqual(shown, PortalAccountPage.AsTyped(address));
 
         [Test]
-        public void ThePage_OnAHeadset_LeadsWithTheCode_WithNoQrCodeOrOpenLink()
+        public void ThePage_OnAHeadset_LeadsWithTheCodeAndOffersAnOptionalQr()
         {
             CompassPortal portal = MakePortal();
             PortalAccountPage page = Page(portal, false);
@@ -602,7 +602,7 @@ namespace Companion.Apps.Compass.Tests
             page.Open();
             CompassUi.Screen screen = page.Build();
 
-            Assert.AreEqual(new[] { "New code", "Cancel" }, Labels(screen));
+            Assert.AreEqual(new[] { "New code", "Show QR", "Cancel" }, Labels(screen));
             StringAssert.DoesNotContain("Open link", screen.Body);
             Assert.AreEqual("WDJB-MJHT", screen.Lead);
             Assert.IsNull(page.Qr, "no phone's camera sees inside a headset");

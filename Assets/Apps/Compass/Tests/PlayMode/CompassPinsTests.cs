@@ -268,7 +268,9 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             }).OrderBy(s => s.low).ToList();
             for (int i = 1; i < spans.Count; i++)
                 Assert.GreaterOrEqual(spans[i].low, spans[i - 1].high, $"{spans[i].name} starts above {spans[i - 1].name}");
-            Assert.Greater(Label("m3").Card.position.y, eye.y, "the lowest card still stands above the eyes");
+            Assert.Greater(Label("m3").Card.position.y, eye.y, "the first card stays above the eyes");
+            Assert.Greater(Label("m6").Card.position.y, eye.y);
+            Assert.Less(Label("hill").Card.position.y, eye.y, "the third label uses the space below the crowded bearing");
         }
 
         [UnityTest]

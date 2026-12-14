@@ -279,6 +279,24 @@ namespace Companion.Apps.Compass.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator Calibration_ReceivesLandmarksAfterOpeningAndPreservesTheChosenTarget()
+        {
+            yield return StartCompass(Launch, withPlaces: false);
+            yield return Press("Aim at a place");
+            Assert.IsEmpty(ListButtons());
+            _app.Feed.Put("Delayed", Places());
+            yield return null;
+            Assert.AreEqual(6, ListButtons().Count, "the waiting list must update without closing and reopening");
+            yield return PressButton(ListButtons()[0]);
+            _app.Feed.Put("Delayed", new List<Place>());
+            yield return null;
+            Assert.AreEqual("Aim at North Tower", _app.Ui.Panel.Title.text);
+            yield return Press("Set");
+            Assert.IsTrue(_app.Session.Estimate.HasYaw);
+            StringAssert.Contains("North set from North Tower", _app.Ui.Panel.Body.text);
+        }
+
+        [UnityTest]
         public IEnumerator SixPlaces_FitTheList_AndEachCanBePicked()
         {
             yield return StartCompass(Launch, withPlaces: true);

@@ -163,8 +163,17 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             Assert.IsNull(Find("Open link"), "a headset opens no browser: the person approves on their phone");
             StringAssert.Contains("\"client_id\":\"companion-unity-compass\"", _portal.To(PortalSignIn.CodePath).Single().Body);
 
+            yield return Press(controller, "Show QR");
+            Assert.IsNotNull(_app.AccountPage.Qr);
+            Assert.AreSame(_app.AccountPage.Qr, _app.Ui.Picture.texture);
+            yield return Press(controller, "Hide QR");
+            Assert.IsNull(_app.Ui.Picture.texture);
+            yield return Press(controller, "Show QR");
             yield return Press(controller, "New code");
             Assert.AreEqual("BCDF-GHJK", Lead.text, "the new code replaces the old one");
+            Assert.IsNull(_app.Ui.Picture.texture, "a new code must not leave a previous QR on screen");
+            yield return Press(controller, "Show QR");
+            Assert.IsNotNull(_app.AccountPage.Qr);
 
             _portal.Approve();
             yield return Until(() => _app.Portal.SignedIn && _app.Portal.State == CompassPortal.MemoryState.Found, 5f, "the approved sign-in and its Memory");

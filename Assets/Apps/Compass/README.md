@@ -41,7 +41,7 @@ covered by `BuildMatrixTests.SteamFrame_UsesKhronosOpenXR_WithValveUtilitiesOnly
 2. Face a known north direction and press **I face north** on Home. Repeat after recentering. This is a rough
    user alignment. Compass supplies no default position or heading on Frame.
 3. Point a controller at a label and select it to open its place card. The view is opaque. Camera passthrough,
-   real-world aiming, depth occlusion and hand input are off. Search and account text fields still use the system keyboard.
+   real-world aiming, depth occlusion and hand input are off. Search offers Letters for controller input. Account text fields use the system keyboard.
 
 Hardware checks remain open for cold launch, both controller rays, signed coordinate entry, north after recentering,
 label selection, keyboard access, tracking, readability and sustained frame rate. No SteamVR desktop player or
@@ -127,8 +127,11 @@ a Memory refuses `mapPins` to a sign-in, `search`'s, below). Places
 the user knows (not events) have no time and stay. The build's own switches in `CompassSettings` still turn a source off
 for good.
 
-**Home > Search** opens the system keyboard (a headset's or a phone's). It looks in two places:
-- the names of the places around, from every source fetched whatever the filters show, matching the starts of words
+**Home > Search** opens the system keyboard. **Letters** also works with controller rays if the overlay is missing.
+**Find** submits the draft, **Cancel** keeps the previous results. Cached results obey the radius and memory time
+and kind settings. A filter change clears the old results. Late places update Search and Aim at a place as they arrive
+(`CompassSearchFilterTests`, `CompassPositionAndNorthTests`). Search looks in two places:
+- the names of the places around, from every source fetched, even when its labels are hidden, matching the starts of words
   and ignoring accents;
 - your Memory: the events at a place whose name holds the words (`search` with `places`), newest first, within the
   filters' time range and kinds. Memory would take an event by its place's name *or* inside a box, so no box goes with
@@ -166,12 +169,11 @@ old colours' two tans were 12 apart) and clear of the panel's accent, which mark
 dark ink has at least 4.5:1 contrast on each.
 
 **Bearings:** a card is about 13° wide (230 mm at 1 m), so labels closer in bearing than that stack, three deep
-(`PlaceLabel.CardWidthDeg`). Each level of a stack stands 4.2° above the one below (`StackStepDeg`), measured as an
-angle rather than in metres, so cards at different distances and in different bands never cover each other. A label
-takes the lowest level that no label close to it holds. A crowded bearing keeps the selected place first, then
+(`PlaceLabel.CardWidthDeg`). The first card keeps its place. The next two use rows 4.2° above and below it,
+following the native iOS layout (`PlaceLabel.RowOffsetDeg`, `CompassPinsTests`). A crowded bearing keeps the selected place first, then
 memories, then Wikipedia, then OpenStreetMap, nearest first (`SelectionOptions.PreferredId`). A selected place the
-filters or the radius leave out keeps its pin too, at the lowest level its neighbours leave free
-(`PlaceSelection.LowestFreeStack`). A stacked card has a leader line down to where its own card would stand.
+filters or the radius leave out keeps its pin too, in the first free row
+(`PlaceSelection.LowestFreeStack`). Each displaced card has a leader line back toward its original position.
 
 **Pressing a label:** on Home, Aim at a place and an aim page, pressing a label or a pin's card aims at that place (a
 place too close for the position's accuracy is refused, and Home says why). A press brings a minimised panel back. The hands' rays reach 70 m in Compass (the
@@ -241,8 +243,9 @@ key is never logged. An empty key removes it.
 Home > Settings > Companion Account signs in to the CI Portal with a code (core's `PortalSignIn`, RFC 8628's device
 grant; client id `companion-unity-compass`), on Compass's own page (`PortalAccountPage`: core's `AccountPage` draws the
 Scan server's sign-in only). The page shows the Portal's address (an https one without `https://`, as it is typed) and
-the code, how long the code lasts and, under them, its QR code, with New code and Cancel; a phone also has Open link,
-which opens the Portal's page in the browser. Signed in, it shows the account and the Memory read, with Sign out (and
+the code and its lifetime, with New code and Cancel. On a phone the QR and Open link are visible right away.
+On a headset **Show QR** is optional for scanning a private mirrored display. **Hide QR**, a replacement code, or
+approval removes it (`CompassAccountPageTests`). Signed in, it shows the account and the Memory read, with Sign out (and
 Find my Memory when none was found). Each state's text fits the panel, which cuts a body off past about nine lines;
 `CompassScreenshotTests` checks that on a Quest and a phone.
 

@@ -119,6 +119,34 @@ namespace Companion.Apps.Compass.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator LoginAndMemory_OnAPicoRig()
+        {
+            yield return StartCompassSignedOut(CompanionDevice.Pico4Pro);
+            yield return WalkTheAccountPages("pico", CaptureQuest);
+        }
+
+        [UnityTest]
+        public IEnumerator SearchAndFilters_OnAPicoRig()
+        {
+            yield return StartCompass(CompanionDevice.Pico4Pro);
+            yield return WalkTheSearchAndFilterPages("pico", CaptureQuest);
+        }
+
+        [UnityTest]
+        public IEnumerator LoginAndMemory_OnAnAuraRig()
+        {
+            yield return StartCompassSignedOut(CompanionDevice.XrealAura);
+            yield return WalkTheAccountPages("aura", CaptureQuest);
+        }
+
+        [UnityTest]
+        public IEnumerator SearchAndFilters_OnAnAuraRig()
+        {
+            yield return StartCompass(CompanionDevice.XrealAura);
+            yield return WalkTheSearchAndFilterPages("aura", CaptureQuest);
+        }
+
+        [UnityTest]
         public IEnumerator SearchAndFilters_OnAQuest()
         {
             yield return StartCompass(CompanionDevice.Quest3);
@@ -153,6 +181,11 @@ namespace Companion.Apps.Compass.Tests.PlayMode
                 At("osm_3", "Fort Mason", PlaceSource.OpenStreetMap, PlaceCategories.Buildings, 1500, 400),
             });
             yield return capture(device, "12-home-with-search-and-filters");
+            yield return Press("Aim at a place");
+            yield return capture(device, "35-calibrate-landmarks");
+            yield return Press(ListButtons()[0]);
+            yield return capture(device, "36-calibrate-reticle");
+            yield return Press("Cancel");
 
             yield return Press("Filters");
             yield return capture(device, "13-filters");
@@ -181,7 +214,10 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             yield return Press("Back");
 
             yield return Press("Search");
-            _app.TypedSearchForTests("palace");
+            yield return Press("Letters");
+            foreach (string key in new[] { "P", "A", "L", "A", "C", "E" }) yield return Press(key);
+            yield return capture(device, "37-controller-keyboard");
+            yield return Press("Find");
             yield return Until(() => ListButtons().Any(b => b.name.StartsWith("Photo at", StringComparison.Ordinal)), 5f, "the results");
             yield return capture(device, "19-search-results");
             yield return Press(ListButtons()[0]);
@@ -298,6 +334,12 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             yield return Press("Companion Account");
             yield return Until(() => _app.Ui.Lead.text.Length > 0 && (device != "phone" || _app.AccountPage.Qr != null), 5f, "the code");
             yield return Shot("28-account-code");
+            if (device != "phone")
+            {
+                yield return Press("Show QR");
+                Assert.IsNotNull(_app.Ui.Picture.texture);
+                yield return Shot("29-account-qr");
+            }
 
             _portal.Approve();
             yield return Until(() => _app.Portal.SignedIn && _app.Portal.State == CompassPortal.MemoryState.Failed, 5f, "the sign-in, its Memory not listed");

@@ -32,7 +32,7 @@ namespace Companion.Apps.Compass
     /// Every card wears its category (<see cref="PlaceStyle"/>): its frame in the category's colour and, at its left, the
     /// category's icon on that colour. A card is smaller (<see cref="DepthScale"/>) and, past 200 m, a little fainter
     /// (<see cref="HazeAlpha"/>) the farther its place is, so near and far places read apart before their distances do.
-    /// Labels that share a bearing stack upwards; a stacked card has a leader line down to its place's line of sight. The
+    /// Labels on a crowded bearing alternate above and below their base row, with leader lines back to their bearings. The
     /// camera's far plane is 200 m, so nothing is drawn farther than the render distance.
     /// </summary>
     [DefaultExecutionOrder(100)]
@@ -90,6 +90,11 @@ namespace Companion.Apps.Compass
         public static readonly float StackStepDeg = StackSpacing * Mathf.Atan(SizeMm.y / 1000f) * Mathf.Rad2Deg;
         /// <summary>A near pin's card is never drawn nearer than this, so it is never larger than about 1 m across.</summary>
         private const float NearestCardM = 2f;
+
+        // Keep the first card nearest its bearing and share the space above and below it, as in native iOS.
+        // Stack is a priority slot, not a signed angle. Slot 0, 1, 2, 3 maps to row 0, +1, -1, +2.
+        internal static float RowOffsetDeg(int slot) =>
+            ((slot + 1) / 2) * (slot % 2 == 0 ? -StackStepDeg : StackStepDeg);
         public const float RingRadiusM = 0.35f;
         /// <summary>A surface this much in front of a near pin hides it.</summary>
         public const float OcclusionMarginM = 0.3f;
@@ -308,8 +313,7 @@ namespace Companion.Apps.Compass
             Vector3 bearing = flat.sqrMagnitude < 1e-8f ? Vector3.forward : flat.normalized;
             Band = BandFor(distance);
 
-            // Every card is placed by angle: its stack's level is a fixed number of degrees above the level below, so cards on
-            // one bearing never cover each other whatever their distances or bands (see StackStepDeg).
+            float row = RowOffsetDeg(_stack);
             Vector3 position;
             Vector3 basePosition;
             float scale;
@@ -327,7 +331,7 @@ namespace Companion.Apps.Compass
                     // that far out on its bearing; at the place itself the card stood in their face once cards went by angle.
                     Vector3 foot = distance >= NearestCardM ? place : eye + bearing * shown;
                     basePosition = new Vector3(foot.x, eye.y + shown * TanDeg(CardAboveEyeDeg), foot.z);
-                    position = new Vector3(foot.x, eye.y + shown * TanDeg(CardAboveEyeDeg + _stack * StackStepDeg), foot.z);
+                    position = new Vector3(foot.x, eye.y + shown * TanDeg(CardAboveEyeDeg + row), foot.z);
                     DrawRing(ground, shown);
                     DrawLine(_stem, new Vector3(foot.x, ground.y, foot.z), position - Vector3.up * (cardHeightM * 0.5f), shown);
                     break;
@@ -340,7 +344,7 @@ namespace Companion.Apps.Compass
                     cardHeightM = SizeMm.y * WorldUi.MetresPerUnit * scale;
                     // On the true bearing, pulled in to the render distance, just above the horizon like the near cards.
                     basePosition = eye + Raised(bearing, CardAboveEyeDeg) * shown;
-                    position = eye + Raised(bearing, CardAboveEyeDeg + _stack * StackStepDeg) * shown;
+                    position = eye + Raised(bearing, CardAboveEyeDeg + row) * shown;
                     _ring.enabled = false;
                     // A short stem under the card: half the card's height.
                     Vector3 bottom = position - Vector3.up * (cardHeightM * 0.5f);
@@ -355,7 +359,7 @@ namespace Companion.Apps.Compass
                     scale = shown * DepthScale(distance);
                     cardHeightM = SizeMm.y * WorldUi.MetresPerUnit * scale;
                     basePosition = eye + bearing * shown;
-                    position = eye + Raised(bearing, _stack * StackStepDeg) * shown;
+                    position = eye + Raised(bearing, row) * shown;
                     _ring.enabled = false;
                     _stem.enabled = false;
                     break;
@@ -367,12 +371,12 @@ namespace Companion.Apps.Compass
             card.rotation = Quaternion.LookRotation(position - eye, Vector3.up);
             card.localScale = Vector3.one * (WorldUi.MetresPerUnit * scale / Mathf.Max(1e-4f, transform.lossyScale.x));
 
-            // A stacked card's leader line goes down to where its place's own card would sit.
+            // Start from the edge facing the base row. A lower card must never draw a leader across its text.
             if (_stack > 0)
             {
-                Vector3 bottom = position - Vector3.up * (cardHeightM * 0.5f);
-                Vector3 baseTop = basePosition + Vector3.up * (cardHeightM * 0.5f);
-                DrawLine(_leader, bottom, Vector3.Lerp(bottom, baseTop, 0.85f), Vector3.Distance(eye, position));
+                Vector3 halfHeight = Vector3.up * (Mathf.Sign(row) * cardHeightM * 0.5f);
+                Vector3 start = position - halfHeight;
+                DrawLine(_leader, start, Vector3.Lerp(start, basePosition + halfHeight, 0.85f), Vector3.Distance(eye, position));
             }
             else
             {

@@ -230,6 +230,11 @@ namespace Companion.Apps.Compass
                     break;
             }
             if (!ShowsCategory(place.Category)) return false;
+            return MatchesMemoryFilters(place, nowUtc);
+        }
+
+        internal bool MatchesMemoryFilters(Place place, DateTime nowUtc)
+        {
             if (place.Source == PlaceSource.Memory && IsEvent(place))
             {
                 DateTime? since = MemoriesSinceUtc(nowUtc), until = MemoriesUntilUtc;

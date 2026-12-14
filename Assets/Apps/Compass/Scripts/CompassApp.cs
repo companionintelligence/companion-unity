@@ -156,7 +156,13 @@ namespace Companion.Apps.Compass
             _feed = new PlaceFeed();
             ConfigureFeed();
             _filters.Changed += OnFiltersChanged;
-            _feed.Changed += LayOutLabels;
+            _feed.Changed += () =>
+            {
+                LayOutLabels();
+                // Both pages can open before the first place lookup finishes.
+                if (_mode == Mode.PickPlace) ShowPickPlace();
+                if (_mode == Mode.Search) _search?.RefreshLocalResults();
+            };
             // Counts and failures only (no coordinates or addresses), so a device log says what each source answered.
             _feed.Changed += () => Debug.Log("[Compass] Places refreshed: " + _feed.Describe() + "; " + _labels.Count + " labels.");
 
@@ -599,6 +605,7 @@ namespace Companion.Apps.Compass
         /// </summary>
         private void OnFiltersChanged()
         {
+            _search?.ForgetResults();
             ConfigureFeed();
             LayOutLabels();
             GeoPoint? here = _session.DevicePosition;
@@ -981,7 +988,7 @@ namespace Companion.Apps.Compass
             var screen = new CompassUi.Screen { Title = "Aim at a place", Body = "Pick a place you can see from here, or tap its label." };
             if (here.HasValue)
             {
-                foreach (LabelledPlace l in PlaceSelection.Select(VisiblePlaces(), here.Value)
+                foreach (LabelledPlace l in PlaceSelection.Select(VisiblePlaces(), here.Value, new SelectionOptions { MaxDistanceM = _filters.RadiusM })
                              .Where(l => _session.TargetPlace(l.Place).Ok)
                              .OrderBy(l => l.Place.Source == PlaceSource.Memory ? 1 : 0)
                              .ThenBy(l => l.DistanceM)
@@ -991,7 +998,8 @@ namespace Companion.Apps.Compass
                     screen.List.Add((Short(place.Name) + " · " + Geodesy.FormatDistance(l.DistanceM), () => StartAimAtPlace(place)));
                 }
             }
-            if (screen.List.Count == 0) screen.Body = "No place is far enough away to aim at yet. Wait for the places to load, or aim at the sun.";
+            if (!here.HasValue) screen.Body = "Set your position on Home to aim at a place, or face north and press I face north.";
+            else if (screen.List.Count == 0) screen.Body = "No suitable place in range yet. Wait for places to load, widen the radius in Filters, or face north and press I face north.";
             screen.Actions.Add(("I face north", () =>
             {
                 // A rough north the user knows: better than none on a headset, and an aim can replace it.
@@ -1055,7 +1063,7 @@ namespace Companion.Apps.Compass
             GeoPoint? here = _session.DevicePosition;
             if (here.HasValue)
             {
-                foreach (LabelledPlace l in PlaceSelection.Select(VisiblePlaces(), here.Value).OrderBy(l => l.DistanceM).Take(4))
+                foreach (LabelledPlace l in PlaceSelection.Select(VisiblePlaces(), here.Value, new SelectionOptions { MaxDistanceM = _filters.RadiusM }).OrderBy(l => l.DistanceM).Take(4))
                 {
                     Place place = l.Place;
                     screen.List.Add(("I am at " + Short(place.Name), () =>

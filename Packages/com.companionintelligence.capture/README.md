@@ -84,13 +84,14 @@ Camera frames with poses on each device, keyframe selection, and Scan server ses
 | `quest3` | AR Foundation CPU image from Meta OpenXR 2.7 (the left passthrough camera; "Camera Image Support" on, API 32+) | OpenXR head pose with the lens offset from Camera2 `LENS_POSE_*` | Meta OpenXR's `TryGetIntrinsics` | environment depth through "Meta Quest: Occlusion", hands removed | yes |
 | `pico4pro` | none: PICO gives a consumer app no camera frames (Camera Pack is for its enterprise headsets) | OpenXR head pose | none | none | no: poses and scene data stay on the headset |
 | `aura` | `WebCamTexture` on camera 0 (Unity's Android XR camera subsystem has no image capture) | OpenXR head pose; the HAL reports no lens pose | Camera2 focal-length estimate | environment depth through "Android XR: Occlusion" (not checked on a device) | yes |
+| `steamframe` | none, unverified: Valve's docs name no camera feed for apps, so the profile reads none [VERIFY] | OpenXR head pose | none | none | no: poses only, kept on the device (`LocalSessionRecorder`) |
 | `android` | ARCore CPU image | the AR camera's pose | ARCore's | ARCore's depth image of each keyframe, kept on the device to place its tags (`ArDepthImage`); not uploaded | yes |
 | `ios` | ARKit CPU image | the AR camera's pose | ARKit's | with LiDAR, ARKit's scene depth of each keyframe, uploaded as its depth map (`SendsArDepth`), and ARKit's room mesh (`RoomMesh`); none without | yes |
 | `macos` | none: the viewer | none | none | none | no |
 
 Two more flags say what a scan records. `RoomMesh` is set on `quest3` only: the Scan app adds AR Foundation's mesh
 manager there, and the scan's GLB carries Space Setup's room mesh. `ThermalState` is set on the Android devices
-(`quest3`, `pico4pro`, `aura`, `android`): `ScanCapture.Configure` passes it to `DeviceStatus`, which reads the thermal
+(`quest3`, `pico4pro`, `aura`, `steamframe` [VERIFY], `android`): `ScanCapture.Configure` passes it to `DeviceStatus`, which reads the thermal
 state only where it is set. The reading goes with each keyframe and into the scan's device details; the PICO 4 Pro
 sends no frames, so its reading stays in the `extras.json` kept on the headset. On each device that sends frames, the
 Scan app's consent words name the room mesh and the temperature exactly where these flags are set (`ScanConsentTests`);
@@ -413,7 +414,8 @@ a device that sends none is told that nothing is sent.
     `WebCamTexture` code is compiled only into Aura builds and the Editor (`UNITY_EDITOR || COMPANION_DEVICE_AURA`):
     Unity adds the CAMERA permission and the camera features to any Android player that uses `WebCamTexture`, and its
     webcam code to any iOS player, so the PICO build, which opens no camera, would otherwise declare one.
-  - `PlaceholderFrameSource`: generated frames, for the Editor and for checking the upload path.
+  - `PlaceholderFrameSource` (`PlaceholderFrameSource.cs`): generated frames, for the Editor and for checking the upload path.
+    The whole file is compiled only into the Editor (`UNITY_EDITOR`), so no player build has the source.
 - **`Camera2Facts`** reads a camera's Camera2 characteristics over JNI (lens pose, calibration, focal lengths, sensor
   sizes, and Meta's `com.meta.extra_metadata.*` keys), for the Quest's lens offset and the Aura's intrinsics.
 - **`DevicePose`** is the camera's pose in the XR Origin's world: the AR camera on a phone, the centre eye composed with

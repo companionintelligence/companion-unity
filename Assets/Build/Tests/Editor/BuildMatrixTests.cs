@@ -12,12 +12,12 @@ namespace Companion.Build.Tests
     public class BuildMatrixTests
     {
         [Test]
-        public void ThereAreEighteenProfiles_OnePerProductAndDevice()
+        public void ThereAreTwentyOneProfiles_OnePerProductAndDevice()
         {
             var all = BuildMatrix.All().ToList();
-            Assert.AreEqual(18, all.Count);
-            Assert.AreEqual(18, all.Select(p => p.Id).Distinct().Count());
-            Assert.AreEqual(18, all.Select(p => p.ArtifactName).Distinct().Count());
+            Assert.AreEqual(21, all.Count);
+            Assert.AreEqual(21, all.Select(p => p.Id).Distinct().Count());
+            Assert.AreEqual(21, all.Select(p => p.ArtifactName).Distinct().Count());
         }
 
         [Test]
@@ -72,6 +72,7 @@ namespace Companion.Build.Tests
 
         [TestCase(CompanionDevice.Quest3, BuildTarget.Android, XrRoute.MetaOpenXR, BuildMatrix.OpenXRLoader)]
         [TestCase(CompanionDevice.XrealAura, BuildTarget.Android, XrRoute.AndroidXR, BuildMatrix.OpenXRLoader)]
+        [TestCase(CompanionDevice.SteamFrame, BuildTarget.Android, XrRoute.KhronosOpenXR, BuildMatrix.OpenXRLoader)]
         [TestCase(CompanionDevice.AndroidPhone, BuildTarget.Android, XrRoute.ARCore, BuildMatrix.ARCoreLoader)]
         [TestCase(CompanionDevice.IPhone, BuildTarget.iOS, XrRoute.ARKit, BuildMatrix.ARKitLoader)]
         public void Devices_MapToTheirTargetAndLoader(CompanionDevice device, BuildTarget target, XrRoute route, string loader)
@@ -89,6 +90,35 @@ namespace Companion.Build.Tests
             Assert.AreEqual(BuildTarget.StandaloneOSX, profile.Target);
             Assert.IsEmpty(profile.Loaders);
             Assert.AreEqual("companion-avatar-macos.app", profile.ArtifactName);
+        }
+
+        [Test]
+        public void SteamFrame_IsKhronosOpenXR_WithNoVendorSdkOrFeatureGroup()
+        {
+            // Valve's Unity guide: Unity's OpenXR plugin on Android, with every Meta XR feature off.
+            foreach (var product in new[] { CompanionProduct.Scan, CompanionProduct.Avatar, CompanionProduct.Compass })
+            {
+                var profile = BuildMatrix.Get(product, CompanionDevice.SteamFrame, development: true);
+                Assert.AreEqual(XrRoute.KhronosOpenXR, profile.Route, profile.Id);
+                Assert.AreEqual(BuildTarget.Android, profile.Target, profile.Id);
+                CollectionAssert.AreEqual(new[] { BuildMatrix.OpenXRLoader }, profile.Loaders, profile.Id);
+                Assert.IsEmpty(profile.FeatureSets, "no Meta or Android XR feature group");
+                Assert.IsEmpty(profile.Packages, "no vendor SDK, development or not");
+                CollectionAssert.Contains(profile.Features, "com.unity.openxr.feature.input.oculustouch", profile.Id);
+                CollectionAssert.DoesNotContain(profile.Features, "com.unity.openxr.feature.metaquest", profile.Id);
+                CollectionAssert.DoesNotContain(profile.Features, BuildMatrix.MicrosoftHandInteractionFeature, profile.Id);
+                Assert.IsEmpty(profile.FeatureSettings, profile.Id);
+            }
+        }
+
+        [Test]
+        public void SteamFrame_NamesItsApkAndDefines()
+        {
+            var profile = BuildMatrix.Get(CompanionProduct.Scan, CompanionDevice.SteamFrame);
+            Assert.AreEqual("steamframe", profile.DeviceId);
+            Assert.AreEqual("com.companionintelligence.scan.unity", profile.ApplicationId);
+            Assert.AreEqual("companion-scan-steamframe.apk", profile.ArtifactName);
+            CollectionAssert.AreEqual(new[] { "COMPANION_PRODUCT_SCAN", "COMPANION_DEVICE_STEAMFRAME" }, profile.Defines);
         }
 
         [Test]
@@ -188,6 +218,18 @@ namespace Companion.Build.Tests
             Assert.AreEqual(CompanionDevice.Pico4Pro, device);
             Assert.IsTrue(Path.IsPathRooted(outDir));
             Assert.IsTrue(development);
+        }
+
+        [Test]
+        public void TryParse_AcceptsSteamFrame_AndListsItInTheUsage()
+        {
+            var args = new[] { "-product", "scan", "-device", "steamframe", "-out", "Builds/x" };
+            Assert.IsTrue(CLI.TryParse(args, out var product, out var device, out _, out _, out _));
+            Assert.AreEqual(CompanionProduct.Scan, product);
+            Assert.AreEqual(CompanionDevice.SteamFrame, device);
+
+            Assert.IsFalse(CLI.TryParse(new[] { "-product", "scan", "-device", "hololens", "-out", "x" }, out _, out _, out _, out _, out var usage));
+            StringAssert.Contains("steamframe", usage);
         }
 
         [TestCase("-product", "scan", "-device", "hololens", "-out", "x")]
@@ -648,6 +690,7 @@ namespace Companion.Build.Tests
             // Other devices bring their own keyboard, or none: the Horizon OS feature means nothing there.
             Assert.IsFalse(QuestKeyboardManifestPatcher.Declares(BuildMatrix.Get(CompanionProduct.Avatar, CompanionDevice.AndroidPhone)));
             Assert.IsFalse(QuestKeyboardManifestPatcher.Declares(BuildMatrix.Get(CompanionProduct.Avatar, CompanionDevice.XrealAura)));
+            Assert.IsFalse(QuestKeyboardManifestPatcher.Declares(BuildMatrix.Get(CompanionProduct.Avatar, CompanionDevice.SteamFrame)));
             Assert.IsFalse(QuestKeyboardManifestPatcher.Declares(null), "not a builder's build");
         }
 
@@ -741,7 +784,7 @@ namespace Companion.Build.Tests
             var release = BuildMatrix.Create(CompanionProduct.Scan, CompanionDevice.Quest3, XrRoute.KhronosOpenXR);
             Assert.IsEmpty(release.Packages, "release Quest builds carry no Meta SDK, so no XR Operator");
 
-            foreach (var device in new[] { CompanionDevice.XrealAura, CompanionDevice.AndroidPhone, CompanionDevice.IPhone, CompanionDevice.MacOS })
+            foreach (var device in new[] { CompanionDevice.XrealAura, CompanionDevice.SteamFrame, CompanionDevice.AndroidPhone, CompanionDevice.IPhone, CompanionDevice.MacOS })
                 Assert.IsEmpty(BuildMatrix.Create(CompanionProduct.Scan, device, XrRoute.KhronosOpenXR, development: true).Packages);
         }
 
@@ -917,6 +960,18 @@ namespace Companion.Build.Tests
             CollectionAssert.DoesNotContain(scan.Features, "com.unity.openxr.feature.arfoundation-androidxr-face");
         }
 
+        [Test]
+        public void SteamFrame_AsksForNoSceneUnderstandingOrCameraFeatures()
+        {
+            // Planes, raycasts and occlusion come from Meta's or Android XR's feature groups, and the Frame has neither.
+            foreach (var product in new[] { CompanionProduct.Scan, CompanionProduct.Avatar, CompanionProduct.Compass })
+            {
+                var frame = BuildMatrix.Get(product, CompanionDevice.SteamFrame);
+                Assert.IsEmpty(frame.Features.Where(f => f.Contains("arfoundation-meta") || f.Contains("androidxr") || f.Contains("meta-display")), frame.Id);
+                Assert.IsEmpty(frame.FeatureSettings, frame.Id);
+            }
+        }
+
         [TestCase(CompanionProduct.Avatar)]
         [TestCase(CompanionProduct.Compass)]
         public void TheOtherApps_LeaveSceneAndCameraFeaturesOff(CompanionProduct product)
@@ -997,12 +1052,30 @@ namespace Companion.Build.Tests
 
         [TestCase(CompanionDevice.Quest3)]
         [TestCase(CompanionDevice.XrealAura)]
+        [TestCase(CompanionDevice.SteamFrame)]
         public void AvatarDeviceCodeSignIn_DoesNotClaimAnOidcCallbackIsRequired(CompanionDevice device)
         {
             var profile = BuildMatrix.Get(CompanionProduct.Avatar, device);
             var gaps = KnownGaps.For(profile, false, new[] { "Assets/Apps/Avatar/Scenes/Avatar.unity" });
             Assert.IsFalse(gaps.Any(g => g.Contains("shell value") || g.Contains("return scheme")),
                            string.Join("\n", gaps));
+        }
+
+        [Test]
+        public void SteamFrameGaps_AreItsOwn_AndNameWhatTheScannerAndCompassLack()
+        {
+            var scan = KnownGaps.For(BuildMatrix.Get(CompanionProduct.Scan, CompanionDevice.SteamFrame), false,
+                                     new[] { "Assets/Apps/Scan/Scenes/Scan.unity" }).ToArray();
+            string all = string.Join("\n", scan);
+            Assert.IsFalse(scan.Any(g => g.Contains("PICO")), all);
+            Assert.IsTrue(scan.Any(g => g.Contains("Steam Frame Controller profile")), all);
+            Assert.IsTrue(scan.Any(g => g.Contains("poses only") && g.Contains("nothing is uploaded")), all);
+            Assert.IsTrue(scan.Any(g => g.Contains("not verified")), all);
+            Assert.IsFalse(scan.Any(g => g.Contains("placeholder frames")), all);
+
+            var compass = KnownGaps.For(BuildMatrix.Get(CompanionProduct.Compass, CompanionDevice.SteamFrame)).ToArray();
+            Assert.IsTrue(compass.Any(g => g.Contains("simulated position")), string.Join("\n", compass));
+            Assert.IsFalse(compass.Any(g => g.Contains("poses only")), string.Join("\n", compass));
         }
     }
 }

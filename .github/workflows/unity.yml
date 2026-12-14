@@ -16,7 +16,7 @@ on:
       device:
         description: Device to build for (iOS stops at the Xcode project)
         type: choice
-        options: [quest3, pico4pro, aura, android, ios, macos]
+        options: [quest3, pico4pro, aura, steamframe, android, ios, macos]
         default: quest3
       tests:
         description: Run the EditMode tests first

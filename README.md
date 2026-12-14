@@ -60,6 +60,7 @@ When a second app needs something, move it into a package.
 | Meta Quest 3 | OpenXR, Meta OpenXR | yes | yes | yes |
 | PICO 4 Pro | OpenXR, PICO (see Packages) | yes | yes | yes |
 | XREAL Aura | OpenXR, Android XR | yes | yes | yes |
+| Steam Frame | OpenXR, Khronos loader (Android APK) | planned | planned | planned |
 | Android phone or tablet | AR Foundation, ARCore | yes | yes | yes |
 | iPhone | AR Foundation, ARKit | yes | yes | yes |
 | macOS | none: editor and desktop test builds | viewer only | yes | map only |
@@ -69,7 +70,7 @@ One command builds any of them. This is the builder's contract; the core session
 ```
 Unity -batchmode -quit -projectPath . -buildTarget <Android|iOS|StandaloneOSX> \
   -executeMethod Companion.Build.CLI.Build -product <scan|avatar|compass> \
-  -device <quest3|pico4pro|aura|android|ios|macos> -out <dir>
+  -device <quest3|pico4pro|aura|steamframe|android|ios|macos> -out <dir>
 ```
 
 The app ids are provisional: `com.companionintelligence.<product>.unity`, one per product. That lets a Unity build

@@ -6,7 +6,7 @@ using Companion.Core.Devices;
 namespace Companion.Build
 {
     /// <summary>
-    /// The 18 builds: three products on six devices. Each device has one XR route; the products differ only in
+    /// The 21 builds: three products on seven devices. Each device has one XR route; the products differ only in
     /// their scenes, ids, name and icon. PICO has two routes (see <see cref="PicoRoute"/>).
     /// </summary>
     public static class BuildMatrix
@@ -189,6 +189,14 @@ namespace Companion.Build
         };
 
         /// <summary>
+        /// Steam Frame: Unity's OpenXR loader and the Oculus Touch profile, which Valve's Unity guide says the Frame's controllers
+        /// show to games by default. Not added: Valve's Steam Frame Controller profile, which comes in its OpenXR Utilities package
+        /// (its feature id and a pinned commit are not in Valve's docs) [VERIFY], and a hand profile (Valve's docs do not say the
+        /// Frame tracks hands) [VERIFY]. No vendor feature group, so every Meta feature stays off, as Valve asks.
+        /// </summary>
+        static readonly string[] SteamFrameFeatures = { "com.unity.openxr.feature.input.oculustouch" };
+
+        /// <summary>
         /// The Quest 3's eye buffers: render scale 1.25 with 4x MSAA. Scale 1.0 is the runtime's default 1680x1760 per eye,
         /// below the display's own 2064x2208 (Meta: about 1.23 matches it), so 1.25 gives 2100x2200, about 56% more pixels
         /// than 1.0. Before this every Quest build ran at the URP mobile asset's 0.8 (1344x1408: 0.64 of the default's
@@ -261,6 +269,11 @@ namespace Companion.Build
                         AuraFeatures.Concat(ProductFeatures(product, device)), null,
                         "Android XR feature group: support and session, hand interaction and joints, the additive blend mode " +
                         "(never Faces, which can crash the Aura).");
+                case CompanionDevice.SteamFrame:
+                    return new BuildProfile(product, device, XrRoute.KhronosOpenXR, new[] { OpenXRLoader }, null,
+                        SteamFrameFeatures.Concat(ProductFeatures(product, device)), null,
+                        "OpenXR with the Khronos loader and the Oculus Touch profile; Valve's Android route through Lepton, no vendor SDK.",
+                        ProductFeatureSettings(product, device));
                 case CompanionDevice.AndroidPhone:
                     return new BuildProfile(product, device, XrRoute.ARCore, new[] { ARCoreLoader }, null, null, null,
                         "AR Foundation with ARCore.");
@@ -275,7 +288,7 @@ namespace Companion.Build
             }
         }
 
-        /// <summary>All 18 release profiles, products in matrix order, then devices.</summary>
+        /// <summary>All 21 release profiles, products in matrix order, then devices.</summary>
         public static IEnumerable<BuildProfile> All() =>
             DeviceCatalog.Products.SelectMany(p => DeviceCatalog.BuildDevices.Select(d => Get(p, d)));
 

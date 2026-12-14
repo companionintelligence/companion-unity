@@ -5,7 +5,7 @@
 ```
 Unity -batchmode -quit -projectPath . -buildTarget <Android|iOS|StandaloneOSX> \
   -executeMethod Companion.Build.CLI.Build -product <scan|avatar|compass> \
-  -device <quest3|pico4pro|aura|android|ios|macos> -out <dir> [-development]
+  -device <quest3|pico4pro|aura|steamframe|android|ios|macos> -out <dir> [-development]
 ```
 
 `tools/build.sh <product> <device> <out>` runs the same command with the right `-buildTarget`, and runs it a second
@@ -23,7 +23,7 @@ first errors, the XR set-up, the OpenXR validation lines and what the build is k
 
 ## What a build sets
 
-`BuildMatrix` holds the 18 profiles. Per device: the XR loader, the OpenXR feature groups and features, the Android
+`BuildMatrix` holds the 21 profiles. Per device: the XR loader, the OpenXR feature groups and features, the Android
 SDK levels, graphics API and activity; per product: the app id `com.companionintelligence.<product>.unity`, the name
 ("Avatar Unity", "Compass Unity" and "Scan Unity", told apart from those products' other apps on a device; Scan's macOS
 build is "Scan Sessions") and the icon. Android gets the icon as an adaptive icon (`AdaptiveIcon`), Unity 6's only kind
@@ -38,6 +38,7 @@ through `extraScriptingDefines`.
 | pico4pro | Khronos OpenXR (default) | OpenXR | No PICO code. Unity OpenXR's Khronos loader; the builder adds the immersive-HMD category and `pvr.app.type`. |
 | pico4pro | PICO Integration | PXR_Loader | `COMPANION_PICO_ROUTE=integration`: PICO's Integration SDK 3.4.0 is installed for this build only. |
 | aura | Android XR | OpenXR | Android XR feature group: support and session; hand interaction, XR Hands joints, Meta hand aim; the project's see-through feature. Resizeable activity, Run Without Focus. minSdk 30. |
+| steamframe | Khronos OpenXR (default) | OpenXR | Valve's Android route through Lepton: Unity's OpenXR loader and the Oculus Touch profile; no vendor SDK or feature group. minSdk 29, target Automatic, IL2CPP, ARM64, Vulkan. See **Steam Frame**. |
 | android | ARCore | ARCore | OpenGL ES 3, classic activity, minSdk 26 (Unity 6.5 and later refuse lower; ARCore alone needs 24). ARCore required, its depth optional. |
 | ios | ARKit | ARKit | Unity writes an Xcode project; `COMPANION_IOS_TEAM_ID` sets the signing team. iOS 17.0 and later; ARKit required for Scan, optional for Compass and the avatar (see below). |
 | macos | none | none | Mono desktop test build. |
@@ -76,6 +77,17 @@ apps that take typing (Scan, Avatar's server addresses in Settings, Compass's ty
     Start scan.
   - Camera 0's frames come through WebCamTexture (Companion.Capture).
 - `tools/android/README.md` has the Aura and phone builds, what they capture, and their first-run checklists.
+
+**Steam Frame** (Valve's Unity guide, `partner.steamgames.com/doc/steamhardware/steamframe/engines/unity`). The build is an
+Android APK on Unity's OpenXR loader. It sets the guide's project settings (minimum API 29, target Automatic, IL2CPP, ARM64,
+Vulkan) and turns off every feature group and feature of Meta and Android XR. It adds no vendor package. Not in the build:
+Valve's OpenXR Utilities package (the Steam Frame Controller profile, Lepton Validation), and hand tracking. Valve's docs
+give no feature id or pinned commit for the package, and say nothing about the Frame's hands. [VERIFY] before a device run:
+Scan on Steam Frame is pose-only, as on the PICO 4 Pro: `CaptureProfile` reads no camera frames, uploads no keyframes, and
+the poses stay on the device (`LocalSessionRecorder`). Valve's docs name no camera feed for apps, so that profile, the
+consent words that say the headset gives apps no camera frames, and the display kind are [VERIFY] before a device run. Also
+[VERIFY]: hand tracking, the controller profile, and the model string that `BuildIdentity.DetectDevice` would need for a
+build made without the builder.
 
 **The manifest check.**
 - Every Android build records the APK's SDK levels and features beside its permissions (`aapt2 dump badging`):

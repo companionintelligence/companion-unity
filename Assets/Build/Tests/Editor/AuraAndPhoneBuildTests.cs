@@ -42,7 +42,7 @@ namespace Companion.Build.Tests
         [Test]
         public void NoOtherHeadset_GetsTheSeeThroughFeature()
         {
-            foreach (var device in new[] { CompanionDevice.Quest3, CompanionDevice.Pico4Pro })
+            foreach (var device in new[] { CompanionDevice.Quest3, CompanionDevice.Pico4Pro, CompanionDevice.SteamFrame })
             {
                 var profile = BuildMatrix.Create(CompanionProduct.Scan, device, XrRoute.KhronosOpenXR, development: true);
                 CollectionAssert.DoesNotContain(profile.Features, BuildMatrix.SeeThroughFeature, device.ToString());

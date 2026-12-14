@@ -583,6 +583,42 @@ namespace Companion.Build.Tests
         }
 
         [Test]
+        public void ForTheLengthOfABuild_TheEntryIsMarkedToStayOutOfThePlayer_AndTheFlagsComeBackAsTheyWere()
+        {
+            var feature = ScriptableObject.CreateInstance<SimulatorRoomFeature>();
+            try
+            {
+                feature.hideFlags = HideFlags.NotEditable;
+                SimulatorRoomPlayerExclusion.Exclude(feature);
+                Assert.AreEqual(HideFlags.NotEditable | HideFlags.DontSaveInBuild, feature.hideFlags);
+                SimulatorRoomPlayerExclusion.Restore();
+                Assert.AreEqual(HideFlags.NotEditable, feature.hideFlags);
+                SimulatorRoomPlayerExclusion.Restore();
+                Assert.AreEqual(HideFlags.NotEditable, feature.hideFlags, "a second restore changes nothing");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(feature);
+            }
+        }
+
+        [Test]
+        public void WithNoEntryInTheGroupsSettings_TheExclusionHasNothingToDo()
+        {
+            Assert.DoesNotThrow(() => SimulatorRoomPlayerExclusion.Exclude(null));
+            Assert.DoesNotThrow(SimulatorRoomPlayerExclusion.Restore);
+        }
+
+        [Test]
+        public void TheExclusion_RunsAfterTheGuard_AndBeforeTheOpenXRPackagePutsItsSettingsIntoThePlayer()
+        {
+            var exclusion = new SimulatorRoomPlayerExclusion();
+            Assert.IsInstanceOf<IPostprocessBuildWithReport>(exclusion);
+            Assert.Greater(exclusion.callbackOrder, new SimulatorRoomBuildGuard().callbackOrder, "a feature that is on fails the build first");
+            Assert.Less(exclusion.callbackOrder, 0, "the OpenXR package's build step has order 0");
+        }
+
+        [Test]
         public void TheGuard_IsAPreprocessStepThatRunsEarly_AndAnAndroidBuildHasNothingForItToFind()
         {
             var guard = new SimulatorRoomBuildGuard();

@@ -102,6 +102,7 @@ jobs:
           jq --arg pin "$pin" '.dependencies["com.valvesoftware.openxr.utils"] = $pin' Packages/manifest.json > Packages/manifest.tmp
           mv Packages/manifest.tmp Packages/manifest.json
       - uses: game-ci/unity-builder@v4
+        id: unity_build
         env:
           # The PICO Integration SDK route installs a vendor package mid-build, which needs a second editor run.
           COMPANION_PICO_ROUTE: khronos
@@ -127,16 +128,18 @@ jobs:
           DEVICE: ${{ inputs.device }}
           BUILD_NUMBER: ${{ steps.commits.outputs.count }}
           TEST_OUTCOME: ${{ needs.editmode.result }}
-          BUILD_OUTCOME: ${{ job.status }}
+          BUILD_OUTCOME: ${{ steps.unity_build.outcome }}
+          UPLOAD_OUTCOME: ${{ steps.build_artifact.outcome }}
           ARTIFACT_DIGEST: ${{ steps.build_artifact.outputs.artifact-digest }}
         run: |
           {
             printf '### Unity build evidence\n\n'
-            printf -- '- Commit `%s`\n' "$GITHUB_SHA"
+            printf -- "- Commit \`%s\`\n" "$GITHUB_SHA"
             printf -- '- Product %s, target %s, build %s\n' "$PRODUCT" "$DEVICE" "${BUILD_NUMBER:-unavailable}"
-            printf -- '- EditMode: %s. Build: %s.\n' "$TEST_OUTCOME" "$BUILD_OUTCOME"
+            printf -- '- EditMode: %s. Build: %s. Archive upload step: %s.\n' \
+              "$TEST_OUTCOME" "${BUILD_OUTCOME:-skipped}" "${UPLOAD_OUTCOME:-skipped}"
             if [ -n "$ARTIFACT_DIGEST" ]; then
-              printf -- '- Archive digest `%s`\n' "$ARTIFACT_DIGEST"
+              printf -- "- Archive digest \`%s\`\n" "$ARTIFACT_DIGEST"
             else
               printf -- '- No build archive digest was recorded.\n'
             fi

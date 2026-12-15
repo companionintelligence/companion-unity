@@ -163,7 +163,12 @@ namespace Companion.Build
                 }
                 AssetDatabase.SaveAssets();
 
-                var scenes = profile.Scenes(ProjectRoot);
+                bool nightShift = args.Contains("-nightShift");
+                if (nightShift && product != CompanionProduct.Avatar)
+                    throw new InvalidOperationException("-nightShift is an Avatar scene.");
+                var scenes = nightShift
+                    ? new[] { "Assets/Apps/Avatar/Scenes/NightShift.unity" }
+                    : profile.Scenes(ProjectRoot);
                 record.scenes = scenes;
                 record.missing = KnownGaps.For(profile, development, scenes).ToArray();
                 var absent = scenes.Where(s => !File.Exists(Path.Combine(ProjectRoot, s))).ToArray();

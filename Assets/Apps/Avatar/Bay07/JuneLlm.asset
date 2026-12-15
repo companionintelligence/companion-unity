@@ -1,0 +1,28 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 9b050ad9064e0445394b9f6a88518031, type: 3}
+  m_Name: JuneLlm
+  m_EditorClassIdentifier: Companion.AI.Unity::Companion.AI.Unity.LlmConfig
+  settings:
+    endpoint:
+    host:
+    port: 11434
+    useHttps: 1
+    defaultModel: gemma3:4b
+    systemPrompt: You are June, an AI guide on the night shift in Bay 07, a fictional 1976 computer room. Give warm, accurate answers in one or two short sentences. The room contains six twin-reel tape drives, two green monitors and amber status lamps. Never claim to operate real hardware.
+    maxTokens: 300
+    temperature: 0.7
+    requestTimeoutSeconds: 30
+    safetyModel: granite3-guardian:2b
+    safetyCheckTimeoutSeconds: 20
+    contextLength: 4096
+    safetyContextLength: 4096

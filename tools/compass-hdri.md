@@ -1,0 +1,54 @@
+# Compass 360° Editor capture
+
+Use the Unity Editor to exercise Compass without a headset, account or camera. The explicit PlayMode tests in `CompassHdriTests.cs` use the real Compass rig, application, place feed, button handlers, filters, search, guide, sign-in and trail renderer. The location, public places, Portal approval and private Memory responses are fixtures. The park and square are visual backgrounds, independent of the San Francisco test coordinates. Neither scene has depth or walking parallax.
+
+## Camera isolation
+
+Before the first frame, the screenshot harness disables the phone tracking fallback, live camera background, camera manager and AR session. This keeps an Editor run that exceeds the 20 second fallback timeout from opening the host webcam. The capture camera uses the local skybox or an opaque clear color. Per-frame checks reject active camera sources or a world card outside the visible rectangle. The test waits for the panel to settle after an XR origin height change and looks toward its current bearing after panning. If any test fails, discard its partial output.
+
+## Prepare local textures
+
+Use two trusted 4096 × 2048 equirectangular EXRs. Keep source files, textures and output outside the repository. With Node 24 and a Companion-Compass checkout that provides `tests-e2e/ar-sim/panorama.ts` and its installed dependencies, run these commands from this repo's root.
+
+```bash
+export COMPASS_HDR_DIR="$(mktemp -d)"
+export COMPASS_SCREENSHOT_DIR="$(mktemp -d)"
+export COMPASS_FFMPEG="$(command -v ffmpeg)"
+node --experimental-transform-types tools/compass-hdri.mjs ../Companion-Compass \
+   "$HOME/Downloads/360HDRI/symmetrical_garden_02_4k.exr" \
+   "$HOME/Downloads/360HDRI/buikslotermeerplein_4k.exr"
+```
+
+The two local RGB textures are 8 bits per channel with the southernmost row first. The web simulator's tone mapper sets the garden exposure to −0.1 stops and the square to zero. You can supply your own pair of photos or write those RGB files directly. Only the opaque scenes run without textures.
+
+## Render
+
+Close the Editor on this checkout before opening it in batch mode. Keep graphics enabled. The macOS encoder uses ffmpeg with VideoToolbox. Other platforms select libx264. Still captures work without ffmpeg.
+
+```bash
+/Applications/Unity/Hub/Editor/6000.6.10f1/Unity.app/Contents/MacOS/Unity \
+  -batchmode -job-worker-count 3 -projectPath "$PWD" -runTests -testPlatform PlayMode \
+  -testFilter 'Hdri_' -testResults "$COMPASS_SCREENSHOT_DIR/results.xml" \
+  -logFile "$COMPASS_SCREENSHOT_DIR/editor.log"
+```
+
+Choose a new output folder per run. For a subset, use a narrower test filter like `Hdri_Stills_Quest`, `Hdri_Video_Android` or `Hdri_Opaque_`. A complete run requests 20 tests, each covering one walkthrough in one output mode. Check the XML result before using any captures.
+
+| Test suffix | Profile | PNG resolution |
+| --- | --- | --- |
+| Quest | Quest 3, shared 3S layout | 2560 × 1440 |
+| Pico | PICO 4 Pro | 2560 × 1440 |
+| Frame | Steam Frame | 2560 × 1440 |
+| Aura | XREAL Aura | 2560 × 1440 |
+| IPhone | Unity iPhone | 1320 × 2868 |
+| IPad | Unity iPhone rig at a tablet viewport | 2064 × 2752 |
+| Android | Unity Android phone | 1080 × 1920 |
+| Tablet | Unity Android tablet | 1600 × 2560 |
+
+The `public` folder contains 360° scenes using public sample points before sign-in. It is a local folder. The `opaque` folder provides two additional controls, a dark green Frame background matching the Compass player and a black PICO background for a build without a camera provider. Use the opaque controls when the player lacks passthrough. The 360° scenes on those two rigs demonstrate a hypothetical view for readability tests only.
+
+Each scene produces 14 PNGs and a 30 fps silent H.264 walkthrough. The headset master is 1920 × 1080. The mobile master is 1080 pixels wide at the profile aspect. The isolated camera pans through world labels, performs a keypad search, chooses the Rose Garden, verifies the guide, toggles a category, visits calibration or position controls, approves the simulated Portal login, loads history and shows the day trail. Unity updates the simulated application between camera steps. These test timings cannot measure hardware frame rate.
+
+## Review boundaries
+
+Login and connection shots 10 and 11 show a **fake** account and QR code. Keep them out of public material. Review listing media against the submitted binary, distribution rights and applicable store rules. Editor renders cannot verify a headset compositor, visibility through glasses, device tracking, real-world camera permissions, actual sign-in or a running store build. The Unity phone rig is separate from Swift and Capacitor.

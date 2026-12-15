@@ -1,0 +1,472 @@
+#if UNITY_EDITOR
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Linq;
+using System.IO;
+using Companion.Core.Devices;
+using Companion.Core.UI;
+using Companion.Core.XR;
+using Companion.Geo;
+using Companion.Geo.Places;
+using Companion.Geo.Unity;
+using NUnit.Framework;
+using UnityEngine;
+using UnityEngine.TestTools;
+using UnityEngine.InputSystem.XR;
+using Process = System.Diagnostics.Process;
+using Object = UnityEngine.Object;
+
+namespace Companion.Apps.Compass.Tests.PlayMode
+{
+    // Optional Editor captures. The ordinary tests need neither local photos nor an encoder.
+    public partial class CompassScreenshotTests
+    {
+        private const int Fps = 30;
+        private Camera _cam;
+        private Material _mat;
+        private Texture2D _background, _picture;
+        private RenderTexture _target;
+        private Quaternion _front;
+        private readonly Vector3[] _corners = new Vector3[4];
+        private string _name, _folder;
+        private bool _movie, _opaque;
+        private int _count;
+        private Stream _pipe;
+        private Process _encoder;
+        private byte[] _tmp;
+        private int _w, _h;
+        [UnityTest, Explicit, Timeout(1800000)]
+        public IEnumerator Hdri_Stills_Quest() => Demo("quest", CompanionDevice.Quest3, false);
+        [UnityTest, Explicit, Timeout(1800000)]
+        public IEnumerator Hdri_Stills_Pico() => Demo("pico", CompanionDevice.Pico4Pro, false);
+        [UnityTest, Explicit, Timeout(1800000)]
+        public IEnumerator Hdri_Stills_Aura() => Demo("aura", CompanionDevice.XrealAura, false);
+        [UnityTest, Explicit, Timeout(1800000)]
+        public IEnumerator Hdri_Stills_Frame() => Demo("steamframe", CompanionDevice.SteamFrame, false);
+        [UnityTest, Explicit, Timeout(1800000)]
+        public IEnumerator Hdri_Stills_Android() => Demo("android", CompanionDevice.AndroidPhone, false, 1080, 1920, 2.625f);
+        [UnityTest, Explicit, Timeout(1800000)]
+        public IEnumerator Hdri_Stills_IPhone() => Demo("iphone", CompanionDevice.IPhone, false, 1320, 2868, 3f);
+        [UnityTest, Explicit, Timeout(1800000)]
+        public IEnumerator Hdri_Stills_IPad() => Demo("ipad", CompanionDevice.IPhone, false, 2064, 2752, 2f);
+        [UnityTest, Explicit, Timeout(1800000)]
+        public IEnumerator Hdri_Stills_Tablet() => Demo("tablet", CompanionDevice.AndroidPhone, false, 1600, 2560, 2f);
+        [UnityTest, Explicit, Timeout(1800000)]
+        public IEnumerator Hdri_Video_Quest() => Demo("quest", CompanionDevice.Quest3, true);
+        [UnityTest, Explicit, Timeout(1800000)]
+        public IEnumerator Hdri_Video_Pico() => Demo("pico", CompanionDevice.Pico4Pro, true);
+        [UnityTest, Explicit, Timeout(1800000)]
+        public IEnumerator Hdri_Video_Aura() => Demo("aura", CompanionDevice.XrealAura, true);
+        [UnityTest, Explicit, Timeout(1800000)]
+        public IEnumerator Hdri_Video_Frame() => Demo("steamframe", CompanionDevice.SteamFrame, true);
+        [UnityTest, Explicit, Timeout(1800000)]
+        public IEnumerator Hdri_Video_Android() => Demo("android", CompanionDevice.AndroidPhone, true, 1080, 1920, 2.625f);
+        [UnityTest, Explicit, Timeout(1800000)]
+        public IEnumerator Hdri_Video_IPhone() => Demo("iphone", CompanionDevice.IPhone, true, 1320, 2868, 3f);
+        [UnityTest, Explicit, Timeout(1800000)]
+        public IEnumerator Hdri_Video_IPad() => Demo("ipad", CompanionDevice.IPhone, true, 2064, 2752, 2f);
+        [UnityTest, Explicit, Timeout(1800000)]
+        public IEnumerator Hdri_Video_Tablet() => Demo("tablet", CompanionDevice.AndroidPhone, true, 1600, 2560, 2f);
+        [UnityTest, Explicit, Timeout(1800000)]
+        public IEnumerator Hdri_Opaque_Stills_Pico() => Demo("pico", CompanionDevice.Pico4Pro, false, opaque: true);
+        [UnityTest, Explicit, Timeout(1800000)]
+        public IEnumerator Hdri_Opaque_Stills_Frame() => Demo("steamframe", CompanionDevice.SteamFrame, false, opaque: true);
+        [UnityTest, Explicit, Timeout(1800000)]
+        public IEnumerator Hdri_Opaque_Video_Pico() => Demo("pico", CompanionDevice.Pico4Pro, true, opaque: true);
+        [UnityTest, Explicit, Timeout(1800000)]
+        public IEnumerator Hdri_Opaque_Video_Frame() => Demo("steamframe", CompanionDevice.SteamFrame, true, opaque: true);
+        [UnityTest, Explicit, Timeout(1800000)]
+        public IEnumerator Hdri_Opaque_Stills_MacOS() => Demo("macos", CompanionDevice.MacOS, false, opaque: true);
+        [UnityTest, Explicit, Timeout(1800000)]
+        public IEnumerator Hdri_Opaque_Video_MacOS() => Demo("macos", CompanionDevice.MacOS, true, opaque: true);
+
+        private IEnumerator Demo(string name, CompanionDevice device, bool movie, int width = 0, int height = 0, float dp = 1,
+                                 bool opaque = false)
+        {
+            if ((!opaque && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("COMPASS_HDR_DIR"))) ||
+                string.IsNullOrEmpty(Environment.GetEnvironmentVariable(DirectoryVariable)))
+                Assert.Ignore("See tools/compass-hdri.md to set up the local capture directories.");
+            _name = name;
+            _movie = movie;
+            _opaque = opaque;
+            _folder = Path.Combine(Environment.GetEnvironmentVariable(DirectoryVariable), opaque ? "opaque" : "public", _name);
+            Directory.CreateDirectory(_folder);
+            _count = 0;
+            Assert.IsFalse(File.Exists(Path.Combine(_folder, movie ? "walkthrough.mp4" : "01-explore.png")),
+                           "Choose a new capture directory");
+            if (width != 0)
+            {
+                float factor = _movie ? Mathf.Min(1f, 1080f / width) : 1f;
+                width = Mathf.RoundToInt(width * factor / 2) * 2;
+                height = Mathf.RoundToInt(height * factor / 2) * 2;
+                _captureScreen = new ScreenTestSurface(width, height, dp * factor);
+            }
+            else
+            {
+                _captureScreen = null;
+                width = _movie ? 1920 : 2560;
+                height = _movie ? 1080 : 1440;
+            }
+            _w = width;
+            _h = height;
+            Debug.Log("[HDRI] " + _name + " profile " + device + " " + width + "x" + height + " movie " + _movie);
+            yield return StartCompassSignedOut(device);
+            Transform head = CompanionRig.Instance.Head;
+            // Only this test drives the camera during capture. An attached simulator
+            // may otherwise supply another pose between successive video frames.
+            if (head.TryGetComponent<TrackedPoseDriver>(out var tracking))
+                tracking.enabled = false;
+            _front = Quaternion.LookRotation(Vector3.ProjectOnPlane(head.forward, Vector3.up).normalized, Vector3.up);
+            if (_surface == null)
+            {
+                _cam = new GameObject("View through headset").AddComponent<Camera>();
+                _cam.enabled = false;
+                _target = new RenderTexture(width, height, 24) { antiAliasing = _movie ? 2 : 4 };
+                _target.Create();
+                _cam.targetTexture = _target;
+                _cam.nearClipPlane = .05f;
+                _cam.farClipPlane = 200f;
+            }
+            else
+            {
+                _cam = CompanionRig.Instance.Camera;
+                _target = _surface.Texture;
+            }
+            if (_opaque)
+            {
+                // Frame and the desktop use an opaque dark green background. A missing camera provider on
+                // a headset that requests transparent black leaves a black background.
+                _cam.backgroundColor = device == CompanionDevice.Pico4Pro ? Color.black : UiTheme.Hex(0x101917);
+            }
+            else
+            {
+                var sky = _cam.gameObject.AddComponent<Skybox>();
+                var shader = Shader.Find("Hidden/Compass/HdriCamera");
+                Assert.IsNotNull(shader);
+                _mat = new Material(shader);
+                sky.material = _mat;
+                _background = new Texture2D(4096, 2048, TextureFormat.RGB24, false, false) { wrapModeU = TextureWrapMode.Repeat,
+                                                                                             wrapModeV = TextureWrapMode.Clamp };
+            }
+            _picture = new Texture2D(width, height, TextureFormat.RGB24, false);
+            if (_movie)
+                BeginVideo();
+            yield return Story();
+        }
+
+        // The Unity runner can stop a parent iterator without executing its finally
+        // when a nested IEnumerator fails. Always close the encoder from TearDown.
+        private void FinishCapture()
+        {
+            try
+            {
+                FinishVideo();
+            }
+            finally
+            {
+                if (_cam != null && _surface == null)
+                {
+                    _cam.targetTexture = null;
+                    Object.Destroy(_cam.gameObject);
+                }
+                if (_target != null && _surface == null)
+                {
+                    _target.Release();
+                    Object.Destroy(_target);
+                }
+                if (_background != null)
+                    Object.Destroy(_background);
+                if (_picture != null)
+                    Object.Destroy(_picture);
+                if (_mat != null)
+                    Object.Destroy(_mat);
+                _captureScreen = null;
+                _cam = null;
+                _target = null;
+                _background = null;
+                _picture = null;
+                _mat = null;
+            }
+        }
+
+        private void Scene(string name, float az)
+        {
+            if (_opaque)
+                return;
+            byte[] pixels = File.ReadAllBytes(Path.Combine(Environment.GetEnvironmentVariable("COMPASS_HDR_DIR"), name + ".rgb"));
+            Assert.AreEqual(4096 * 2048 * 3, pixels.Length, "Expected a 4096×2048 RGB8 panorama");
+            _background.LoadRawTextureData(pixels);
+            _background.Apply(false);
+            _mat.mainTexture = _background;
+            _mat.SetFloat("_Heading", az - _front.eulerAngles.y);
+        }
+
+        private void View(float pan, float pitch, float vfov, bool panel)
+        {
+            Transform head = CompanionRig.Instance.Head;
+            var rig = CompanionRig.Instance;
+            if ((rig.Fallback != null && (rig.Fallback.enabled || rig.Fallback.Current == PhoneTrackingFallback.Mode.ThreeDof)) ||
+                (rig.CameraManager != null && rig.CameraManager.enabled) || head.Find("Camera Image") != null)
+                Assert.Fail("The simulated shot cannot contain a live camera image.");
+            var look = _front;
+            if (panel)
+            {
+                // The world card follows turns. After a pan its bearing can differ from the
+                // opening heading, even on a phone. Turn the camera back towards the card.
+                Vector3 direction = _app.Ui.Panel.transform.position - head.position;
+                if (_surface != null)
+                    direction = Vector3.ProjectOnPlane(direction, Vector3.up);
+                look = Quaternion.LookRotation(direction, Vector3.up);
+            }
+            if (_surface == null)
+                _cam.transform.position = head.position;
+            _cam.transform.rotation = look * Quaternion.Euler(pitch, pan, 0);
+            _cam.fieldOfView = _surface != null ? 78f : vfov;
+            _cam.clearFlags = _opaque ? CameraClearFlags.SolidColor : CameraClearFlags.Skybox;
+            Canvas.ForceUpdateCanvases();
+            if (panel)
+            {
+                _app.Ui.Panel.Card.GetWorldCorners(_corners);
+                foreach (Vector3 corner in _corners)
+                {
+                    Vector3 point = _cam.WorldToViewportPoint(corner);
+                    if (point.z <= 0 || point.x < 0 || point.x > 1 || point.y < 0 || point.y > 1)
+                        Assert.Fail($"Clipped {_name} panel at frame {_count}, viewport corner {point}, head {head.position}, panel {_app.Ui.Panel.transform.position}, world {corner}");
+                }
+            }
+            _cam.Render();
+            var prev = RenderTexture.active;
+            try
+            {
+                RenderTexture.active = _target;
+                _picture.ReadPixels(new Rect(0, 0, _w, _h), 0, 0, false);
+            }
+            finally
+            {
+                RenderTexture.active = prev;
+            }
+        }
+        // The motion path uses the same camera, projected labels and controls as still capture.
+
+        private IEnumerator Shot(string id, float seconds, bool panel = true, float start = -3, float end = 2, float pitch = 0,
+                                 float fov = 42f)
+        {
+            yield return new WaitForSecondsRealtime(0.20f);
+            bool Ready() => Mathf.Abs(CompanionRig.Instance.Head.position.y - _app.Ui.Panel.transform.position.y -
+                                        _app.Ui.Panel.drop) < .06f;
+            int frames = _movie ? Mathf.RoundToInt(seconds * Fps) : 1;
+            for (int j = 0; j < frames; j++)
+            {
+                // The XR origin may switch between floor and eye height even mid-shot.
+                if (panel && !Ready())
+                    yield return Until(Ready, 5, "Panel height");
+                float t = _movie ? (float)j / (frames - 1) : 0.5f;
+                float pan = Mathf.Lerp(start, end, Mathf.SmoothStep(0, 1, t));
+                View(pan, pitch + Mathf.Sin(t * 2f * Mathf.PI) * .55f, fov, panel);
+                if (_movie)
+                {
+                    // Feed rendered frames to the encoder without saving a directory of raw images.
+                    _picture.GetRawTextureData<byte>().CopyTo(_tmp);
+                    _pipe.Write(_tmp, 0, _tmp.Length);
+                    _count++;
+                    if (j % 6 == 0)
+                        yield return null;
+                }
+                else
+                {
+                    File.WriteAllBytes(Path.Combine(_folder, id + ".png"), _picture.EncodeToPNG());
+                }
+            }
+            Debug.Log("[HDRI] " + _name + " " + id + " " + Title() + " " + _count);
+        }
+        // ffmpeg receives RGB rows bottom first. The vflip converts Unity coordinates to video coordinates.
+
+        private void BeginVideo()
+        {
+            var executable = Environment.GetEnvironmentVariable("COMPASS_FFMPEG") ?? "ffmpeg";
+            var codec = Application.platform == RuntimePlatform.OSXEditor ? "h264_videotoolbox" : "libx264";
+            var process = new Process { StartInfo = new System.Diagnostics.ProcessStartInfo {
+                UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, WorkingDirectory = _folder,
+                FileName = executable,
+                Arguments =
+                    $"-filter_threads 2 -threads 2 -loglevel error -n -f rawvideo -pixel_format rgb24 -video_size {_w}x{_h} -framerate {Fps} -i pipe:0 -vf vflip,format=yuv420p -c:v {codec} -b:v 14M -movflags +faststart -an walkthrough.mp4"
+            } };
+            try
+            {
+                process.Start();
+                _encoder = process;
+                _pipe = _encoder.StandardInput.BaseStream;
+                _tmp = new byte[_w * _h * 3];
+            }
+            catch
+            {
+                process.Dispose();
+                _encoder = null;
+                throw;
+            }
+        }
+
+        private void FinishVideo()
+        {
+            if (_encoder == null)
+                return;
+            try
+            {
+                _pipe.Close();
+                if (!_encoder.WaitForExit(30000))
+                {
+                    _encoder.Kill();
+                    Assert.Fail("Video encoder did not finish within 30 seconds.");
+                }
+                Assert.AreEqual(0, _encoder.ExitCode, "Video encoding failed");
+            }
+            finally
+            {
+                _encoder.Dispose();
+                _encoder = null;
+                _pipe = null;
+                _tmp = null;
+            }
+        }
+
+        private void PutPlaces()
+        {
+            var frame = new EnuFrame(Palace.LatitudeDeg, Palace.LongitudeDeg);
+            Place At(string id, string label, string kind, float degrees, float distance, string caption)
+            {
+                GeoPoint p =
+                    frame.ToGeodetic(Math.Sin(degrees * Math.PI / 180) * distance, Math.Cos(degrees * Math.PI / 180) * distance, 0);
+                return new Place(id, label, PlaceSource.OpenStreetMap, kind, p.LatitudeDeg, p.LongitudeDeg) { Description = caption };
+            }
+            _app.Feed.Put("Garden walk", new List<Place> {
+                At("osm_node_402", "Rose Garden", PlaceCategories.Parks, 8, 42, "Terraced gardens"),
+                At("osm_node_403", "Garden Pavilion", PlaceCategories.Buildings, _surface == null ? -23 : -41, 112, "Visitor information"),
+                At("osm_node_404", "Water Garden", PlaceCategories.Lakes, _surface == null ? 24 : 43, 270, "Lily pond and footbridge"),
+                At("osm_node_401", "Picnic Lawn", PlaceCategories.Parks, -9, 22, "Picnic area"),
+                At("osm_node_405", "East Arcade", PlaceCategories.History, 65, 410, "Stone colonnade"),
+                At("osm_node_406", "Hilltop Lookout", PlaceCategories.Mountains, -58, 930, "Panoramic viewpoint"),
+                At("osm_node_407", "South Gate", PlaceCategories.Buildings, 157, 147, "Park entrance")
+            });
+        }
+        // Follow actual buttons and wait for the application to resolve the fake Portal and Memory.
+
+        private IEnumerator Story()
+        {
+            Scene("symmetrical_garden_02", 180f);
+            bool desktop = _name == "macos";
+            if (!desktop)
+            {
+                if (_name != "steamframe")
+                    yield return Press("Aim at a place");
+                yield return Press("I face north");
+            }
+            Assert.IsTrue(_app.Session.Estimate.HasYaw, "The simulated north alignment did not take effect.");
+            _app.Filters.SetRadius(5);
+            PutPlaces();
+            yield return new WaitForSecondsRealtime(.65f);
+            yield return Press(_app.Ui.MinimiseButton);
+            yield return Shot("01-explore", 5, false, -29, 25, 7, 66);
+            yield return Press(_app.Ui.Chip.Button);
+            yield return Shot("02-home", 2.2f, true, 2, 0);
+            yield return Press("Search");
+            yield return Press("Letters");
+            foreach (string letter in new[] { "G", "A", "R", "D", "E", "N" })
+            {
+                yield return Press(letter);
+                if (_movie)
+                    yield return Shot("key-" + letter, .35f, true, 0, 0);
+            }
+            if (!_movie)
+                yield return Shot("03-keyboard", 2);
+            yield return Press("Find");
+            yield return Until(() => ListButtons().Any(b => b.name.StartsWith("Rose Garden", StringComparison.Ordinal)), 8,
+                               "Garden results");
+            yield return Shot("04-results", 3.1f, true, 0, 2);
+            yield return Press(ListButtons().First(b => b.name.StartsWith("Rose Garden", StringComparison.Ordinal)));
+            Assert.AreEqual("osm_node_402", _app.Selected.Id);
+            yield return Shot("05-place", 2.6f, true, 2, -1);
+            yield return Press(_app.Ui.MinimiseButton);
+            yield return Until(() => _app.Arrow.IsShown, 5, "Guide arrow");
+            yield return Shot("06-guide", 4.2f, false, 24, -10, 14, 64);
+            yield return Press(_app.Ui.Chip.Button);
+            yield return Press("Clear");
+            yield return Press("Back");
+            yield return Press("Filters");
+            yield return Press("Categories");
+            yield return Press("Parks");
+            Assert.IsFalse(_app.Filters.ShowsCategory(PlaceCategories.Parks));
+            yield return Shot("07-categories", 2.7f, true, -1, 1);
+            yield return Press("All");
+            Assert.IsTrue(_app.Filters.ShowsCategory(PlaceCategories.Parks));
+            yield return Press("Back");
+            yield return Press("Back");
+            if (desktop)
+            {
+                yield return Press("Position");
+                yield return Shot("08-position", 2.1f, true, 1, 0);
+                yield return Press("Move 10 m east");
+                yield return Shot("09-nudge", 2.2f, true, 0, 1);
+                yield return Press("Back");
+            }
+            else if (_name == "steamframe")
+            {
+                yield return Press("Position");
+                yield return Shot("08-position", 2.1f, true, 1, 0);
+                yield return Press("Enter coordinates");
+                yield return Press("3");
+                yield return Press("7");
+                yield return Shot("09-coordinates", 2.2f, true, 0, 1);
+                yield return Press("Cancel");
+                yield return Press("Back");
+            }
+            else
+            {
+                yield return Press("Aim at a place");
+                yield return Shot("08-landmarks", 2.1f, true, 1, 0);
+                yield return Press(ListButtons()[0]);
+                yield return Shot("09-alignment", 2.2f, true, 0, 1);
+                yield return Press("Cancel");
+            }
+            // The city scene replaces the park fixture. Both use the harness location so the
+            // simulated activity timeline and trail remain in range.
+            Scene("buikslotermeerplein", 266f);
+            var downtown = new EnuFrame(Palace.LatitudeDeg, Palace.LongitudeDeg);
+            var court = downtown.ToGeodetic(-24, 29, 0);
+            var gate = downtown.ToGeodetic(62, 85, 0);
+            _app.Feed.Put(
+                "Garden walk",
+                new List<Place> { new Place("osm_node_601", "Market Square", PlaceSource.OpenStreetMap, PlaceCategories.History,
+                                            court.LatitudeDeg, court.LongitudeDeg) { Description = "Town square" },
+                                  new Place("osm_node_602", "Public Library", PlaceSource.OpenStreetMap, PlaceCategories.Buildings,
+                                            gate.LatitudeDeg, gate.LongitudeDeg) { Description = "Reading room" } });
+            yield return Press("Settings");
+            yield return Press("Companion Account");
+            bool mirror = _surface == null && !desktop;
+            yield return Until(() => _app.Ui.Lead.text.Length > 0 && (mirror || _app.AccountPage.Qr != null), 8, "Login code");
+            if (mirror)
+                yield return Press("Show QR");
+            Assert.IsNotNull(_app.Ui.Picture.texture);
+            yield return Shot("10-login", 2.5f, true, 0, -1);
+            _server.PinsAndKindsInHistoryScope = true;
+            _portalLists.ListsTheMemory = true;
+            _portal.Approve();
+            yield return Until(() => _app.Portal.State == CompassPortal.MemoryState.Found && _app.Memory.UsesPortalSignIn, 10,
+                               "Portal and Memory");
+            yield return Shot("11-connected", 2.1f, true, -1, 0);
+            yield return Press("Back");
+            yield return Press("Back");
+            yield return Press("History");
+            yield return Until(() => ListButtons().Count > 0, 8, "History");
+            yield return Shot("12-history", 2.6f, true, 0, 1);
+            yield return Press(ListButtons()[0]);
+            yield return Until(() => ListButtons().Count > 0, 8, "Events");
+            yield return Shot("13-events", 2.9f, true, 1, -1);
+            yield return Press("Trail of the day");
+            yield return Until(() => _app.History.Ribbon.IsShown, 8, "Trail");
+            yield return Press(_app.Ui.MinimiseButton);
+            yield return Shot("14-trail", 4.9f, false, 54, 88, 18, 68);
+        }
+    }
+}
+#endif

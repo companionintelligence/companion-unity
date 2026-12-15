@@ -16,6 +16,7 @@
         "Unity.XR.Interaction.Toolkit",
         "Unity.XR.OpenXR",
         "Unity.XR.CoreUtils",
+        "Unity.XR.ARFoundation",
         "UnityEngine.TestRunner",
         "UnityEditor.TestRunner"
     ],

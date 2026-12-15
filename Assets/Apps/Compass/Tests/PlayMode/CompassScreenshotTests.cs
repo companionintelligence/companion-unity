@@ -19,6 +19,7 @@ using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.TestTools;
 using UnityEngine.UI;
+using UnityEngine.XR.ARFoundation;
 
 namespace Companion.Apps.Compass.Tests.PlayMode
 {
@@ -29,7 +30,7 @@ namespace Companion.Apps.Compass.Tests.PlayMode
     /// held upright). They are written as PNGs under
     /// <c>COMPASS_SCREENSHOT_DIR</c> when it is set; either way each picture must show the page (it is not one colour).
     /// </summary>
-    public class CompassScreenshotTests : InputTestFixture
+    public partial class CompassScreenshotTests : InputTestFixture
     {
         private const string DirectoryVariable = "COMPASS_SCREENSHOT_DIR";
         private static readonly GeoPoint Palace = new GeoPoint(37.8029, -122.4484);
@@ -41,6 +42,7 @@ namespace Companion.Apps.Compass.Tests.PlayMode
         private CompassSettings _compass;
         private CompassApp _app;
         private ScreenTestSurface _surface;
+        private ScreenTestSurface _captureScreen;
         private FakePortal _portal;
         private PortalWithMemories _portalLists;
         private readonly List<string> _written = new List<string>();
@@ -60,6 +62,9 @@ namespace Companion.Apps.Compass.Tests.PlayMode
 
         public override void TearDown()
         {
+#if UNITY_EDITOR
+            FinishCapture();
+#endif
             if (_surface != null)
             {
                 _surface.Release();
@@ -612,15 +617,26 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             _settings.SetString(LaunchOptions.PositionPrefsKey,
                 Palace.LatitudeDeg.ToString("R", CultureInfo.InvariantCulture) + "," + Palace.LongitudeDeg.ToString("R", CultureInfo.InvariantCulture) + ",20");
             if (memoryAddress) _settings.SetString(LaunchOptions.MemoryUrlPrefsKey, FakeMemoryServer.Origin);
-            QuestInputDriver.BuildRig(device, out _root);
-            if (device == CompanionDevice.AndroidPhone)
+            CompanionRig rig = QuestInputDriver.BuildRig(device, out _root);
+            // A long test can exceed the fallback timeout. Stop camera providers before
+            // the first Start call so the host webcam can never become the scene.
+            if (rig.Fallback != null) rig.Fallback.enabled = false;
+            if (rig.Camera.TryGetComponent<ARCameraBackground>(out var live)) live.enabled = false;
+            if (rig.CameraManager != null) rig.CameraManager.enabled = false;
+            if (rig.Session != null) rig.Session.enabled = false;
+            if (device == CompanionDevice.AndroidPhone || device == CompanionDevice.IPhone)
             {
-                _surface = ScreenTestSurface.Phone(portrait: true);
+                _surface = _captureScreen ?? ScreenTestSurface.Phone(portrait: true);
                 WorldUi.ScreenForTests = _surface;
                 CompanionRig.Instance.Camera.targetTexture = _surface.Texture;
                 CompanionRig.Instance.Camera.backgroundColor = Background;
             }
             _compass = ScriptableObject.CreateInstance<CompassSettings>();
+            if (device == CompanionDevice.MacOS)
+            {
+                _compass.simulatedLatitude = Palace.LatitudeDeg;
+                _compass.simulatedLongitude = Palace.LongitudeDeg;
+            }
             _compass.wikipedia = false;
             _compass.openStreetMap = false;
             _compass.memories = false;

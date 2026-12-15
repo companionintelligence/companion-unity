@@ -37,6 +37,9 @@ namespace Companion.Apps.Compass
         private readonly LinkedList<Entry> _lru = new LinkedList<Entry>();
         private readonly Dictionary<string, LinkedListNode<Entry>> _byKey = new Dictionary<string, LinkedListNode<Entry>>(StringComparer.Ordinal);
         private readonly Dictionary<string, Task<Texture2D>> _loading = new Dictionary<string, Task<Texture2D>>(StringComparer.Ordinal);
+        private int _epoch;
+        private MemoryConnection _owner;
+        private int _ownerGeneration;
         private readonly Dictionary<string, WikiSummary> _summaries = new Dictionary<string, WikiSummary>(StringComparer.Ordinal);
         private readonly Dictionary<string, Task<WikiSummary>> _summaryLoading = new Dictionary<string, Task<WikiSummary>>(StringComparer.Ordinal);
 
@@ -96,6 +99,13 @@ namespace Companion.Apps.Compass
 
         public void Clear()
         {
+            // Pending decodes must neither refill this cache nor remove a newer request for the same key.
+            _epoch++;
+            _owner = null;
+            _loading.Clear();
+            _summaryLoading.Clear();
+            _summaries.Clear();
+            LastError = null;
             foreach (Entry e in _lru) DestroyTexture(e.Texture);
             _lru.Clear();
             _byKey.Clear();
@@ -113,7 +123,10 @@ namespace Companion.Apps.Compass
         /// <summary>A Memory photo at most <paramref name="maxPixels"/> on its long side, or null (see <see cref="LastError"/>).</summary>
         public Task<Texture2D> MemoryPictureAsync(MemoryConnection memory, MediaLink link, int maxPixels, CancellationToken cancel = default)
         {
-            if (memory == null || link == null) return Task.FromResult<Texture2D>(null);
+            if (memory == null || link == null || !memory.IsConfigured) return Task.FromResult<Texture2D>(null);
+            if (_owner != null && (_owner != memory || _ownerGeneration != memory.Generation)) Clear();
+            _owner = memory;
+            _ownerGeneration = memory.Generation;
             string key = MemoryKey(link, maxPixels);
             if (TryGet(key, out Texture2D cached)) return Task.FromResult(cached);
             if (_loading.TryGetValue(key, out Task<Texture2D> running)) return running;
@@ -150,9 +163,11 @@ namespace Companion.Apps.Compass
 
         private async Task<WikiSummary> LoadSummaryAsync(string key, string title, string language, CancellationToken cancel)
         {
+            int epoch = _epoch;
             try
             {
                 WebReply reply = await GeoWeb.GetAsync(WikipediaSummary.BuildUrl(title, language), cancel);
+                if (epoch != _epoch) return null;
                 if (reply.Body == null)
                 {
                     LastError = "Wikipedia: " + reply.Describe();
@@ -166,15 +181,17 @@ namespace Companion.Apps.Compass
             }
             finally
             {
-                _summaryLoading.Remove(key);
+                if (epoch == _epoch) _summaryLoading.Remove(key);
             }
         }
 
         private async Task<Texture2D> LoadAsync(string key, int maxPixels, Func<Task<WebReply>> fetch)
         {
+            int epoch = _epoch;
             try
             {
                 WebReply reply = await fetch();
+                if (epoch != _epoch) return null;
                 if (!reply.Ok || reply.Data == null || reply.Data.Length == 0)
                 {
                     LastError = "the picture could not be fetched (" + reply.Describe() + ")";
@@ -191,7 +208,7 @@ namespace Companion.Apps.Compass
             }
             finally
             {
-                _loading.Remove(key);
+                if (epoch == _epoch) _loading.Remove(key);
             }
         }
 

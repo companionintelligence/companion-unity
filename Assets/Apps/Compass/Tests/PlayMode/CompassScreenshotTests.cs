@@ -87,6 +87,24 @@ namespace Companion.Apps.Compass.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator SteamFrame_CoordinateEntryAndAlignment()
+        {
+            yield return StartCompass(CompanionDevice.SteamFrame, memoryAddress: false);
+            yield return CaptureQuest("steamframe", "01-align");
+            yield return Press("Position");
+            yield return Press("Enter coordinates");
+            yield return Press("3");
+            yield return Press("7");
+            yield return CaptureQuest("steamframe", "02-latitude");
+            yield return Press("Next");
+            yield return CaptureQuest("steamframe", "03-longitude");
+            yield return Press("Cancel");
+            yield return Press("Back");
+            yield return Press("I face north");
+            yield return CaptureQuest("steamframe", "04-aligned");
+        }
+
+        [UnityTest]
         public IEnumerator HistoryAndPhotos_OnAQuest()
         {
             yield return StartCompass(CompanionDevice.Quest3);
@@ -98,6 +116,34 @@ namespace Companion.Apps.Compass.Tests.PlayMode
         {
             yield return StartCompass(CompanionDevice.AndroidPhone);
             yield return WalkTheHistoryPages("phone", CapturePhone);
+        }
+
+        [UnityTest]
+        public IEnumerator LoginAndMemory_OnAPicoRig()
+        {
+            yield return StartCompassSignedOut(CompanionDevice.Pico4Pro);
+            yield return WalkTheAccountPages("pico", CaptureQuest);
+        }
+
+        [UnityTest]
+        public IEnumerator SearchAndFilters_OnAPicoRig()
+        {
+            yield return StartCompass(CompanionDevice.Pico4Pro);
+            yield return WalkTheSearchAndFilterPages("pico", CaptureQuest);
+        }
+
+        [UnityTest]
+        public IEnumerator LoginAndMemory_OnAnAuraRig()
+        {
+            yield return StartCompassSignedOut(CompanionDevice.XrealAura);
+            yield return WalkTheAccountPages("aura", CaptureQuest);
+        }
+
+        [UnityTest]
+        public IEnumerator SearchAndFilters_OnAnAuraRig()
+        {
+            yield return StartCompass(CompanionDevice.XrealAura);
+            yield return WalkTheSearchAndFilterPages("aura", CaptureQuest);
         }
 
         [UnityTest]
@@ -135,6 +181,11 @@ namespace Companion.Apps.Compass.Tests.PlayMode
                 At("osm_3", "Fort Mason", PlaceSource.OpenStreetMap, PlaceCategories.Buildings, 1500, 400),
             });
             yield return capture(device, "12-home-with-search-and-filters");
+            yield return Press("Aim at a place");
+            yield return capture(device, "35-calibrate-landmarks");
+            yield return Press(ListButtons()[0]);
+            yield return capture(device, "36-calibrate-reticle");
+            yield return Press("Cancel");
 
             yield return Press("Filters");
             yield return capture(device, "13-filters");
@@ -163,7 +214,10 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             yield return Press("Back");
 
             yield return Press("Search");
-            _app.TypedSearchForTests("palace");
+            yield return Press("Letters");
+            foreach (string key in new[] { "P", "A", "L", "A", "C", "E" }) yield return Press(key);
+            yield return capture(device, "37-controller-keyboard");
+            yield return Press("Find");
             yield return Until(() => ListButtons().Any(b => b.name.StartsWith("Photo at", StringComparison.Ordinal)), 5f, "the results");
             yield return capture(device, "19-search-results");
             yield return Press(ListButtons()[0]);
@@ -240,6 +294,12 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             yield return Press("Back");
             yield return Press("Position");
             yield return CaptureShown(device, "26-position-with-ground-and-depth");
+            Assert.IsNotNull(_app.Arrow.Target, "opening Position keeps the destination");
+            Assert.IsFalse(_app.Arrow.IsShown, "the guide must not cover the position controls");
+            _app.Ui.Minimised = true;
+            yield return null;
+            yield return null;
+            Assert.IsTrue(_app.Arrow.IsShown, "putting away the panel restores guidance");
         }
 
         [UnityTest]
@@ -274,6 +334,12 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             yield return Press("Companion Account");
             yield return Until(() => _app.Ui.Lead.text.Length > 0 && (device != "phone" || _app.AccountPage.Qr != null), 5f, "the code");
             yield return Shot("28-account-code");
+            if (device != "phone")
+            {
+                yield return Press("Show QR");
+                Assert.IsNotNull(_app.Ui.Picture.texture);
+                yield return Shot("29-account-qr");
+            }
 
             _portal.Approve();
             yield return Until(() => _app.Portal.SignedIn && _app.Portal.State == CompassPortal.MemoryState.Failed, 5f, "the sign-in, its Memory not listed");

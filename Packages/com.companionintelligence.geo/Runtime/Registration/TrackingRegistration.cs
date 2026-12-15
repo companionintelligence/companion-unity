@@ -225,6 +225,22 @@ namespace Companion.Geo.Registration
 
         public void ClearManualPosition() => _fixes.RemoveAll(f => f.Kind == FixKind.Manual);
 
+        /// <summary>Remove the phone's track and its origin, retaining independent manual and device readings.</summary>
+        public void ClearPairedPosition(double nowS)
+        {
+            Prune(nowS);
+            _fixes.RemoveAll(f => f.Kind == FixKind.Paired);
+            _origin = null;
+            _verticalAnchor = null;
+            if (_fixes.Count > 0)
+            {
+                GeoPoint last = _fixes[_fixes.Count - 1].Position;
+                _origin = new FloatingOrigin(new GeoPoint(last.LatitudeDeg, last.LongitudeDeg, 0));
+            }
+            Solve(nowS);
+            if (_origin != null) OriginMoved?.Invoke(_origin.Origin);
+        }
+
         /// <summary>A yaw from the compass; false when the filter refused it as an outlier.</summary>
         public bool AddCompassYaw(double yawDeg, double sigmaDeg, double timeS) => _compass.Update(yawDeg, sigmaDeg, timeS);
 

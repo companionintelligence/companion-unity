@@ -48,11 +48,15 @@ namespace Companion.Apps.Compass
         private readonly Action<Place> _aim;
 
         private string _query;
-        private List<Result> _results = new List<Result>();
+        private readonly List<Result> _results = new List<Result>();
         private bool _memoryLoading;
+        private int _request;
         private string _memoryNote;
         private int _page;
         private int _shownVersion = -1;
+        private int _cardVersion = -1;
+        private bool _cardPlaced;
+        private string _cardDetails;
         private bool _onResults;
 
         internal SearchPages(CompassUi ui, MemoryConnection memory, GeoSession session, PlaceFeed feed, CompassFilters filters, CompassMedia media,
@@ -80,13 +84,27 @@ namespace Companion.Apps.Compass
 
         private static readonly Result[] NoResults = new Result[0];
 
+        internal void ForgetResults()
+        {
+            _request++;
+            _query = null;
+            _results.Clear();
+            _memoryNote = null;
+            _memoryLoading = false;
+            _onResults = false;
+            _cardVersion = -1;
+            _cardDetails = null;
+            _page = 0;
+            if (_keyboard.Field == "search") _keyboard.Close();
+        }
+
         /// <summary>Home > Search: the keyboard opens for the words; the page shows the last results meanwhile.</summary>
         public void Begin()
         {
             ShowResults();
             if (!_keyboard.Open("search", _query ?? string.Empty, TouchScreenKeyboardType.Search, false, "Search places and memories", Run))
             {
-                _memoryNote = "This device has no system keyboard here, so search needs a headset or a phone.";
+                _memoryNote = "Keyboard unavailable. Choose Letters or Type to retry.";
                 ShowResults();
             }
         }
@@ -94,17 +112,15 @@ namespace Companion.Apps.Compass
         /// <summary>Searches for <paramref name="query"/>: the places around at once, then the user's Memory.</summary>
         public void Run(string query)
         {
+            ForgetResults();
             _query = query == null ? null : query.Trim();
-            _page = 0;
-            _memoryNote = null;
-            _results = new List<Result>();
             if (string.IsNullOrEmpty(_query))
             {
                 ShowResults();
                 return;
             }
             GeoPoint? here = _session.DevicePosition;
-            if (here.HasValue) _results.AddRange(MatchPlaces(_feed.Places(), _query, here.Value));
+            if (here.HasValue) _results.AddRange(LocalResults(here.Value));
             if (_memory.IsConfigured && here.HasValue)
             {
                 _memoryLoading = true;
@@ -114,6 +130,28 @@ namespace Companion.Apps.Compass
             {
                 _memoryNote = "Your memories are not searched: set your Memory in Settings.";
             }
+            ShowResults();
+        }
+
+        // Local labels can come from cached or still-loading feeds. Search hidden sources too, but apply
+        // the same distance, time and Memory-kind limits to these results as to a live Memory query.
+        private IEnumerable<Result> LocalResults(GeoPoint here)
+        {
+            DateTime now = DateTime.UtcNow;
+            return MatchPlaces(_feed.Places().Where(p => _filters.MatchesMemoryFilters(p, now)), _query, here)
+                .Where(r => r.DistanceM <= _filters.RadiusM);
+        }
+
+        internal void RefreshLocalResults()
+        {
+            if (!_onResults || _ui.ScreenVersion != _shownVersion || string.IsNullOrEmpty(_query)) return;
+            GeoPoint? here = _session.DevicePosition;
+            if (!here.HasValue) return;
+            var local = LocalResults(here.Value).ToList();
+            var ids = new HashSet<string>(local.Select(r => r.Place.Id), StringComparer.Ordinal);
+            local.AddRange(_results.Where(r => r.FromMemory && ids.Add(r.Place.Id)));
+            _results.Clear();
+            _results.AddRange(local);
             ShowResults();
         }
 
@@ -153,6 +191,7 @@ namespace Companion.Apps.Compass
             screen.Body = string.Join("\n", lines);
 
             screen.Actions.Add(("Type", Begin));
+            screen.Actions.Add(("Letters", ShowLetters));
             if (_page > 0) screen.Actions.Add(("Previous", () =>
             {
                 _page--;
@@ -172,12 +211,45 @@ namespace Companion.Apps.Compass
             _shownVersion = _ui.ScreenVersion;
         }
 
+        // A headset can advertise a keyboard but never display its overlay. Keep a ray-operated
+        // alternative available even when the platform reported success. Nothing is sent until Find.
+        private void ShowLetters()
+        {
+            _keyboard.Close();
+            _onResults = false;
+            string draft = _query ?? string.Empty;
+            var screen = new CompassUi.Screen { Title = "Search places and memories", ListColumns = 6 };
+            void Draw() => _ui.SetBody(draft.Length == 0 ? "Choose letters, then Find." : draft + "▏");
+            void Add(string value)
+            {
+                if (draft.Length >= 64) return;
+                draft += value;
+                Draw();
+            }
+            foreach (char key in "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")
+                screen.List.Add((key.ToString(), () => Add(char.ToLowerInvariant(key).ToString())));
+            screen.Actions.Add(("Space", () => Add(" ")));
+            screen.Actions.Add(("Delete", () =>
+            {
+                if (draft.Length == 0) return;
+                int[] starts = StringInfo.ParseCombiningCharacters(draft);
+                draft = draft.Substring(0, starts[starts.Length - 1]);
+                Draw();
+            }));
+            screen.Actions.Add(("Clear", () => { draft = string.Empty; Draw(); }));
+            screen.Actions.Add(("Cancel", ShowResults));
+            screen.Actions.Add(("Find", () => Run(draft)));
+            _ui.Show(screen);
+            Draw();
+        }
+
         private async Task SearchMemoryAsync(string query, GeoPoint here)
         {
+            int request = _request;
             DateTime now = DateTime.UtcNow;
             MemoryAnswer<EventPage> answer = await _memory.SearchAsync(query, here, _filters.RadiusM, _filters.MemoriesSinceUtc(now), _filters.MemoriesUntilUtc,
                 _filters.EventTypes, MemoryResults);
-            if (query != _query) return;
+            if (request != _request) return;
             _memoryLoading = false;
             if (answer.HasValue)
             {
@@ -272,17 +344,18 @@ namespace Companion.Apps.Compass
                 lines.Add(string.Format(CultureInfo.InvariantCulture, "{0} to the {1} ({2:0}°)", Geodesy.FormatDistance(d), CompassPoint(b), b));
             }
             if (!string.IsNullOrEmpty(place.Description) && place.Description != SourceName(place)) lines.Add(place.Description);
-            lines.Add("The arrow below your view points to it.");
+            _cardDetails = string.Join("\n", lines);
+            _cardPlaced = _session.Estimate.IsPlaced;
             // The category's icon in its colour before the name, as on the place's card in the world.
             var screen = new CompassUi.Screen
             {
-                Title = Short(place.Name, 40), Body = string.Join("\n", lines), TitleIcon = PlaceStyle.Icon(place.Category),
+                Title = Short(place.Name, 40), Body = CardBody(), TitleIcon = PlaceStyle.Icon(place.Category),
                 TitleIconColour = PlaceStyle.Colour(place.Category),
             };
             bool picture = place.Source == PlaceSource.Wikipedia || (place.Source == PlaceSource.Memory && CompassFilters.IsEvent(place) && _memory.IsConfigured);
             if (picture) screen.PictureExpected = true;
             if (picture) screen.Actions.Add(("Photos", () => ShowPhotos(place, () => ShowCard(place, back))));
-            screen.Actions.Add(("Aim here", () => _aim(place)));
+            if (_aim != null) screen.Actions.Add(("Aim here", () => _aim(place)));
             screen.Actions.Add(("Clear", () =>
             {
                 _clear();
@@ -290,7 +363,25 @@ namespace Companion.Apps.Compass
             }));
             screen.Actions.Add(("Back", back));
             _ui.Show(screen);
+            _cardVersion = _ui.ScreenVersion;
             if (picture) LoadCardPictureAsync(place, _ui.ScreenVersion).Forget();
+        }
+
+        private string CardBody() => _cardDetails + (_cardPlaced
+            ? "\nThe arrow below your view points to it."
+            : "\nSet your position and find north on Home to see the guide arrow.");
+
+        // A recenter or a new fix can change placement while the card stays open. Keep the photo and actions intact.
+        internal void UpdateGuideHint()
+        {
+            if (_cardVersion != _ui.ScreenVersion)
+            {
+                _cardDetails = null;
+                return;
+            }
+            if (_cardPlaced == _session.Estimate.IsPlaced) return;
+            _cardPlaced = _session.Estimate.IsPlaced;
+            _ui.SetBody(CardBody());
         }
 
         private async Task LoadCardPictureAsync(Place place, int version)
@@ -304,6 +395,7 @@ namespace Companion.Apps.Compass
             else
             {
                 MemoryEvent e = await EventOf(place);
+                if (_ui.ScreenVersion != version) return;
                 if (e != null && e.HasPicture) picture = await _media.MemoryPictureAsync(_memory, e.ThumbnailLink, CompassMedia.ThumbnailPixels);
             }
             if (_ui.ScreenVersion == version) _ui.SetPicture(picture);
@@ -331,7 +423,7 @@ namespace Companion.Apps.Compass
                 item.Load = async cancel =>
                 {
                     MemoryEvent e = await EventOf(place);
-                    if (e == null || !e.HasPicture) return null;
+                    if (cancel.IsCancellationRequested || e == null || !e.HasPicture) return null;
                     PhotoItem full = PhotoItem.FromMemory(e, _memory, _media);
                     item.Source = full.Source;
                     item.Detail = full.Detail;

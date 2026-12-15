@@ -91,6 +91,16 @@ jobs:
           key: library-${{ steps.target.outputs.platform }}-${{ hashFiles('Packages/packages-lock.json', 'ProjectSettings/ProjectVersion.txt') }}
       - name: Free disk space for the Android SDK and IL2CPP
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc || true
+      # GameCI invokes Unity only once. Resolve the same pinned dependency as tools/build.sh
+      # on first import so the build does not stop with CLI.ExitPackagesChanged.
+      - name: Prepare Valve OpenXR Utilities for Compass
+        if: inputs.product == 'compass' && inputs.device == 'steamframe'
+        run: |
+          set -euo pipefail
+          pin=$(grep -Eo 'https://github\.com/ValveSoftware/Unity\.git\?path=com\.valvesoftware\.openxr\.utils#[0-9a-f]{40}' Assets/Build/Editor/BuildMatrix.cs)
+          test "$(printf '%s\n' "$pin" | wc -l)" -eq 1
+          jq --arg pin "$pin" '.dependencies["com.valvesoftware.openxr.utils"] = $pin' Packages/manifest.json > Packages/manifest.tmp
+          mv Packages/manifest.tmp Packages/manifest.json
       - uses: game-ci/unity-builder@v4
         env:
           # The PICO Integration SDK route installs a vendor package mid-build, which needs a second editor run.

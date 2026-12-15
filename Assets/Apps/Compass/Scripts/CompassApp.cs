@@ -30,6 +30,7 @@ namespace Companion.Apps.Compass
     /// has one, the newest point of the user's phone's trail on their own CI-Server, or a position set by hand (a launch
     /// option, "I am at" a place, a nudge); north only by aiming at the sun or a place, since none has a compass the app
     /// can use.</item>
+    /// <item><b>Steam Frame:</b> controller entry, a launch position or a phone trail, with north set by the user.</item>
     /// <item><b>macOS and the Editor:</b> a set position, north straight ahead, mouse look, and the same labels: a map of
     /// what is around, without AR.</item>
     /// </list>
@@ -113,8 +114,10 @@ namespace Companion.Apps.Compass
         private string _typedUrl;
         private string _typedKey;
         private float _nextStatus;
+        private float _refreshNoticeUntil;
         private float _nextLayout;
         private bool _isHeadset;
+        private bool IsSteamFrame => _rig.Traits.Device == CompanionDevice.SteamFrame;
         private bool _isDesktop;
         private TrailLocationSource _trail;
         private readonly List<XRInputSubsystem> _inputSubsystems = new List<XRInputSubsystem>();
@@ -153,7 +156,13 @@ namespace Companion.Apps.Compass
             _feed = new PlaceFeed();
             ConfigureFeed();
             _filters.Changed += OnFiltersChanged;
-            _feed.Changed += LayOutLabels;
+            _feed.Changed += () =>
+            {
+                LayOutLabels();
+                // Both pages can open before the first place lookup finishes.
+                if (_mode == Mode.PickPlace) ShowPickPlace();
+                if (_mode == Mode.Search) _search?.RefreshLocalResults();
+            };
             // Counts and failures only (no coordinates or addresses), so a device log says what each source answered.
             _feed.Changed += () => Debug.Log("[Compass] Places refreshed: " + _feed.Describe() + "; " + _labels.Count + " labels.");
 
@@ -167,7 +176,7 @@ namespace Companion.Apps.Compass
             _ground = new GroundModel(_session, _rig, _isHeadset, traits.UsesArFoundation ? GroundModel.AddPhonePlanes(_rig) : null);
             // Environment depth hides near pins behind real surfaces where the device and build give it: never on a
             // desktop, nor in the Editor, where no AR runtime gives depth (tests put their own in).
-            if (!_isDesktop && !Application.isEditor)
+            if (!_isDesktop && !IsSteamFrame && !Application.isEditor)
             {
                 _depthSource = EnvironmentDepthSource.Create(_rig.Camera, _session.trackingSpace);
                 _depth.Source = _depthSource;
@@ -186,11 +195,8 @@ namespace Companion.Apps.Compass
             _offscreen = OffscreenArrow.Create(_ui.Panel, _rig.Camera, _session, _theme, () => _selected);
             _arrow.transform.SetParent(transform, false);
             _filtersPages = new FiltersPages(_ui, _filters, _memory, ShowHome);
-            _search = new SearchPages(_ui, _memory, _session, _feed, _filters, _media, _viewer, _keyboard, ShowHome, Select, ClearSelection, place =>
-            {
-                _mode = Mode.Home;
-                StartAimAtPlace(place);
-            });
+            _search = new SearchPages(_ui, _memory, _session, _feed, _filters, _media, _viewer, _keyboard, ShowHome, Select,
+                ClearSelection, IsSteamFrame ? null : (Action<Place>)StartAimAtPlace);
             // The Companion Account: a CI Portal sign-in (Settings > Companion Account) whose token reads the Memory the person
             // picked, found through the Portal. A kept sign-in carries on, and its Memory is looked up, once the address is known.
             _portal = new CompassPortal(PortalTransportForTests ?? new UnityHttpTransport(), PortalSettingsForTests, SystemInfo.deviceModel,
@@ -276,6 +282,9 @@ namespace Companion.Apps.Compass
 
         private void OnDestroy()
         {
+            if (_portal != null) _portal.Changed -= OnPortalChanged;
+            _viewer?.Clear();
+            _media?.Clear();
             foreach (XRInputSubsystem s in _inputSubsystems) s.trackingOriginUpdated -= OnRecentred;
             // The copy of the addresses the Portal's was resolved from (WithPublicPortal), never the asset itself.
             if (_portalEndpoints != null) Destroy(_portalEndpoints);
@@ -356,12 +365,10 @@ namespace Companion.Apps.Compass
         /// </summary>
         private void ApplyMemoryCredentials()
         {
-            string url = _memory.ServerUrl;
-            bool portal = _memory.UsesPortalSignIn;
-            string key = _memory.ApiKey;
+            int generation = _memory.Generation;
             if (_portal != null && _portal.Memory != null) _memory.UseBearer(_portal.Memory.Url, _portal.SignIn);
             else _memory.Configure(_typedUrl, _typedKey);
-            if (url != _memory.ServerUrl || portal != _memory.UsesPortalSignIn || key != _memory.ApiKey) MemoryChanged();
+            if (generation != _memory.Generation) MemoryChanged();
         }
 
         /// <summary>The sign-in or its Memory changed: the connection follows, and the page or Settings says so.</summary>
@@ -402,7 +409,12 @@ namespace Companion.Apps.Compass
                     // exposed, and the Aura's puck sits in a pocket, so north comes from an aim.
                     _session.AddLocationSource(new AndroidLocationSource(useGnss: true));
                     break;
-                default:
+                case CompanionDevice.SteamFrame:
+                    // No location provider assumed under Lepton. The session restores manual positions, and
+                    // EnsureTrailSource adds a configured phone trail. A launch position still applies below.
+                    break;
+                case CompanionDevice.MacOS:
+                case CompanionDevice.Editor:
                     // macOS and the Editor: stand at the set place, with north straight ahead (+z).
                     var simulated = new FixedLocationSource("Simulated position", FixKind.Gnss);
                     simulated.Set(new GeoPoint(settings != null ? settings.simulatedLatitude : 37.8047,
@@ -425,6 +437,9 @@ namespace Companion.Apps.Compass
             if (_session == null) return;
             _keyboard.Update();
             _portal?.Tick();
+            // The tall position panel and keypad occupy the guide's lower field of view.
+            _arrow.HiddenByPanel = _mode == Mode.Position && !_ui.Minimised;
+            _search.UpdateGuideHint();
             GeoPoint? here = _session.DevicePosition;
             if (here.HasValue && _feed.NeedsRefresh(here.Value)) _ = _feed.RefreshAsync(here.Value);
 
@@ -510,7 +525,11 @@ namespace Companion.Apps.Compass
         private void LayOutLabels()
         {
             GeoPoint? here = _session.DevicePosition;
-            if (!here.HasValue) return;
+            if (!here.HasValue)
+            {
+                foreach (string id in _labels.Keys.ToList()) RemoveLabel(id);
+                return;
+            }
             var options = new SelectionOptions
             {
                 MaxLabels = settings != null ? settings.maxLabels : 30,
@@ -545,11 +564,16 @@ namespace Companion.Apps.Compass
                 label.Selected = _selected != null && l.Place.Id == _selected.Id;
                 _labels[l.Place.Id] = label;
             }
-            foreach (string id in _labels.Keys.Where(id => !keep.Contains(id)).ToList())
-            {
-                Destroy(_labels[id].gameObject);
-                _labels.Remove(id);
-            }
+            foreach (string id in _labels.Keys.Where(id => !keep.Contains(id)).ToList()) RemoveLabel(id);
+        }
+
+        private void RemoveLabel(string id)
+        {
+            PlaceLabel label = _labels[id];
+            label.Clicked -= OnLabelClicked;
+            label.gameObject.SetActive(false);
+            Destroy(label.gameObject);
+            _labels.Remove(id);
         }
 
         /// <summary>The feed's places the filters let through.</summary>
@@ -581,6 +605,7 @@ namespace Companion.Apps.Compass
         /// </summary>
         private void OnFiltersChanged()
         {
+            _search?.ForgetResults();
             ConfigureFeed();
             LayOutLabels();
             GeoPoint? here = _session.DevicePosition;
@@ -621,6 +646,13 @@ namespace Companion.Apps.Compass
             if (_mode != Mode.PickPlace && _mode != Mode.AimPlace && _mode != Mode.Home) return;
             // What a press shows is on the panel: a minimised one comes back for it.
             _ui.Minimised = false;
+            if (IsSteamFrame)
+            {
+                _mode = Mode.Search;
+                Select(label.Place);
+                _search.ShowCard(label.Place, ShowHome);
+                return;
+            }
             StartAimAtPlace(label.Place);
         }
 
@@ -631,8 +663,17 @@ namespace Companion.Apps.Compass
             _mode = Mode.Home;
             _ui.ReticleVisible = false;
             var screen = new CompassUi.Screen { Title = "Companion Compass", Body = HomeBody() };
+            if (_selected != null)
+                screen.Actions.Add(("Clear destination", () =>
+                {
+                    ClearSelection();
+                    _message = null;
+                    ShowHome();
+                }));
 
-            if (!_isDesktop)
+            if (IsSteamFrame)
+                screen.Actions.Add(("I face north", () => ConfirmAim(AimTarget.At(0, 20), "north")));
+            else if (!_isDesktop)
             {
                 screen.Actions.Add(("Aim at the sun", StartAimAtSun));
                 screen.Actions.Add(("Aim at a place", () =>
@@ -672,6 +713,11 @@ namespace Companion.Apps.Compass
             {
                 GeoPoint? here = _session.DevicePosition;
                 if (here.HasValue) _ = _feed.RefreshAsync(here.Value);
+                else
+                {
+                    _refreshNoticeUntil = Time.unscaledTime + 5f;
+                    _ui.SetBody(HomeBody());
+                }
             }));
             screen.Actions.Add(("Settings", () =>
             {
@@ -812,13 +858,30 @@ namespace Companion.Apps.Compass
         /// </summary>
         private void MemoryChanged()
         {
+            _trail?.Reset();
+            bool paired = _session.ForgetPairedPosition();
             EnsureTrailSource();
-            _history?.ForgetAnswers();
-            _feed?.ForgetMemories();
-            if (_session == null || _feed == null) return;
+            _history.ForgetAnswers();
+            _history.HideTrail();
+            _search.ForgetResults();
+            _filtersPages.ForgetKinds();
+            _viewer.Clear();
+            _media.Clear();
+            if (_selected != null) ClearSelection();
+            _message = null;
+            _aimPlace = null;
+            if (paired) _feed.ForgetPosition();
+            else _feed.ForgetMemories();
+            bool filtersChanged = _filters.ForgetMemory();
+
+            // Dismiss cards, photos and rows with closures over the old account. The credential
+            // pages refresh themselves so that a user can finish a sign-in or edit their settings.
+            if (_mode != Mode.Settings && _mode != Mode.Account) ShowHome();
+            _ui.SetStatus(StatusLine());
             GeoPoint? here = _session.DevicePosition;
-            // A refresh running now asked with the old address or key: once more after it.
-            if (here.HasValue && _memory.IsConfigured && settings != null && settings.memories) _ = _feed.RefreshAfterChangeAsync(here.Value);
+            // A change of filters already scheduled the refresh with the new credentials.
+            if (!filtersChanged && here.HasValue && _feed.Memory != null && _memory.IsConfigured)
+                _feed.RefreshAfterChangeAsync(here.Value).Forget();
         }
 
         /// <summary>The ground's height in the geo session's content frame (east-up-north): see <see cref="GroundModel"/>.</summary>
@@ -867,6 +930,9 @@ namespace Companion.Apps.Compass
         private string HomeBody()
         {
             string next = NextStep();
+            if (_refreshNoticeUntil > Time.unscaledTime && !_session.Estimate.HasPosition)
+                return "Set your position before refreshing places.\n" + next;
+            if (next == null && IsSteamFrame) next = "Point at a label and press the trigger for details.";
             if (string.IsNullOrEmpty(_message)) return next ?? "Tap a label to aim at it if the labels sit off their places.";
             return next == null ? _message : _message + "\n" + next;
         }
@@ -875,6 +941,13 @@ namespace Companion.Apps.Compass
         private string NextStep()
         {
             RegistrationEstimate e = _session.Estimate;
+            if (IsSteamFrame)
+            {
+                if (!e.HasPosition) return "Open Position and choose Enter coordinates. Use the controller to enter latitude and longitude." +
+                    (_trail != null && _memory.IsConfigured ? " You can also use your phone's trail." : "");
+                if (!e.HasYaw) return "Face north, then press I face north to align the view. You can repeat this after recentering.";
+                return null;
+            }
             if (!e.HasPosition)
                 return _isHeadset
                     ? "This headset has no GPS. Set your position: Position > Type position" +
@@ -915,7 +988,7 @@ namespace Companion.Apps.Compass
             var screen = new CompassUi.Screen { Title = "Aim at a place", Body = "Pick a place you can see from here, or tap its label." };
             if (here.HasValue)
             {
-                foreach (LabelledPlace l in PlaceSelection.Select(VisiblePlaces(), here.Value)
+                foreach (LabelledPlace l in PlaceSelection.Select(VisiblePlaces(), here.Value, new SelectionOptions { MaxDistanceM = _filters.RadiusM })
                              .Where(l => _session.TargetPlace(l.Place).Ok)
                              .OrderBy(l => l.Place.Source == PlaceSource.Memory ? 1 : 0)
                              .ThenBy(l => l.DistanceM)
@@ -925,7 +998,8 @@ namespace Companion.Apps.Compass
                     screen.List.Add((Short(place.Name) + " · " + Geodesy.FormatDistance(l.DistanceM), () => StartAimAtPlace(place)));
                 }
             }
-            if (screen.List.Count == 0) screen.Body = "No place is far enough away to aim at yet. Wait for the places to load, or aim at the sun.";
+            if (!here.HasValue) screen.Body = "Set your position on Home to aim at a place, or face north and press I face north.";
+            else if (screen.List.Count == 0) screen.Body = "No suitable place in range yet. Wait for places to load, widen the radius in Filters, or face north and press I face north.";
             screen.Actions.Add(("I face north", () =>
             {
                 // A rough north the user knows: better than none on a headset, and an aim can replace it.
@@ -989,7 +1063,7 @@ namespace Companion.Apps.Compass
             GeoPoint? here = _session.DevicePosition;
             if (here.HasValue)
             {
-                foreach (LabelledPlace l in PlaceSelection.Select(VisiblePlaces(), here.Value).OrderBy(l => l.DistanceM).Take(4))
+                foreach (LabelledPlace l in PlaceSelection.Select(VisiblePlaces(), here.Value, new SelectionOptions { MaxDistanceM = _filters.RadiusM }).OrderBy(l => l.DistanceM).Take(4))
                 {
                     Place place = l.Place;
                     screen.List.Add(("I am at " + Short(place.Name), () =>
@@ -1010,7 +1084,8 @@ namespace Companion.Apps.Compass
                     }));
                 }
             }
-            if (!_isDesktop) screen.Actions.Add(("Type position", TypePosition));
+            if (IsSteamFrame) screen.Actions.Add(("Enter coordinates", ShowCoordinatePad));
+            else if (!_isDesktop) screen.Actions.Add(("Type position", TypePosition));
             if (_trail != null && _memory.IsConfigured) screen.Actions.Add(("Phone's trail", () => _trail.PollNow()));
             screen.Actions.Add(("Forget set position", () =>
             {
@@ -1020,6 +1095,60 @@ namespace Companion.Apps.Compass
             }));
             screen.Actions.Add(("Back", ShowHome));
             _ui.Show(screen);
+        }
+
+        // Steam Frame has controller rays even when Lepton has no Android soft keyboard. Keep both
+        // fields local until Set, and use the same coordinate validation and storage as typed positions.
+        private void ShowCoordinatePad()
+        {
+            string[] values = { "", "" };
+            int field = 0;
+
+            void Refresh()
+            {
+                _ui.SetLead(values[field].Length == 0 ? "—" : values[field]);
+                _ui.SetBody(field == 0 ? "Enter latitude from −90 to 90. South is negative."
+                    : "Latitude " + values[0] + "°\nEnter longitude from −180 to 180. West is negative.");
+            }
+
+            void Key(string key)
+            {
+                string value = values[field];
+                if (key == "+/−") value = value.StartsWith("-") ? value.Substring(1) : "-" + value;
+                else if (key == "Delete") value = value.Length == 0 ? "" : value.Substring(0, value.Length - 1);
+                else if (key == "Clear") value = "";
+                else if (value.Length < 12 && (key != "." || !value.Contains("."))) value += key;
+                values[field] = value;
+                Refresh();
+            }
+
+            void Advance()
+            {
+                int limit = field == 0 ? 90 : 180;
+                if (!double.TryParse(values[field], NumberStyles.Float, CultureInfo.InvariantCulture, out double n)
+                    || !(Math.Abs(n) <= limit))
+                {
+                    _ui.SetBody("Enter a number between −" + limit + " and " + limit + ".");
+                    return;
+                }
+                if (field == 0) { field = 1; Draw(); }
+                else OnTypedPosition(string.Join(",", values));
+            }
+
+            void Draw()
+            {
+                var screen = new CompassUi.Screen { Title = field == 0 ? "Latitude" : "Longitude", ListColumns = 3 };
+                foreach (string key in new[] { "1", "2", "3", "4", "5", "6", "7", "8", "9", "+/−", "0", "." })
+                    screen.List.Add((key, () => Key(key)));
+                screen.Actions.Add(("Delete", () => Key("Delete")));
+                screen.Actions.Add(("Clear", () => Key("Clear")));
+                if (field == 1) screen.Actions.Add(("Back", () => { field = 0; Draw(); }));
+                screen.Actions.Add(("Cancel", ShowPosition));
+                screen.Actions.Add((field == 0 ? "Next" : "Set", Advance));
+                _ui.Show(screen);
+                Refresh();
+            }
+            Draw();
         }
 
         /// <summary>

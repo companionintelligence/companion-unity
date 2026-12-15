@@ -93,7 +93,7 @@ namespace Companion.Build.Tests
         }
 
         [Test]
-        public void SteamFrame_IsKhronosOpenXR_WithNoVendorSdkOrFeatureGroup()
+        public void SteamFrame_UsesKhronosOpenXR_WithValveUtilitiesOnlyForCompass()
         {
             // Valve's Unity guide: Unity's OpenXR plugin on Android, with every Meta XR feature off.
             foreach (var product in new[] { CompanionProduct.Scan, CompanionProduct.Avatar, CompanionProduct.Compass })
@@ -103,7 +103,13 @@ namespace Companion.Build.Tests
                 Assert.AreEqual(BuildTarget.Android, profile.Target, profile.Id);
                 CollectionAssert.AreEqual(new[] { BuildMatrix.OpenXRLoader }, profile.Loaders, profile.Id);
                 Assert.IsEmpty(profile.FeatureSets, "no Meta or Android XR feature group");
-                Assert.IsEmpty(profile.Packages, "no vendor SDK, development or not");
+                if (product == CompanionProduct.Compass)
+                {
+                    Assert.AreEqual("com.valvesoftware.openxr.utils", profile.Packages.Single().Name);
+                    CollectionAssert.Contains(profile.Features, "com.valvesoftware.openxr.utils.frame_controller");
+                    CollectionAssert.Contains(profile.Features, "com.valvesoftware.openxr.utils.validation");
+                }
+                else Assert.IsEmpty(profile.Packages, profile.Id);
                 CollectionAssert.Contains(profile.Features, "com.unity.openxr.feature.input.oculustouch", profile.Id);
                 CollectionAssert.DoesNotContain(profile.Features, "com.unity.openxr.feature.metaquest", profile.Id);
                 CollectionAssert.DoesNotContain(profile.Features, BuildMatrix.MicrosoftHandInteractionFeature, profile.Id);
@@ -1074,7 +1080,7 @@ namespace Companion.Build.Tests
             Assert.IsFalse(scan.Any(g => g.Contains("placeholder frames")), all);
 
             var compass = KnownGaps.For(BuildMatrix.Get(CompanionProduct.Compass, CompanionDevice.SteamFrame)).ToArray();
-            Assert.IsTrue(compass.Any(g => g.Contains("simulated position")), string.Join("\n", compass));
+            Assert.IsTrue(compass.Any(g => g.Contains("manual position")), string.Join("\n", compass));
             Assert.IsFalse(compass.Any(g => g.Contains("poses only")), string.Join("\n", compass));
         }
     }

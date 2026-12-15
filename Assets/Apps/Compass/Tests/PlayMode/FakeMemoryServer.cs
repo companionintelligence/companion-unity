@@ -82,6 +82,7 @@ namespace Companion.Apps.Compass.Tests.PlayMode
         /// Memory released before it, v2026.12.5 and earlier, which refuses both to a Portal token.
         /// </summary>
         public bool PinsAndKindsInHistoryScope;
+        public string[] EventTypes = { "visited", "photo" };
 
         /// <summary>The operations an older Memory's history scope refuses a Portal token: mapPins and eventTypes.</summary>
         public static readonly HashSet<string> OutsideAnOlderHistoryScope = new HashSet<string> { "CompanionCompassPins", "CompanionCompassEventTypes" };
@@ -93,6 +94,9 @@ namespace Companion.Apps.Compass.Tests.PlayMode
 
         /// <summary>How many points the trail has before the server's cut to maxPoints.</summary>
         public int TrailPointsOnServer = 5000;
+
+        /// <summary>Return a recent phone position for tests that exercise the paired source.</summary>
+        public bool HasPhonePosition;
 
         /// <summary>Operations answered 503 with an error, as a Memory that is down.</summary>
         public readonly HashSet<string> Failing = new HashSet<string>();
@@ -230,14 +234,19 @@ namespace Companion.Apps.Compass.Tests.PlayMode
                 case "CompanionCompassEvents": return Json(200, "{\"data\":{" + Search(v["input"]) + "}}");
                 case "CompanionCompassHereBefore": return Json(200, "{\"data\":{" + Search(v["input"]) + "," + PlacesNear(v) + "}}");
                 case "CompanionCompassSearch": return Json(200, "{\"data\":{" + Search(v["input"]) + "}}");
-                case "CompanionCompassEventTypes": return Json(200, "{\"data\":{\"eventTypes\":[\"visited\",\"photo\"]}}");
+                case "CompanionCompassEventTypes": return Json(200, "{\"data\":{\"eventTypes\":[" +
+                    string.Join(",", EventTypes.Select(kind => JsonText.Quote(kind))) + "]}}");
                 case "CompanionCompassEvent": return Json(200, EventById(v["id"].AsString()));
                 case "CompanionCompassTrail": return Json(200, Trail(v["input"]));
                 case "CompanionCompassRefreshMedia": return Json(200, Refresh(v["urls"]));
                 case "CompanionCompassPlaces": return Json(200, "{\"data\":{" + PlacesNear(v) + "}}");
                 case "CompanionCompassPins": return Json(200, Pins(v));
                 case "CompanionCompassPinsSearch": return Json(200, "{\"data\":{" + Search(v["input"]) + "}}");
-                case "CompanionCompassLatestPosition": return Json(200, "{\"data\":{\"positionTrack\":{\"points\":[]}}}");
+                case "CompanionCompassLatestPosition":
+                    string point = HasPhonePosition
+                        ? "{\"latitude\":37.8029,\"longitude\":-122.4484,\"endTime\":\"" + CiIso(NowUtc) + "\"}"
+                        : "";
+                    return Json(200, "{\"data\":{\"positionTrack\":{\"points\":[" + point + "]}}}");
                 default: return Json(400, "{\"errors\":[{\"message\":\"unknown operation\",\"extensions\":{\"code\":\"BAD_REQUEST\"}}]}");
             }
         }

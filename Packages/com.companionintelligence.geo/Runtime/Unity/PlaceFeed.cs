@@ -23,6 +23,7 @@ namespace Companion.Geo.Unity
         // The Overpass server that answered last: asked first, so a server that is down costs its timeout once, not per query.
         private int _overpassServer;
         private int _memoryGeneration = -1;
+        private int _positionGeneration;
         private Task _refresh;
         // The refresh owed to settings changed while another ran, and where it is centred.
         private Task _followUp;
@@ -189,6 +190,7 @@ namespace Companion.Geo.Unity
 
         private async Task FollowUpAsync(Task running, CancellationToken cancel)
         {
+            int position = _positionGeneration;
             try
             {
                 await running;
@@ -198,6 +200,7 @@ namespace Companion.Geo.Unity
                 // That refresh's own failure is for whoever awaits it; this one runs regardless.
             }
             // A change made while this follow-up's own refresh runs is owed another one after it.
+            if (position != _positionGeneration) return;
             _followUp = null;
             if (cancel.IsCancellationRequested) return;
             // A refresh started after the change (by anyone) already uses the new settings: it is the one to wait for.
@@ -222,9 +225,11 @@ namespace Companion.Geo.Unity
 
         private async Task WikipediaAsync(GeoPoint centre, CancellationToken cancel)
         {
+            int position = _positionGeneration;
             string url = WikipediaGeoSearch.BuildUrl(centre.LatitudeDeg, centre.LongitudeDeg, Math.Min(RadiusM * 2, WikipediaGeoSearch.MaxRadiusM),
                 WikipediaGeoSearch.DefaultLimit, Language);
             WebReply reply = await GeoWeb.GetAsync(url, cancel);
+            if (position != _positionGeneration) return;
             if (!reply.Ok)
             {
                 Keep("Wikipedia", reply.Describe());
@@ -237,6 +242,7 @@ namespace Companion.Geo.Unity
 
         private async Task OverpassAsync(GeoPoint centre, CancellationToken cancel)
         {
+            int position = _positionGeneration;
             if (_backoff.IsBlocked(DateTime.UtcNow))
             {
                 Keep("OpenStreetMap", "Overpass is busy; asking again after " +
@@ -252,7 +258,7 @@ namespace Companion.Geo.Unity
                 workers.Add(Worker());
             }
             await Task.WhenAll(workers);
-            _backoff.OnRefresh(busy, failed, DateTime.UtcNow);
+            if (position == _positionGeneration) _backoff.OnRefresh(busy, failed, DateTime.UtcNow);
 
             async Task Worker()
             {
@@ -261,7 +267,8 @@ namespace Companion.Geo.Unity
                     Overpass.Part part = queue.Dequeue();
                     string key = "OpenStreetMap " + part.ToString().ToLowerInvariant();
                     string query = Overpass.BuildQuery(part, centre.LatitudeDeg, centre.LongitudeDeg, RadiusM);
-                    (PlaceResult result, bool unanswered) = await AskOverpassAsync(query, cancel);
+                    (PlaceResult result, bool unanswered) = await AskOverpassAsync(query, cancel, position);
+                    if (position != _positionGeneration) return;
                     if (result.Ok)
                     {
                         Store(key, result.Places);
@@ -280,7 +287,7 @@ namespace Companion.Geo.Unity
         /// query on to the next. Any other refusal (a 400, for the query itself) would be the same everywhere, so it is not
         /// asked again. <c>unanswered</c> is true when no server answered, which is when the feed backs off.
         /// </summary>
-        private async Task<(PlaceResult result, bool unanswered)> AskOverpassAsync(string query, CancellationToken cancel)
+        private async Task<(PlaceResult result, bool unanswered)> AskOverpassAsync(string query, CancellationToken cancel, int position)
         {
             IReadOnlyList<string> servers = OverpassServers != null && OverpassServers.Count > 0 ? OverpassServers : Overpass.Servers;
             int first = _overpassServer < servers.Count ? _overpassServer : 0;
@@ -290,6 +297,7 @@ namespace Companion.Geo.Unity
                 int server = (first + i) % servers.Count;
                 WebReply reply = await GeoWeb.PostAsync(servers[server], query, "text/plain; charset=utf-8", cancel,
                     timeoutSeconds: Overpass.TimeoutSeconds);
+                if (position != _positionGeneration) return (PlaceResult.Failed("position changed"), false);
                 if (reply.Ok)
                 {
                     PlaceResult result = Overpass.Parse(reply.Body);
@@ -333,8 +341,21 @@ namespace Companion.Geo.Unity
             if (had) Changed?.Invoke();
         }
 
+        /// <summary>Forget nearby places and pending lookups based on a former account's paired position.</summary>
+        public void ForgetPosition()
+        {
+            _positionGeneration++;
+            _followUp = null;
+            _followUpCentre = default;
+            LastCentre = null;
+            _lastGood.Clear();
+            _status.Clear();
+            Changed?.Invoke();
+        }
+
         private async Task MemoriesAsync(GeoPoint centre, CancellationToken cancel)
         {
+            int position = _positionGeneration;
             MemoryConnection memory = Memory;
             int generation = memory.Generation;
             Task<MemoriesResult> placesAsked = memory.PlacesNearAsync(centre.LatitudeDeg, centre.LongitudeDeg, RadiusM, cancel);
@@ -343,7 +364,7 @@ namespace Companion.Geo.Unity
             MemoriesResult places = await placesAsked;
             MemoriesResult pins = await pinsAsked;
             // Signed out, or another Memory, while the answers were out: they belong to credentials no longer used.
-            if (memory != Memory || generation != memory.Generation || !memory.IsConfigured) return;
+            if (position != _positionGeneration || memory != Memory || generation != memory.Generation || !memory.IsConfigured) return;
             _status[MemoriesSource] = DescribeMemories(places, pins);
         }
 

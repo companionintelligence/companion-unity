@@ -38,7 +38,7 @@ through `extraScriptingDefines`.
 | pico4pro | Khronos OpenXR (default) | OpenXR | No PICO code. Unity OpenXR's Khronos loader; the builder adds the immersive-HMD category and `pvr.app.type`. |
 | pico4pro | PICO Integration | PXR_Loader | `COMPANION_PICO_ROUTE=integration`: PICO's Integration SDK 3.4.0 is installed for this build only. |
 | aura | Android XR | OpenXR | Android XR feature group: support and session; hand interaction, XR Hands joints, Meta hand aim; the project's see-through feature. Resizeable activity, Run Without Focus. minSdk 30. |
-| steamframe | Khronos OpenXR (default) | OpenXR | Valve's Android route through Lepton: Unity's OpenXR loader and the Oculus Touch profile; no vendor SDK or feature group. minSdk 29, target Automatic, IL2CPP, ARM64, Vulkan. See **Steam Frame**. |
+| steamframe | Khronos OpenXR (default) | OpenXR | Lepton Android APK with Touch fallback. Compass adds the Steam Frame Controller profile and Lepton Validation. API 29 minimum, automatic target, IL2CPP, ARM64, Vulkan. |
 | android | ARCore | ARCore | OpenGL ES 3, classic activity, minSdk 26 (Unity 6.5 and later refuse lower; ARCore alone needs 24). ARCore required, its depth optional. |
 | ios | ARKit | ARKit | Unity writes an Xcode project; `COMPANION_IOS_TEAM_ID` sets the signing team. iOS 17.0 and later; ARKit required for Scan, optional for Compass and the avatar (see below). |
 | macos | none | none | Mono desktop test build. |
@@ -78,11 +78,23 @@ apps that take typing (Scan, Avatar's server addresses in Settings, Compass's ty
   - Camera 0's frames come through WebCamTexture (Companion.Capture).
 - `tools/android/README.md` has the Aura and phone builds, what they capture, and their first-run checklists.
 
-**Steam Frame** (Valve's Unity guide, `partner.steamgames.com/doc/steamhardware/steamframe/engines/unity`). The build is an
-Android APK on Unity's OpenXR loader. It sets the guide's project settings (minimum API 29, target Automatic, IL2CPP, ARM64,
-Vulkan) and turns off every feature group and feature of Meta and Android XR. It adds no vendor package. Not in the build:
-Valve's OpenXR Utilities package (the Steam Frame Controller profile, Lepton Validation), and hand tracking. Valve's docs
-give no feature id or pinned commit for the package, and say nothing about the Frame's hands. [VERIFY] before a device run:
+**Steam Frame** follows [Valve's Unity guide](https://partner.steamgames.com/doc/steamhardware/steamframe/engines/unity).
+The Android player uses the Khronos OpenXR loader with Meta and Android XR feature groups off.
+`tools/build.sh compass steamframe ./out/frame` resolves
+[Valve OpenXR Utilities 1.1.0](https://github.com/ValveSoftware/Unity/tree/7e842352310fc2cb458ac6b127ce1afc233173a1/com.valvesoftware.openxr.utils)
+for this profile only. It enables the Steam Frame Controller profile and Lepton Validation alongside Touch.
+The APK includes the package licence at `assets/Valve-OpenXR-LICENSE.txt`. No hand profile is enabled.
+See [Compass on Steam Frame](../Apps/Compass/README.md#steam-frame) for the in-headset setup and remaining checks.
+Scan and Avatar retain the generic Touch route without Valve's package.
+
+To prepare a local Compass preview with Android SDK build-tools on PATH, run
+`python3 tools/stage-compass-frame.py ./out/frame ./out/frame-preview --preview`.
+This checks the build record, APK digest, manifest, ARM64 runtime, Valve notice and signature. It writes just
+the APK to a new directory in [SteamPipe layout](https://partner.steamgames.com/doc/steamhardware/steamframe/apk_upload).
+For a build already signed by the publisher, replace `--preview` with `--certificate-sha256` followed by the
+expected public signing certificate fingerprint. This rejects Android Debug signatures and development builds.
+Staging does not create a Steamworks record or upload anything.
+
 Scan on Steam Frame is pose-only, as on the PICO 4 Pro: `CaptureProfile` reads no camera frames, uploads no keyframes, and
 the poses stay on the device (`LocalSessionRecorder`). Valve's docs name no camera feed for apps, so that profile, the
 consent words that say the headset gives apps no camera frames, and the display kind are [VERIFY] before a device run. Also
@@ -225,8 +237,8 @@ the start scene, `#` starts a comment). Without that file it uses this folder's 
 ## Vendor packages
 
 A vendor SDK that clashes with others, or that its licence keeps out of the repo, is added to `Packages/manifest.json`
-only for its own device's build, and removed again by the run that builds. Today that is PICO's Integration SDK
-(`com.unity.xr.picoxr`, from GitHub at `release_3.4.0`), whose licence forbids reproducing it.
+only for its own device's build, and removed again by the run that builds. Examples include PICO's Integration SDK
+(`com.unity.xr.picoxr`, from GitHub at `release_3.4.0`) and Valve OpenXR Utilities for Compass on Steam Frame.
 
 ## Set-up
 

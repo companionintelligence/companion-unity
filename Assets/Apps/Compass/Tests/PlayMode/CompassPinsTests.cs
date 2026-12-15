@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using Companion.Core.Auth;
+using Companion.Core.Devices;
 using Companion.Core.Settings;
 using Companion.Core.Tests.PlayMode;
 using Companion.Core.XR;
@@ -202,7 +203,18 @@ namespace Companion.Apps.Compass.Tests.PlayMode
         [UnityTest]
         public IEnumerator ALabel60mAway_IsPressedByTheRay_ThroughThePanelsEmptyParts()
         {
-            yield return StartCompass();
+            yield return PressDistantLabel(CompanionDevice.Quest3);
+        }
+
+        [UnityTest]
+        public IEnumerator SteamFrame_OpensThePlaceCardInsteadOfAimingThroughAnOpaqueView()
+        {
+            yield return PressDistantLabel(CompanionDevice.SteamFrame);
+        }
+
+        private IEnumerator PressDistantLabel(CompanionDevice device)
+        {
+            yield return StartCompass(device);
             // 1 km north: the card is pulled in to 60 m, straight ahead and just above the horizon, so a ray from the
             // hand to it crosses the panel (simulator, 2026-12-01: the 20 m ray stopped short, or hit the panel's fill).
             _app.Feed.Put("Test", new List<Place> { At("ahead", "North Tower", PlaceSource.Wikipedia, PlaceCategories.Wikipedia, 0, 1000) });
@@ -221,7 +233,13 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             yield return driver.AimAt(hand, label.Card.position);
             yield return driver.Click(hand);
             yield return Frames(2);
-            StringAssert.StartsWith("Aim at North Tower", _app.Ui.Panel.Title.text, QuestInputDriver.Describe(rig, hand));
+            if (device == CompanionDevice.SteamFrame)
+            {
+                Assert.AreEqual("North Tower", _app.Ui.Panel.Title.text, QuestInputDriver.Describe(rig, hand));
+                Assert.IsNull(Find("Aim here"));
+                Assert.AreEqual("ahead", _app.Selected.Id);
+            }
+            else StringAssert.StartsWith("Aim at North Tower", _app.Ui.Panel.Title.text, QuestInputDriver.Describe(rig, hand));
         }
 
         [UnityTest]
@@ -250,7 +268,12 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             }).OrderBy(s => s.low).ToList();
             for (int i = 1; i < spans.Count; i++)
                 Assert.GreaterOrEqual(spans[i].low, spans[i - 1].high, $"{spans[i].name} starts above {spans[i - 1].name}");
-            Assert.Greater(Label("m3").Card.position.y, eye.y, "the lowest card still stands above the eyes");
+            Assert.Greater(Label("m3").Card.position.y, eye.y, "the first card stays above the eyes");
+            Assert.Greater(Label("m6").Card.position.y, eye.y);
+            Assert.Less(Label("hill").Card.position.y, eye.y, "the third label uses the space below the crowded bearing");
+            var cardText = Label("hill").Card.GetComponentInChildren<Text>();
+            Assert.Less(Label("m3").Stem.sharedMaterial.renderQueue, cardText.materialForRendering.renderQueue,
+                "the nearer pin's stem must render behind the lower card's text");
         }
 
         [UnityTest]
@@ -351,11 +374,11 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             return new Place(id, name, source, category, p.LatitudeDeg, p.LongitudeDeg);
         }
 
-        private IEnumerator StartCompass()
+        private IEnumerator StartCompass(CompanionDevice device = CompanionDevice.Quest3)
         {
             _settings.SetString(LaunchOptions.PositionPrefsKey,
                 Palace.LatitudeDeg.ToString("R", CultureInfo.InvariantCulture) + "," + Palace.LongitudeDeg.ToString("R", CultureInfo.InvariantCulture) + ",20");
-            QuestInputDriver.BuildQuestRig(out _root);
+            QuestInputDriver.BuildRig(device, out _root);
             _compass = ScriptableObject.CreateInstance<CompassSettings>();
             _compass.wikipedia = false;
             _compass.openStreetMap = false;
@@ -364,7 +387,7 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             _app = _root.AddComponent<CompassApp>();
             _app.settings = _compass;
             yield return Until(() => Find("Settings") != null && _app.Session != null && _app.Session.Estimate.HasPosition, 5f, "Compass's home screen");
-            yield return Press("Aim at a place");
+            if (device != CompanionDevice.SteamFrame) yield return Press("Aim at a place");
             yield return Press("I face north");
             Assert.IsTrue(_app.Session.Estimate.IsPlaced);
         }

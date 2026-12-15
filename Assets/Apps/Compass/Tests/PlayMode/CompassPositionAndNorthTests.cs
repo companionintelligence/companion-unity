@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using Companion.Core.Auth;
+using Companion.Core.Devices;
 using Companion.Core.Settings;
 using Companion.Core.Tests.PlayMode;
 using Companion.Geo;
@@ -65,6 +66,70 @@ namespace Companion.Apps.Compass.Tests.PlayMode
         }
 
         // ---- The flows ---------------------------------------------------------------------------------------------
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void MissingSystemKeyboard_LeavesNoPendingField(bool throws)
+        {
+            bool secureRequested = false;
+            var keyboard = new SystemKeyboard((text, type, secure, placeholder) =>
+            {
+                secureRequested = secure;
+                if (throws) throw new NotSupportedException();
+                return null;
+            });
+            Assert.IsFalse(keyboard.Open("memory key", "", TouchScreenKeyboardType.Default, true, "", _ => Assert.Fail("No input")));
+            keyboard.Update();
+            Assert.IsTrue(secureRequested);
+            Assert.IsFalse(keyboard.IsOpen);
+            Assert.IsNull(keyboard.Field);
+        }
+
+        // Frame traits and the Touch fallback with synthetic ray input. No physical Lepton runtime is involved.
+        [UnityTest]
+        public IEnumerator SteamFrame_RequiresPositionAndNorth_AndAcceptsSignedControllerInput()
+        {
+            yield return StartCompass(null, false, CompanionDevice.SteamFrame);
+            Assert.IsFalse(_app.Session.Estimate.HasPosition, "no desktop example position");
+            Assert.IsFalse(_app.Session.Estimate.HasYaw, "no automatic north");
+            Assert.IsNull(FindButton("Aim at the sun"));
+            Assert.IsNull(FindButton("Aim at a place"));
+            yield return Press("Refresh");
+            StringAssert.Contains("Set your position", _app.Ui.Panel.Body.text);
+            yield return Press("Position");
+            yield return Press("Enter coordinates");
+            Assert.AreEqual(12, ListButtons().Count);
+            AssertTheListIsClear();
+            yield return Press("9");
+            yield return Press("1");
+            yield return Press("Next");
+            Assert.AreEqual("Latitude", _app.Ui.Panel.Title.text);
+            yield return Press("Cancel");
+            Assert.IsNull(_settings.GetString(GeoSession.ManualPositionPrefsKey));
+            yield return Press("Enter coordinates");
+            foreach (string key in new[] { "3", "7", ".", "5", "Next", "1", "8", "1", "Set" })
+                yield return Press(key);
+            Assert.AreEqual("Longitude", _app.Ui.Panel.Title.text);
+            AssertTheListIsClear();
+            yield return Press("Clear");
+            foreach (string key in new[] { "1", "2", "2", ".", "5" }) yield return Press(key);
+            // A slash in a button name has path semantics in GameObject.Find.
+            yield return PressButton(ListButtons().Single(b => b.name == "+/−"));
+            yield return Press("Set");
+            Assert.AreEqual(37.5, Here().LatitudeDeg, 0.00001);
+            Assert.AreEqual(-122.5, Here().LongitudeDeg, 0.00001);
+            Assert.IsNotNull(_settings.GetString(GeoSession.ManualPositionPrefsKey));
+            yield return Press("Back");
+            yield return Press("I face north");
+            Assert.IsTrue(_app.Session.Estimate.IsPlaced);
+            StringAssert.Contains("press the trigger", _app.Ui.Panel.Body.text);
+            StringAssert.Contains("±20.0°", _app.Ui.Panel.Body.text);
+            _app.RecentredForTests();
+            yield return null;
+            Assert.IsTrue(_app.Session.Estimate.HasPosition);
+            Assert.IsFalse(_app.Session.Estimate.HasYaw);
+            StringAssert.Contains("I face north", _app.Ui.Panel.Body.text);
+        }
 
         [UnityTest]
         public IEnumerator MoveTenMetres_MovesThePosition_AndKeepsNorth_FromTheLaunchPosition_AndFromIAmAt()
@@ -214,6 +279,24 @@ namespace Companion.Apps.Compass.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator Calibration_ReceivesLandmarksAfterOpeningAndPreservesTheChosenTarget()
+        {
+            yield return StartCompass(Launch, withPlaces: false);
+            yield return Press("Aim at a place");
+            Assert.IsEmpty(ListButtons());
+            _app.Feed.Put("Delayed", Places());
+            yield return null;
+            Assert.AreEqual(6, ListButtons().Count, "the waiting list must update without closing and reopening");
+            yield return PressButton(ListButtons()[0]);
+            _app.Feed.Put("Delayed", new List<Place>());
+            yield return null;
+            Assert.AreEqual("Aim at North Tower", _app.Ui.Panel.Title.text);
+            yield return Press("Set");
+            Assert.IsTrue(_app.Session.Estimate.HasYaw);
+            StringAssert.Contains("North set from North Tower", _app.Ui.Panel.Body.text);
+        }
+
+        [UnityTest]
         public IEnumerator SixPlaces_FitTheList_AndEachCanBePicked()
         {
             yield return StartCompass(Launch, withPlaces: true);
@@ -255,12 +338,12 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             };
         }
 
-        private IEnumerator StartCompass(GeoPoint? launch, bool withPlaces)
+        private IEnumerator StartCompass(GeoPoint? launch, bool withPlaces, CompanionDevice device = CompanionDevice.Quest3)
         {
             if (launch.HasValue)
                 _settings.SetString(LaunchKey, launch.Value.LatitudeDeg.ToString("R", System.Globalization.CultureInfo.InvariantCulture) + "," +
                                                launch.Value.LongitudeDeg.ToString("R", System.Globalization.CultureInfo.InvariantCulture) + ",20");
-            QuestInputDriver.BuildQuestRig(out _root);
+            QuestInputDriver.BuildRig(device, out _root);
             _compass = ScriptableObject.CreateInstance<CompassSettings>();
             _compass.wikipedia = false;
             _compass.openStreetMap = false;

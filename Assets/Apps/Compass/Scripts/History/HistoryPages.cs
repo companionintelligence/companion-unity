@@ -74,6 +74,7 @@ namespace Companion.Apps.Compass
         private List<ActivityDay> _days;
         private string _daysError;
         private bool _daysLoading;
+        private int _daysRequest;
         private int _daysPage;
 
         private readonly Dictionary<DateTime, DayEvents> _dayEvents = new Dictionary<DateTime, DayEvents>();
@@ -85,13 +86,14 @@ namespace Companion.Apps.Compass
         private GeoPoint? _hereAt;
         private string _hereError;
         private bool _hereLoading;
+        private int _hereRequest;
         private int _herePage;
         // Why the last ask failed, and where: it is not asked again there by itself (Refresh asks again).
         private string _hereFailure;
         private GeoPoint? _hereFailedAt;
 
         private string _trailNote;
-        private bool _trailLoading;
+        private int _trailRequest;
 
         public HistoryPages(CompassUi ui, MemoryConnection memory, GeoSession session, PlaceFeed feed, CompassMedia media, PhotoViewer viewer,
             TrailRibbon ribbon, Action home, Action settings, Action<Place> showOnGround = null, Action<DateTime, DateTime> onlyThisDay = null)
@@ -123,6 +125,8 @@ namespace Companion.Apps.Compass
         /// <summary>Forgets every answer (Refresh): the next page asks Memory again.</summary>
         public void ForgetAnswers()
         {
+            _daysRequest++;
+            _daysLoading = false;
             _days = null;
             _daysError = null;
             _dayEvents.Clear();
@@ -131,6 +135,8 @@ namespace Companion.Apps.Compass
 
         private void ForgetHere()
         {
+            _hereRequest++;
+            _hereLoading = false;
             _here = null;
             _hereAt = null;
             _hereError = null;
@@ -147,7 +153,7 @@ namespace Companion.Apps.Compass
                 ShowNotConfigured();
                 return;
             }
-            if (_days == null && !_daysLoading) LoadDaysAsync().Forget();
+            if (_days == null && !_daysLoading && _daysError == null) LoadDaysAsync().Forget();
 
             var screen = new CompassUi.Screen { Title = "History" };
             var lines = new List<string>();
@@ -218,9 +224,11 @@ namespace Companion.Apps.Compass
 
         private async Task LoadDaysAsync()
         {
+            int request = ++_daysRequest;
             _daysLoading = true;
             DateTime today = Today().Date;
             MemoryAnswer<List<ActivityDay>> answer = await _memory.ActivityDaysAsync(today.AddDays(-(MemoryHistory.HistoryDays - 1)), today);
+            if (request != _daysRequest) return;
             _daysLoading = false;
             if (answer.HasValue)
             {
@@ -322,6 +330,7 @@ namespace Companion.Apps.Compass
             cache.Loading = true;
             int before = cache.Events.Count;
             MemoryAnswer<EventPage> answer = await _memory.EventsBetweenAsync(day.ToUniversalTime(), day.AddDays(1).ToUniversalTime(), cache.Cursor);
+            if (!_dayEvents.TryGetValue(day.Date, out DayEvents current) || cache != current) return;
             cache.Loading = false;
             cache.Asked = true;
             if (answer.HasValue)
@@ -506,8 +515,10 @@ namespace Companion.Apps.Compass
 
         private async Task LoadHereAsync(GeoPoint here)
         {
+            int request = ++_hereRequest;
             _hereLoading = true;
             MemoryAnswer<HereBefore> answer = await _memory.HereBeforeAsync(here);
+            if (request != _hereRequest) return;
             _hereLoading = false;
             if (answer.HasValue)
             {
@@ -609,6 +620,7 @@ namespace Companion.Apps.Compass
 
         public void HideTrail()
         {
+            _trailRequest++;
             _ribbon?.Hide();
             _feed.Put(FeedSource, new List<Place>());
             _trailNote = null;
@@ -625,52 +637,46 @@ namespace Companion.Apps.Compass
                 ShowNotConfigured();
                 return;
             }
-            if (_trailLoading) return;
+            HideTrail();
             _trailNote = "Asking your Memory for your trail for " + what + "…";
             reshow();
-            DrawTrailAsync(what, startUtc, endUtc, events, reshow, _ui.ScreenVersion).Forget();
+            DrawTrailAsync(what, startUtc, endUtc, events, reshow, _ui.ScreenVersion, _trailRequest).Forget();
         }
 
-        private async Task DrawTrailAsync(string what, DateTime startUtc, DateTime endUtc, Func<List<MemoryEvent>> events, Action reshow, int version)
+        private async Task DrawTrailAsync(string what, DateTime startUtc, DateTime endUtc, Func<List<MemoryEvent>> events,
+            Action reshow, int version, int request)
         {
-            _trailLoading = true;
-            MemoryAnswer<Trail> answer;
-            try
-            {
-                answer = await _memory.TrailAsync(startUtc, endUtc);
-            }
-            finally
-            {
-                _trailLoading = false;
-            }
+            MemoryAnswer<Trail> answer = await _memory.TrailAsync(startUtc, endUtc);
+            if (request != _trailRequest) return;
             if (!answer.HasValue)
             {
                 _trailNote = "Your trail for " + what + " could not be had: " + Explain(answer);
             }
             else if (answer.Value.Points.Count < 2)
             {
-                _ribbon?.Hide();
                 _trailNote = "Your Memory has no trail for " + what + ".";
             }
             else
             {
+                // Publish the line and pins together, only for the latest window and sign-in.
+                List<MemoryEvent> pins = events?.Invoke();
+                string pinError = null;
+                if (pins == null || pins.Count == 0)
+                {
+                    MemoryAnswer<EventPage> page = await _memory.NewestEventsBetweenAsync(startUtc, endUtc);
+                    if (request != _trailRequest) return;
+                    pins = page.HasValue ? page.Value.Events : new List<MemoryEvent>();
+                    if (!page.HasValue) pinError = " Event pins unavailable: " + Explain(page);
+                }
                 Trail trail = answer.Value;
                 _ribbon?.Show(trail.Points);
                 _trailNote = string.Format(CultureInfo.InvariantCulture, "Showing your trail for {0}: {1:N0} points{2}{3}.", what, trail.Points.Count,
                     trail.BucketSeconds > 0 ? ", each " + Duration(trail.BucketSeconds) : string.Empty,
                     trail.Truncated ? " (there were more than one page holds)" : string.Empty);
                 if (!_session.Estimate.IsPlaced) _trailNote += " It shows once Compass has your position and north.";
+                _trailNote += pinError;
+                _feed.Put(FeedSource, pins.Select(e => e.ToPlace(_memory.ServerUrl)).Where(p => p != null).ToList());
             }
-
-            List<MemoryEvent> pins = events?.Invoke();
-            if (pins == null || pins.Count == 0)
-            {
-                // The newest page: a window's first page in time order pinned its oldest 30 events, so the last 30 days
-                // showed what happened a month ago and none of today's (code review, 2026-12-02).
-                MemoryAnswer<EventPage> page = await _memory.NewestEventsBetweenAsync(startUtc, endUtc);
-                pins = page.HasValue ? page.Value.Events : new List<MemoryEvent>();
-            }
-            _feed.Put(FeedSource, pins.Select(e => e.ToPlace(_memory.ServerUrl)).Where(p => p != null).ToList());
             if (_ui.ScreenVersion == version) reshow();
         }
 

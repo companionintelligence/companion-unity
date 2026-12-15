@@ -152,6 +152,18 @@ namespace Companion.Apps.Compass
             Commit();
         }
 
+        // A chosen day and event types belong to the previous Memory. Keep the general display preferences.
+        internal bool ForgetMemory()
+        {
+            if (EventTypes == null && !CustomStartUtc.HasValue) return false;
+            EventTypes = null;
+            CustomStartUtc = null;
+            CustomEndUtc = null;
+            if (MemoriesFrom == TimeRange.Custom) MemoriesFrom = TimeRange.Any;
+            Commit();
+            return true;
+        }
+
         /// <summary>Every filter back to showing everything, at the default radius.</summary>
         public void Reset()
         {
@@ -218,6 +230,11 @@ namespace Companion.Apps.Compass
                     break;
             }
             if (!ShowsCategory(place.Category)) return false;
+            return MatchesMemoryFilters(place, nowUtc);
+        }
+
+        internal bool MatchesMemoryFilters(Place place, DateTime nowUtc)
+        {
             if (place.Source == PlaceSource.Memory && IsEvent(place))
             {
                 DateTime? since = MemoriesSinceUtc(nowUtc), until = MemoriesUntilUtc;

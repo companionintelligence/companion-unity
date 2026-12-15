@@ -24,7 +24,7 @@ namespace Companion.Apps.Compass.Tests
             for (int j = 0; j < 3; j++)
             {
                 if (i == j) continue;
-                float gap = Mathf.Abs(bases[a] + i * PlaceLabel.StackStepDeg - (bases[b] + j * PlaceLabel.StackStepDeg));
+                float gap = Mathf.Abs(bases[a] + PlaceLabel.RowOffsetDeg(i) - (bases[b] + PlaceLabel.RowOffsetDeg(j)));
                 Assert.GreaterOrEqual(gap, (heights[a] + heights[b]) / 2f + 0.05f, $"band {a} level {i} against band {b} level {j}");
             }
             Assert.AreEqual(13.1f, PlaceLabel.CardWidthDeg, 0.1f, "labels closer than a card's width (230 mm at 1 m) stack");

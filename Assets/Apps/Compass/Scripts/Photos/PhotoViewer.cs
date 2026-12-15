@@ -40,6 +40,7 @@ namespace Companion.Apps.Compass
         /// </summary>
         public static PhotoItem FromMemory(MemoryEvent e, MemoryConnection memory, CompassMedia media)
         {
+            int? generation = memory?.Generation;
             MediaLink link = e.ViewerLink;
             MediaLink preview = e.Preview != null && e.Preview != link ? e.Preview : null;
             var parts = new List<string> { "From your Memory" };
@@ -57,9 +58,11 @@ namespace Companion.Apps.Compass
             };
             item.Load = async cancel =>
             {
+                if (memory == null || cancel.IsCancellationRequested || generation != memory.Generation) return null;
                 Texture2D picture = await media.MemoryPictureAsync(memory, link, CompassMedia.ViewerPixels, cancel);
+                if (cancel.IsCancellationRequested || generation != memory.Generation) return null;
                 item.Source = source;
-                if (picture != null || preview == null || cancel.IsCancellationRequested) return picture;
+                if (picture != null || preview == null) return picture;
                 picture = await media.MemoryPictureAsync(memory, preview, CompassMedia.ViewerPixels, cancel);
                 if (picture != null) item.Source = source + " · " + PreviewNote;
                 return picture;
@@ -138,6 +141,16 @@ namespace Companion.Apps.Compass
         public int Index { get; private set; }
         public int Count => _items.Count;
         public PhotoItem Current => Index >= 0 && Index < _items.Count ? _items[Index] : null;
+
+        internal void Clear()
+        {
+            _cancel?.Cancel();
+            _cancel = null;
+            _items = new List<PhotoItem>();
+            _title = null;
+            _back = null;
+            Index = 0;
+        }
 
         /// <summary>Shows <paramref name="items"/> from <paramref name="index"/>; Back runs <paramref name="back"/>.</summary>
         public void Show(string title, List<PhotoItem> items, int index, Action back)

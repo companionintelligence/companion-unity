@@ -15,10 +15,8 @@ namespace Companion.Apps.Compass
     /// link, which opens the Portal's page there, and the QR code of the address with the code in it. Signed in: the
     /// account, the Memory Compass reads with it (or why none), Sign out and Back. With no usable Portal address: why, and
     /// Portal address to type one.
-    /// <para>A headset gets no QR code: what it shows is inside its lenses, where no phone's camera can see it, so the code
-    /// is what a person copies onto their phone, and it is drawn more than twice the body's size to be read at a glance.
-    /// Its room went to the code (Quest 3 screenshots, 2026-12-05: the code was a body line between the address and the
-    /// countdown, the size of every other line).</para>
+    /// <para>On a headset the large code comes first. When mirroring to a private display, Show QR lets a second device
+    /// scan it there. Changing or closing the code restores the large-code view.</para>
     /// <para>The panel's text is cut off past <c>CompassUi</c>'s greatest body height (about nine lines), so each state's text
     /// is kept within it, and the QR code is under the text: beside it, the text's column was narrower than a Portal's
     /// address (<c>hub.companionintelligence.com</c> alone).</para>
@@ -48,6 +46,7 @@ namespace Companion.Apps.Compass
         private readonly Action _typeAddress;
         private Texture2D _qr;
         private string _qrPayload;
+        private bool _mirrorQr;
         private int _shownVersion = -1;
         private string _shownActions;
 
@@ -103,7 +102,7 @@ namespace Companion.Apps.Compass
                 Show();
                 return;
             }
-            // A new code with the same buttons: on a headset there is no QR code to change with it, only the lead line.
+            // The large-code view can change its lead text without a picture or button change.
             _ui.SetLead(screen.Lead);
             _ui.SetBody(screen.Body);
         }
@@ -122,8 +121,9 @@ namespace Companion.Apps.Compass
             DeviceSignIn signIn = _portal.SignIn?.SignIn;
             DeviceSignInState state = State;
             bool code = state == DeviceSignInState.ShowingCode && _portal.HasAddress;
-            // The QR code first: its caption says to scan it only when there is one. None on a headset, where no camera sees it.
-            ShowQr(code && _onScreen ? signIn.VerificationUriComplete : null);
+            // Never leave the previous code in a cast view after expiry, renewal or approval.
+            if (!code || (_qrPayload != null && _qrPayload != signIn.VerificationUriComplete)) _mirrorQr = false;
+            ShowQr(code && (_onScreen || _mirrorQr) ? signIn.VerificationUriComplete : null);
             var screen = new CompassUi.Screen
             {
                 Title = _portal.SignedIn ? SignedInTitle : Title,
@@ -133,7 +133,9 @@ namespace Companion.Apps.Compass
                 Picture = _qr,
                 PictureLarge = _qr != null,
                 PictureMaxMm = QrMm,
-                Caption = _qr != null ? ScanCaption : null,
+                Caption = _qr == null ? null : signIn.VerificationUriComplete == signIn.VerificationUri
+                    ? "Scan, then enter the code above."
+                    : _onScreen ? ScanCaption : "Scan on your private mirrored display.",
             };
 
             if (!_portal.HasAddress)
@@ -154,6 +156,12 @@ namespace Companion.Apps.Compass
                 screen.Actions.Add(("New code", () => _portal.SignIn?.SignIn.NewCode()));
             if (code && _onScreen && !string.IsNullOrEmpty(signIn.VerificationUriComplete))
                 screen.Actions.Add(("Open link", () => OpenLink(signIn.VerificationUriComplete)));
+            if (code && !_onScreen && !string.IsNullOrEmpty(signIn.VerificationUriComplete))
+                screen.Actions.Add((_mirrorQr ? "Hide QR" : "Show QR", () =>
+                {
+                    _mirrorQr = !_mirrorQr;
+                    Show();
+                }));
             if (!underWay) screen.Actions.Add(("Portal address", () => _typeAddress?.Invoke()));
             screen.Actions.Add((underWay ? "Cancel" : "Back", Close));
             return screen;
@@ -243,6 +251,7 @@ namespace Companion.Apps.Compass
         {
             DeviceSignIn signIn = _portal.SignIn?.SignIn;
             if (signIn != null && (signIn.State == DeviceSignInState.Checking || signIn.State == DeviceSignInState.ShowingCode)) signIn.Cancel();
+            _mirrorQr = false;
             ShowQr(null);
             _shownVersion = -1;
             _closed?.Invoke();

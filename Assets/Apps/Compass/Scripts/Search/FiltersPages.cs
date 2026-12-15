@@ -24,6 +24,8 @@ namespace Companion.Apps.Compass
         private bool _kindsLoading;
         private int _shownVersion = -1;
         private bool _onKinds;
+        private const int KindsPerPage = 12;
+        private int _kindsPage;
 
         public FiltersPages(CompassUi ui, CompassFilters filters, MemoryConnection memory, Action home)
         {
@@ -35,6 +37,15 @@ namespace Companion.Apps.Compass
 
         /// <summary>The kinds of memory Memory has (null until asked).</summary>
         public IReadOnlyList<string> Kinds => _kinds;
+
+        internal void ForgetKinds()
+        {
+            _kinds = null;
+            _kindsPage = 0;
+            _kindsNote = null;
+            _kindsLoading = false;
+            _onKinds = false;
+        }
 
         public void ShowFilters()
         {
@@ -163,7 +174,7 @@ namespace Companion.Apps.Compass
         public void ShowKinds()
         {
             _onKinds = true;
-            if (_kinds == null && !_kindsLoading && _memory.IsConfigured) LoadKindsAsync().Forget();
+            if (_kinds == null && !_kindsLoading && _kindsNote == null && _memory.IsConfigured) LoadKindsAsync().Forget();
             var screen = new CompassUi.Screen { Title = "Kinds of memory" };
             if (!_memory.IsConfigured)
             {
@@ -172,21 +183,29 @@ namespace Companion.Apps.Compass
             else if (_kinds == null)
             {
                 screen.Body = _kindsLoading || _kindsNote == null ? "Asking your Memory which kinds it has…" : _kindsNote;
+                if (_kindsNote != null) screen.Actions.Add(("Refresh", () =>
+                {
+                    _kindsNote = null;
+                    ShowKinds();
+                }));
             }
             else
             {
                 screen.Body = _kinds.Count == 0 ? "Your Memory has no kinds of event yet." : "Pick the kinds of memory to show.";
-                foreach (string kind in _kinds.Take(12))
+                int pages = (_kinds.Count + KindsPerPage - 1) / KindsPerPage;
+                if (pages > 1) screen.Body += $" Page {_kindsPage + 1} of {pages}.";
+                foreach (string kind in _kinds.Skip(_kindsPage * KindsPerPage).Take(KindsPerPage))
                 {
                     string k = kind;
                     if (_filters.ShowsEventType(k)) screen.Checked.Add(screen.List.Count);
-                    screen.List.Add((k, () =>
+                    screen.List.Add((SearchPages.Short(k, 22), () =>
                     {
                         _filters.ToggleEventType(k, _kinds);
                         ShowKinds();
                     }));
                 }
-                if (_kinds.Count > 12) screen.Body += " The first 12 of " + _kinds.Count + " are here.";
+                if (_kindsPage > 0) screen.Actions.Add(("Previous", () => { _kindsPage--; ShowKinds(); }));
+                if (_kindsPage + 1 < pages) screen.Actions.Add(("Next", () => { _kindsPage++; ShowKinds(); }));
             }
             screen.Actions.Add(("All", () =>
             {
@@ -199,8 +218,10 @@ namespace Companion.Apps.Compass
 
         private async Task LoadKindsAsync()
         {
+            int generation = _memory.Generation;
             _kindsLoading = true;
             MemoryAnswer<List<string>> answer = await _memory.EventTypesAsync();
+            if (generation != _memory.Generation) return;
             _kindsLoading = false;
             if (answer.HasValue) _kinds = answer.Value;
             else if (answer.IsUnauthenticated) _kindsNote = MemoryWords.Refused(_memory);

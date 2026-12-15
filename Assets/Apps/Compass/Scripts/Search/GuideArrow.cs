@@ -34,6 +34,8 @@ namespace Companion.Apps.Compass
 
         public bool IsShown => _arrow != null && _arrow.gameObject.activeSelf;
 
+        internal bool HiddenByPanel { get; set; }
+
         /// <summary>How far the place is to the right of straight ahead, degrees (-180 to 180); 0 while hidden.</summary>
         public float TurnDeg { get; private set; }
 
@@ -76,7 +78,7 @@ namespace Companion.Apps.Compass
 
         private void LateUpdate()
         {
-            bool show = Target != null && _viewer != null && _session != null && _session.Estimate.IsPlaced;
+            bool show = !HiddenByPanel && Target != null && _viewer != null && _session != null && _session.Estimate.IsPlaced;
             if (_arrow.gameObject.activeSelf != show) _arrow.gameObject.SetActive(show);
             if (_canvas.gameObject.activeSelf != show) _canvas.gameObject.SetActive(show);
             if (!show)

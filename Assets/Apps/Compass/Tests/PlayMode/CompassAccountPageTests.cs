@@ -163,8 +163,17 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             Assert.IsNull(Find("Open link"), "a headset opens no browser: the person approves on their phone");
             StringAssert.Contains("\"client_id\":\"companion-unity-compass\"", _portal.To(PortalSignIn.CodePath).Single().Body);
 
+            yield return Press(controller, "Show QR");
+            Assert.IsNotNull(_app.AccountPage.Qr);
+            Assert.AreSame(_app.AccountPage.Qr, _app.Ui.Picture.texture);
+            yield return Press(controller, "Hide QR");
+            Assert.IsNull(_app.Ui.Picture.texture);
+            yield return Press(controller, "Show QR");
             yield return Press(controller, "New code");
             Assert.AreEqual("BCDF-GHJK", Lead.text, "the new code replaces the old one");
+            Assert.IsNull(_app.Ui.Picture.texture, "a new code must not leave a previous QR on screen");
+            yield return Press(controller, "Show QR");
+            Assert.IsNotNull(_app.AccountPage.Qr);
 
             _portal.Approve();
             yield return Until(() => _app.Portal.SignedIn && _app.Portal.State == CompassPortal.MemoryState.Found, 5f, "the approved sign-in and its Memory");
@@ -210,6 +219,35 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             Assert.IsFalse(_app.AccountPage.IsShowing);
             Assert.AreEqual("Settings", Title, "Back comes back to Settings");
             StringAssert.Contains("Companion Account: not signed in", Body);
+        }
+
+        [UnityTest]
+        public IEnumerator OlderPortalMemory_StaysOnTheForbiddenKindsMessage_AndSignOutClearsHistory()
+        {
+            const string kinds = "CompanionCompassEventTypes";
+            yield return StartCompass(Portal);
+            var controller = _driver.AddTouchPlusController(right: true);
+            yield return Press(controller, "Settings");
+            yield return Press(controller, "Companion Account");
+            _portal.Approve();
+            yield return Until(() => _app.Memory.UsesPortalSignIn, 5f, "the approved sign-in");
+            yield return Press(controller, "Back");
+            yield return Press(controller, "Back");
+            yield return Press(controller, "History");
+            yield return Until(() => _app.History.Days != null, 5f, "the first account's days");
+            yield return Press(controller, "Back");
+            yield return Press(controller, "Filters");
+            _memory.Held.Add(kinds);
+            yield return Press(controller, "Kinds of memory");
+            _memory.Release();
+            yield return Until(() => Body.Contains("needs a Memory key") || _memory.Operations(kinds).Count > 1, 5f, "the refusal");
+            for (int i = 0; i < 4; i++) yield return null;
+            Assert.AreEqual(1, _memory.Operations(kinds).Count);
+            _app.Portal.SignOut();
+            yield return null;
+            Assert.IsNull(_app.History.Days);
+            Assert.IsFalse(_app.Memory.IsConfigured);
+            Assert.AreEqual("Companion Compass", Title);
         }
 
         [UnityTest]

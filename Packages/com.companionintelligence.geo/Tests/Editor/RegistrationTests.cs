@@ -291,6 +291,48 @@ namespace Companion.Geo.Tests
         }
 
         [Test]
+        public void ALaunchPositionStaysPutWhenCoarserNetworkFixesArrive()
+        {
+            var r = new TrackingRegistration();
+            var device = new Vec3d(0, 1.6, 0);
+            var sample = new GeoPoint(52.3988, 4.9372);
+            r.SetManualPosition(sample, 5, device, 0);
+            r.SetAim(30, 2, 0);
+            r.Solve(0);
+            var world = new World();
+            for (int i = 1; i <= 12; i++)
+            {
+                r.AddFix(Fix(world, device, i, 30, kind: FixKind.Network, verticalAccuracy: 4));
+                RegistrationEstimate estimate = r.Solve(i);
+                Assert.AreEqual(FixKind.Manual, estimate.PositionKind);
+                Assert.IsFalse(r.ManualSetAside);
+                Assert.Less(Geodesy.HaversineDistanceM(sample, r.TrackingToGeodetic(device)), 0.1);
+                Assert.Less(Geodesy.HaversineDistanceM(sample, estimate.Origin), 0.1);
+                Assert.IsFalse(estimate.HeightKnown);
+                Assert.AreEqual(30, estimate.YawDeg, 0.01);
+            }
+            r.ClearManualPosition();
+            Assert.AreEqual(FixKind.Network, r.Solve(13).PositionKind);
+            Assert.Less(Geodesy.HaversineDistanceM(Marina, r.TrackingToGeodetic(device)), 0.1);
+        }
+
+        [Test]
+        public void ANewManualPositionDoesNotMoveTheOriginOfAFinerFixUntilItExpires()
+        {
+            var r = new TrackingRegistration();
+            var device = new Vec3d(0, 1.6, 0);
+            var sample = new GeoPoint(52.3988, 4.9372);
+            r.AddFix(Fix(new World(), device, 0, 3));
+            r.SetManualPosition(sample, 5, device, 1);
+            Assert.AreEqual(FixKind.Gnss, r.Solve(59).PositionKind);
+            Assert.IsTrue(r.ManualSetAside);
+            Assert.Less(Geodesy.HaversineDistanceM(Marina, r.TrackingToGeodetic(device)), 0.1);
+            Assert.AreEqual(FixKind.Manual, r.Solve(60).PositionKind);
+            Assert.IsFalse(r.ManualSetAside);
+            Assert.Less(Geodesy.HaversineDistanceM(sample, r.TrackingToGeodetic(device)), 0.1);
+        }
+
+        [Test]
         public void AMinuteOfGpsFixes_ReadsNoMoreAccurateThanOneOfThem()
         {
             // Consecutive fixes share most of their error, so sixty of them are not sixty independent measurements: taken

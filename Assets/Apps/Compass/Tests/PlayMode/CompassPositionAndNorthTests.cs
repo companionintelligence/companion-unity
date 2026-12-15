@@ -122,13 +122,17 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             yield return Press("Back");
             yield return Press("I face north");
             Assert.IsTrue(_app.Session.Estimate.IsPlaced);
-            StringAssert.Contains("press the trigger", _app.Ui.Panel.Body.text);
-            StringAssert.Contains("±20.0°", _app.Ui.Panel.Body.text);
+            Assert.IsNotNull(FindButton("Show places"));
+            StringAssert.Contains("No nearby pins yet", _app.Ui.Panel.Body.text);
+            StringAssert.Contains("±20°", _app.Ui.Panel.Body.text);
             _app.RecentredForTests();
             yield return null;
             Assert.IsTrue(_app.Session.Estimate.HasPosition);
             Assert.IsFalse(_app.Session.Estimate.HasYaw);
-            StringAssert.Contains("I face north", _app.Ui.Panel.Body.text);
+            StringAssert.Contains("Now find north", _app.Ui.Panel.Body.text);
+            Assert.IsTrue(FindButton("I face north").IsInteractable());
+            yield return Press("I face north");
+            Assert.IsTrue(_app.Session.Estimate.IsPlaced);
         }
 
         [UnityTest]
@@ -144,7 +148,9 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             GeoPoint before = Here();
             yield return Press("Move 10 m north");
             AssertMoved(before, east: 0, north: 10, "from the launch position");
-            StringAssert.Contains("from set by hand", _app.Ui.Panel.Body.text, "the page shows the moved position at once");
+            yield return Press("Details");
+            StringAssert.Contains("from set by hand", _app.Ui.Panel.Body.text);
+            yield return Press("Back");
             StringAssert.Contains("Moved 10 m north.", _app.Ui.Panel.Body.text);
             Assert.IsNotNull(_settings.GetString(GeoSession.ManualPositionPrefsKey), "the moved position is remembered");
 
@@ -159,8 +165,10 @@ namespace Companion.Apps.Compass.Tests.PlayMode
 
             yield return Press("Back");
             yield return new WaitForSecondsRealtime(0.6f); // the status line is refreshed twice a second
-            StringAssert.StartsWith("Position ±", Status(), "Home still has a position");
-            StringAssert.Contains("north ±20°", Status(), "and north");
+            Assert.IsTrue(_app.Session.Estimate.IsPlaced);
+            Assert.AreEqual(20, _app.Session.Estimate.YawSigmaDeg, 0.1);
+            StringAssert.DoesNotContain("declination", Status());
+            Assert.IsNotNull(FindButton("Show places"));
         }
 
         [UnityTest]
@@ -176,7 +184,9 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             Assert.IsTrue(_app.Session.Estimate.HasPosition, "the launch position still applies");
             Assert.IsTrue(_app.Session.Estimate.HasYaw, "and north is kept");
             Assert.Less(Geodesy.HaversineDistanceM(Here(), Launch), 1.0, "back at the launch position");
+            yield return Press("Details");
             StringAssert.Contains("from Launch position", _app.Ui.Panel.Body.text);
+            yield return Press("Back");
             Assert.IsNull(_settings.GetString(GeoSession.ManualPositionPrefsKey), "nothing remembered for next time");
             Assert.IsNotNull(FindButton("Move 10 m north"), "so the moves are still offered");
 
@@ -185,14 +195,51 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             Assert.IsTrue(_app.Session.Estimate.HasPosition);
             yield return Press("Back");
             yield return new WaitForSecondsRealtime(0.6f); // the status line is refreshed twice a second
-            StringAssert.StartsWith("Position ±20 m", Status());
+            Assert.AreEqual(20, _app.Session.Estimate.PositionSigmaM, 0.1);
+            StringAssert.DoesNotContain("Position ±", Status());
+        }
+
+        [UnityTest]
+        public IEnumerator Quest_EnterPositionAndAlignOnce_ThenFindSearchInTheDock()
+        {
+            yield return StartCompass(null, false);
+            Assert.IsNull(FindButton("Show places"));
+            yield return Press("Enter coordinates");
+            yield return Press("Cancel");
+            Assert.IsFalse(_app.Session.Estimate.HasPosition);
+            yield return Press("Enter coordinates");
+            foreach (string key in new[] { "3", "7", "Next", "4", "Set" }) yield return Press(key);
+            Assert.AreEqual(37, Here().LatitudeDeg, 0.00001);
+            Assert.AreEqual(4, Here().LongitudeDeg, 0.00001);
+            Assert.IsNotNull(FindButton("I face north"));
+            yield return Press("I face north");
+            yield return Until(() => FindButton("Show places") != null, 3f, "Ready to explore");
+            Assert.IsTrue(_app.Session.Estimate.IsPlaced);
+            Assert.IsFalse(string.IsNullOrEmpty(_app.Ui.Panel.Fill.transform.Find("Heading").GetComponent<Text>().text));
+            yield return Press("Show places");
+            Assert.IsTrue(_app.Ui.Minimised);
+            yield return Press("Search");
+            Assert.IsFalse(_app.Ui.Minimised);
+            Assert.IsNotNull(FindButton("Find"));
+            yield return Press("Cancel");
+            yield return Press("Show places");
+            yield return Press("Filters");
+            Assert.AreEqual("Filters", _app.Ui.Panel.Title.text);
+            yield return Press("Back");
+            yield return Press("Show places");
+            _app.RecentredForTests();
+            yield return null;
+            Assert.IsFalse(_app.Ui.Minimised);
+            Assert.IsNotNull(FindButton("I face north"));
+            Assert.IsNull(FindButton("Show places"));
         }
 
         [UnityTest]
         public IEnumerator AHeadsetWithNoPosition_TypesOne()
         {
             yield return StartCompass(null, withPlaces: false);
-            StringAssert.Contains("Position > Type position", _app.Ui.Panel.Body.text, "Home says how to set a position");
+            StringAssert.Contains("Enter latitude and longitude", _app.Ui.Panel.Body.text);
+            Assert.IsNotNull(FindButton("Enter coordinates"), "a headset with no keyboard can start from Home");
             StringAssert.DoesNotContain("a place you are at", _app.Ui.Panel.Body.text, "not with a list that needs a position first");
 
             yield return Press("Position");
@@ -229,6 +276,7 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             yield return StartCompass(night, withPlaces: false);
             StringAssert.Contains("Now find north", _app.Ui.Panel.Body.text);
 
+            yield return Press("Aim at a place");
             yield return Press("Aim at the sun");
             Assert.AreEqual("Companion Compass", _app.Ui.Panel.Title.text, "it stays on Home");
             StringAssert.Contains("The sun is too low to aim at", _app.Ui.Panel.Body.text, "why, although north is not known yet");

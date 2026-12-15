@@ -148,6 +148,7 @@ namespace Companion.Apps.Compass.Tests.PlayMode
         public IEnumerator SearchAndFilters_OnAnAuraRig()
         {
             yield return StartCompass(CompanionDevice.XrealAura);
+            Assert.GreaterOrEqual(_app.Ui.Panel.Fill.color.a, 0.95f, "keep the bright frame behind the body text");
             yield return WalkTheSearchAndFilterPages("aura", CaptureQuest);
         }
 
@@ -219,7 +220,7 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             yield return Press("Back");
 
             yield return Press("Search");
-            yield return Press("Letters");
+            if (!_app.Ui.Headset) yield return Press("Letters");
             foreach (string key in new[] { "P", "A", "L", "A", "C", "E" }) yield return Press(key);
             yield return capture(device, "37-controller-keyboard");
             yield return Press("Find");
@@ -290,6 +291,7 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             yield return CaptureWorld(device, "24-near-pins-behind-a-wall", 0f, 6f);
             _app.DepthForTests = null;
 
+            yield return Press("Search");
             _app.TypedSearchForTests("south gate");
             yield return null;
             yield return Press(ListButtons()[0]);
@@ -379,7 +381,7 @@ namespace Companion.Apps.Compass.Tests.PlayMode
         /// Compass with no CI Portal named, so the public one, and no Memory yet: the Portal is core's, with the person's
         /// Memories, and its page at the public Portal's address.
         /// </summary>
-        private IEnumerator StartCompassSignedOut(CompanionDevice device)
+        private IEnumerator StartCompassSignedOut(CompanionDevice device, bool seedPosition = true)
         {
             // The Portal's clock is the wall clock, as the sign-in's is, so the tokens' iat and exp are real times.
             _portal = new FakePortal
@@ -391,7 +393,7 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             CompassApp.PortalTransportForTests = _portalLists;
             CompassApp.PortalSettingsForTests = _settings;
             _server.AcceptsToken = token => token == _portal.LastAccessToken;
-            yield return StartCompass(device, memoryAddress: false);
+            yield return StartCompass(device, memoryAddress: false, seedPosition: seedPosition);
             yield return Until(() => _app.Portal.Origin == CompassPortal.PublicAddress, 5f, "the public CI Portal");
         }
 
@@ -612,9 +614,9 @@ namespace Companion.Apps.Compass.Tests.PlayMode
 
         // ---- Helpers -----------------------------------------------------------------------------------------------
 
-        private IEnumerator StartCompass(CompanionDevice device, bool memoryAddress = true)
+        private IEnumerator StartCompass(CompanionDevice device, bool memoryAddress = true, bool seedPosition = true)
         {
-            _settings.SetString(LaunchOptions.PositionPrefsKey,
+            if (seedPosition) _settings.SetString(LaunchOptions.PositionPrefsKey,
                 Palace.LatitudeDeg.ToString("R", CultureInfo.InvariantCulture) + "," + Palace.LongitudeDeg.ToString("R", CultureInfo.InvariantCulture) + ",20");
             if (memoryAddress) _settings.SetString(LaunchOptions.MemoryUrlPrefsKey, FakeMemoryServer.Origin);
             CompanionRig rig = QuestInputDriver.BuildRig(device, out _root);
@@ -643,7 +645,7 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             _compass.endpoints = ServiceEndpoints.CreateEmpty();
             _app = _root.AddComponent<CompassApp>();
             _app.settings = _compass;
-            yield return Until(() => Find("Settings") != null && _app.Session != null && _app.Session.Estimate.HasPosition, 5f, "Compass's home screen");
+            yield return Until(() => Find("Settings") != null && _app.Session != null && (!seedPosition || _app.Session.Estimate.HasPosition), 5f, "Compass's home screen");
             _app.Memory.UtcNow = _server.Clock;
             yield return null;
         }

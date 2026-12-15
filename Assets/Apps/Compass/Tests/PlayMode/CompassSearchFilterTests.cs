@@ -254,12 +254,9 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             PutPlaces();
             yield return FaceNorth();
             yield return Press("Search");
-            if (!SystemKeyboard.IsSupported)
-            {
-                StringAssert.Contains("keyboard", Body());
-                StringAssert.Contains("Type to retry", Body());
-                StringAssert.DoesNotContain("needs a headset", Body());
-            }
+            Assert.AreEqual(36, ListButtons().Count, "controller keys are on screen immediately");
+            StringAssert.Contains("Find", Body());
+            StringAssert.DoesNotContain("Keyboard unavailable", Body());
 
             _app.TypedSearchForTests("east");
             yield return null;
@@ -287,7 +284,10 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             PlaceLabel selected = UnityEngine.Object.FindObjectsByType<PlaceLabel>(FindObjectsInactive.Include, FindObjectsSortMode.None).Single(l => l.Place.Id == "wiki_palace");
             Assert.IsTrue(selected.Selected, "its pin is highlighted");
             Assert.IsTrue(UnityEngine.Object.FindObjectsByType<PlaceLabel>(FindObjectsInactive.Include, FindObjectsSortMode.None).Where(l => l != selected).All(l => !l.Selected), "and no other");
+            Assert.IsFalse(_app.Arrow.IsShown, "the card stays readable");
+            yield return Press("Follow guide");
             Assert.IsTrue(_app.Arrow.IsShown, "the guide arrow shows");
+            yield return Press(_app.Ui.Chip.Button);
             Assert.AreEqual("wiki_palace", _app.Arrow.Target.Id);
 
             // A memory found by the search gets its own pin when picked.
@@ -328,7 +328,7 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             yield return StartCompass(memories: false);
             yield return FaceNorth();
             yield return Press("Search");
-            yield return Press("Letters");
+            Assert.AreEqual(36, ListButtons().Count);
             foreach (string key in new[] { "X", "Clear", "E", "A", "S", "T", "Space", "P", "9", "Delete" })
                 yield return Press(key);
             Assert.IsEmpty(_server.Operations("CompanionCompassSearch"));
@@ -362,12 +362,15 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             yield return FaceNorth();
             yield return Press("Search");
             yield return Press(ListButtons()[0]);
-            StringAssert.Contains("arrow below", Body());
+            Assert.IsNotNull(GameObject.Find("Follow guide"));
             _app.RecentredForTests();
             yield return null;
             yield return null;
             StringAssert.Contains("north", Body());
             StringAssert.DoesNotContain("arrow below", Body());
+            Assert.IsNull(GameObject.Find("Follow guide"));
+            yield return Press("Align on Home");
+            Assert.IsNotNull(Find("I face north"));
             Assert.IsFalse(_app.Arrow.IsShown);
         }
 
@@ -381,12 +384,15 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             _app.TypedSearchForTests("east pier");
             yield return null;
             yield return Press(ListButtons()[0]);
+            yield return Press("Follow guide");
             yield return null;
             yield return null;
             Assert.AreEqual(90, _app.Arrow.TurnDeg, 3, "facing north, the pier 600 m east is a right turn of 90°");
+            yield return Press(_app.Ui.Chip.Button);
             _app.TypedSearchForTests("south gate");
             yield return null;
             yield return Press(ListButtons()[0]);
+            yield return Press("Follow guide");
             yield return null;
             yield return null;
             Assert.AreEqual(180, Mathf.Abs(_app.Arrow.TurnDeg), 3, "the gate behind");
@@ -410,7 +416,10 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             yield return Press("Show on the ground");
             StringAssert.StartsWith("ciserver_event_ev-0-1", _app.Selected.Id);
             yield return null;
+            Assert.IsFalse(_app.Arrow.IsShown);
+            yield return Press(_app.Ui.MinimiseButton);
             Assert.IsTrue(_app.Arrow.IsShown);
+            yield return Press(_app.Ui.Chip.Button);
             yield return Press("Back");
             yield return Press("Back");
             yield return Press("Back");

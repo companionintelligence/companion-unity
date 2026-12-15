@@ -76,6 +76,10 @@ namespace Companion.Apps.Compass.Tests.PlayMode
         public IEnumerator Hdri_Opaque_Video_Pico() => Demo("pico", CompanionDevice.Pico4Pro, true, opaque: true);
         [UnityTest, Explicit, Timeout(1800000)]
         public IEnumerator Hdri_Opaque_Video_Frame() => Demo("steamframe", CompanionDevice.SteamFrame, true, opaque: true);
+        [UnityTest, Explicit, Timeout(1800000)]
+        public IEnumerator Hdri_Opaque_Stills_MacOS() => Demo("macos", CompanionDevice.MacOS, false, opaque: true);
+        [UnityTest, Explicit, Timeout(1800000)]
+        public IEnumerator Hdri_Opaque_Video_MacOS() => Demo("macos", CompanionDevice.MacOS, true, opaque: true);
 
         private IEnumerator Demo(string name, CompanionDevice device, bool movie, int width = 0, int height = 0, float dp = 1,
                                  bool opaque = false)
@@ -131,9 +135,9 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             }
             if (_opaque)
             {
-                // Frame uses an opaque dark green background. A missing camera provider on
+                // Frame and the desktop use an opaque dark green background. A missing camera provider on
                 // a headset that requests transparent black leaves a black background.
-                _cam.backgroundColor = device == CompanionDevice.SteamFrame ? UiTheme.Hex(0x101917) : Color.black;
+                _cam.backgroundColor = device == CompanionDevice.Pico4Pro ? Color.black : UiTheme.Hex(0x101917);
             }
             else
             {
@@ -350,9 +354,13 @@ namespace Companion.Apps.Compass.Tests.PlayMode
         private IEnumerator Story()
         {
             Scene("symmetrical_garden_02", 180f);
-            if (_name != "steamframe")
-                yield return Press("Aim at a place");
-            yield return Press("I face north");
+            bool desktop = _name == "macos";
+            if (!desktop)
+            {
+                if (_name != "steamframe")
+                    yield return Press("Aim at a place");
+                yield return Press("I face north");
+            }
             Assert.IsTrue(_app.Session.Estimate.HasYaw, "The simulated north alignment did not take effect.");
             _app.Filters.SetRadius(5);
             PutPlaces();
@@ -393,7 +401,15 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             Assert.IsTrue(_app.Filters.ShowsCategory(PlaceCategories.Parks));
             yield return Press("Back");
             yield return Press("Back");
-            if (_name == "steamframe")
+            if (desktop)
+            {
+                yield return Press("Position");
+                yield return Shot("08-position", 2.1f, true, 1, 0);
+                yield return Press("Move 10 m east");
+                yield return Shot("09-nudge", 2.2f, true, 0, 1);
+                yield return Press("Back");
+            }
+            else if (_name == "steamframe")
             {
                 yield return Press("Position");
                 yield return Shot("08-position", 2.1f, true, 1, 0);
@@ -426,8 +442,9 @@ namespace Companion.Apps.Compass.Tests.PlayMode
                                             gate.LatitudeDeg, gate.LongitudeDeg) { Description = "Reading room" } });
             yield return Press("Settings");
             yield return Press("Companion Account");
-            yield return Until(() => _app.Ui.Lead.text.Length > 0 && (_surface == null || _app.AccountPage.Qr != null), 8, "Login code");
-            if (_surface == null)
+            bool mirror = _surface == null && !desktop;
+            yield return Until(() => _app.Ui.Lead.text.Length > 0 && (mirror || _app.AccountPage.Qr != null), 8, "Login code");
+            if (mirror)
                 yield return Press("Show QR");
             Assert.IsNotNull(_app.Ui.Picture.texture);
             yield return Shot("10-login", 2.5f, true, 0, -1);

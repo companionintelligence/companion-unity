@@ -32,7 +32,7 @@ Close the Editor on this checkout before opening it in batch mode. Keep graphics
   -logFile "$COMPASS_SCREENSHOT_DIR/editor.log"
 ```
 
-Choose a new output folder per run. For a subset, use a narrower test filter like `Hdri_Stills_Quest`, `Hdri_Video_Android` or `Hdri_Opaque_`. A complete run requests 20 tests, each covering one walkthrough in one output mode. Check the XML result before using any captures.
+Choose a new output folder per run. For a subset, use a narrower test filter like `Hdri_Stills_Quest`, `Hdri_Video_Android` or `Hdri_Opaque_`. A complete run requests 22 tests, each covering one walkthrough in one output mode. Check the XML result before using any captures.
 
 | Test suffix | Profile | PNG resolution |
 | --- | --- | --- |
@@ -40,12 +40,13 @@ Choose a new output folder per run. For a subset, use a narrower test filter lik
 | Pico | PICO 4 Pro | 2560 × 1440 |
 | Frame | Steam Frame | 2560 × 1440 |
 | Aura | XREAL Aura | 2560 × 1440 |
+| MacOS | Desktop QA, opaque background only | 2560 × 1440 |
 | IPhone | Unity iPhone | 1320 × 2868 |
 | IPad | Unity iPhone rig at a tablet viewport | 2064 × 2752 |
 | Android | Unity Android phone | 1080 × 1920 |
 | Tablet | Unity Android tablet | 1600 × 2560 |
 
-The `public` folder contains 360° scenes using public sample points before sign-in. It is a local folder. The `opaque` folder provides two additional controls, a dark green Frame background matching the Compass player and a black PICO background for a build without a camera provider. Use the opaque controls when the player lacks passthrough. The 360° scenes on those two rigs demonstrate a hypothetical view for readability tests only.
+The `public` folder contains 360° scenes using public sample points before sign-in. It is a local folder. The `opaque` folder provides two additional headset controls, a dark green Frame background matching the Compass player and a black PICO background for a build without a camera provider. The macOS test build uses its opaque desktop background, automatically aligns north and demonstrates moving a manual position 10 metres east. Use the opaque controls when the player lacks passthrough. The 360° scenes on those two rigs demonstrate a hypothetical view for readability tests only.
 
 Each scene produces 14 PNGs and a 30 fps silent H.264 walkthrough. The headset master is 1920 × 1080. The mobile master is 1080 pixels wide at the profile aspect. The isolated camera pans through world labels, performs a keypad search, chooses the Rose Garden, verifies the guide, toggles a category, visits calibration or position controls, approves the simulated Portal login, loads history and shows the day trail. Unity updates the simulated application between camera steps. These test timings cannot measure hardware frame rate.
 

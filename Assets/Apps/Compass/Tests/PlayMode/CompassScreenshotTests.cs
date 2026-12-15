@@ -632,6 +632,11 @@ namespace Companion.Apps.Compass.Tests.PlayMode
                 CompanionRig.Instance.Camera.backgroundColor = Background;
             }
             _compass = ScriptableObject.CreateInstance<CompassSettings>();
+            if (device == CompanionDevice.MacOS)
+            {
+                _compass.simulatedLatitude = Palace.LatitudeDeg;
+                _compass.simulatedLongitude = Palace.LongitudeDeg;
+            }
             _compass.wikipedia = false;
             _compass.openStreetMap = false;
             _compass.memories = false;

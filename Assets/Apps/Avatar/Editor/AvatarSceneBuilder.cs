@@ -63,6 +63,20 @@ namespace Companion.Avatar.EditorTools
                 if (t.name.StartsWith("Rotor") && t.parent.name.StartsWith("Axle")) reels++;
             if (reels != 12 || room.welcome.length < 1f || room.tapes.length < 1f || room.screen.length < 1f)
                 throw new System.Exception("Incomplete Night Shift tour.");
+            int opaque = 0, glass = 0;
+            foreach (var renderer in room.GetComponentsInChildren<MeshRenderer>(true))
+            {
+                var material = renderer.sharedMaterial;
+                var mesh = renderer.GetComponent<MeshFilter>().sharedMesh;
+                if (!mesh || !mesh.HasVertexAttribute(VertexAttribute.Color) ||
+                    !material || material.shader.name != "Companion/Avatar/Tape Room" ||
+                    ShaderUtil.ShaderHasError(material.shader))
+                    throw new System.Exception("Missing baked lighting on " + renderer.name);
+                if (material.renderQueue == (int)RenderQueue.Transparent) glass++;
+                else opaque++;
+            }
+            if (opaque != reels + 1 || glass != 1)
+                throw new System.Exception("Night Shift needs the room, its glazing and twelve moving spindles.");
             var key = avatar.GetComponentInChildren<Light>();
             if (!key || Vector3.Dot(key.transform.forward, avatar.transform.forward) > -.5f)
                 throw new System.Exception("Night Shift key must light the front of the operator.");
@@ -99,14 +113,14 @@ namespace Companion.Avatar.EditorTools
         }
 
         // Imported shader variants can render the untextured cabinets and face nearly black on Metal.
-        // Bake ordinary URP materials at authoring time, including a cutout for the hair cards.
+        // Read the stage lighting from COLOR_0. June keeps a live URP key and a hair cutout.
         private static void ApplyBayFinishes(GameObject stage)
         {
             const string folder = AppFolder + "/Bay07/Finishes";
             if (!AssetDatabase.IsValidFolder(folder)) AssetDatabase.CreateFolder(AppFolder + "/Bay07", "Finishes");
-            var lit = Shader.Find("Universal Render Pipeline/Lit");
+            var baked = Shader.Find("Companion/Avatar/Tape Room");
             var skin = Shader.Find("Universal Render Pipeline/Simple Lit");
-            if (!lit || !skin) throw new System.Exception("Night Shift requires URP Lit and Simple Lit.");
+            if (!baked || !skin) throw new System.Exception("Night Shift requires Tape Room and URP Simple Lit.");
             foreach (var renderer in stage.GetComponentsInChildren<Renderer>(true))
             {
                 var slots = renderer.sharedMaterials;
@@ -114,27 +128,26 @@ namespace Companion.Avatar.EditorTools
                 {
                     var source = slots[i];
                     string id = source.name;
-                    bool enamel = id.StartsWith("Bay_");
-                    if (!enamel && !id.StartsWith("f007_")) continue;
+                    bool glass = id == "Bay_Glass";
+                    bool isStage = glass || id == "Bay_Irradiance";
+                    if (!isStage && !id.StartsWith("f007_")) continue;
                     string path = folder + "/" + id + ".mat";
                     var finish = AssetDatabase.LoadAssetAtPath<Material>(path);
                     if (!finish)
                     {
-                        finish = new Material(lit) { name = id };
+                        finish = new Material(isStage ? baked : skin) { name = id };
                         AssetDatabase.CreateAsset(finish, path);
                     }
-                    finish.shader = enamel ? lit : skin;
-                    finish.SetFloat("_Smoothness", .24f);
-                    if (enamel)
+                    finish.shader = isStage ? baked : skin;
+                    if (isStage)
                     {
-                        if (!ColorUtility.TryParseHtmlString("#" + id.Substring(4, 6), out var color))
-                            throw new System.Exception("Missing enamel color on " + id);
-                        finish.SetColor("_BaseColor", color);
-                        finish.EnableKeyword("_EMISSION");
-                        finish.SetColor("_EmissionColor", color.linear * (id.EndsWith("_light") ? .88f : .16f));
+                        finish.SetFloat("_DstBlend", (float)(glass ? BlendMode.OneMinusSrcAlpha : BlendMode.Zero));
+                        finish.SetFloat("_ZWrite", glass ? 0f : 1f);
+                        finish.renderQueue = (int)(glass ? RenderQueue.Transparent : RenderQueue.Geometry);
                     }
                     else
                     {
+                        finish.SetFloat("_Smoothness", .24f);
                         var map = source.HasProperty("baseColorTexture") ? source.GetTexture("baseColorTexture") : source.mainTexture;
                         if (!map) throw new System.Exception("Missing operator map on " + id);
                         finish.SetTexture("_BaseMap", map);

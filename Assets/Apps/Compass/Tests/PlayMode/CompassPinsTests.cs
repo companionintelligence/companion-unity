@@ -271,6 +271,9 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             Assert.Greater(Label("m3").Card.position.y, eye.y, "the first card stays above the eyes");
             Assert.Greater(Label("m6").Card.position.y, eye.y);
             Assert.Less(Label("hill").Card.position.y, eye.y, "the third label uses the space below the crowded bearing");
+            var cardText = Label("hill").Card.GetComponentInChildren<Text>();
+            Assert.Less(Label("m3").Stem.sharedMaterial.renderQueue, cardText.materialForRendering.renderQueue,
+                "the nearer pin's stem must render behind the lower card's text");
         }
 
         [UnityTest]

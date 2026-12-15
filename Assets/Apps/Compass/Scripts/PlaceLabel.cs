@@ -290,7 +290,12 @@ namespace Companion.Apps.Compass
             if (s_lineMaterial == null)
             {
                 Shader shader = Shader.Find("Sprites/Default");
-                if (shader != null) s_lineMaterial = new Material(shader) { name = "Compass pin lines" };
+                // Draw stems and rings before the transparent UI. Sorting both by distance painted a
+                // nearby stem across the name on the lower card of a more distant place.
+                if (shader != null) s_lineMaterial = new Material(shader)
+                {
+                    name = "Compass pin lines", renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent - 1,
+                };
             }
             line.sharedMaterial = s_lineMaterial;
             line.enabled = false;

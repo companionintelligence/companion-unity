@@ -60,6 +60,12 @@ namespace Companion.Apps.Compass.Editor
         public void OnPostGenerateGradleAndroidProject(string path)
         {
             if (!IsCompassBuild(BuildTarget.Android)) return;
+            // Compass stores position and calibration preferences on the device. The launcher
+            // owns the application attributes in the merged Android manifest.
+            string launcher = Path.Combine(Path.GetDirectoryName(path), "launcher", "src", "main", "AndroidManifest.xml");
+            if (!File.Exists(launcher)) throw new BuildFailedException("[Compass] Missing launcher manifest: " + launcher);
+            File.WriteAllText(launcher, DisableBackup(File.ReadAllText(launcher)));
+
             string manifest = Path.Combine(path, "src", "main", "AndroidManifest.xml");
             if (!File.Exists(manifest))
             {
@@ -93,6 +99,16 @@ namespace Companion.Apps.Compass.Editor
 
         private const string AndroidNs = "http://schemas.android.com/apk/res/android";
 
+        public static string DisableBackup(string xml)
+        {
+            var doc = new XmlDocument { PreserveWhitespace = true };
+            doc.LoadXml(xml);
+            var application = doc.SelectSingleNode("/manifest/application") as XmlElement;
+            if (application == null) throw new ArgumentException("Missing launcher application element.");
+            application.SetAttribute("allowBackup", AndroidNs, "false");
+            return WriteManifest(doc);
+        }
+
         /// <summary>
         /// The manifest with ACCESS_FINE_LOCATION and ACCESS_COARSE_LOCATION, and the GPS, network-location and compass
         /// features declared not required. Idempotent: an entry that is there already is left alone.
@@ -113,6 +129,11 @@ namespace Companion.Apps.Compass.Editor
                 if (!Has(root, "uses-feature", feature)) Append(doc, root, "uses-feature", feature, "false");
             }
 
+            return WriteManifest(doc);
+        }
+
+        private static string WriteManifest(XmlDocument doc)
+        {
             // A plain StringWriter is UTF-16, and XmlDocument writes that into the declaration; the file is written as UTF-8,
             // and Gradle's manifest merger then refuses to parse it (the first Android and Quest builds failed so).
             using (var writer = new Utf8StringWriter())

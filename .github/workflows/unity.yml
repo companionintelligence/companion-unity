@@ -115,7 +115,29 @@ jobs:
           allowDirtyBuild: true
       - uses: actions/upload-artifact@v4
         if: always()
+        id: build_artifact
         with:
           name: companion-${{ inputs.product }}-${{ inputs.device }}
           path: build/companion
           if-no-files-found: warn
+      - name: Summarize Unity build evidence
+        if: always()
+        env:
+          PRODUCT: ${{ inputs.product }}
+          DEVICE: ${{ inputs.device }}
+          BUILD_NUMBER: ${{ steps.commits.outputs.count }}
+          TEST_OUTCOME: ${{ needs.editmode.result }}
+          BUILD_OUTCOME: ${{ job.status }}
+          ARTIFACT_DIGEST: ${{ steps.build_artifact.outputs.artifact-digest }}
+        run: |
+          {
+            printf '### Unity build evidence\n\n'
+            printf -- '- Commit `%s`\n' "$GITHUB_SHA"
+            printf -- '- Product %s, target %s, build %s\n' "$PRODUCT" "$DEVICE" "${BUILD_NUMBER:-unavailable}"
+            printf -- '- EditMode: %s. Build: %s.\n' "$TEST_OUTCOME" "$BUILD_OUTCOME"
+            if [ -n "$ARTIFACT_DIGEST" ]; then
+              printf -- '- Archive digest `%s`\n' "$ARTIFACT_DIGEST"
+            else
+              printf -- '- No build archive digest was recorded.\n'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

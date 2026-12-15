@@ -93,3 +93,11 @@ Before release, listen and watch on a Quest and each supported Android XR headse
 (P/B/M), sibilants (S/F), open vowels and rounded vowels; confirm the mouth returns to rest after each reply. Compare the
 uLipSync path with the amplitude fallback and record the device, build and observations. The
 [speech and animation roadmap](ROADMAP.md) records the alternative timing paths and MetaHuman track.
+
+## Night Shift
+
+Open `Scenes/NightShift.unity` or use **Companion → Avatar → Build Night Shift**. Pass `-product avatar -nightShift` to the existing build CLI for this scene. A regular Avatar build keeps the default scene. The operator uses an adapted Microsoft Rocketbox Female 07 model with a separate hair primitive, an idle pose and 67 facial controls. See Bay07/NOTICE.txt.
+
+Settings offers three recorded lines with captions and a separate machine-room sound switch. Alt+M also toggles that sound on desktop. The recordings use the speech audio source for lip motion. A conversation takes priority over a recording. Disable motion on TapeRoom in the Inspector to stop the reels.
+
+For live replies, configure the Ollama endpoint and speech service under Settings. Use a trusted service reachable from the device. A desktop loopback address on a headset points back to that headset. The model endpoint must serve both the selected chat model and the configured guardian. The default pair here is `gemma3:4b` and `granite3-guardian:2b`. Check both before testing. Choose a speech service that supports `bf_emma` or select another voice it offers. No service address or account secret is stored in the scene.

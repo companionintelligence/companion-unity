@@ -35,8 +35,136 @@ namespace Companion.Avatar.EditorTools
         public static void BuildFromMenu() => Build();
 
         /// <summary>The batch-mode entry point.</summary>
-        public static void Build()
+        public static void Build() => CreateScene(false);
+
+        [MenuItem("Companion/Avatar/Build Night Shift")]
+        public static void BuildNightShift() => CreateScene(true);
+
+        public static void RebuildAndCheckNightShift()
         {
+            BuildNightShift();
+            CheckNightShift();
+        }
+
+        // Open the saved scene to catch broken prefab or clip references after a clean import.
+        public static void CheckNightShift()
+        {
+            EditorSceneManager.OpenScene(AppFolder + "/Scenes/NightShift.unity");
+            var room = Object.FindAnyObjectByType<TapeRoom>();
+            var avatar = Object.FindAnyObjectByType<AvatarRig>();
+            if (!room || !avatar || !room.welcome || !room.tapes || !room.screen ||
+                !room.GetComponent<AudioSource>().clip || !room.GetComponentInParent<SpeechPlayer>())
+                throw new System.Exception("Missing Night Shift rig or audio.");
+            avatar.EnsureAvatar();
+            if (!avatar.Face || !avatar.Head || !avatar.HasBodyBones || avatar.Face.sharedMesh.blendShapeCount < 67)
+                throw new System.Exception("Incomplete Night Shift character.");
+            int reels = 0;
+            foreach (Transform t in room.GetComponentsInChildren<Transform>(true))
+                if (t.name.StartsWith("Rotor") && t.parent.name.StartsWith("Axle")) reels++;
+            if (reels != 12 || room.welcome.length < 1f || room.tapes.length < 1f || room.screen.length < 1f)
+                throw new System.Exception("Incomplete Night Shift tour.");
+            var key = avatar.GetComponentInChildren<Light>();
+            if (!key || Vector3.Dot(key.transform.forward, avatar.transform.forward) > -.5f)
+                throw new System.Exception("Night Shift key must light the front of the operator.");
+            Debug.Log("Night Shift reopened with the body, 67 facial controls, 12 reels and four audio clips.");
+
+            string output = System.Environment.GetEnvironmentVariable("AVATAR_NIGHT_SHIFT_PREVIEW");
+            if (string.IsNullOrEmpty(output)) return;
+            var camera = new GameObject("Preview Camera").AddComponent<Camera>();
+            var render = RenderTexture.GetTemporary(1152, 720, 24);
+            var image = new Texture2D(render.width, render.height, TextureFormat.RGB24, false);
+            var previous = RenderTexture.active;
+            try
+            {
+                camera.transform.SetPositionAndRotation(avatar.transform.position + new Vector3(0, 1.4f, 1.28f),
+                    Quaternion.LookRotation(Vector3.back));
+                camera.fieldOfView = 60f;
+                camera.nearClipPlane = .03f;
+                camera.targetTexture = render;
+                camera.Render();
+                camera.Render();
+                RenderTexture.active = render;
+                image.ReadPixels(new Rect(0, 0, render.width, render.height), 0, 0);
+                image.Apply();
+                File.WriteAllBytes(output, image.EncodeToPNG());
+            }
+            finally
+            {
+                RenderTexture.active = previous;
+                camera.targetTexture = null;
+                RenderTexture.ReleaseTemporary(render);
+                Object.DestroyImmediate(camera.gameObject);
+                Object.DestroyImmediate(image);
+            }
+        }
+
+        // Imported shader variants can render the untextured cabinets and face nearly black on Metal.
+        // Bake ordinary URP materials at authoring time, including a cutout for the hair cards.
+        private static void ApplyBayFinishes(GameObject stage)
+        {
+            const string folder = AppFolder + "/Bay07/Finishes";
+            if (!AssetDatabase.IsValidFolder(folder)) AssetDatabase.CreateFolder(AppFolder + "/Bay07", "Finishes");
+            var lit = Shader.Find("Universal Render Pipeline/Lit");
+            var skin = Shader.Find("Universal Render Pipeline/Simple Lit");
+            if (!lit || !skin) throw new System.Exception("Night Shift requires URP Lit and Simple Lit.");
+            foreach (var renderer in stage.GetComponentsInChildren<Renderer>(true))
+            {
+                var slots = renderer.sharedMaterials;
+                for (int i = 0; i < slots.Length; i++)
+                {
+                    var source = slots[i];
+                    string id = source.name;
+                    bool enamel = id.StartsWith("Bay_");
+                    if (!enamel && !id.StartsWith("f007_")) continue;
+                    string path = folder + "/" + id + ".mat";
+                    var finish = AssetDatabase.LoadAssetAtPath<Material>(path);
+                    if (!finish)
+                    {
+                        finish = new Material(lit) { name = id };
+                        AssetDatabase.CreateAsset(finish, path);
+                    }
+                    finish.shader = enamel ? lit : skin;
+                    finish.SetFloat("_Smoothness", .24f);
+                    if (enamel)
+                    {
+                        if (!ColorUtility.TryParseHtmlString("#" + id.Substring(4, 6), out var color))
+                            throw new System.Exception("Missing enamel color on " + id);
+                        finish.SetColor("_BaseColor", color);
+                        finish.EnableKeyword("_EMISSION");
+                        finish.SetColor("_EmissionColor", color.linear * (id.EndsWith("_light") ? .88f : .16f));
+                    }
+                    else
+                    {
+                        var map = source.HasProperty("baseColorTexture") ? source.GetTexture("baseColorTexture") : source.mainTexture;
+                        if (!map) throw new System.Exception("Missing operator map on " + id);
+                        finish.SetTexture("_BaseMap", map);
+                        finish.SetTexture("_MainTex", map);
+                        finish.SetColor("_SpecColor", new Color(.036f, .036f, .036f));
+                        Debug.Log("June texture " + id + " -> " + map.name);
+                        if (id == "f007_opacity")
+                        {
+                            finish.SetFloat("_AlphaClip", 1f);
+                            finish.SetFloat("_Cutoff", .45f);
+                            finish.SetFloat("_Cull", (float)CullMode.Off);
+                            finish.EnableKeyword("_ALPHATEST_ON");
+                            finish.SetOverrideTag("RenderType", "TransparentCutout");
+                            finish.renderQueue = (int)RenderQueue.AlphaTest;
+                        }
+                    }
+                    EditorUtility.SetDirty(finish);
+                    slots[i] = finish;
+                }
+                renderer.sharedMaterials = slots;
+                PrefabUtility.RecordPrefabInstancePropertyModifications(renderer);
+            }
+            AssetDatabase.SaveAssets();
+        }
+
+        private static void CreateScene(bool tour)
+        {
+            const string bay = AppFolder + "/Bay07/";
+            string folder = tour ? bay : ConfigFolder + "/";
+            string path = tour ? AppFolder + "/Scenes/NightShift.unity" : ScenePath;
             Directory.CreateDirectory(ConfigFolder);
             Directory.CreateDirectory(Path.GetDirectoryName(ScenePath));
             AssetDatabase.Refresh();
@@ -45,16 +173,18 @@ namespace Companion.Avatar.EditorTools
             // asset reads as null through SerializedProperty, so the config assets are made or loaded after it.
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
 
-            var llm = LoadOrCreate<LlmConfig>(LlmPath);
+            var llm = LoadOrCreate<LlmConfig>(tour ? folder + "JuneLlm.asset" : LlmPath);
             llm.settings.endpoint = string.Empty;
-            llm.settings.defaultModel = "llava:7b";
+            llm.settings.defaultModel = tour ? "gemma3:4b" : "llava:7b";
+            if (tour) llm.settings.systemPrompt = "You are June, an AI guide on the night shift in Bay 07, a fictional 1976 computer room. Give warm, accurate answers in one or two short sentences. The room contains six twin-reel tape drives, two green monitors and amber status lamps. Never claim to operate real hardware.";
             EditorUtility.SetDirty(llm);
 
-            var voice = LoadOrCreate<VoiceConfig>(VoicePath);
+            var voice = LoadOrCreate<VoiceConfig>(tour ? folder + "JuneVoice.asset" : VoicePath);
             voice.settings.selfHostedBaseUrl = string.Empty;
+            if (tour) voice.settings.ttsVoice = "bf_emma";
             EditorUtility.SetDirty(voice);
 
-            var ai = LoadOrCreate<AiConfig>(AiPath);
+            var ai = LoadOrCreate<AiConfig>(tour ? folder + "JuneAI.asset" : AiPath);
             ai.llm = llm;
             ai.voice = voice;
             ai.llmModelChoices.Clear();
@@ -75,7 +205,7 @@ namespace Companion.Avatar.EditorTools
             // The avatar: the model, with lip sync, gaze and blinks. Its speech plays from its own AudioSource.
             var avatarObject = new GameObject("Avatar");
             var avatar = avatarObject.AddComponent<AvatarRig>();
-            var model = AssetDatabase.LoadAssetAtPath<GameObject>(ModelPath);
+            var model = AssetDatabase.LoadAssetAtPath<GameObject>(tour ? bay + "June.glb" : ModelPath);
             if (model == null) Debug.LogError("[AvatarSceneBuilder] " + ModelPath + " did not import as a model (is glTFast installed?).");
             else
             {
@@ -84,6 +214,37 @@ namespace Companion.Avatar.EditorTools
                 instance.name = model.name;
                 SetPrivate(avatar, "avatarRoot", instance.transform);
                 avatar.EnsureAvatar();
+            }
+            if (tour)
+            {
+                if (!avatar.HasBodyBones || avatar.Head == null || avatar.Face == null ||
+                    avatar.Face.sharedMesh.blendShapeCount < 67)
+                    throw new System.Exception("June needs her head, body and all 67 facial controls. " + avatar.Status);
+                var set = AssetDatabase.LoadAssetAtPath<GameObject>(bay + "bay07.glb");
+                var room = (GameObject)PrefabUtility.InstantiatePrefab(set, avatarObject.transform);
+                room.name = "Bay 07";
+                // The stage faces local +Z. Keep the key on the operator when the rig is recentered.
+                light.transform.SetParent(avatarObject.transform, false);
+                light.transform.localRotation = Quaternion.Euler(28f, 154f, 0f);
+                light.color = new Color(1f, .95f, .87f);
+                light.intensity = 1.55f;
+                ApplyBayFinishes(avatarObject);
+                var bed = room.AddComponent<AudioSource>();
+                bed.clip = AssetDatabase.LoadAssetAtPath<AudioClip>(bay + "bay07.wav");
+                bed.loop = true;
+                bed.playOnAwake = false;
+                bed.volume = .22f;
+                var transport = room.AddComponent<TapeRoom>();
+                transport.welcome = AssetDatabase.LoadAssetAtPath<AudioClip>(bay + "JuneWelcome.wav");
+                transport.tapes = AssetDatabase.LoadAssetAtPath<AudioClip>(bay + "JuneTapes.wav");
+                transport.screen = AssetDatabase.LoadAssetAtPath<AudioClip>(bay + "JuneScreen.wav");
+                if (!transport.welcome || !transport.tapes || !transport.screen)
+                    throw new System.Exception("June needs all three recorded tour clips.");
+                int reels = 0;
+                foreach (Transform t in room.GetComponentsInChildren<Transform>(true))
+                    if (t.name.StartsWith("Rotor") && t.parent.name.StartsWith("Axle")) reels++;
+                if (reels != 12 || !bed.clip) throw new System.Exception("Check Bay 07 reels and audio. Reels " + reels);
+                Debug.Log("June ready. " + avatar.Status + ", 67 facial controls, 12 reels and room audio.");
             }
             var source = avatarObject.AddComponent<AudioSource>();
             source.playOnAwake = false;
@@ -142,7 +303,14 @@ namespace Companion.Avatar.EditorTools
             SetPrivate(app, "orb", orb);
             SetPrivate(app, "settings", settings);
 
-            EditorSceneManager.SaveScene(scene, ScenePath);
+            if (tour)
+            {
+                var distance = new SerializedObject(app);
+                distance.FindProperty("avatarDistance").floatValue = 2.75f;
+                distance.ApplyModifiedPropertiesWithoutUndo();
+            }
+            if (!EditorSceneManager.SaveScene(scene, path)) throw new System.Exception("Could not save " + path);
+            if (tour) { Debug.Log("Night Shift saved " + path); return; }
             File.WriteAllText(SceneListPath, ScenePath + "\n");
             AssetDatabase.Refresh();
             Debug.Log("[AvatarSceneBuilder] Wrote " + ScenePath + ", " + SceneListPath + " and the config assets in " + ConfigFolder + ".");

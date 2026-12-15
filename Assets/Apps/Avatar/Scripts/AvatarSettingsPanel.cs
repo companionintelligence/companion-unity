@@ -84,13 +84,13 @@ namespace Companion.Avatar
 
         private static readonly string[] TtsVoices =
         {
-            "alloy", "ash", "coral", "echo", "fable", "nova", "onyx", "sage", "shimmer"
+            "alloy", "ash", "coral", "echo", "fable", "nova", "onyx", "sage", "shimmer", "bf_emma", "af_heart"
         };
 
         private static readonly AvatarModelChoice[] AvatarModels =
         {
-            new AvatarModelChoice("Anselm / RPM Mixamo T-Pose", "rpm-mixamo-t-posed.glb"),
-            new AvatarModelChoice("Aria", "humgen-aria-01.vrm"),
+            new AvatarModelChoice("RPM Mixamo T-Pose", "rpm-mixamo-t-posed.glb"),
+            new AvatarModelChoice("Aria", "humgen-aria-02.vrm"),
             new AvatarModelChoice("Ash", "25-1-3_CI_model_female_Ash.glb"),
             new AvatarModelChoice("Cara", "25-1-3_CI_model_female_Cara.glb"),
             new AvatarModelChoice("Greg", "25-1-3_CI_model_male_Greg.glb"),
@@ -431,6 +431,8 @@ namespace Companion.Avatar
             for (int i = _rows.childCount - 1; i >= 0; i--) Destroy(_rows.GetChild(i).gameObject);
             _lines.Clear();
 
+            var room = FindAnyObjectByType<TapeRoom>();
+            if (room) AddTourRows(room);
             AddAvatarRow();
             AddAccountRow();
             AddPersonalityRow();
@@ -625,6 +627,25 @@ namespace Companion.Avatar
             CompanionPersonalityPreference.Cycle(step);
             SetNotice("Personality set to " + CompanionPersonalityPreference.Label + ".");
             Refresh();
+        }
+
+        private void AddTourRows(TapeRoom room)
+        {
+            var sound = AddLine("RoomSound", "Night Shift", "Machine room ambience", false);
+            AddButton(sound, room.RoomSound ? "Mute" : "Listen", WorldButtonsFrom, 1f, () =>
+            {
+                room.SetAmbience(!room.RoomSound);
+                Refresh();
+            });
+            void Offer(string id, string label, string caption, int clip)
+            {
+                var line = AddLine(id, label, caption, false);
+                AddButton(line, "Play", WorldButtonsFrom, 1f, () =>
+                    SetNotice(room.PlayTour(clip) ? "June · recorded tour" : "Wait for the current turn to finish."));
+            }
+            Offer("TourStart", "Meet June", "Welcome to Bay Seven. I’m June, your guide on the night shift.", 0);
+            Offer("TourTape", "Tape drives", "Those reels hold magnetic tape. To reach the last record, we have to wind past every record before it.", 1);
+            Offer("TourScreen", "Green screen", "See that green trace? An electron beam draws it on phosphor, which keeps glowing for a moment after the beam moves on.", 2);
         }
 
         private void AddVoiceRow()

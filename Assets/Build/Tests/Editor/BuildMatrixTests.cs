@@ -1069,6 +1069,32 @@ namespace Companion.Build.Tests
 {
     public class ProductPermissionTests
     {
+        [TestCase("android.permission.RECORD_AUDIO")]
+        [TestCase("android.permission.WRITE_SETTINGS")]
+        [TestCase("com.pvr.tobactivate.permission.AUTH_CHECK")]
+        public void CompassPicoStore_RejectsUnusedSdkPermissions(string permission)
+        {
+            var profile = BuildMatrix.Create(CompanionProduct.Compass, CompanionDevice.Pico4Pro, XrRoute.PicoIntegration);
+            const string baseline = "package: name='com.companionintelligence.compass.unity'\nminSdkVersion:'29'\n" +
+                "meta-data: name='pxr.sdk.version_code' value='5150'\nuses-permission: name='android.permission.INTERNET'\n" +
+                "uses-permission: name='android.permission.ACCESS_FINE_LOCATION'\nuses-permission: name='android.permission.ACCESS_COARSE_LOCATION'\n";
+            var expected = ManifestExpectations.For(profile);
+            Assert.IsEmpty(expected.Check(ApkManifest.ParseBadging(baseline)));
+            var problems = expected.Check(ApkManifest.ParseBadging(baseline + "uses-permission: name='" + permission + "'"));
+            StringAssert.Contains(permission, problems.Single());
+        }
+
+        [Test]
+        public void CompassPicoStore_StripsSettingsAndActivationOnlyOnTheIntegrationRoute()
+        {
+            CollectionAssert.AreEquivalent(new[] { "android.permission.RECORD_AUDIO", "android.permission.WRITE_SETTINGS",
+                "com.pvr.tobactivate.permission.AUTH_CHECK" }, ProductPermissionPatcher.Removed(CompanionProduct.Compass, XrRoute.PicoIntegration));
+            foreach (var route in new[] { XrRoute.KhronosOpenXR, XrRoute.MetaOpenXR, XrRoute.AndroidXR, XrRoute.ARCore })
+                CollectionAssert.AreEqual(new[] { "android.permission.RECORD_AUDIO" }, ProductPermissionPatcher.Removed(CompanionProduct.Compass, route));
+            CollectionAssert.AreEqual(new[] { "android.permission.RECORD_AUDIO" }, ProductPermissionPatcher.Removed(CompanionProduct.Scan, XrRoute.PicoIntegration));
+            Assert.IsEmpty(ProductPermissionPatcher.Removed(CompanionProduct.Avatar, XrRoute.PicoIntegration));
+        }
+
         [Test]
         public void ScanAndCompass_RemoveRecordAudio_TheAvatarKeepsIt()
         {

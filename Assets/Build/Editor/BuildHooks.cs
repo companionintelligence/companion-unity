@@ -283,14 +283,21 @@ namespace Companion.Build
 
         public int callbackOrder => 1100;
 
-        public static string[] Removed(CompanionProduct product) =>
-            product == CompanionProduct.Avatar ? new string[0] : new[] { "android.permission.RECORD_AUDIO" };
+        public static string[] Removed(CompanionProduct product, XrRoute route = XrRoute.None)
+        {
+            if (product == CompanionProduct.Avatar) return new string[0];
+            // PXR adds WRITE_SETTINGS and its enterprise activation library adds AUTH_CHECK.
+            // Compass uses neither system settings writes nor enterprise device activation.
+            if (product == CompanionProduct.Compass && route == XrRoute.PicoIntegration)
+                return new[] { ManifestExpectations.RecordAudio, "android.permission.WRITE_SETTINGS", "com.pvr.tobactivate.permission.AUTH_CHECK" };
+            return new[] { ManifestExpectations.RecordAudio };
+        }
 
         public void OnPostGenerateGradleAndroidProject(string path)
         {
             var profile = BuildContext.Current;
             if (profile == null) return;
-            var remove = Removed(profile.Product);
+            var remove = Removed(profile.Product, profile.Route);
             if (remove.Length == 0) return;
             var root = Directory.GetParent(path)?.FullName ?? path;
             var launcher = Path.Combine(root, "launcher", "src", "main", "AndroidManifest.xml");

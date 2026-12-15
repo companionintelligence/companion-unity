@@ -112,6 +112,10 @@ SpatialAudio module, whose editor calls an API removed in Unity 6.6. It uses the
 classic Activity. The Compass version code is at least 3. The [PICO package rules](https://developer.picoxr.com/document/distribute/app-publish-first-version/)
 require SDK metadata for immersive OpenXR builds. The PICO Integration check reads the built APK for
 `pvr.sdk.version` or `pxr.sdk.version_code` and a minimum API level no higher than 29.
+Compass retains the PXR launcher intent and strips audio recording, system settings writes and
+enterprise activation checks from the merged manifest. The builder rejects the APK if any remain.
+Use a fresh generated Gradle project when switching from a cached GameActivity build to the classic
+Activity. Unity may otherwise retain the previous entry point's Java source.
 See `BuildMatrixTests.PicoStore_RequiresAnSdkVersionFromTheIntegrationBuild`.
 
 Check the [SDK licence](https://github.com/Pico-Developer/PICO-Unity-Integration-SDK/blob/e0740bf309b26a0b9adae33c506514569bfe5d38/LICENSE.md)

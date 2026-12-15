@@ -128,7 +128,12 @@ namespace Companion.Build
         public static ManifestExpectations For(BuildProfile profile)
         {
             if (profile?.Product == CompanionProduct.Compass && profile.Route == XrRoute.PicoIntegration)
-                return new ManifestExpectations { MaxMinSdk = 29, RequirePicoSdkVersion = true };
+                return new ManifestExpectations
+                {
+                    MaxMinSdk = 29,
+                    RequirePicoSdkVersion = true,
+                    AbsentPermissions = ProductPermissionPatcher.Removed(profile.Product, profile.Route),
+                };
             if (profile == null || profile.Product != CompanionProduct.Scan) return None;
             switch (profile.Device)
             {

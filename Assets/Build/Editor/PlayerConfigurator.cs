@@ -81,6 +81,18 @@ namespace Companion.Build
                 ? AndroidPreferredInstallLocation.Auto
                 : current;
 
+        // PICO Integration 3.4.0 rejects GameActivity in its Unity 2023.1+ build validator.
+        internal static AndroidApplicationEntry AndroidEntry(BuildProfile profile) =>
+            profile.Traits.IsHeadset && !(profile.Product == CompanionProduct.Compass && profile.Route == XrRoute.PicoIntegration)
+                ? AndroidApplicationEntry.GameActivity
+                : AndroidApplicationEntry.Activity;
+
+        // The previous Compass store candidate used code 2. Keep a higher caller-supplied code.
+        internal static int AndroidVersionCode(BuildProfile profile, int current) =>
+            profile.Product == CompanionProduct.Compass && profile.Route == XrRoute.PicoIntegration
+                ? Math.Max(current, 3)
+                : current;
+
         static void ApplyAndroid(BuildProfile profile)
         {
             var target = NamedBuildTarget.Android;
@@ -88,6 +100,8 @@ namespace Companion.Build
             PlayerSettings.SetScriptingBackend(target, ScriptingImplementation.IL2CPP);
             PlayerSettings.Android.targetArchitectures = AndroidArchitecture.ARM64;
             PlayerSettings.Android.forceInternetPermission = true;
+            PlayerSettings.Android.applicationEntry = AndroidEntry(profile);
+            PlayerSettings.Android.bundleVersionCode = AndroidVersionCode(profile, PlayerSettings.Android.bundleVersionCode);
             PlayerSettings.Android.preferredInstallLocation = InstallLocation(profile, PlayerSettings.Android.preferredInstallLocation);
             PlayerSettings.SetUseDefaultGraphicsAPIs(BuildTarget.Android, false);
 
@@ -127,7 +141,6 @@ namespace Companion.Build
             if (traits.IsHeadset)
             {
                 PlayerSettings.SetGraphicsAPIs(BuildTarget.Android, new[] { GraphicsDeviceType.Vulkan });
-                PlayerSettings.Android.applicationEntry = AndroidApplicationEntry.GameActivity;
                 PlayerSettings.stereoRenderingPath = StereoRenderingPath.Instancing;
                 PlayerSettings.defaultInterfaceOrientation = UIOrientation.LandscapeLeft;
             }
@@ -135,7 +148,6 @@ namespace Companion.Build
             {
                 // ARCore's camera background is best trodden on OpenGL ES 3 with the classic activity.
                 PlayerSettings.SetGraphicsAPIs(BuildTarget.Android, new[] { GraphicsDeviceType.OpenGLES3 });
-                PlayerSettings.Android.applicationEntry = AndroidApplicationEntry.Activity;
                 AllowAllOrientations();
             }
         }

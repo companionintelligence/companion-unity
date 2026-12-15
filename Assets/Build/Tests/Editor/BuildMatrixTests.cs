@@ -11,6 +11,47 @@ namespace Companion.Build.Tests
 {
     public class BuildMatrixTests
     {
+        [TestCase("", false)]
+        [TestCase("meta-data: name='pvr.app.id' value='777'", false)]
+        [TestCase("meta-data: name='pvr.sdk.version' value=''", false)]
+        [TestCase("meta-data: name='pxr.sdk.version_code' value='0'", false)]
+        [TestCase("meta-data: name='pvr.sdk.version' value='XR Platform_3.4.0'", true)]
+        [TestCase("meta-data: name='pxr.sdk.version_code' value='5150'", true)]
+        public void PicoStore_RequiresAnSdkVersionFromTheIntegrationBuild(string sdkLine, bool valid)
+        {
+            var app = BuildMatrix.Create(CompanionProduct.Compass, CompanionDevice.Pico4Pro, XrRoute.PicoIntegration);
+            var generic = BuildMatrix.Create(CompanionProduct.Compass, CompanionDevice.Pico4Pro, XrRoute.KhronosOpenXR);
+            var manifest = ApkManifest.ParseBadging("package: name='" + app.ApplicationId + "'\nminSdkVersion:'29'\n" +
+                                                  "meta-data: name='pvr.app.type' value='vr'\n" + sdkLine);
+            Assert.AreEqual(valid, ManifestExpectations.For(app).Check(manifest).Count == 0);
+            Assert.IsEmpty(ManifestExpectations.For(generic).Check(manifest));
+        }
+
+        [Test]
+        public void PicoIntegration_UsesClassicActivityAndAdvancesOnlyTheCompassStoreCode()
+        {
+            foreach (var product in new[] { CompanionProduct.Compass, CompanionProduct.Scan, CompanionProduct.Avatar })
+            {
+                var pico = BuildMatrix.Create(product, CompanionDevice.Pico4Pro, XrRoute.PicoIntegration);
+                Assert.AreEqual(product == CompanionProduct.Compass ? AndroidApplicationEntry.Activity : AndroidApplicationEntry.GameActivity,
+                    PlayerConfigurator.AndroidEntry(pico));
+                Assert.AreEqual(product == CompanionProduct.Compass ? 3 : 2, PlayerConfigurator.AndroidVersionCode(pico, 2));
+                Assert.AreEqual(12, PlayerConfigurator.AndroidVersionCode(pico, 12));
+            }
+        }
+
+        [TestCase(CompanionDevice.Pico4Pro, AndroidApplicationEntry.GameActivity)]
+        [TestCase(CompanionDevice.Quest3, AndroidApplicationEntry.GameActivity)]
+        [TestCase(CompanionDevice.XrealAura, AndroidApplicationEntry.GameActivity)]
+        [TestCase(CompanionDevice.SteamFrame, AndroidApplicationEntry.GameActivity)]
+        [TestCase(CompanionDevice.AndroidPhone, AndroidApplicationEntry.Activity)]
+        public void OtherCompassAndroidProfiles_PreserveEntryAndVersion(CompanionDevice device, AndroidApplicationEntry expected)
+        {
+            var profile = BuildMatrix.Create(CompanionProduct.Compass, device, XrRoute.KhronosOpenXR);
+            Assert.AreEqual(expected, PlayerConfigurator.AndroidEntry(profile));
+            Assert.AreEqual(2, PlayerConfigurator.AndroidVersionCode(profile, 2));
+        }
+
         [TestCase(CompanionProduct.Compass, CompanionDevice.Quest3, AndroidPreferredInstallLocation.Auto)]
         [TestCase(CompanionProduct.Compass, CompanionDevice.Pico4Pro, AndroidPreferredInstallLocation.PreferExternal)]
         [TestCase(CompanionProduct.Compass, CompanionDevice.SteamFrame, AndroidPreferredInstallLocation.PreferExternal)]

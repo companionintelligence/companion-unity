@@ -16,6 +16,7 @@ namespace Companion.Build
         public int? MinSdk { get; private set; }
         public int? TargetSdk { get; private set; }
         public string LaunchableActivity { get; private set; }
+        public bool HasPicoSdkVersion { get; private set; }
         public List<string> Permissions { get; } = new List<string>();
         /// <summary>Features the APK requires (<c>uses-feature</c>, required true).</summary>
         public List<string> RequiredFeatures { get; } = new List<string>();
@@ -40,6 +41,14 @@ namespace Companion.Build
                     manifest.MinSdk = Number(line);
                 else if (line.StartsWith("targetSdkVersion:", StringComparison.Ordinal)) manifest.TargetSdk = Number(line);
                 else if (line.StartsWith("launchable-activity:", StringComparison.Ordinal)) manifest.LaunchableActivity = Quoted(line, "name");
+                else if (line.StartsWith("meta-data:", StringComparison.Ordinal))
+                {
+                    string name = Quoted(line, "name");
+                    string value = Quoted(line, "value");
+                    if ((name == "pvr.sdk.version" && !string.IsNullOrWhiteSpace(value)) ||
+                        (name == "pxr.sdk.version_code" && int.TryParse(value, out int code) && code > 0))
+                        manifest.HasPicoSdkVersion = true;
+                }
                 else if (line.StartsWith("uses-permission:", StringComparison.Ordinal)) AddOnce(manifest.Permissions, Quoted(line, "name"));
                 else if (line.StartsWith("uses-feature-not-required:", StringComparison.Ordinal)) AddOnce(manifest.OptionalFeatures, Quoted(line, "name"));
                 else if (line.StartsWith("uses-feature:", StringComparison.Ordinal)) AddOnce(manifest.RequiredFeatures, Quoted(line, "name"));
@@ -80,8 +89,7 @@ namespace Companion.Build
 
     /// <summary>
     /// What one build's manifest must declare and must not, so a build whose manifest would stop its own features on the
-    /// device fails at build time, not at the first run. Scan on the XREAL Aura and on Android phones have them. Other
-    /// profiles have none yet, and their builds are not checked.
+    /// device fails at build time. These checks cover Scan on the Aura and Android phones, and Compass with PICO Integration.
     /// </summary>
     public sealed class ManifestExpectations
     {
@@ -110,14 +118,17 @@ namespace Companion.Build
         public string[] NotRequiredFeatures { get; private set; } = new string[0];
         /// <summary>The highest minSdk at which the APK still installs on the device, or null for no limit.</summary>
         public int? MaxMinSdk { get; private set; }
+        public bool RequirePicoSdkVersion { get; private set; }
 
         public bool IsEmpty => Permissions.Length == 0 && AbsentPermissions.Length == 0 && RequiredFeatures.Length == 0 &&
-                               NotRequiredFeatures.Length == 0 && MaxMinSdk == null;
+                               NotRequiredFeatures.Length == 0 && MaxMinSdk == null && !RequirePicoSdkVersion;
 
         public static ManifestExpectations None => new ManifestExpectations();
 
         public static ManifestExpectations For(BuildProfile profile)
         {
+            if (profile?.Product == CompanionProduct.Compass && profile.Route == XrRoute.PicoIntegration)
+                return new ManifestExpectations { MaxMinSdk = 29, RequirePicoSdkVersion = true };
             if (profile == null || profile.Product != CompanionProduct.Scan) return None;
             switch (profile.Device)
             {
@@ -179,6 +190,8 @@ namespace Companion.Build
                 problems.Add("feature " + f + " is required, but the device lacks it or the app copes without it");
             if (MaxMinSdk.HasValue && (!manifest.MinSdk.HasValue || manifest.MinSdk.Value > MaxMinSdk.Value))
                 problems.Add("minSdk " + (manifest.MinSdk?.ToString() ?? "unknown") + " is above " + MaxMinSdk.Value);
+            if (RequirePicoSdkVersion && !manifest.HasPicoSdkVersion)
+                problems.Add("PICO Integration did not provide pvr.sdk.version or pxr.sdk.version_code");
             return problems;
         }
     }

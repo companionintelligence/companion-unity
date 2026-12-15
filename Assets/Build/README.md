@@ -35,7 +35,7 @@ through `extraScriptingDefines`.
 | Device | Route | Loader | Notes |
 | --- | --- | --- | --- |
 | quest3 | Meta OpenXR | OpenXR | Meta Quest feature group: session and passthrough only; Touch, Touch Plus, hands. minSdk 32, target 34. |
-| pico4pro | Khronos OpenXR (default) | OpenXR | No PICO code. Unity OpenXR's Khronos loader; the builder adds the immersive-HMD category and `pvr.app.type`. |
+| pico4pro | Khronos OpenXR (default) | OpenXR | Local testing only. The builder adds the immersive-HMD category and `pvr.app.type`. PICO Store also checks the SDK version. |
 | pico4pro | PICO Integration | PXR_Loader | `COMPANION_PICO_ROUTE=integration`: PICO's Integration SDK 3.4.0 is installed for this build only. |
 | aura | Android XR | OpenXR | Android XR feature group: support and session; hand interaction, XR Hands joints, Meta hand aim; the project's see-through feature. Resizeable activity, Run Without Focus. minSdk 30. |
 | steamframe | Khronos OpenXR (default) | OpenXR | Lepton Android APK with Touch fallback. Compass adds the Steam Frame Controller profile and Lepton Validation. API 29 minimum, automatic target, IL2CPP, ARM64, Vulkan. |
@@ -103,6 +103,20 @@ the poses stay on the device (`LocalSessionRecorder`). Valve's docs name no came
 consent words that say the headset gives apps no camera frames, and the display kind are [VERIFY] before a device run. Also
 [VERIFY]: hand tracking, the controller profile, and the model string that `BuildIdentity.DetectDevice` would need for a
 build made without the builder.
+
+**Compass for PICO Store**
+
+Run `COMPANION_PICO_ROUTE=integration tools/build.sh compass pico4pro <out-dir>` in a clean checkout.
+This route requires Git. The builder stages PICO Integration 3.4.0 under `.utmp` without its optional
+SpatialAudio module, whose editor calls an API removed in Unity 6.6. It uses the SDK's PXR loader and
+classic Activity. The Compass version code is at least 3. The [PICO package rules](https://developer.picoxr.com/document/distribute/app-publish-first-version/)
+require SDK metadata for immersive OpenXR builds. The PICO Integration check reads the built APK for
+`pvr.sdk.version` or `pxr.sdk.version_code` and a minimum API level no higher than 29.
+See `BuildMatrixTests.PicoStore_RequiresAnSdkVersionFromTheIntegrationBuild`.
+
+Check the [SDK licence](https://github.com/Pico-Developer/PICO-Unity-Integration-SDK/blob/e0740bf309b26a0b9adae33c506514569bfe5d38/LICENSE.md)
+and distribution rights before sharing the APK. Confirm the publisher signature, app ID if present,
+controller input and tracking on a PICO 4 Pro before submitting.
 
 **The manifest check.**
 - Every Android build records the APK's SDK levels and features beside its permissions (`aapt2 dump badging`):

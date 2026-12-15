@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
+using Companion.Core.Devices;
 using UnityEditor.PackageManager;
 using UnityEngine;
 
@@ -66,9 +67,42 @@ namespace Companion.Build
             }
             foreach (var package in profile.Packages)
             {
-                if (!InManifest(manifest, package.Name)) manifest = AddDependency(manifest, package.Name, package.Source);
+                if (InManifest(manifest, package.Name)) continue;
+                string source = profile.Product == CompanionProduct.Compass && package.Name == BuildMatrix.PicoIntegrationSdk.Name
+                    ? PreparePicoSdk()
+                    : package.Source;
+                manifest = AddDependency(manifest, package.Name, source);
             }
             File.WriteAllText(ManifestPath, manifest);
+        }
+
+        // The optional SpatialAudio editor in PICO 3.4 calls GetInstanceID(), removed in Unity 6.6.
+        // Check out the pinned SDK without that module. The PXR runtime and manifest processor are unchanged.
+        static string PreparePicoSdk()
+        {
+            string[] pin = BuildMatrix.PicoIntegrationSdk.Source.Split('#');
+            // Unity refuses file: dependencies under Library. Keep this versioned checkout in ignored build scratch.
+            string path = Path.Combine(".utmp", "pico-" + pin[1]);
+            Directory.CreateDirectory(path);
+            void Git(string args)
+            {
+                var start = new System.Diagnostics.ProcessStartInfo("git", args)
+                {
+                    WorkingDirectory = Path.GetFullPath(path),
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                };
+                start.EnvironmentVariables["GIT_TERMINAL_PROMPT"] = "0";
+                using (var git = System.Diagnostics.Process.Start(start))
+                {
+                    git.WaitForExit();
+                    if (git.ExitCode != 0) throw new InvalidOperationException("Could not stage the PICO Integration SDK: git " + args);
+                }
+            }
+            Git("init -q");
+            Git("fetch --depth 1 " + pin[0] + " " + pin[1]);
+            Git("checkout " + pin[1] + " -- . :(exclude)SpatialAudio :(exclude)SpatialAudio.meta");
+            return "file:../" + path.Replace('\\', '/');
         }
 
         /// <summary>Puts the committed manifest and lock file back, if a vendor build changed them.</summary>

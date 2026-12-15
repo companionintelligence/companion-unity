@@ -25,6 +25,26 @@ namespace Companion.Build
     {
         const string GeneralSettingsPath = "Assets/XR/XRGeneralSettingsPerBuildTarget.asset";
         const string LoadersFolder = "Assets/XR/Loaders";
+        internal const string PicoSettingsKey = "Unity.XR.PXR.Settings";
+
+        // AssignLoader creates the vendor asset, but batch mode can leave it unregistered.
+        // PXR's build processor reads the config object before it adds the runtime settings.
+        internal static bool RegisterPicoSettings()
+        {
+            if (EditorBuildSettings.TryGetConfigObject(PicoSettingsKey, out ScriptableObject current) && current != null)
+                return false;
+            const string path = "Assets/XR/Settings/PXR_Settings.asset";
+            var settings = AssetDatabase.LoadAssetAtPath<ScriptableObject>(path);
+            if (settings == null)
+            {
+                var type = TypeCache.GetTypesDerivedFrom<ScriptableObject>()
+                    .Single(t => t.FullName == "Unity.XR.PXR.PXR_Settings");
+                settings = ScriptableObject.CreateInstance(type);
+                AssetDatabase.CreateAsset(settings, path);
+            }
+            EditorBuildSettings.AddConfigObject(PicoSettingsKey, settings, true);
+            return true;
+        }
 
         public static XRGeneralSettingsPerBuildTarget EnsureGeneralSettings()
         {

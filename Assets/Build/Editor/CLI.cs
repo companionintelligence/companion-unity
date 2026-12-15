@@ -142,6 +142,7 @@ namespace Companion.Build
             // this run: put back afterwards.
             var buildNumberBefore = new VariableSnapshot(IosProject.BuildNumberVariable);
             var clock = Stopwatch.StartNew();
+            bool registeredPicoSettings = false;
             try
             {
                 BuildContext.Current = profile;
@@ -153,6 +154,8 @@ namespace Companion.Build
                 ApplyBuildNumberArgument(args, Environment.SetEnvironmentVariable);
                 PlayerConfigurator.Apply(profile, development);
                 record.xrSetup = XrConfigurator.Apply(profile);
+                if (profile.Product == CompanionProduct.Compass && profile.Route == XrRoute.PicoIntegration)
+                    registeredPicoSettings = XrConfigurator.RegisterPicoSettings();
                 record.render = RenderConfigurator.Apply(profile);
                 Debug.Log("[Companion.Build] " + record.render);
                 if (profile.UsesOpenXR)
@@ -193,7 +196,8 @@ namespace Companion.Build
                     record.CheckXrOperator(location, development);
                     record.CheckKeystorePlugin(location);
                     record.permissions = ApkContents.Permissions(location).ToArray();
-                    record.CheckManifest(ApkContents.Manifest(location), ManifestExpectations.For(profile));
+                    var expectations = ManifestExpectations.For(profile);
+                    record.CheckManifest(ApkContents.Manifest(location, expectations.RequirePicoSdkVersion), expectations);
                 }
                 record.CheckPackage(profile, report.summary.result, location, overrides, BuildContext.PostBuildProblems);
                 if (profile.Target == BuildTarget.iOS && report.summary.result == BuildResult.Succeeded && Directory.Exists(location))
@@ -212,6 +216,7 @@ namespace Companion.Build
                 BuildContext.Overrides = new Dictionary<string, string>();
                 BuildContext.PostBuildProblems.Clear();
                 buildNumberBefore.Restore();
+                if (registeredPicoSettings) EditorBuildSettings.RemoveConfigObject(XrConfigurator.PicoSettingsKey);
                 try { snapshot.Restore(); }
                 catch (Exception e) { Debug.LogWarning("[Companion.Build] Restoring the settings failed: " + e.Message); }
                 VendorPackages.RestoreIfChanged();
@@ -631,8 +636,9 @@ namespace Companion.Build
         }
 
         /// <summary>The APK's manifest as <c>aapt2 dump badging</c> gives it; an unread one when aapt2 is not found.</summary>
-        public static ApkManifest Manifest(string apkPath) =>
-            ApkManifest.ParseBadging(RunAapt2("dump badging \"" + apkPath + "\"", "manifest") ?? string.Empty);
+        public static ApkManifest Manifest(string apkPath, bool includeMetadata = false) =>
+            ApkManifest.ParseBadging(RunAapt2("dump badging " + (includeMetadata ? "--include-meta-data " : "") +
+                                             "\"" + apkPath + "\"", "manifest") ?? string.Empty);
 
         static string RunAapt2(string arguments, string what)
         {

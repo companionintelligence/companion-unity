@@ -47,6 +47,9 @@ through `extraScriptingDefines`.
 Since OpenXR 1.19 the old id `com.unity.openxr.feature.input.handtracking` is the OpenXR package's Microsoft Hand
 Interaction profile, so the list got no hand joints, no Meta hand aim and no HAND_TRACKING permission. The Aura's list
 uses the joint subsystem since 2026-11-30. The Khronos (PICO) list still names the old id and needs its own check.
+Compass on Quest sets `android:installLocation="auto"` for Horizon Store validation. Check the signed APK
+with `aapt2 dump xmltree --file AndroidManifest.xml <apk>` and look for `installLocation` with value 0.
+
 Quest development builds also carry the Meta XR Core SDK (for XR Operator), whose own manifest step
 (`OVRGradleGeneration`, callback order 99999) removes the hand-tracking permission and feature, and the overlay
 keyboard, unless the SDK's project config asks for them: a development build installed on 2026-11-26 had no hands for

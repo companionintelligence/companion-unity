@@ -15,6 +15,25 @@ namespace Companion.Apps.Compass.Tests
             "</manifest>\n";
 
         [Test]
+        public void LauncherDisablesBackupWithoutChangingOtherAttributes()
+        {
+            foreach (var input in new[] { Manifest, Manifest.Replace("<application ", "<application android:allowBackup=\"true\" ") })
+            {
+                var once = CompassBuildHooks.DisableBackup(input);
+                StringAssert.Contains("android:allowBackup=\"false\"", once);
+                StringAssert.Contains("android:label=\"x\"", once);
+                StringAssert.Contains("encoding=\"utf-8\"", once);
+                Assert.AreEqual(once, CompassBuildHooks.DisableBackup(once));
+            }
+        }
+
+        [Test]
+        public void MissingLauncherApplicationFailsTheBuild()
+        {
+            Assert.Throws<System.ArgumentException>(() => CompassBuildHooks.DisableBackup("<manifest />"));
+        }
+
+        [Test]
         public void TheManifestGetsLocationPermissionsAndOptionalFeaturesOnce()
         {
             string once = CompassBuildHooks.AddLocationToManifest(Manifest);

@@ -11,6 +11,21 @@ namespace Companion.Build.Tests
 {
     public class BuildMatrixTests
     {
+        [TestCase(CompanionProduct.Compass, CompanionDevice.Quest3, AndroidPreferredInstallLocation.Auto)]
+        [TestCase(CompanionProduct.Compass, CompanionDevice.Pico4Pro, AndroidPreferredInstallLocation.PreferExternal)]
+        [TestCase(CompanionProduct.Compass, CompanionDevice.SteamFrame, AndroidPreferredInstallLocation.PreferExternal)]
+        [TestCase(CompanionProduct.Compass, CompanionDevice.XrealAura, AndroidPreferredInstallLocation.PreferExternal)]
+        [TestCase(CompanionProduct.Compass, CompanionDevice.AndroidPhone, AndroidPreferredInstallLocation.PreferExternal)]
+        [TestCase(CompanionProduct.Avatar, CompanionDevice.Quest3, AndroidPreferredInstallLocation.PreferExternal)]
+        [TestCase(CompanionProduct.Scan, CompanionDevice.Quest3, AndroidPreferredInstallLocation.PreferExternal)]
+        public void OnlyCompassQuest_OverridesPreferredInstallLocation(
+            CompanionProduct product, CompanionDevice device, AndroidPreferredInstallLocation expected)
+        {
+            var profile = BuildMatrix.Get(product, device);
+            Assert.AreEqual(expected, PlayerConfigurator.InstallLocation(profile, AndroidPreferredInstallLocation.PreferExternal));
+            Assert.AreEqual(AndroidPreferredInstallLocation.Auto, PlayerConfigurator.InstallLocation(profile, AndroidPreferredInstallLocation.Auto));
+        }
+
         [Test]
         public void ThereAreTwentyOneProfiles_OnePerProductAndDevice()
         {

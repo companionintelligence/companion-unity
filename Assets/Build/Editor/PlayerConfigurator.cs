@@ -75,6 +75,12 @@ namespace Companion.Build
             }
         }
 
+        // Horizon rejects both the project's preferExternal default and an omitted installLocation.
+        internal static AndroidPreferredInstallLocation InstallLocation(BuildProfile profile, AndroidPreferredInstallLocation current) =>
+            profile.Product == CompanionProduct.Compass && profile.Device == CompanionDevice.Quest3
+                ? AndroidPreferredInstallLocation.Auto
+                : current;
+
         static void ApplyAndroid(BuildProfile profile)
         {
             var target = NamedBuildTarget.Android;
@@ -82,6 +88,7 @@ namespace Companion.Build
             PlayerSettings.SetScriptingBackend(target, ScriptingImplementation.IL2CPP);
             PlayerSettings.Android.targetArchitectures = AndroidArchitecture.ARM64;
             PlayerSettings.Android.forceInternetPermission = true;
+            PlayerSettings.Android.preferredInstallLocation = InstallLocation(profile, PlayerSettings.Android.preferredInstallLocation);
             PlayerSettings.SetUseDefaultGraphicsAPIs(BuildTarget.Android, false);
 
             switch (profile.Device)

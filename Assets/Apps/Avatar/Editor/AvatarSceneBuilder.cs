@@ -188,19 +188,25 @@ namespace Companion.Avatar.EditorTools
 
             var llm = LoadOrCreate<LlmConfig>(tour ? folder + "JuneLlm.asset" : LlmPath);
             llm.settings.endpoint = string.Empty;
-            llm.settings.defaultModel = tour ? "gemma3:4b" : "llava:7b";
+            llm.settings.priorTurns = tour ? 3 : 0;
+            llm.settings.defaultModel = tour ? "qwen4:35b-a3b" : "llava:7b";
             if (tour) llm.settings.systemPrompt = "You are June, an AI guide on the night shift in Bay 07, a fictional 1976 computer room. Give warm, accurate answers in one or two short sentences. The room contains six twin-reel tape drives, two green monitors and amber status lamps. Never claim to operate real hardware.";
             EditorUtility.SetDirty(llm);
 
             var voice = LoadOrCreate<VoiceConfig>(tour ? folder + "JuneVoice.asset" : VoicePath);
             voice.settings.selfHostedBaseUrl = string.Empty;
-            if (tour) voice.settings.ttsVoice = "bf_emma";
+            if (tour)
+            {
+                voice.settings.ttsVoice = "bf_emma";
+                voice.settings.ttsPath = "/api/tts/timed";
+            }
             EditorUtility.SetDirty(voice);
 
             var ai = LoadOrCreate<AiConfig>(tour ? folder + "JuneAI.asset" : AiPath);
             ai.llm = llm;
             ai.voice = voice;
             ai.llmModelChoices.Clear();
+            if (tour) ai.llmModelChoices.Add("qwen4:35b-a3b");
             ai.llmModelChoices.Add("llava:7b");
             ai.llmModelChoices.Add("gemma3:4b");
             EditorUtility.SetDirty(ai);

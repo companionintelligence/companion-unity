@@ -62,6 +62,8 @@ namespace Companion.AI
         private readonly ISpeaker _speaker;
         private readonly ISceneContext _scene;
         private readonly ReplyGate _gate;
+        private readonly System.Collections.Generic.List<AiReply> _history = new System.Collections.Generic.List<AiReply>();
+        private string _scope;
         private bool _disposed;
 
         /// <param name="checker">The reply check; null withholds every reply.</param>
@@ -101,7 +103,17 @@ namespace Companion.AI
 
             string q = question.Trim();
             string prompt = PromptBuilder.Build(q, _scene?.BuildContext());
-            bool sent = _llm.Ask(prompt, imagesBase64, reply => HandleReply(q, reply));
+            var chat = _llm as IChatLanguageModel;
+            bool useChat = chat != null && chat.PriorTurns > 0 && (imagesBase64 == null || imagesBase64.Length == 0);
+            string scope = useChat ? chat.SessionScope : null;
+            if (scope == null || scope != _scope) _history.Clear();
+            _scope = scope;
+            int limit = useChat ? Math.Min(4, chat.PriorTurns) : 0;
+            _history.RemoveAll(turn => turn.Hidden);
+            while (_history.Count > limit) _history.RemoveAt(0);
+            bool sent = useChat
+                ? chat.AskChat(prompt, _history, reply => HandleReply(q, reply, scope))
+                : _llm.Ask(prompt, imagesBase64, reply => HandleReply(q, reply, null));
             StateChanged?.Invoke();
             return sent;
         }
@@ -114,7 +126,7 @@ namespace Companion.AI
             if (checking && !_gate.IsChecking) StateChanged?.Invoke();
         }
 
-        private void HandleReply(string question, LlmReply reply)
+        private void HandleReply(string question, LlmReply reply, string scope)
         {
             if (_disposed) return;
             if (reply == null || !reply.IsSuccess)
@@ -135,18 +147,25 @@ namespace Companion.AI
 
             string model = _llm.ModelName;
             string text = reply.Text;
-            _gate.Submit(question, text, result => Deliver(question, text, model, result));
+            _gate.Submit(question, text, result => Deliver(question, text, model, result, scope));
             StateChanged?.Invoke();
         }
 
-        private void Deliver(string question, string reply, string model, ReplyCheckResult result)
+        private void Deliver(string question, string reply, string model, ReplyCheckResult result, string scope)
         {
             if (_disposed) return;
             ReplySafety.Record(result);
             switch (result.Verdict)
             {
                 case ReplyVerdict.Safe:
-                    AiReplies.Record(new AiReply(question, reply, model));
+                    var turn = new AiReply(question, reply, model);
+                    AiReplies.Record(turn);
+                    if (scope != null && scope == _scope && _llm is IChatLanguageModel chat &&
+                        chat.SessionScope == scope && chat.PriorTurns > 0 && question.Length + reply.Length <= 1024)
+                    {
+                        while (_history.Count >= Math.Min(4, chat.PriorTurns)) _history.RemoveAt(0);
+                        _history.Add(turn);
+                    }
                     _speaker?.Speak(reply);
                     break;
 
@@ -170,6 +189,7 @@ namespace Companion.AI
         {
             if (_disposed) return;
             _disposed = true;
+            _history.Clear();
             AiReplies.HideRequested -= StopSpeakingHiddenReply;
         }
     }

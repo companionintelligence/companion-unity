@@ -221,6 +221,63 @@ namespace Companion.AI.Tests
         }
 
         [Test]
+        public void TimedSpeech_UsesHubContractAndSamplesTheAudioClock()
+        {
+            _speech.ttsPath = "/api/tts/timed";
+            _speech.ttsVoice = "bf_emma";
+            _speech.selfHostedRequiresToken = true;
+            _sandbox.Store.SetString("Companion.AI.SpeechToken", "hub-token");
+            SynthesisResult result = null;
+            _client.Synthesize("A cup.", r => result = r);
+            var call = _transport.Calls.Single();
+            Assert.AreEqual(Server + "/api/tts/timed", call.Request.Url);
+            Assert.AreEqual("Bearer hub-token", call.Request.Header("Authorization"));
+            var body = JsonNode.Parse(call.Request.BodyText());
+            Assert.AreEqual("A cup.", body["text"].AsString);
+            Assert.AreEqual("bf_emma", body["voice"].AsString);
+            Assert.AreEqual("wav", body["format"].AsString);
+
+            var wav = Wav();
+            _transport.Respond(call, 200, "{\"audio\":\"" + Convert.ToBase64String(wav) +
+                "\",\"contentType\":\"audio/wav\",\"timings\":{\"visemes\":[\"sil\",\"PP\",\"KK\",\"sil\"]," +
+                "\"vtimes\":[0,20,40,80],\"vdurations\":[20,20,40,20]}}");
+            Assert.IsTrue(result.IsSuccess);
+            CollectionAssert.AreEqual(wav, result.Audio);
+            Assert.AreEqual(4, result.Timings.Count);
+            var weights = new float[Visemes.Oculus.Count];
+            result.Timings.Sample(400.0 / 16000, weights);
+            Assert.AreEqual(1f, weights[1]);
+            result.Timings.Sample(1120.0 / 16000, weights);
+            Assert.AreEqual(1f, weights[5]);
+            Assert.AreEqual(0f, weights[1]);
+            result.Timings.Sample(1600.0 / 16000, weights);
+            Assert.IsTrue(weights.All(w => w == 0f));
+        }
+
+        [TestCase("{}")]
+        [TestCase("{\"visemes\":[\"PP\"],\"vtimes\":[],\"vdurations\":[20]}")]
+        [TestCase("{\"visemes\":[\"xx\"],\"vtimes\":[0],\"vdurations\":[20]}")]
+        [TestCase("{\"visemes\":[\"PP\"],\"vtimes\":[0],\"vdurations\":[-1]}")]
+        [TestCase("{\"visemes\":[\"PP\",\"I\"],\"vtimes\":[10,0],\"vdurations\":[10,20]}")]
+        public void InvalidTimings_KeepTheWavForAcousticFallback(string timings)
+        {
+            var wav = Wav();
+            var result = SynthesisResult.FromTimedJson("{\"audio\":\"" + Convert.ToBase64String(wav) +
+                "\",\"timings\":" + timings + "}");
+            Assert.IsTrue(result.IsSuccess);
+            CollectionAssert.AreEqual(wav, result.Audio);
+            Assert.IsNull(result.Timings);
+        }
+
+        [TestCase("invalid")]
+        [TestCase("{\"audio\":\"!\"}")]
+        [TestCase("{}")]
+        public void InvalidTimedAudio_FailsWithoutPlaying(string response)
+        {
+            Assert.IsFalse(SynthesisResult.FromTimedJson(response).IsSuccess);
+        }
+
+        [Test]
         public void Mp3_IsStillAvailable()
         {
             _speech.ttsFormat = "MP3";

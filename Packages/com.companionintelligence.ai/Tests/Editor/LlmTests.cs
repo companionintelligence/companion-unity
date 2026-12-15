@@ -197,6 +197,65 @@ namespace Companion.AI.Tests
         [TearDown] public void TearDown() => _sandbox.Dispose();
 
         [Test]
+        public void Chat_KeepsOnlyTheBoundedCheckedTurnsAsRoleMessages()
+        {
+            _llm.priorTurns = 1;
+            var speaker = new FakeSpeaker();
+            var checker = new FakeChecker();
+            using (var conversation = new Conversation(_client, checker, speaker, () => 0))
+            {
+                Assert.IsTrue(conversation.Ask("First"));
+                var first = _transport.Calls.Single();
+                Assert.AreEqual(Server + "/api/chat", first.Request.Url);
+                var body = JsonNode.Parse(first.Request.BodyText());
+                Assert.AreEqual(2, body["messages"].Count);
+                Assert.AreEqual("system", body["messages"][0]["role"].AsString);
+                StringAssert.Contains(SafetyPrompt.Text, body["messages"][0]["content"].AsString);
+                _transport.Respond(first, 200, "{\"message\":{\"content\":\"One\"}}");
+                CollectionAssert.AreEqual(new[] { "One" }, speaker.Lines);
+                Assert.IsTrue(conversation.Ask("Second"));
+                var second = _transport.Calls.Last();
+                var messages = JsonNode.Parse(second.Request.BodyText())["messages"];
+                Assert.AreEqual(4, messages.Count);
+                Assert.AreEqual("user", messages[1]["role"].AsString);
+                Assert.AreEqual("First", messages[1]["content"].AsString);
+                Assert.AreEqual("assistant", messages[2]["role"].AsString);
+                Assert.AreEqual("One", messages[2]["content"].AsString);
+                Assert.AreEqual("Second", messages[3]["content"].AsString);
+                _transport.Respond(second, 200, "{\"message\":{\"content\":\"Two\"}}");
+
+                Assert.IsTrue(conversation.Ask("Third"));
+                var third = _transport.Calls.Last();
+                messages = JsonNode.Parse(third.Request.BodyText())["messages"];
+                Assert.AreEqual(4, messages.Count);
+                Assert.AreEqual("Second", messages[1]["content"].AsString);
+                AiReplies.Hide(AiReplies.Last);
+                checker.Answer = ReplyCheckResult.Blocked("violence");
+                _transport.Respond(third, 200, "{\"message\":{\"content\":\"Withheld answer\"}}");
+                Assert.IsTrue(conversation.Ask("Fourth"));
+                Assert.AreEqual(2, JsonNode.Parse(_transport.Calls.Last().Request.BodyText())["messages"].Count);
+            }
+        }
+
+        [TestCase("endpoint")]
+        [TestCase("model")]
+        public void Chat_ResetsWhenTheDestinationChanges(string change)
+        {
+            _llm.priorTurns = 3;
+            using (var conversation = new Conversation(_client, new FakeChecker(), new FakeSpeaker(), () => 0))
+            {
+                Assert.IsTrue(conversation.Ask("Original question"));
+                _transport.Respond(_transport.Calls.Single(), 200, "{\"message\":{\"content\":\"Original answer\"}}");
+                if (change == "model") _llm.defaultModel = "another-model";
+                else _llm.endpoint = "https://another.example.lan";
+                Assert.IsTrue(conversation.Ask("New question"));
+                var messages = JsonNode.Parse(_transport.Calls.Last().Request.BodyText())["messages"];
+                Assert.AreEqual(2, messages.Count);
+                Assert.AreEqual("New question", messages[1]["content"].AsString);
+            }
+        }
+
+        [Test]
         public void TheGenerateBody_AsksForTheContextWindow_AndKeepsTheOtherOptions()
         {
             var options = JsonNode.Parse(OllamaProtocol.BuildGenerateJson(_llm, "hi", null))["options"];

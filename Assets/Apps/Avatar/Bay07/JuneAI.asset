@@ -16,6 +16,7 @@ MonoBehaviour:
   voice: {fileID: 11400000, guid: 19d222b77940b4f2eb0d58511379bdf4, type: 2}
   devCleartextHosts: []
   llmModelChoices:
+  - qwen4:35b-a3b
   - llava:7b
   - gemma3:4b
   openSettingsWhenUnconfigured: 1

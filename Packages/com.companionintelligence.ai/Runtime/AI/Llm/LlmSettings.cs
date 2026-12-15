@@ -86,6 +86,9 @@ namespace Companion.AI
         /// </summary>
         public int contextLength = DefaultContextLength;
 
+        /// <summary>Opt in to text chat with the last 1–4 approved exchanges, in memory for this conversation only.</summary>
+        public int priorTurns;
+
         /// <summary>Tokens of context for the reply check (risk name, question and reply only). Clamped to 512..131072.</summary>
         public int safetyContextLength = DefaultContextLength;
 

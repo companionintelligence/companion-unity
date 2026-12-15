@@ -22,7 +22,12 @@ namespace Companion.AI
     /// <summary>The spoken reply: audio bytes in the requested format, or why there are none.</summary>
     public sealed class SynthesisResult
     {
-        private SynthesisResult(byte[] audio, string format, string error) { Audio = audio; Format = format; Error = error; }
+        private SynthesisResult(byte[] audio, string format, string error, TimedVisemes timings = null)
+        {
+            Audio = audio; Format = format; Error = error; Timings = timings;
+        }
+
+        public TimedVisemes Timings { get; }
 
         public byte[] Audio { get; }
 
@@ -33,6 +38,19 @@ namespace Companion.AI
         public bool IsSuccess => Error == null;
 
         public static SynthesisResult Ok(byte[] audio, string format) => new SynthesisResult(audio, format, null);
+        public static SynthesisResult FromTimedJson(string json)
+        {
+            var root = JsonNode.TryParse(json, out _);
+            string encoded = root?["audio"]?.AsString;
+            if (string.IsNullOrWhiteSpace(encoded)) return Failed("timed speech has no audio");
+            try
+            {
+                var bytes = Convert.FromBase64String(encoded);
+                return new SynthesisResult(bytes, "wav", null, TimedVisemes.Read(root["timings"]));
+            }
+            catch (FormatException) { return Failed("invalid timed speech audio"); }
+        }
+
         public static SynthesisResult Failed(string error) => new SynthesisResult(null, null, string.IsNullOrWhiteSpace(error) ? "no audio" : error.Trim());
     }
 
@@ -110,12 +128,19 @@ namespace Companion.AI
             }
 
             string format = _settings.WantsWav ? "wav" : "mp3";
-            var call = AiHttp.PostJson(url, BuildSpeechJson(_settings, text), _settings.requestTimeoutSeconds)
+            bool timed = _settings.EffectiveProvider == SpeechProvider.SelfHosted && _settings.ttsPath == "/api/tts/timed";
+            string body = timed ? new JsonWriter().BeginObject()
+                .Property("text", text)
+                .Property("voice", _settings.EffectiveTtsVoice)
+                .Property("format", "wav")
+                .EndObject().ToString() : BuildSpeechJson(_settings, text);
+            var call = AiHttp.PostJson(url, body, _settings.requestTimeoutSeconds)
                 .WithBearer(_settings.ResolveApiKey());
             AiHttp.Send(_transport, call, cancellation, reply =>
             {
                 if (cancellation.IsCancellationRequested) Deliver(done, SynthesisResult.Failed("cancelled"));
                 else if (!reply.IsSuccess) Deliver(done, SynthesisResult.Failed("text-to-speech failed (" + AiHttp.Describe(reply) + ")"));
+                else if (timed) Deliver(done, SynthesisResult.FromTimedJson(AiHttp.TextOf(reply)));
                 else if (reply.Body == null || reply.Body.Length == 0) Deliver(done, SynthesisResult.Failed("the speech server sent no audio"));
                 else Deliver(done, SynthesisResult.Ok(reply.Body, format));
             });

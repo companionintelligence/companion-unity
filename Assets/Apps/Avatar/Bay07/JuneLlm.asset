@@ -17,7 +17,7 @@ MonoBehaviour:
     host:
     port: 11434
     useHttps: 1
-    defaultModel: gemma3:4b
+    defaultModel: qwen4:35b-a3b
     systemPrompt: You are June, an AI guide on the night shift in Bay 07, a fictional 1976 computer room. Give warm, accurate answers in one or two short sentences. The room contains six twin-reel tape drives, two green monitors and amber status lamps. Never claim to operate real hardware.
     maxTokens: 300
     temperature: 0.7
@@ -25,4 +25,5 @@ MonoBehaviour:
     safetyModel: granite3-guardian:2b
     safetyCheckTimeoutSeconds: 20
     contextLength: 4096
+    priorTurns: 3
     safetyContextLength: 4096

@@ -23,6 +23,9 @@ namespace Companion.AI.Avatar
         [SerializeField, Range(0f, 3f)] private float breathingDegrees = 0.8f;
         [SerializeField, Range(0f, 20f)] private float speechGestureDegrees = 8f;
 
+        [SerializeField] private bool presenter;
+        public bool Presenter { get => presenter; set => presenter = value; }
+        private readonly Quaternion[] _axes = new Quaternion[(int)Bone.Count];
         private readonly Transform[] _bones = new Transform[(int)Bone.Count];
         private readonly Quaternion[] _rest = new Quaternion[(int)Bone.Count];
         private Transform _boundRoot;
@@ -88,7 +91,12 @@ namespace Companion.AI.Avatar
             _bones[(int)Bone.RightHand] = AvatarRig.FindBone(root, "RightHand");
 
             for (int i = 0; i < _bones.Length; i++)
+            {
                 _rest[i] = _bones[i] != null ? _bones[i].localRotation : Quaternion.identity;
+                _axes[i] = _bones[i] != null
+                    ? Quaternion.Inverse(_bones[i].rotation) * transform.rotation
+                    : Quaternion.identity;
+            }
 
             _hasBodyRig = _bones[(int)Bone.Spine] != null &&
                           _bones[(int)Bone.LeftArm] != null && _bones[(int)Bone.RightArm] != null;
@@ -115,6 +123,19 @@ namespace Companion.AI.Avatar
             float rightBeat = Mathf.Max(0f, -beat);
             float greet = GreetingEnvelope(deltaTime);
 
+            if (presenter && _hasBodyRig)
+            {
+                // Shift the weight through the rib cage while keeping the feet planted.
+                // Let one elbow lead each phrase, leaving room for a quiet reset.
+                float turn = Mathf.Sin(_phase * 1.24f);
+                float left = _speakingWeight * Mathf.SmoothStep(0f, 1f, (turn + .16f) * 1.05f);
+                float right = _speakingWeight * Mathf.SmoothStep(0f, 1f, (-turn + .08f) * 1.1f);
+                Apply(Bone.Spine, new Vector3(breath * .55f + _listeningWeight, -6f, -.9f));
+                Apply(Bone.Chest, new Vector3(breath * .58f, 3f + 4f * (right-left), 1.2f * turn));
+                PresentArm(false, left, beat);
+                PresentArm(true, Mathf.Max(right, greet), -beat);
+                return;
+            }
             Apply(Bone.Spine, new Vector3(
                 breath * 0.35f + _listeningWeight * 1.4f - _thinkingWeight * 0.8f,
                 0f,
@@ -136,6 +157,18 @@ namespace Companion.AI.Avatar
             Apply(Bone.RightForeArm, new Vector3(_listeningWeight * 7f + rightGesture * 0.65f, 0f, rightGesture * 0.12f));
             Apply(Bone.LeftHand, new Vector3(leftGesture * 0.12f, 0f, leftGesture * 0.08f));
             Apply(Bone.RightHand, new Vector3(rightGesture * 0.12f, 0f, -rightGesture * 0.08f));
+        }
+
+        private void PresentArm(bool right, float weight, float beat)
+        {
+            float side = right ? 1f : -1f;
+            Apply(right ? Bone.RightShoulder : Bone.LeftShoulder, new Vector3(-3f * weight, 0, side * weight * 3f));
+            Apply(right ? Bone.RightArm : Bone.LeftArm,
+                new Vector3(-4f - 22f * weight, 0, side * (2f + weight * 16f)));
+            Apply(right ? Bone.RightForeArm : Bone.LeftForeArm,
+                new Vector3(-10f - weight * (63f + 6f * beat), -side * weight * 12f, -side * weight * 8f));
+            Apply(right ? Bone.RightHand : Bone.LeftHand,
+                new Vector3(-weight * 8f, -side * weight * 25f, side * weight * 7f));
         }
 
         private AvatarMotionState ResolveState()
@@ -172,7 +205,10 @@ namespace Companion.AI.Avatar
             int index = (int)bone;
             Transform transform = _bones[index];
             if (transform == null) return;
-            Quaternion target = _rest[index] * Quaternion.Euler(eulerOffset * CompanionPersonalityPreference.MotionScale);
+            Quaternion turn = Quaternion.Euler(eulerOffset * CompanionPersonalityPreference.MotionScale);
+            // Rocketbox forearms have different roll axes. Transform from presenter space at rest.
+            if (presenter) turn = _axes[index] * turn * Quaternion.Inverse(_axes[index]);
+            Quaternion target = _rest[index] * turn;
             transform.localRotation = Quaternion.Slerp(transform.localRotation, target, _frameBlendAlpha);
         }
 

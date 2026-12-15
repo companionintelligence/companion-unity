@@ -236,6 +236,7 @@ namespace Companion.Avatar.EditorTools
                 var set = AssetDatabase.LoadAssetAtPath<GameObject>(bay + "bay07.glb");
                 var room = (GameObject)PrefabUtility.InstantiatePrefab(set, avatarObject.transform);
                 room.name = "Bay 07";
+                room.transform.localRotation = Quaternion.Euler(0, -11f, 0);
                 // The stage faces local +Z. Keep the key on the operator when the rig is recentered.
                 light.transform.SetParent(avatarObject.transform, false);
                 light.transform.localRotation = Quaternion.Euler(28f, 154f, 0f);
@@ -300,6 +301,7 @@ namespace Companion.Avatar.EditorTools
             SetPrivate(runner, "languageModel", backend);
             SetPrivate(runner, "speechToText", stt);
             SetPrivate(runner, "speechPlayer", player);
+            bodyMotion.Presenter = tour;
             bodyMotion.Configure(avatar, runner);
 
             var appObject = new GameObject("Avatar App");

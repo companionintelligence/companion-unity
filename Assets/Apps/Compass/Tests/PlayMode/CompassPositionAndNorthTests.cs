@@ -136,6 +136,22 @@ namespace Companion.Apps.Compass.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator HeadsetSample_UsesItsLaunchPositionWithoutStartingAnUnapprovedAndroidProvider()
+        {
+            yield return StartCompass(Launch, withPlaces: false, CompanionDevice.XrealAura);
+            Assert.IsFalse(_app.Session.LocationSources.OfType<AndroidLocationSource>().Any());
+            Assert.Less(Geodesy.HaversineDistanceM(Here(), Launch), 1.0);
+        }
+
+        [UnityTest]
+        public IEnumerator InvalidSample_StillStartsTheNormalAndroidProvider()
+        {
+            _settings.SetString(LaunchKey, "not a coordinate");
+            yield return StartCompass(null, withPlaces: false);
+            Assert.IsTrue(_app.Session.LocationSources.OfType<AndroidLocationSource>().Any());
+        }
+
+        [UnityTest]
         public IEnumerator MoveTenMetres_MovesThePosition_AndKeepsNorth_FromTheLaunchPosition_AndFromIAmAt()
         {
             yield return StartCompass(Launch, withPlaces: true);

@@ -79,6 +79,7 @@ namespace Companion.Apps.Compass
         private CompanionRig _rig;
         private GeoSession _session;
         private PlaceFeed _feed;
+        private uint _shownResultsVersion;
         private MemoryConnection _memory;
         private CompassUi _ui;
         private UiTheme _theme;
@@ -161,13 +162,7 @@ namespace Companion.Apps.Compass
             _feed = new PlaceFeed();
             ConfigureFeed();
             _filters.Changed += OnFiltersChanged;
-            _feed.Changed += () =>
-            {
-                LayOutLabels();
-                // Both pages can open before the first place lookup finishes.
-                if (_mode == Mode.PickPlace) ShowPickPlace();
-                if (_mode == Mode.Search) _search?.RefreshLocalResults();
-            };
+            _feed.Changed += RefreshPlaceViews;
             // Counts and failures only (no coordinates or addresses), so a device log says what each source answered.
             _feed.Changed += () => Debug.Log("[Compass] Places refreshed: " + _feed.Describe() + "; " + _labels.Count + " labels.");
 
@@ -402,6 +397,7 @@ namespace Companion.Apps.Compass
 
         private void AddSources(DeviceTraits traits, LaunchOptions launch)
         {
+            bool hasLaunchPosition = FixedLocationSource.TryParse(launch.Position, out GeoPoint start, out double accuracy);
             switch (traits.Device)
             {
                 case CompanionDevice.AndroidPhone:
@@ -417,7 +413,9 @@ namespace Companion.Apps.Compass
                 case CompanionDevice.XrealAura:
                     // No GPS: whatever network location the OS has. A headset's magnetometer, where it has one, is not
                     // exposed, and the Aura's puck sits in a pocket, so north comes from an aim.
-                    _session.AddLocationSource(new AndroidLocationSource(useGnss: true));
+                    // A valid sample can run without a location prompt. Keep previously granted fixes available.
+                    if (!hasLaunchPosition || AndroidLocationSource.HasPermission)
+                        _session.AddLocationSource(new AndroidLocationSource(useGnss: true));
                     break;
                 case CompanionDevice.SteamFrame:
                     // No location provider assumed under Lepton. The session restores manual positions, and
@@ -434,12 +432,20 @@ namespace Companion.Apps.Compass
                     break;
             }
 
-            if (FixedLocationSource.TryParse(launch.Position, out GeoPoint start, out double accuracy))
+            if (hasLaunchPosition)
             {
                 var given = new FixedLocationSource("Launch position", FixKind.Manual);
                 given.Set(start, accuracy);
                 _session.AddLocationSource(given);
             }
+        }
+
+        private void RefreshPlaceViews()
+        {
+            _shownResultsVersion = _feed.ResultsVersion;
+            LayOutLabels();
+            if (_mode == Mode.PickPlace) ShowPickPlace();
+            if (_mode == Mode.Search) _search?.RefreshLocalResults();
         }
 
         private void Update()
@@ -464,6 +470,8 @@ namespace Companion.Apps.Compass
             if (Time.unscaledTime >= _nextStatus)
             {
                 _nextStatus = Time.unscaledTime + 0.5f;
+                // Coalesce partial answers on the status tick. One slow map layer must not hold up an open search.
+                if (_feed.IsRefreshing && _shownResultsVersion != _feed.ResultsVersion) RefreshPlaceViews();
                 _ui.SetStatus(StatusLine());
                 foreach (PlaceLabel label in _labels.Values) label.gameObject.SetActive(_session.Estimate.IsPlaced);
                 // Depth runs only while a near pin shows: it costs the device power.

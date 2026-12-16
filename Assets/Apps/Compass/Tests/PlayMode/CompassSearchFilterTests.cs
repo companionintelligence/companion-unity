@@ -3,7 +3,11 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
 using Companion.Core.Auth;
+using Companion.Core.Net;
 using Companion.Core.Settings;
 using Companion.Core.Tests.PlayMode;
 using Companion.Geo;
@@ -320,6 +324,52 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             Assert.IsFalse(_app.Search.Results.Any(r => r.Place.Id == "wiki_pier"), "a previous search must not outlive a filter change");
             _app.TypedSearchForTests("east");
             Assert.IsFalse(_app.Search.Results.Any(r => r.Place.Id == "wiki_pier"), "a 600 m local result is outside the 500 m radius");
+        }
+
+        private sealed class SlowMap : IHttpTransport
+        {
+            public readonly TaskCompletionSource<HttpReply> Pending = new TaskCompletionSource<HttpReply>();
+            private bool _sentPark;
+
+            public Task<HttpReply> SendAsync(HttpCall call, CancellationToken cancellationToken = default)
+            {
+                if (_sentPark) return Pending.Task;
+                _sentPark = true;
+                const string park = "{\"elements\":[{\"type\":\"node\",\"id\":42,\"lat\":37.8047,\"lon\":-122.4430," +
+                                    "\"tags\":{\"leisure\":\"park\",\"name\":\"Regional Park\"}}]}";
+                return Task.FromResult(new HttpReply { Status = 200, Text = park, Body = Encoding.UTF8.GetBytes(park) });
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator Search_ShowsTheFirstLayerWhileAnotherMapLayerIsStillPending()
+        {
+            yield return StartCompass(memories: false);
+            yield return Press("Search");
+            _app.TypedSearchForTests("regional park");
+            yield return null;
+            Assert.IsEmpty(_app.Search.Results);
+            int searches = _server.Operations("CompanionCompassSearch").Count;
+            var map = new SlowMap();
+            GeoWeb.TransportForTests = map;
+            _app.Feed.UseOverpass = true;
+            Task refresh = _app.Feed.RefreshAsync(Palace);
+            try
+            {
+                Assert.IsTrue(_app.Feed.Places().Any(p => p.Name == "Regional Park"));
+                yield return new WaitForSecondsRealtime(0.8f);
+                Assert.IsFalse(refresh.IsCompleted);
+                Assert.IsTrue(_app.Search.Results.Any(r => r.Place.Name == "Regional Park"),
+                    "The open search must show an available park before the slower layers finish");
+            }
+            finally
+            {
+                map.Pending.TrySetResult(new HttpReply { Status = 400, Error = "unavailable" });
+            }
+            yield return Until(() => refresh.IsCompleted, 3f, "the remaining map layers");
+            Assert.IsFalse(refresh.IsFaulted);
+            Assert.AreEqual(1, _app.Search.Results.Count(r => r.Place.Name == "Regional Park"));
+            Assert.AreEqual(searches, _server.Operations("CompanionCompassSearch").Count);
         }
 
         [UnityTest]

@@ -47,6 +47,20 @@ namespace Companion.Geo.Unity
         }
 
         public string Name => "Android location";
+        /// <summary>True if the app already has access. Checking this never opens a system dialog.</summary>
+        public static bool HasPermission
+        {
+            get
+            {
+#if COMPANION_GEO_ANDROID
+                return Permission.HasUserAuthorizedPermission(Permission.FineLocation) ||
+                       Permission.HasUserAuthorizedPermission(Permission.CoarseLocation);
+#else
+                return false;
+#endif
+            }
+        }
+
         public SourceState State => _state;
 #if COMPANION_GEO_ANDROID
         public string Status => _status + (_lastProvider != null ? "; last fix from " + _lastProvider : "");
@@ -58,9 +72,7 @@ namespace Companion.Geo.Unity
         {
 #if COMPANION_GEO_ANDROID
             if (_state == SourceState.Running || _state == SourceState.Starting) return;
-            bool fine = Permission.HasUserAuthorizedPermission(Permission.FineLocation);
-            bool coarse = Permission.HasUserAuthorizedPermission(Permission.CoarseLocation);
-            if (!fine && !coarse)
+            if (!HasPermission)
             {
                 _state = SourceState.NeedsPermission;
                 _status = "waiting for the location permission";

@@ -18,6 +18,9 @@ namespace Companion.Apps.Compass
             public Text Text;
             public Button Button;
             public string Id;
+            public string ShortName, Title;
+            public long Metres;
+            public string Key;
         }
         private readonly Action<string> _select;
         private readonly List<Pin> _pool = new List<Pin>();
@@ -29,6 +32,28 @@ namespace Companion.Apps.Compass
         private LayerTarget? _previous;
         private readonly List<Vector3> _occupied = new List<Vector3>();
         private int _used;
+        private string _sky;
+        internal static Color Ink(LayerKind kind) => kind switch
+        {
+            LayerKind.Aircraft => UiTheme.Hex(0xffad78),
+            LayerKind.Buses => UiTheme.Hex(0x75e5a0),
+            LayerKind.Trains => UiTheme.Hex(0x78c6ff),
+            LayerKind.Satellites => UiTheme.Hex(0xd6afff),
+            LayerKind.Planets => Gold,
+            _ => UiTheme.Hex(0xeff7ff)
+        };
+
+        private void Pick(string id)
+        {
+            if (id == null) return;
+            if (id.StartsWith("sky/", StringComparison.Ordinal))
+            {
+                _sky = _sky == id ? null : id;
+                return;
+            }
+            _sky = null;
+            _select(id);
+        }
         private const float Distance = 2.2f;
 
         internal LayerLabels(Camera camera, GeoSession session, Action<string> select)
@@ -45,7 +70,7 @@ namespace Companion.Apps.Compass
         {
             if (_pool.Count <= _used)
             {
-                var root = WorldUi.CreateCanvas("Compass layer", new Vector2(355, 72), _camera, _session.transform, 1.4f);
+                var root = WorldUi.CreateCanvas("Compass layer", new Vector2(224, 78), _camera, _session.transform, 1.4f);
                 var background = WorldUi.AddImage(root.transform, "Backdrop", new Color(.02f, .11f, .13f, .93f));
                 background.raycastTarget = false;
                 WorldUi.MakeRounded(background, 24);
@@ -53,14 +78,14 @@ namespace Companion.Apps.Compass
                 text.supportRichText = false;
                 text.raycastTarget = false;
                 text.resizeTextForBestFit = true;
-                text.resizeTextMinSize = 23;
+                text.resizeTextMinSize = 19;
                 text.resizeTextMaxSize = 38;
-                WorldUi.Stretch(text.rectTransform, Vector2.zero, Vector2.one, new Vector2(10, 2), new Vector2(-10, -2));
+                WorldUi.Stretch(text.rectTransform, Vector2.zero, Vector2.one, new Vector2(5, 1), new Vector2(-10, -2));
                 var button = background.gameObject.AddComponent<Button>();
                 button.targetGraphic = background;
                 button.transition = Selectable.Transition.None;
                 var item = new Pin { Canvas = root, Text = text, Button = button };
-                button.onClick.AddListener(() => { if (item.Id != null) _select(item.Id); });
+                button.onClick.AddListener(() => { Pick(item.Id); });
                 _pool.Add(item);
             }
             var pin = _pool[_used++];
@@ -76,7 +101,7 @@ namespace Companion.Apps.Compass
             pin.Button.targetGraphic.color = selected ? Mint : Dark;
             if (pin.Text.text != label) pin.Text.text = label;
             pin.Text.color = selected ? Dark : color;
-            ((RectTransform)pin.Canvas.transform).sizeDelta = card ? new Vector2(900, 184) : new Vector2(355, 72);
+            ((RectTransform)pin.Canvas.transform).sizeDelta = card ? new Vector2(900, 184) : new Vector2(224, 78);
             pin.Canvas.transform.SetPositionAndRotation(_camera.transform.position + direction * Distance,
                 Quaternion.LookRotation(direction, _camera.transform.up));
             if (!pin.Canvas.gameObject.activeSelf) pin.Canvas.gameObject.SetActive(true);
@@ -145,26 +170,55 @@ namespace Companion.Apps.Compass
                 if (Vector3.Dot(aim, viewer.forward) > .4f)
                     Place(focus.Name, aim, Mint, focus.Id, selected: true);
             }
+            if (_sky != null)
+            {
+                bool found = false;
+                foreach (var t in targets)
+                {
+                    if (t.Trackable || "sky/" + t.Kind + "/" + t.Name != _sky) continue;
+                    found = true;
+                    Place($"{t.Name}  ·  {t.Kind}\n{t.Azimuth:0.0}° true  ·  {t.Elevation:+0.0;-0.0;0}° elevation",
+                        (viewer.forward + viewer.up * (selected.HasValue ? .328f : .213f)).normalized, Ink(t.Kind), _sky, card: true);
+                    break;
+                }
+                if (!found) _sky = null;
+            }
             if (weather != null) Place(weather, (viewer.forward + viewer.up * .38f).normalized, Color.white);
             foreach (var place in places)
                 if (place && place.Card && place.Card.gameObject.activeInHierarchy)
                     _occupied.Add((place.Card.position - viewer.position).normalized);
             foreach (var target in targets)
             {
-                if (_used >= 16) break;
+                if (_used >= 40) break;
                 if (selected.HasValue && target.Id == selected.Value.Id) continue;
                 var dir = Direction(target);
                 if (Vector3.Dot(dir, viewer.forward) < .4f) continue;
                 bool overlaps = false;
                 foreach (var used in _occupied)
                 {
-                    // About 11 degrees across by 3 degrees tall. Existing place cards always win.
+                    // About 6 degrees across by 2 degrees tall. Existing place cards always win.
                     var delta = dir - used;
-                    if (Vector3.Dot(used, dir) > .96f && Math.Abs(Vector3.Dot(viewer.right, delta)) < .195f &&
-                        Math.Abs(Vector3.Dot(viewer.up, delta)) < .059f) { overlaps = true; break; }
+                    if (Vector3.Dot(used, dir) > .96f && Math.Abs(Vector3.Dot(viewer.right, delta)) < .113f &&
+                        Math.Abs(Vector3.Dot(viewer.up, delta)) < .046f) { overlaps = true; break; }
                 }
                 if (overlaps) continue;
-                Place(target.Name, dir, target.Kind <= LayerKind.Satellites ? Gold : Mint, target.Id);
+                string key = target.Trackable ? target.Id : "sky/" + target.Kind + "/" + target.Name;
+                string name = target.Name;
+                if (target.Trackable)
+                {
+                    long metres = (long)Math.Round(target.RangeM);
+                    var previous = _used < _pool.Count ? _pool[_used] : null;
+                    name = previous != null && previous.Key == key && previous.Title == target.Name && previous.Metres == metres
+                        ? previous.ShortName
+                        : SearchPages.Short(target.Name, 13) + "\n" + Companion.Geo.Geodesy.FormatDistance(target.RangeM);
+                    Place(name, dir, Ink(target.Kind), key);
+                    var pin = _pool[_used - 1];
+                    pin.ShortName = name;
+                    pin.Metres = metres;
+                    pin.Title = target.Name;
+                    pin.Key = key;
+                }
+                else Place(name, dir, Ink(target.Kind), key, selected: key == _sky);
             }
             HideUnused();
         }

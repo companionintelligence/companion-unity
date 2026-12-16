@@ -112,6 +112,7 @@ namespace Companion.Apps.Compass
         // The place picked from a pin, search or an event's card: its pin is highlighted and
         // the guide arrow points to it until it is cleared.
         private Place _selected;
+        private HorizonStrip _horizon;
         private string _memoryUrlSource;
         private string _memoryKeySource;
         // The address and key typed in, given at launch or built in: Compass uses them while no Portal sign-in gives a Memory.
@@ -202,6 +203,7 @@ namespace Companion.Apps.Compass
             _offscreen = OffscreenArrow.Create(_ui.Panel, _rig.Camera, _session, _theme, () => _selected);
             _arrow.transform.SetParent(transform, false);
             _layers = new LayerController(_ui, _keyboard, OpenFilters, _rig.Camera, _session);
+            if (_isHeadset) _horizon = HorizonStrip.Create(_rig.Camera, OnLabelClicked, _layers.Follow);
             _filtersPages = new FiltersPages(_ui, _filters, _memory, ShowHome) { OpenLayers = _layers.Show };
             _search = new SearchPages(_ui, _memory, _session, _feed, _filters, _media, _viewer, _keyboard, ShowHome, Select,
                 ClearSelection, IsSteamFrame ? null : (Action<Place>)StartAimAtPlace);
@@ -292,6 +294,8 @@ namespace Companion.Apps.Compass
 
         private void OnDestroy()
         {
+            _search?.EndTyping();
+            if (_horizon) Destroy(_horizon.transform.parent.gameObject);
             _layers?.Dispose();
             if (_portal != null) _portal.Changed -= OnPortalChanged;
             _viewer?.Clear();
@@ -458,7 +462,11 @@ namespace Companion.Apps.Compass
         {
             if (_session == null) return;
             _keyboard.Update();
+            _search.TickTyping();
             _layers?.Update(_session.DevicePosition, _labels.Values);
+            if (_horizon) _horizon.Refresh(_ui.Minimised && _session.Estimate.IsPlaced &&
+                _mode != Mode.AimPlace && _mode != Mode.AimSun && _mode != Mode.PickPlace,
+                _rig.Camera.transform, _labels.Values, _layers, _session.ViewerBearingDeg);
             if (_isHeadset && _mode == Mode.Home && !_ui.Minimised) _ui.SetBearing(_session.ViewerBearingDeg);
             _portal?.Tick();
             if (_mode == Mode.Home && _isHeadset && _shownStep != Step) ShowHome();
@@ -567,7 +575,7 @@ namespace Companion.Apps.Compass
             }
             var options = new SelectionOptions
             {
-                MaxLabels = settings != null ? settings.maxLabels : 30,
+                MaxLabels = settings != null ? settings.maxLabels : 80,
                 MaxDistanceM = Math.Min(_filters.RadiusM, settings != null ? settings.maxLabelDistanceM : 20000),
                 // Labels closer in bearing than a card is wide would cover each other side by side: they stack instead.
                 MinSeparationDeg = PlaceLabel.CardWidthDeg,
@@ -591,8 +599,14 @@ namespace Companion.Apps.Compass
                 keep.Add(l.Place.Id);
                 if (_labels.TryGetValue(l.Place.Id, out PlaceLabel existing))
                 {
-                    existing.SetStack(l.Stack);
-                    continue;
+                    if (existing.Place.LatitudeDeg == l.Place.LatitudeDeg &&
+                        existing.Place.LongitudeDeg == l.Place.LongitudeDeg && existing.Place.Name == l.Place.Name &&
+                        existing.Place.Category == l.Place.Category && existing.Place.Description == l.Place.Description)
+                    {
+                        existing.SetStack(l.Stack);
+                        continue;
+                    }
+                    RemoveLabel(l.Place.Id);
                 }
                 PlaceLabel label = PlaceLabel.Create(_session, l.Place, l.Stack, _theme, _rig.Camera, RenderDistance, GroundY, _depth);
                 label.Clicked += OnLabelClicked;
@@ -653,6 +667,7 @@ namespace Companion.Apps.Compass
         private void Select(Place place)
         {
             if (place == null) return;
+            if (_selected != null && _selected.Id != place.Id) _feed.Put(SelectedFeedSource, new List<Place>());
             _selected = place;
             if (_feed.Places().All(p => p.Id != place.Id)) _feed.Put(SelectedFeedSource, new List<Place> { place });
             else LayOutLabels();
@@ -680,20 +695,22 @@ namespace Companion.Apps.Compass
 
         private void OnLabelClicked(PlaceLabel label)
         {
-            bool viewingGuide = _isHeadset && _mode == Mode.Search && _ui.Minimised && _selected != null;
-            if (_mode != Mode.PickPlace && _mode != Mode.AimPlace && _mode != Mode.Home && !viewingGuide) return;
-            // What a press shows is on the panel: a minimised one comes back for it.
-            _ui.Minimised = false;
-            // Only explicit calibration picks should change what the user is aiming at.
-            if (_isHeadset && (_mode == Mode.Home || viewingGuide || IsSteamFrame))
+            bool calibrating = _mode == Mode.PickPlace || _mode == Mode.AimPlace;
+            if (calibrating)
             {
-                _message = null;
-                _mode = Mode.Search;
-                Select(label.Place);
-                _search.ShowCard(label.Place, ShowHome);
+                _ui.Minimised = false;
+                StartAimAtPlace(label.Place);
                 return;
             }
-            StartAimAtPlace(label.Place);
+            // Explore is reachable from a collapsed Filters, Search or transport panel too.
+            if (_mode == Mode.AimSun || (!_ui.Minimised && _mode != Mode.Home && _mode != Mode.Search)) return;
+            _keyboard.Close();
+            _search.EndTyping();
+            _ui.Minimised = false;
+            _message = null;
+            _mode = Mode.Search;
+            Select(label.Place);
+            _search.ShowCard(label.Place, ShowHome);
         }
 
         // ---- Screens ---------------------------------------------------------------------------------------------

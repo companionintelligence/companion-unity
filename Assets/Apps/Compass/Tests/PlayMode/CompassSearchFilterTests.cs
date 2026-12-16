@@ -208,6 +208,57 @@ namespace Companion.Apps.Compass.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator BusResumeKeepsTheOriginalSelectionThroughABoundaryAfterRecovery()
+        {
+            yield return StartCompass(memories: false);
+            var layers = _app.Layers;
+            var time = DateTimeOffset.FromUnixTimeSeconds(1800000000);
+            layers.UtcNow = () => time.UtcDateTime;
+            var first = new TaskCompletionSource<string>();
+            var second = new TaskCompletionSource<string>();
+            int requests = 0;
+            layers.Read = (url, size, token) =>
+            {
+                if (++requests == 1) return Task.FromResult(BusSnapshot("bus-7", time.ToUnixTimeSeconds()));
+                return requests == 2 ? first.Task : second.Task;
+            };
+            yield return TrackSingleBus();
+            var selected = layers.Tracked.Value;
+            _app.SendMessage("OnApplicationPause", true);
+            time = time.AddMilliseconds(6736);
+            _app.SendMessage("OnApplicationPause", false);
+            yield return Until(() => requests == 2, 5f, "first return");
+            time = time.AddMilliseconds(724);
+            first.SetResult(BusSnapshot("bus-7", time.ToUnixTimeSeconds(), .002));
+            yield return Until(() => layers.Tracked.HasValue, 5f, "first fresh position");
+            var recovered = layers.Tracked.Value;
+            Assert.AreEqual(selected.Id, recovered.Id);
+            Assert.AreNotEqual(selected.Azimuth, recovered.Azimuth);
+
+            // Quest paused again after the bus returned. No new Track press occurs.
+            time = time.AddMilliseconds(3131);
+            _app.SendMessage("OnApplicationPause", true);
+            Assert.IsNull(layers.Tracked);
+            Assert.IsEmpty(layers.Targets);
+            time = time.AddMilliseconds(57584);
+            yield return null;
+            Assert.AreEqual(2, requests);
+            _app.SendMessage("OnApplicationPause", false);
+            yield return Until(() => requests == 3, 5f, "return from boundary");
+            yield return null;
+            Assert.IsNull(layers.Tracked, "the previous position must stay hidden until the feed returns");
+            Assert.IsEmpty(layers.Targets);
+            second.SetResult(BusSnapshot("bus-7", time.ToUnixTimeSeconds(), .004));
+            yield return Until(() => layers.Tracked.HasValue, 5f, "second fresh position");
+            Assert.AreEqual(selected.Id, layers.Tracked.Value.Id);
+            Assert.AreNotEqual(recovered.Azimuth, layers.Tracked.Value.Azimuth);
+            time = time.AddSeconds(5);
+            yield return null;
+            Assert.AreEqual(selected.Id, layers.Tracked.Value.Id);
+            Assert.AreEqual(3, requests);
+        }
+
+        [UnityTest]
         public IEnumerator BusResumeRejectsSubstitutionsAndCancelledSelections()
         {
             yield return StartCompass(memories: false);
@@ -490,7 +541,7 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             PutPlaces();
             yield return FaceNorth();
             yield return Press("Search");
-            Assert.AreEqual(36, ListButtons().Count, "controller keys are on screen immediately");
+            Assert.AreEqual(40, ListButtons().Count, "controller keys are on screen immediately");
             StringAssert.Contains("Find", Body());
             StringAssert.DoesNotContain("Keyboard unavailable", Body());
 
@@ -610,7 +661,7 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             yield return StartCompass(memories: false);
             yield return FaceNorth();
             yield return Press("Search");
-            Assert.AreEqual(36, ListButtons().Count);
+            Assert.AreEqual(40, ListButtons().Count);
             foreach (string key in new[] { "X", "Clear", "E", "A", "S", "T", "Space", "P", "9", "Delete" })
                 yield return Press(key);
             Assert.IsEmpty(_server.Operations("CompanionCompassSearch"));
@@ -654,6 +705,82 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             yield return Press("Align on Home");
             Assert.IsNotNull(Find("I face north"));
             Assert.IsFalse(_app.Arrow.IsShown);
+        }
+
+        [UnityTest]
+        public IEnumerator ControllerTypingPreviewsNearbyPlacesBeforeSubmitting()
+        {
+            yield return StartCompass(memories: false);
+            PutPlaces();
+            yield return FaceNorth();
+            yield return Press("Search");
+            Assert.AreEqual("Q", ListButtons()[10].name);
+            foreach (string key in new[] { "P", "I", "E" }) yield return Press(key);
+            StringAssert.Contains("East Pier", Body());
+            Assert.IsEmpty(_server.Operations("CompanionCompassSearch"));
+            yield return Press("Clear");
+            StringAssert.DoesNotContain("East Pier", Body());
+            yield return Press("Cancel");
+            Assert.IsEmpty(_server.Operations("CompanionCompassSearch"));
+        }
+
+        [UnityTest]
+        public IEnumerator HorizonDragCommitsOnlyOnReleaseAndPreservesTheWorldAnchor()
+        {
+            yield return StartCompass(memories: false);
+            PutPlaces();
+            yield return FaceNorth();
+            _app.Ui.Minimised = true;
+            yield return Until(() => UnityEngine.Object.FindFirstObjectByType<HorizonStrip>() != null, 4f, "horizon");
+            var strip = UnityEngine.Object.FindFirstObjectByType<HorizonStrip>();
+            var e = new UnityEngine.EventSystems.PointerEventData(UnityEngine.EventSystems.EventSystem.current);
+            void Aim(float x)
+            {
+                e.pointerCurrentRaycast = new UnityEngine.EventSystems.RaycastResult
+                {
+                    gameObject = strip.gameObject,
+                    worldPosition = strip.transform.TransformPoint(new Vector3(x, -22f, 0))
+                };
+            }
+            Aim(-235);
+            strip.OnPointerDown(e);
+            Aim(0);
+            strip.OnDrag(e);
+            Assert.IsNull(_app.Selected);
+            strip.OnPointerUp(e);
+            yield return null;
+            Assert.AreEqual("wiki_palace", _app.Selected.Id);
+            Assert.AreEqual("Wiki Palace", Title());
+            yield return Press("Follow guide");
+            var label = UnityEngine.Object.FindObjectsByType<PlaceLabel>(FindObjectsSortMode.None)
+                .First(p => p.Place.Id == "wiki_palace");
+            var head = _app.Session.viewer;
+            Vector3 world = label.transform.position;
+            var saved = head.localRotation;
+            head.localRotation = Quaternion.Euler(0, 40, 0);
+            yield return null;
+            yield return null;
+            Assert.Less(Vector3.Distance(world, label.transform.position), .05f);
+            Assert.AreEqual("wiki_palace", _app.Arrow.Target.Id);
+            head.localRotation = saved;
+        }
+
+        [UnityTest]
+        public IEnumerator ACollapsedFilterPanelDoesNotSwallowAnAnchorPress()
+        {
+            yield return StartCompass(memories: false);
+            PutPlaces();
+            yield return FaceNorth();
+            yield return Press("Filters");
+            _app.Ui.Minimised = true;
+            yield return null;
+            var label = UnityEngine.Object.FindObjectsByType<PlaceLabel>(FindObjectsSortMode.None)
+                .First(p => p.Place.Id == "wiki_pier");
+            label.Card.GetComponentInChildren<Button>().onClick.Invoke();
+            yield return null;
+            Assert.AreEqual("wiki_pier", _app.Selected.Id);
+            Assert.AreEqual("East Pier", Title());
+            Assert.IsFalse(_app.Ui.Minimised);
         }
 
         [UnityTest]

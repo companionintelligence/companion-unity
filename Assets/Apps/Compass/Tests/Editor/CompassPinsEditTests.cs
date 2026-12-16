@@ -10,9 +10,21 @@ namespace Companion.Apps.Compass.Tests
     public class CompassPinsEditTests
     {
         [Test]
+        public void HorizonKeepsNorthContinuousAndSeparatesDistanceBands()
+        {
+            Assert.AreEqual(2f, HorizonStrip.Offset(1, 359), .01);
+            Assert.AreEqual(-2f, HorizonStrip.Offset(359, 1), .01);
+            Assert.Less(HorizonStrip.Lane(249), HorizonStrip.Lane(250));
+            Assert.Less(HorizonStrip.Lane(1999), HorizonStrip.Lane(2000));
+            Assert.AreEqual(0, GuideArrow.Cue(-2));
+            Assert.AreEqual(90, GuideArrow.Cue(91));
+            Assert.AreEqual(GuideArrow.Cue(179), GuideArrow.Cue(-179));
+        }
+
+        [Test]
         public void StackedCards_NeverOverlap_WhateverTheirBands()
         {
-            // Near and mid cards are at most 64 mm tall at 1 m (DepthScale shrinks farther ones), far labels at most
+            // Near and mid cards keep 64 mm of vertical clearance at 1 m (DepthScale shrinks farther ones), far labels at most
             // DepthScale(FarM) of that, the size of one just past the far band's edge; near and mid stand CardAboveEyeDeg above
             // eye level and far ones at it. Any two levels of one stack must clear each other by half of both heights.
             float tall = Mathf.Atan(0.064f) * Mathf.Rad2Deg, small = PlaceLabel.DepthScale(PlaceLabel.FarM) * tall;
@@ -27,7 +39,7 @@ namespace Companion.Apps.Compass.Tests
                 float gap = Mathf.Abs(bases[a] + PlaceLabel.RowOffsetDeg(i) - (bases[b] + PlaceLabel.RowOffsetDeg(j)));
                 Assert.GreaterOrEqual(gap, (heights[a] + heights[b]) / 2f + 0.05f, $"band {a} level {i} against band {b} level {j}");
             }
-            Assert.AreEqual(13.1f, PlaceLabel.CardWidthDeg, 0.1f, "labels closer than a card's width (230 mm at 1 m) stack");
+            Assert.AreEqual(8.9f, PlaceLabel.CardWidthDeg, 0.1f, "labels closer than a card's width (156 mm at 1 m) stack");
         }
 
         [Test]

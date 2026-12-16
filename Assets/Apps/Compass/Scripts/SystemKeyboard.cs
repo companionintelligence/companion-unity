@@ -11,7 +11,8 @@ namespace Companion.Apps.Compass
     internal sealed class SystemKeyboard
     {
         private TouchScreenKeyboard _keyboard;
-        private Action<string> _done;
+        private Action<string> _done, _preview;
+        private string _previous;
         private readonly Func<string, TouchScreenKeyboardType, bool, string, TouchScreenKeyboard> _open;
 
         internal SystemKeyboard(Func<string, TouchScreenKeyboardType, bool, string, TouchScreenKeyboard> open = null)
@@ -31,7 +32,7 @@ namespace Companion.Apps.Compass
         public static bool IsSupported => TouchScreenKeyboard.isSupported;
 
         /// <summary>Opens the keyboard for <paramref name="field"/>; false (and nothing opened) where there is none.</summary>
-        public bool Open(string field, string text, TouchScreenKeyboardType type, bool secure, string placeholder, Action<string> done)
+        public bool Open(string field, string text, TouchScreenKeyboardType type, bool secure, string placeholder, Action<string> done, Action<string> preview = null)
         {
             Close();
             try
@@ -45,6 +46,8 @@ namespace Companion.Apps.Compass
             }
             if (_keyboard == null) return false;
             _done = done;
+            _preview = secure ? null : preview;
+            _previous = _preview == null ? null : text;
             Field = field;
             return true;
         }
@@ -55,6 +58,13 @@ namespace Companion.Apps.Compass
             if (_keyboard == null) return;
             switch (_keyboard.status)
             {
+                case TouchScreenKeyboard.Status.Visible:
+                    if (_preview != null && _keyboard.text != _previous)
+                    {
+                        _previous = _keyboard.text;
+                        _preview(_previous);
+                    }
+                    break;
                 case TouchScreenKeyboard.Status.Done:
                     string text = _keyboard.text;
                     Action<string> done = _done;
@@ -71,7 +81,8 @@ namespace Companion.Apps.Compass
         public void Close()
         {
             _keyboard = null;
-            _done = null;
+            _done = _preview = null;
+            _previous = null;
             Field = null;
         }
     }

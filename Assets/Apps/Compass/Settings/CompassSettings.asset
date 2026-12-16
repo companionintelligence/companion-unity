@@ -16,7 +16,7 @@ MonoBehaviour:
   simulatedLatitude: 37.8047
   simulatedLongitude: -122.443
   placeRadiusM: 5000
-  maxLabels: 30
+  maxLabels: 80
   maxLabelDistanceM: 20000
   wikipedia: 1
   openStreetMap: 1

@@ -54,6 +54,11 @@ namespace Companion.Apps.Compass
             _labels = new LayerLabels(camera, session, Select);
         }
 
+        internal void Follow(string id)
+        {
+            if (id != _selected && _targets.Exists(t => t.Id == id && t.Trackable)) Select(id);
+        }
+
         private void Select(string id)
         {
             var target = _targets.Find(t => t.Id == id && t.Trackable);

@@ -1,0 +1,173 @@
+{
+  "date": "2026-12-16",
+  "target": "Quest 3",
+  "source": "d564198426f6db4826f1126845f95af3c90a09d3",
+  "diagnosticSha256": "bd6faa7ff04d97ad376ecd1e930e2c8625c352c46c47256fd1ff32370ae7e950",
+  "releaseSha256": "da298d76a661258dc95c417aed9e08b35e663e7248adf9ac32266cd0ea999369",
+  "openXRFocus": true,
+  "boundary": "Wearer reported opening and returning from the menu. No separate Guardian activity was recorded. The measured second pauses used sleep.",
+  "runs": [
+    {
+      "test": "Two short sleeps",
+      "routeLabel": "Bus 751",
+      "excludedBlankCaptures": [],
+      "pauseMs": [
+        6725,
+        6709
+      ],
+      "restoreMs": [
+        676,
+        665
+      ],
+      "reportAdvanceSeconds": [
+        3,
+        0
+      ],
+      "holdSeconds": 4.515,
+      "samples": 108,
+      "sameId": true,
+      "selectionCount": 1,
+      "events": [
+        "12-16 14:52:22.849 begin",
+        "12-16 14:52:24.400 select-once Bus 751",
+        "12-16 14:52:24.453 match cycle=0 same=True observed=1797461541 distance=365.165948552139 bearing=257.842251661528 age=3.45199990272522",
+        "12-16 14:52:25.159 armed cycle=0 same=True",
+        "12-16 14:52:26.961 lifecycle pause=True tracked=True pending=False",
+        "12-16 14:52:26.962 asleep pending=True tracked=False targets=0 requests=0",
+        "12-16 14:52:33.686 lifecycle pause=False tracked=False pending=True",
+        "12-16 14:52:33.904 refresh wake=1 pending=True",
+        "12-16 14:52:34.362 match cycle=1 same=True observed=1797461544 distance=358.048500314076 bearing=258.584943978489 age=10.3610000610352",
+        "12-16 14:52:35.099 armed cycle=1 same=True",
+        "12-16 14:52:44.536 lifecycle pause=True tracked=True pending=False",
+        "12-16 14:52:44.537 asleep pending=True tracked=False targets=0 requests=0",
+        "12-16 14:52:51.245 lifecycle pause=False tracked=False pending=True",
+        "12-16 14:52:51.784 refresh wake=2 pending=True",
+        "12-16 14:52:51.910 match cycle=2 same=True observed=1797461544 distance=358.034832876111 bearing=258.601973954408 age=27.9079999923706",
+        "12-16 14:52:52.624 armed cycle=2 same=True",
+        "12-16 14:52:56.455 held cycle=2 seconds=4.515462 samples=108 same=True observed=1797461544 distance=358.093639515594 delta=7.07230903654471",
+        "12-16 14:52:56.455 done"
+      ],
+      "android": [
+        "12-16 14:52:26.886 wm_pause_activity Compass",
+        "12-16 14:52:33.641 wm_set_resumed_activity Compass",
+        "12-16 14:52:33.650 wm_resume_activity Compass",
+        "12-16 14:52:34.360 wm_set_resumed_activity Compass",
+        "12-16 14:52:44.453 wm_pause_activity Compass",
+        "12-16 14:52:51.201 wm_set_resumed_activity Compass",
+        "12-16 14:52:51.210 wm_resume_activity Compass"
+      ]
+    },
+    {
+      "test": "Boundary menu and separate sleeps",
+      "routeLabel": "Bus 749",
+      "excludedBlankCaptures": [],
+      "pauseMs": [
+        6757,
+        1915
+      ],
+      "restoreMs": [
+        664,
+        712
+      ],
+      "reportAdvanceSeconds": [
+        5,
+        52
+      ],
+      "holdSeconds": 4.516,
+      "samples": 108,
+      "sameId": true,
+      "selectionCount": 1,
+      "events": [
+        "12-16 14:53:25.717 begin",
+        "12-16 14:53:27.240 select-once Bus 749",
+        "12-16 14:53:27.273 match cycle=0 same=True observed=1797461604 distance=3339.34819396628 bearing=224.447571566277 age=3.27300000190735",
+        "12-16 14:53:27.987 armed cycle=0 same=True",
+        "12-16 14:53:29.815 lifecycle pause=True tracked=True pending=False",
+        "12-16 14:53:29.816 asleep pending=True tracked=False targets=0 requests=0",
+        "12-16 14:53:36.572 lifecycle pause=False tracked=False pending=True",
+        "12-16 14:53:37.140 refresh wake=1 pending=True",
+        "12-16 14:53:37.236 match cycle=1 same=True observed=1797461609 distance=3297.42427804646 bearing=224.620778702459 age=8.23600006103516",
+        "12-16 14:53:37.945 armed cycle=1 same=True",
+        "12-16 14:54:22.718 lifecycle pause=True tracked=True pending=False",
+        "12-16 14:54:22.719 asleep pending=True tracked=False targets=0 requests=0",
+        "12-16 14:54:24.633 lifecycle pause=False tracked=False pending=True",
+        "12-16 14:54:25.193 refresh wake=2 pending=True",
+        "12-16 14:54:25.345 match cycle=2 same=True observed=1797461661 distance=3193.65766882965 bearing=224.517541933532 age=4.34500002861023",
+        "12-16 14:54:26.051 armed cycle=2 same=True",
+        "12-16 14:54:29.886 held cycle=2 seconds=4.516016 samples=108 same=True observed=1797461661 distance=3193.55232474583 delta=145.795869220447",
+        "12-16 14:54:29.887 done"
+      ],
+      "android": [
+        "12-16 14:53:29.760 wm_pause_activity Compass",
+        "12-16 14:53:36.525 wm_set_resumed_activity Compass",
+        "12-16 14:53:36.535 wm_resume_activity Compass",
+        "12-16 14:54:22.623 wm_pause_activity Compass",
+        "12-16 14:54:24.589 wm_set_resumed_activity Compass",
+        "12-16 14:54:24.597 wm_resume_activity Compass"
+      ]
+    },
+    {
+      "test": "Extended sleep and extra pause",
+      "routeLabel": "Bus Shuttle-Generic",
+      "excludedBlankCaptures": [
+        "held-3.jpg",
+        "match-3.jpg"
+      ],
+      "pauseMs": [
+        6752,
+        57622,
+        125
+      ],
+      "restoreMs": [
+        678,
+        1221,
+        569
+      ],
+      "reportAdvanceSeconds": [
+        10,
+        61,
+        0
+      ],
+      "holdSeconds": 4.53,
+      "samples": 109,
+      "sameId": true,
+      "selectionCount": 1,
+      "events": [
+        "12-16 14:55:02.153 begin",
+        "12-16 14:55:03.506 select-once Bus Shuttle-Generic",
+        "12-16 14:55:03.556 match cycle=0 same=True observed=1797461700 distance=2341.22227935664 bearing=33.4559995954242 age=3.55200004577637",
+        "12-16 14:55:04.293 armed cycle=0 same=True",
+        "12-16 14:55:06.475 lifecycle pause=True tracked=True pending=False",
+        "12-16 14:55:06.476 asleep pending=True tracked=False targets=0 requests=0",
+        "12-16 14:55:13.227 lifecycle pause=False tracked=False pending=True",
+        "12-16 14:55:13.774 refresh wake=1 pending=True",
+        "12-16 14:55:13.905 match cycle=1 same=True observed=1797461710 distance=2344.40874956073 bearing=33.4358195042919 age=3.90400004386902",
+        "12-16 14:55:14.623 armed cycle=1 same=True",
+        "12-16 14:55:17.321 lifecycle pause=True tracked=True pending=False",
+        "12-16 14:55:17.322 asleep pending=True tracked=False targets=0 requests=0",
+        "12-16 14:56:14.943 lifecycle pause=False tracked=False pending=True",
+        "12-16 14:56:15.485 refresh wake=2 pending=True",
+        "12-16 14:56:16.164 match cycle=2 same=True observed=1797461771 distance=2401.76612812171 bearing=33.3873785026777 age=5.16300010681152",
+        "12-16 14:56:16.870 armed cycle=2 same=True",
+        "12-16 14:56:17.099 lifecycle pause=True tracked=True pending=False",
+        "12-16 14:56:17.100 asleep pending=True tracked=False targets=0 requests=0",
+        "12-16 14:56:17.224 lifecycle pause=False tracked=False pending=True",
+        "12-16 14:56:17.387 refresh wake=3 pending=True",
+        "12-16 14:56:17.793 match cycle=3 same=True observed=1797461771 distance=2401.76811423987 bearing=33.3869428664007 age=6.79200005531311",
+        "12-16 14:56:18.524 armed cycle=3 same=True",
+        "12-16 14:56:22.346 held cycle=3 seconds=4.529727 samples=109 same=True observed=1797461771 distance=2401.78146315133 delta=60.5591837946808",
+        "12-16 14:56:22.346 done"
+      ],
+      "android": [
+        "12-16 14:55:06.413 wm_pause_activity Compass",
+        "12-16 14:55:13.164 wm_set_resumed_activity Compass",
+        "12-16 14:55:13.171 wm_resume_activity Compass",
+        "12-16 14:55:17.244 wm_pause_activity Compass",
+        "12-16 14:56:14.883 wm_set_resumed_activity Compass",
+        "12-16 14:56:14.892 wm_resume_activity Compass",
+        "12-16 14:56:16.938 wm_pause_activity Compass",
+        "12-16 14:56:17.200 wm_resume_activity Compass"
+      ]
+    }
+  ]
+}

@@ -145,7 +145,8 @@ namespace Companion.Geo.Registration
     /// <item>the walked track: positions over time against the tracking frame's own path, a 2D Procrustes fit, which
     /// needs no magnetometer and takes over as the user walks.</item>
     /// </list>
-    /// The translation is the weighted mean of what each fix says, with older fixes weighing less. Heights come from
+    /// A manual position takes precedence until a more accurate automatic fix is recent. For automatic positioning,
+    /// the translation is the weighted mean of the fixes, with older fixes weighing less. Heights come from
     /// fixes with a trusted vertical accuracy, or else from eye height over the assumed ground.
     /// </summary>
     public sealed class TrackingRegistration
@@ -303,7 +304,9 @@ namespace Companion.Geo.Registration
                 return _estimate;
             }
 
-            PositionFix latest = _fixes[_fixes.Count - 1];
+            // Select the source before recentering. A launch position can be on another continent
+            // from the headset's network fix. The unused source must not move the tangent plane.
+            PositionFix latest = LatestActiveFix(nowS);
             if (_origin.NeedsRecenter(latest.Position.LatitudeDeg, latest.Position.LongitudeDeg, _settings.RecenterDistanceM))
             {
                 _origin.SetOrigin(new GeoPoint(latest.Position.LatitudeDeg, latest.Position.LongitudeDeg, 0));
@@ -311,7 +314,7 @@ namespace Companion.Geo.Registration
                 OriginMoved?.Invoke(_origin.Origin);
             }
 
-            List<(PositionFix fix, Vec3d enu, double weight)> used = WeightedFixes(nowS);
+            List<(PositionFix fix, Vec3d enu, double weight)> used = WeightedFixes(nowS, latest.Kind == FixKind.Manual);
 
             // North.
             var sources = new List<(double deg, double weight)>();
@@ -440,42 +443,36 @@ namespace Companion.Geo.Registration
             }
         }
 
-        private List<(PositionFix fix, Vec3d enu, double weight)> WeightedFixes(double nowS)
+        private PositionFix LatestActiveFix(double nowS)
         {
-            // A manual position is set aside while a better automatic fix is recent.
-            bool betterRecent = false;
-            double manualAccuracy = double.PositiveInfinity;
-            foreach (PositionFix f in _fixes)
+            // AddFix keeps at most one manual fix. Keep the automatic history for when the user
+            // clears their position or a better fix arrives, but never average the two locations.
+            PositionFix? manual = null;
+            PositionFix? automatic = null;
+            double bestRecent = double.PositiveInfinity;
+            foreach (PositionFix fix in _fixes)
             {
-                if (f.Kind == FixKind.Manual) manualAccuracy = f.HorizontalAccuracyM;
-            }
-            foreach (PositionFix f in _fixes)
-            {
-                if (f.Kind != FixKind.Manual && nowS - f.TimeS < 60 && f.HorizontalAccuracyM < manualAccuracy) betterRecent = true;
-            }
-
-            var used = new List<(PositionFix, Vec3d, double)>(_fixes.Count);
-            ManualSetAside = false;
-            foreach (PositionFix f in _fixes)
-            {
-                if (f.Kind == FixKind.Manual && betterRecent)
+                if (fix.Kind == FixKind.Manual)
                 {
-                    ManualSetAside = true;
+                    manual = fix;
                     continue;
                 }
-                double sigma = Math.Max(_settings.AccuracyFloorM, f.HorizontalAccuracyM);
-                double decay = f.Kind == FixKind.Manual ? 1 : Math.Pow(0.5, Math.Max(0, nowS - f.TimeS) / _settings.FixHalfLifeS);
-                used.Add((f, _origin.ToLocal(f.Position), decay / (sigma * sigma)));
+                automatic = fix;
+                if (nowS - fix.TimeS < 60) bestRecent = Math.Min(bestRecent, fix.HorizontalAccuracyM);
             }
-            if (used.Count == 0)
+            ManualSetAside = manual.HasValue && bestRecent < manual.Value.HorizontalAccuracyM;
+            return manual.HasValue && !ManualSetAside ? manual.Value : automatic.Value;
+        }
+
+        private List<(PositionFix fix, Vec3d enu, double weight)> WeightedFixes(double nowS, bool useManual)
+        {
+            var used = new List<(PositionFix, Vec3d, double)>(useManual ? 1 : _fixes.Count);
+            foreach (PositionFix f in _fixes)
             {
-                ManualSetAside = false;
-                // Only a manual fix with a better one about: keep the manual one rather than nothing.
-                foreach (PositionFix f in _fixes)
-                {
-                    double sigma = Math.Max(_settings.AccuracyFloorM, f.HorizontalAccuracyM);
-                    used.Add((f, _origin.ToLocal(f.Position), 1 / (sigma * sigma)));
-                }
+                if ((f.Kind == FixKind.Manual) != useManual) continue;
+                double sigma = Math.Max(_settings.AccuracyFloorM, f.HorizontalAccuracyM);
+                double decay = useManual ? 1 : Math.Pow(0.5, Math.Max(0, nowS - f.TimeS) / _settings.FixHalfLifeS);
+                used.Add((f, _origin.ToLocal(f.Position), decay / (sigma * sigma)));
             }
             return used;
         }

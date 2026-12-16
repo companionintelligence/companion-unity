@@ -28,6 +28,23 @@ The app cleared all targets and requests on both devices. Each resumed observati
 
 [Mobile #163](https://github.com/companionintelligence/companion-compass/pull/163) tracks the iPhone rerun and store submissions. The iPad was excluded from this rerun.
 
+### Horizon and search controls under test
+
+| Surface | Interaction | What to verify on hardware |
+|---|---|---|
+| Unity headsets | Select a label from the minimized menu or Filters. Drag along the colored strip and release on another mark. | The first press opens the correct card. The preview shows name, range and bearing. Releasing outside cancels. |
+| Mobile shell and browser | Tap a place or drag between nearby anchors. On the scale, arrow keys preview and Enter selects. | A drag opens just the final place. Pinch zoom and the map remain available. |
+| Search | Use QWERTY or the native keyboard. Try two words in reverse order. | Local labels appear before Find. Check delete, accents, cancellation and resuming the previous query. |
+| Follow guide | Turn from 359° to 1° and then face away. | The marker stays on the destination. The separate guide shows distance and a turn instruction. Check that it does not spin when directly behind. |
+
+The scale separates ranges below 250 m, from 250 m to under 2 km, and from 2 km onward. Only marks on the scale move sideways for legibility. The default Unity place limit is 80 and its sky and vehicle overlay draws up to 40 items. Collision and visibility rules still apply. These controls are in the PRs and private Steam Frame kit 11. The installed Quest 10 and Apple and Play builds do not include them.
+
+**Navigation regression check.** In Unity, `HorizonDragCommitsOnlyOnReleaseAndPreservesTheWorldAnchor` turned the viewer 40° after selecting Wiki Palace. The target ID stayed the same and its world position moved less than 5 cm. `HorizonKeepsNorthContinuousAndSeparatesDistanceBands` checks the same turn cue at 179° and −179°. The browser regression first showed a placeholder on selection in Chromium and WebKit. It now checks immediate destination changes, position loss and a turn through north and directly behind the viewer.
+
+**Automated results.** Unity `758cf48` passed 95 EditMode tests and 100 regular PlayMode tests. The capture run passed 106 PlayMode tests including six additional rendering checks, with 20 other opt-in cases skipped. The mobile shell passed 329 focused tests with the physical iPhone landscape test skipped, and passed all 24 Chromium and WebKit checks covering the horizon, map recovery and moving layers. Headset comfort and physical alignment still need a wearer check.
+
+[Mobile horizon tests](https://github.com/companionintelligence/companion-compass/blob/codex/compass-wake-evidence-1216/tests/horizon.test.ts) · [Browser drag and keyboard test](https://github.com/companionintelligence/companion-compass/blob/codex/compass-wake-evidence-1216/tests-e2e/horizon.spec.ts) · [Unity interaction tests](https://github.com/companionintelligence/companion-unity/blob/codex/compass-wake-tracking-1216/Assets/Apps/Compass/Tests/PlayMode/CompassSearchFilterTests.cs) · [Angular spacing tests](https://github.com/companionintelligence/companion-unity/blob/codex/compass-wake-tracking-1216/Assets/Apps/Compass/Tests/Editor/CompassPinsEditTests.cs)
+
 ## Multiple interruptions
 
 One scripted selection per run at a fixed Boston viewpoint. Times are milliseconds from Unity pause to resume and from resume to the first matching live MBTA vehicle. A route label alone is insufficient. The probe compares the vehicle ID, report age and timestamp.
@@ -46,10 +63,16 @@ The diagnostic at `d564198` waited for the matching response after each wake bef
 
 ## Steam Frame package
 
-The private Steam Frame kit contains the signed ARM64 Lepton APK from `831491e`, a quick start, two labeled Editor images and SHA-256 checksums. The standalone target uses Khronos OpenXR. The certificate, 427 package entries, manifest, archive CRC and checksums were verified. No diagnostic markers were present. The kit has not been sent, uploaded to Steam or run on Frame. It predates the horizon redesign. Valve still needs additional publisher identity documents.
+The private 0.1.0 (11) kit contains the signed ARM64 Lepton APK from `758cf48`, a quick start, three Unity Editor reference images and SHA-256 checksums. The standalone target uses Khronos OpenXR. Checks covered the release certificate, 427 package entries, manifest, archive CRC, checksums and absence of the diagnostic markers. Delivery, physical Steam Frame testing and Steam upload are pending. Valve still needs publisher identity documents.
 
-- APK SHA-256 `15c2ed94f27d68caaf132813d7153b297126f201a5879fb0de73c5b4d09e1e92`
-- ZIP SHA-256 `bb4225a2755b04f699964465c650bdbd615bd7e8123078d86738ffd589b110b4`
+- APK SHA-256 `261cf2a9c0bbaa0c1fb8be6f74ea387c5020184102ac1d53bf3c6f769bc860d6`
+- ZIP SHA-256 `84156f4ffdbb7cbfdb29ab001444a5898b53a8d38a16db4e1464c12305b0276c`
+
+These are Editor renders with synthetic places. The actual headset view still needs checking.
+
+| [Horizon](01-explore-simulation.jpg) | [Search](02-search-simulation.jpg) | [Guidance](03-guide-simulation.jpg) |
+|---|---|---|
+| ![Three ranges under park labels](01-explore-simulation.jpg) | ![QWERTY and two local matches](02-search-simulation.jpg) | ![Rose Garden and separate right turn cue](03-guide-simulation.jpg) |
 
 `BuildMatrixTests.SteamFrame_UsesKhronosOpenXR_WithValveUtilitiesOnlyForCompass` and `SteamFrame_NamesItsApkAndDefines` passed. Test cold launch, controller rays, distance and bearing, orientation after recentering and bus recovery on real hardware.
 

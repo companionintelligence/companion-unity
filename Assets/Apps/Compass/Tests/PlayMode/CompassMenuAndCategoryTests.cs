@@ -317,7 +317,7 @@ namespace Companion.Apps.Compass.Tests.PlayMode
 
         private IEnumerator SelectBySearch(string query)
         {
-            // The search's results show from any page, as the keyboard hands its words back.
+            yield return Press("Search");
             _app.TypedSearchForTests(query);
             yield return Frames(2);
             yield return Press(ListButtons()[0]);

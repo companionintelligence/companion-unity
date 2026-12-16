@@ -50,7 +50,7 @@ namespace Companion.Apps.Compass
         public void ShowFilters()
         {
             _onKinds = false;
-            var screen = new CompassUi.Screen { Title = "Filters", Body = _filters.Describe() + "\n" + _filters.Attribution() + "." };
+            var screen = new CompassUi.Screen { Title = "Filters", Body = _ui.Headset ? _filters.Describe() : _filters.Describe() + "\n" + _filters.Attribution() + "." };
             screen.List.Add(("Sources", ShowSources));
             screen.List.Add(("Categories", ShowCategories));
             screen.List.Add(("Radius: " + CompassFilters.RadiusName(_filters.RadiusKm), ShowRadius));

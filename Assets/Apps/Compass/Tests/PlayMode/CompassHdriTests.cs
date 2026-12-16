@@ -111,7 +111,7 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             _w = width;
             _h = height;
             Debug.Log("[HDRI] " + _name + " profile " + device + " " + width + "x" + height + " movie " + _movie);
-            yield return StartCompassSignedOut(device);
+            yield return StartCompassSignedOut(device, seedPosition: _captureScreen != null || device == CompanionDevice.MacOS);
             Transform head = CompanionRig.Instance.Head;
             // Only this test drives the camera during capture. An attached simulator
             // may otherwise supply another pose between successive video frames.
@@ -349,6 +349,16 @@ namespace Companion.Apps.Compass.Tests.PlayMode
                 At("osm_node_407", "South Gate", PlaceCategories.Buildings, 157, 147, "Park entrance")
             });
         }
+        private IEnumerator Coordinate(string shot, string value)
+        {
+            foreach (char c in value)
+            {
+                yield return Press(c == '-' ? "+/−" : c.ToString());
+                if (_movie) yield return Shot(shot + "-digit", .23f, true, 0, 0);
+            }
+            yield return Shot(shot, 1.4f, true, 0, 0);
+        }
+
         // Follow actual buttons and wait for the application to resolve the fake Portal and Memory.
 
         private IEnumerator Story()
@@ -357,20 +367,42 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             bool desktop = _name == "macos";
             if (!desktop)
             {
-                if (_name != "steamframe")
-                    yield return Press("Aim at a place");
+                if (_app.Ui.Headset)
+                {
+                    Assert.IsFalse(_app.Session.Estimate.HasPosition, "start without a stored fix");
+                    yield return Shot("00-start", 2.8f, true, -1, 0);
+                    yield return Press("Enter coordinates");
+                    yield return Coordinate("00-latitude", "37.8029");
+                    yield return Press("Next");
+                    yield return Coordinate("00-longitude", "-122.4484");
+                    yield return Press("Set");
+                    yield return Until(() => _app.Session.DevicePosition.HasValue, 5, "Manual position");
+                    Assert.Less(Geodesy.HaversineDistanceM(_app.Session.DevicePosition.Value, Palace), 1.0);
+                    yield return Until(() => ListButtons().Any(b => b.name == "I face north"), 6, "North step");
+                    yield return Shot("00-align", 2.4f, true, -1, 1);
+                }
+                else yield return Press("Aim at a place");
                 yield return Press("I face north");
             }
             Assert.IsTrue(_app.Session.Estimate.HasYaw, "The simulated north alignment did not take effect.");
             _app.Filters.SetRadius(5);
             PutPlaces();
             yield return new WaitForSecondsRealtime(.65f);
-            yield return Press(_app.Ui.MinimiseButton);
+            if (_app.Ui.Headset)
+            {
+                yield return Shot("02-home", 2.7f, true, 2, 0);
+                yield return Press("Show places");
+            }
+            else yield return Press(_app.Ui.MinimiseButton);
             yield return Shot("01-explore", 5, false, -29, 25, 7, 66);
-            yield return Press(_app.Ui.Chip.Button);
-            yield return Shot("02-home", 2.2f, true, 2, 0);
-            yield return Press("Search");
-            yield return Press("Letters");
+            if (_app.Ui.Headset) yield return Press("Search");
+            else
+            {
+                yield return Press(_app.Ui.Chip.Button);
+                yield return Shot("02-home", 2.2f, true, 2, 0);
+                yield return Press("Search");
+                yield return Press("Letters");
+            }
             foreach (string letter in new[] { "G", "A", "R", "D", "E", "N" })
             {
                 yield return Press(letter);
@@ -386,7 +418,8 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             yield return Press(ListButtons().First(b => b.name.StartsWith("Rose Garden", StringComparison.Ordinal)));
             Assert.AreEqual("osm_node_402", _app.Selected.Id);
             yield return Shot("05-place", 2.6f, true, 2, -1);
-            yield return Press(_app.Ui.MinimiseButton);
+            if (_app.Ui.Headset) yield return Press("Follow guide");
+            else yield return Press(_app.Ui.MinimiseButton);
             yield return Until(() => _app.Arrow.IsShown, 5, "Guide arrow");
             yield return Shot("06-guide", 4.2f, false, 24, -10, 14, 64);
             yield return Press(_app.Ui.Chip.Button);
@@ -409,10 +442,12 @@ namespace Companion.Apps.Compass.Tests.PlayMode
                 yield return Shot("09-nudge", 2.2f, true, 0, 1);
                 yield return Press("Back");
             }
-            else if (_name == "steamframe")
+            else if (_name == "steamframe" || (_name == "pico" && _opaque))
             {
                 yield return Press("Position");
                 yield return Shot("08-position", 2.1f, true, 1, 0);
+                var entry = (RectTransform)_app.Ui.Actions.Find("Enter coordinates");
+                Assert.GreaterOrEqual(entry.rect.width, 300f, "Space for the controller keypad action");
                 yield return Press("Enter coordinates");
                 yield return Press("3");
                 yield return Press("7");
@@ -425,7 +460,12 @@ namespace Companion.Apps.Compass.Tests.PlayMode
                 yield return Press("Aim at a place");
                 yield return Shot("08-landmarks", 2.1f, true, 1, 0);
                 yield return Press(ListButtons()[0]);
-                yield return Shot("09-alignment", 2.2f, true, 0, 1);
+                if (_app.Ui.Headset)
+                {
+                    Assert.IsTrue(_app.Ui.Reticle.gameObject.activeInHierarchy);
+                    yield return Shot("09-alignment", 2.2f, true, 0, 1, -7, 50);
+                }
+                else yield return Shot("09-alignment", 2.2f, true, 0, 1);
                 yield return Press("Cancel");
             }
             // The city scene replaces the park fixture. Both use the harness location so the
@@ -441,6 +481,7 @@ namespace Companion.Apps.Compass.Tests.PlayMode
                                   new Place("osm_node_602", "Public Library", PlaceSource.OpenStreetMap, PlaceCategories.Buildings,
                                             gate.LatitudeDeg, gate.LongitudeDeg) { Description = "Reading room" } });
             yield return Press("Settings");
+            if (_app.Ui.Headset) yield return Shot("09-account", 3.2f, true, 0, 1);
             yield return Press("Companion Account");
             bool mirror = _surface == null && !desktop;
             yield return Until(() => _app.Ui.Lead.text.Length > 0 && (mirror || _app.AccountPage.Qr != null), 8, "Login code");

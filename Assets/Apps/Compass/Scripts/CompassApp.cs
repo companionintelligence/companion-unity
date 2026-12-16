@@ -71,6 +71,7 @@ namespace Companion.Apps.Compass
             History,
             Search,
             Filters,
+            Diagnostics,
         }
 
         private CompassPortal _portal;
@@ -78,6 +79,7 @@ namespace Companion.Apps.Compass
         private CompanionRig _rig;
         private GeoSession _session;
         private PlaceFeed _feed;
+        private uint _shownResultsVersion;
         private MemoryConnection _memory;
         private CompassUi _ui;
         private UiTheme _theme;
@@ -105,7 +107,7 @@ namespace Companion.Apps.Compass
         private readonly DepthSwitch _depth = new DepthSwitch();
         private OffscreenArrow _offscreen;
         private float _nextDepthCheck;
-        // The place picked from search or an event's card (pressing a label aims at it instead): its pin is highlighted and
+        // The place picked from a pin, search or an event's card: its pin is highlighted and
         // the guide arrow points to it until it is cleared.
         private Place _selected;
         private string _memoryUrlSource;
@@ -117,6 +119,10 @@ namespace Companion.Apps.Compass
         private float _refreshNoticeUntil;
         private float _nextLayout;
         private bool _isHeadset;
+        private enum HomeStep { Position, North, Explore, Guide }
+        private HomeStep _shownStep;
+        private HomeStep Step => !_session.Estimate.HasPosition ? HomeStep.Position :
+            !_session.Estimate.HasYaw ? HomeStep.North : _selected == null ? HomeStep.Explore : HomeStep.Guide;
         private bool IsSteamFrame => _rig.Traits.Device == CompanionDevice.SteamFrame;
         private bool _isDesktop;
         private TrailLocationSource _trail;
@@ -156,20 +162,19 @@ namespace Companion.Apps.Compass
             _feed = new PlaceFeed();
             ConfigureFeed();
             _filters.Changed += OnFiltersChanged;
-            _feed.Changed += () =>
-            {
-                LayOutLabels();
-                // Both pages can open before the first place lookup finishes.
-                if (_mode == Mode.PickPlace) ShowPickPlace();
-                if (_mode == Mode.Search) _search?.RefreshLocalResults();
-            };
+            _feed.Changed += RefreshPlaceViews;
             // Counts and failures only (no coordinates or addresses), so a device log says what each source answered.
             _feed.Changed += () => Debug.Log("[Compass] Places refreshed: " + _feed.Describe() + "; " + _labels.Count + " labels.");
 
-            _ui = CompassUi.Create(traits.Display, _rig.Camera);
+            _ui = CompassUi.Create(traits.Display, _rig.Camera, _isHeadset);
             // On a headset the left menu button and palm-up pinch put the panel away and bring it back, as its minimise
             // button and Menu chip do anywhere.
-            if (_isHeadset) MenuToggle.Attach(gameObject, _ui, _rig);
+            if (_isHeadset)
+            {
+                MenuToggle.Attach(gameObject, _ui, _rig);
+                _ui.Chip.SearchRequested += () => { _ui.Minimised = false; OpenSearch(); };
+                _ui.Chip.FiltersRequested += () => { _ui.Minimised = false; OpenFilters(); };
+            }
             _media = new CompassMedia();
             _viewer = new PhotoViewer(_ui);
             // The ground under the viewer: a headset's tracked floor, a phone's lowest AR plane, else eye height.
@@ -392,6 +397,7 @@ namespace Companion.Apps.Compass
 
         private void AddSources(DeviceTraits traits, LaunchOptions launch)
         {
+            bool hasLaunchPosition = FixedLocationSource.TryParse(launch.Position, out GeoPoint start, out double accuracy);
             switch (traits.Device)
             {
                 case CompanionDevice.AndroidPhone:
@@ -407,7 +413,9 @@ namespace Companion.Apps.Compass
                 case CompanionDevice.XrealAura:
                     // No GPS: whatever network location the OS has. A headset's magnetometer, where it has one, is not
                     // exposed, and the Aura's puck sits in a pocket, so north comes from an aim.
-                    _session.AddLocationSource(new AndroidLocationSource(useGnss: true));
+                    // A valid sample can run without a location prompt. Keep previously granted fixes available.
+                    if (!hasLaunchPosition || AndroidLocationSource.HasPermission)
+                        _session.AddLocationSource(new AndroidLocationSource(useGnss: true));
                     break;
                 case CompanionDevice.SteamFrame:
                     // No location provider assumed under Lepton. The session restores manual positions, and
@@ -424,7 +432,7 @@ namespace Companion.Apps.Compass
                     break;
             }
 
-            if (FixedLocationSource.TryParse(launch.Position, out GeoPoint start, out double accuracy))
+            if (hasLaunchPosition)
             {
                 var given = new FixedLocationSource("Launch position", FixKind.Manual);
                 given.Set(start, accuracy);
@@ -432,13 +440,23 @@ namespace Companion.Apps.Compass
             }
         }
 
+        private void RefreshPlaceViews()
+        {
+            _shownResultsVersion = _feed.ResultsVersion;
+            LayOutLabels();
+            if (_mode == Mode.PickPlace) ShowPickPlace();
+            if (_mode == Mode.Search) _search?.RefreshLocalResults();
+        }
+
         private void Update()
         {
             if (_session == null) return;
             _keyboard.Update();
+            if (_isHeadset && _mode == Mode.Home && !_ui.Minimised) _ui.SetBearing(_session.ViewerBearingDeg);
             _portal?.Tick();
-            // The tall position panel and keypad occupy the guide's lower field of view.
-            _arrow.HiddenByPanel = _mode == Mode.Position && !_ui.Minimised;
+            if (_mode == Mode.Home && _isHeadset && _shownStep != Step) ShowHome();
+            // Expanded cards and the guide label share the lower field of view.
+            _arrow.HiddenByPanel = (_isHeadset || _mode == Mode.Position) && !_ui.Minimised;
             _search.UpdateGuideHint();
             GeoPoint? here = _session.DevicePosition;
             if (here.HasValue && _feed.NeedsRefresh(here.Value)) _ = _feed.RefreshAsync(here.Value);
@@ -452,6 +470,8 @@ namespace Companion.Apps.Compass
             if (Time.unscaledTime >= _nextStatus)
             {
                 _nextStatus = Time.unscaledTime + 0.5f;
+                // Coalesce partial answers on the status tick. One slow map layer must not hold up an open search.
+                if (_feed.IsRefreshing && _shownResultsVersion != _feed.ResultsVersion) RefreshPlaceViews();
                 _ui.SetStatus(StatusLine());
                 foreach (PlaceLabel label in _labels.Values) label.gameObject.SetActive(_session.Estimate.IsPlaced);
                 // Depth runs only while a near pin shows: it costs the device power.
@@ -461,11 +481,18 @@ namespace Companion.Apps.Compass
                     _depthSource.Active = _session.Estimate.IsPlaced && _labels.Values.Any(l => l.Band == PinBand.Near);
                 }
                 if (_mode == Mode.Home) _ui.SetBody(HomeBody());
+                else if (_mode == Mode.Diagnostics) _ui.SetBody(PositionDetails());
                 else if (_mode == Mode.Account) _accountPage.Tick();
             }
         }
 
         private string StatusLine()
+        {
+            // Keep data credits legible on every card. Provider diagnostics live under Position.
+            return _isHeadset ? _filters.Attribution(ShownSources()) : Diagnostics();
+        }
+
+        private string Diagnostics()
         {
             RegistrationEstimate e = _session.Estimate;
             string position = e.HasPosition
@@ -623,12 +650,14 @@ namespace Companion.Apps.Compass
             else LayOutLabels();
             HighlightSelected();
             _arrow.Point(place);
+            _ui.Chip.Guiding = _isHeadset;
         }
 
         private void ClearSelection()
         {
             _selected = null;
             _arrow.Clear();
+            _ui.Chip.Guiding = false;
             _feed.Put(SelectedFeedSource, new List<Place>());
             HighlightSelected();
         }
@@ -643,11 +672,14 @@ namespace Companion.Apps.Compass
 
         private void OnLabelClicked(PlaceLabel label)
         {
-            if (_mode != Mode.PickPlace && _mode != Mode.AimPlace && _mode != Mode.Home) return;
+            bool viewingGuide = _isHeadset && _mode == Mode.Search && _ui.Minimised && _selected != null;
+            if (_mode != Mode.PickPlace && _mode != Mode.AimPlace && _mode != Mode.Home && !viewingGuide) return;
             // What a press shows is on the panel: a minimised one comes back for it.
             _ui.Minimised = false;
-            if (IsSteamFrame)
+            // Only explicit calibration picks should change what the user is aiming at.
+            if (_isHeadset && (_mode == Mode.Home || viewingGuide || IsSteamFrame))
             {
+                _message = null;
                 _mode = Mode.Search;
                 Select(label.Place);
                 _search.ShowCard(label.Place, ShowHome);
@@ -662,25 +694,40 @@ namespace Companion.Apps.Compass
         {
             _mode = Mode.Home;
             _ui.ReticleVisible = false;
-            var screen = new CompassUi.Screen { Title = "Companion Compass", Body = HomeBody() };
-            if (_selected != null)
-                screen.Actions.Add(("Clear destination", () =>
-                {
-                    ClearSelection();
-                    _message = null;
-                    ShowHome();
-                }));
-
-            if (IsSteamFrame)
-                screen.Actions.Add(("I face north", () => ConfirmAim(AimTarget.At(0, 20), "north")));
-            else if (!_isDesktop)
+            var screen = new CompassUi.Screen { Title = "Companion Compass", Body = HomeBody(), Home = _isHeadset };
+            if (_isHeadset)
             {
-                screen.Actions.Add(("Aim at the sun", StartAimAtSun));
-                screen.Actions.Add(("Aim at a place", () =>
+                _shownStep = Step;
+                screen.ListColumns = 1;
+                (string label, Action action) next = _shownStep switch
                 {
-                    _message = null;
-                    ShowPickPlace();
-                }));
+                    HomeStep.Position => ("Enter coordinates", () =>
+                    {
+                        _mode = Mode.Position;
+                        _positionNote = null;
+                        ShowCoordinatePad(fromHome: true);
+                    }),
+                    HomeStep.North => ("I face north", FaceNorth),
+                    HomeStep.Guide => ("Follow guide", () => _ui.Minimised = true),
+                    _ => ("Show places", () => _ui.Minimised = true),
+                };
+                screen.List.Add(next);
+                screen.Primary = next.label;
+            }
+            else
+            {
+                if (_selected != null) screen.Actions.Add(("Clear destination", ClearDestination));
+                if (!_isDesktop)
+                {
+                    screen.Actions.Add(("Aim at the sun", StartAimAtSun));
+                    screen.Actions.Add(("Aim at a place", ChooseLandmark));
+                }
+            }
+            if (_isHeadset)
+            {
+                screen.Actions.Add(("Search", OpenSearch));
+                screen.Actions.Add(("Filters", OpenFilters));
+                screen.Actions.Add(("History", OpenHistory));
             }
             screen.Actions.Add(("Position", () =>
             {
@@ -688,44 +735,81 @@ namespace Companion.Apps.Compass
                 _positionNote = null;
                 ShowPosition();
             }));
-            screen.Actions.Add(("History", () =>
+            if (!_isHeadset)
             {
-                _message = null;
-                _mode = Mode.History;
-                _ui.ReticleVisible = false;
-                _history.ShowHistory();
-            }));
-            screen.Actions.Add(("Search", () =>
-            {
-                _message = null;
-                _mode = Mode.Search;
-                _ui.ReticleVisible = false;
-                _search.Begin();
-            }));
-            screen.Actions.Add(("Filters", () =>
-            {
-                _message = null;
-                _mode = Mode.Filters;
-                _ui.ReticleVisible = false;
-                _filtersPages.ShowFilters();
-            }));
-            screen.Actions.Add(("Refresh", () =>
-            {
-                GeoPoint? here = _session.DevicePosition;
-                if (here.HasValue) _ = _feed.RefreshAsync(here.Value);
-                else
-                {
-                    _refreshNoticeUntil = Time.unscaledTime + 5f;
-                    _ui.SetBody(HomeBody());
-                }
-            }));
+                screen.Actions.Add(("History", OpenHistory));
+                screen.Actions.Add(("Search", OpenSearch));
+                screen.Actions.Add(("Filters", OpenFilters));
+                screen.Actions.Add(("Refresh", RefreshPlaces));
+            }
+            else if (!IsSteamFrame) screen.Actions.Add(("Aim at a place", ChooseLandmark));
+            else if (Step == HomeStep.Explore || Step == HomeStep.Guide)
+                screen.Actions.Add(("I face north", FaceNorth));
+            else screen.Actions.Add(("Refresh", RefreshPlaces));
             screen.Actions.Add(("Settings", () =>
             {
                 _message = null;
                 _settingsNote = null;
                 ShowSettings();
             }));
+            if (_isHeadset && _selected != null)
+            {
+                screen.ListColumns = 2;
+                screen.List.Add(("Clear destination", ClearDestination));
+            }
             _ui.Show(screen);
+            if (_isHeadset)
+            {
+                _ui.SetBearing(_session.ViewerBearingDeg);
+                _ui.SetStatus(StatusLine());
+            }
+        }
+
+        private void ClearDestination()
+        {
+            ClearSelection();
+            _message = null;
+            ShowHome();
+        }
+
+        private void FaceNorth() => ConfirmAim(AimTarget.At(0, 20), null);
+
+        private void ChooseLandmark()
+        {
+            _message = null;
+            ShowPickPlace();
+        }
+
+        private void OpenHistory()
+        {
+            _message = null;
+            _mode = Mode.History;
+            _ui.ReticleVisible = false;
+            _history.ShowHistory();
+        }
+
+        private void OpenSearch()
+        {
+            _message = null;
+            _mode = Mode.Search;
+            _ui.ReticleVisible = false;
+            _search.Open();
+        }
+
+        private void OpenFilters()
+        {
+            _message = null;
+            _mode = Mode.Filters;
+            _ui.ReticleVisible = false;
+            _filtersPages.ShowFilters();
+        }
+
+        private void RefreshPlaces()
+        {
+            GeoPoint? here = _session.DevicePosition;
+            if (here.HasValue) _ = _feed.RefreshAsync(here.Value);
+            else _refreshNoticeUntil = Time.unscaledTime + 5f;
+            if (_mode == Mode.Home) _ui.SetBody(HomeBody());
         }
 
         // ---- Settings and the Companion Account ---------------------------------------------------------------------
@@ -735,7 +819,13 @@ namespace Companion.Apps.Compass
             _mode = Mode.Settings;
             _ui.ReticleVisible = false;
             var screen = new CompassUi.Screen { Title = "Settings", Body = SettingsBody() };
-            screen.Actions.Add(("Companion Account", ShowAccount));
+            if (_isHeadset)
+            {
+                screen.ListColumns = 1;
+                screen.Primary = "Companion Account";
+                screen.List.Add(("Companion Account", ShowAccount));
+            }
+            else screen.Actions.Add(("Companion Account", ShowAccount));
             screen.Actions.Add(("Memory address", TypeMemoryAddress));
             screen.Actions.Add(("Memory key", TypeMemoryKey));
             screen.Actions.Add(("Back", ShowHome));
@@ -761,7 +851,9 @@ namespace Companion.Apps.Compass
             string memories;
             if (fromPortal) memories = "Your Memory: " + HostOf(_memory.ServerUrl) + ", from your Companion Account: " + _memory.Status + ".";
             else if (_memory.IsConfigured) memories = "Your Memory: " + _memory.Status + ".";
-            else memories = "History and your memories need your Companion Account, or a Memory address and a read-only key.";
+            else memories = _isHeadset
+                ? "Sign in to see your history, or use a read-only Memory key and address."
+                : "History and your memories need your Companion Account, or a Memory address and a read-only key.";
             var lines = new List<string>();
             if (!string.IsNullOrEmpty(_settingsNote)) lines.Add(_settingsNote);
             lines.Add("Companion Account: " + account);
@@ -929,10 +1021,27 @@ namespace Companion.Apps.Compass
         /// </summary>
         private string HomeBody()
         {
+            if (_isHeadset)
+            {
+                if (_refreshNoticeUntil > Time.unscaledTime && !_session.Estimate.HasPosition)
+                    return "Set your position before refreshing places. Choose Enter coordinates.";
+                string hint = Step switch
+                {
+                    HomeStep.Position => "Set your position to see nearby places. Enter latitude and longitude with your controller.",
+                    HomeStep.North => IsSteamFrame
+                        ? "Now find north. Turn to face north, then confirm below."
+                        : "Now find north. Face north and confirm, or use Aim at a place to align with a landmark.",
+                    HomeStep.Guide => "Heading to " + Short(_selected.Name) + ". Follow guide shows the bearing and distance.",
+                    _ => _labels.Count == 0
+                        ? "No nearby pins yet. Check Filters or open Position for source details."
+                        : _labels.Count + (_labels.Count == 1 ? " place" : " places") + " within " +
+                            CompassFilters.RadiusName(_filters.RadiusKm) + ". Point at a pin and press the trigger for details.",
+                };
+                return string.IsNullOrEmpty(_message) ? hint : _message + "\n" + hint;
+            }
             string next = NextStep();
             if (_refreshNoticeUntil > Time.unscaledTime && !_session.Estimate.HasPosition)
                 return "Set your position before refreshing places.\n" + next;
-            if (next == null && IsSteamFrame) next = "Point at a label and press the trigger for details.";
             if (string.IsNullOrEmpty(_message)) return next ?? "Tap a label to aim at it if the labels sit off their places.";
             return next == null ? _message : _message + "\n" + next;
         }
@@ -941,22 +1050,8 @@ namespace Companion.Apps.Compass
         private string NextStep()
         {
             RegistrationEstimate e = _session.Estimate;
-            if (IsSteamFrame)
-            {
-                if (!e.HasPosition) return "Open Position and choose Enter coordinates. Use the controller to enter latitude and longitude." +
-                    (_trail != null && _memory.IsConfigured ? " You can also use your phone's trail." : "");
-                if (!e.HasYaw) return "Face north, then press I face north to align the view. You can repeat this after recentering.";
-                return null;
-            }
-            if (!e.HasPosition)
-                return _isHeadset
-                    ? "This headset has no GPS. Set your position: Position > Type position" +
-                      (_trail != null && _memory.IsConfigured ? ", your phone's trail on your CI-Server," : "") + " or a position given at launch."
-                    : "Waiting for your position.";
-            if (!e.HasYaw)
-                return _isHeadset
-                    ? "Now find north: aim at the sun, or at a place you can see."
-                    : "Finding north. Hold the phone up and turn slowly, or aim at the sun or a place.";
+            if (!e.HasPosition) return "Waiting for your position.";
+            if (!e.HasYaw) return "Finding north. Hold the phone up and turn slowly, or aim at the sun or a place.";
             return null;
         }
 
@@ -985,7 +1080,7 @@ namespace Companion.Apps.Compass
         {
             _mode = Mode.PickPlace;
             GeoPoint? here = _session.DevicePosition;
-            var screen = new CompassUi.Screen { Title = "Aim at a place", Body = "Pick a place you can see from here, or tap its label." };
+            var screen = new CompassUi.Screen { Title = "Aim at a place", Body = "Choose a landmark you can see or select its pin." };
             if (here.HasValue)
             {
                 foreach (LabelledPlace l in PlaceSelection.Select(VisiblePlaces(), here.Value, new SelectionOptions { MaxDistanceM = _filters.RadiusM })
@@ -1000,10 +1095,11 @@ namespace Companion.Apps.Compass
             }
             if (!here.HasValue) screen.Body = "Set your position on Home to aim at a place, or face north and press I face north.";
             else if (screen.List.Count == 0) screen.Body = "No suitable place in range yet. Wait for places to load, widen the radius in Filters, or face north and press I face north.";
+            if (_isHeadset) screen.Actions.Add(("Aim at the sun", StartAimAtSun));
             screen.Actions.Add(("I face north", () =>
             {
                 // A rough north the user knows: better than none on a headset, and an aim can replace it.
-                ConfirmAim(AimTarget.At(0, 20), "north");
+                FaceNorth();
             }));
             screen.Actions.Add(("Cancel", ShowHome));
             _ui.Show(screen);
@@ -1025,7 +1121,9 @@ namespace Companion.Apps.Compass
             var screen = new CompassUi.Screen
             {
                 Title = "Aim at " + Short(place.Name),
-                Body = "Turn until " + place.Name + " itself, not its label, is inside the ring, then press Set.",
+                Body = _isHeadset ? "Centre the crosshair on the real landmark, then press Set."
+                    : "Turn until " + place.Name + " itself, not its label, is inside the ring, then press Set.",
+                Primary = _isHeadset ? "Set" : null,
             };
             screen.Actions.Add(("Set", () => ConfirmAim(_session.TargetPlace(_aimPlace), _aimPlace.Name)));
             screen.Actions.Add(("Cancel", () =>
@@ -1039,7 +1137,8 @@ namespace Companion.Apps.Compass
         private void ConfirmAim(AimTarget target, string what)
         {
             _message = _session.ConfirmAim(target, out string problem)
-                ? string.Format(CultureInfo.InvariantCulture, "North set from {0} (±{1:0.0}°).", what, target.SigmaDeg)
+                ? what == null ? "North aligned by hand (±20°)." :
+                    string.Format(CultureInfo.InvariantCulture, "North set from {0} (±{1:0.0}°).", what, target.SigmaDeg)
                 : problem;
             HighlightSelected();
             ShowHome();
@@ -1061,6 +1160,14 @@ namespace Companion.Apps.Compass
                        "\nGround: " + GroundSource() + " · depth: " + _depth.Describe(),
             };
             GeoPoint? here = _session.DevicePosition;
+            if (_isHeadset)
+            {
+                string location = here.HasValue
+                    ? string.Format(CultureInfo.InvariantCulture, "{0:0.00000}, {1:0.00000}  ·  ±{2:0} m", here.Value.LatitudeDeg,
+                        here.Value.LongitudeDeg, _session.Estimate.PositionSigmaM)
+                    : "Enter coordinates with the number pad to set your position.";
+                screen.Body = string.IsNullOrEmpty(_positionNote) ? location : _positionNote + "\n" + location;
+            }
             if (here.HasValue)
             {
                 foreach (LabelledPlace l in PlaceSelection.Select(VisiblePlaces(), here.Value, new SelectionOptions { MaxDistanceM = _filters.RadiusM }).OrderBy(l => l.DistanceM).Take(4))
@@ -1084,8 +1191,12 @@ namespace Companion.Apps.Compass
                     }));
                 }
             }
-            if (IsSteamFrame) screen.Actions.Add(("Enter coordinates", ShowCoordinatePad));
-            else if (!_isDesktop) screen.Actions.Add(("Type position", TypePosition));
+            if (_isHeadset)
+            {
+                screen.Actions.Add(("Enter coordinates", ShowCoordinatePad));
+                screen.Actions.Add(("Details", ShowPositionDetails));
+            }
+            if (!IsSteamFrame && !_isDesktop) screen.Actions.Add(("Type position", TypePosition));
             if (_trail != null && _memory.IsConfigured) screen.Actions.Add(("Phone's trail", () => _trail.PollNow()));
             screen.Actions.Add(("Forget set position", () =>
             {
@@ -1094,12 +1205,31 @@ namespace Companion.Apps.Compass
                 ShowPosition();
             }));
             screen.Actions.Add(("Back", ShowHome));
+            // Leave space for "Enter coordinates" and "Forget set position" without splitting words.
+            if (_isHeadset) screen.ActionColumns = screen.Actions.Count > 4 ? 3 : 2;
+            _ui.Show(screen);
+        }
+
+        private string PositionDetails() => _session.Describe() + "\n" + _feed.DescribeShort(SelectedFeedSource) +
+            "\nGround: " + GroundSource() + " · depth: " + _depth.Describe();
+
+        private void ShowPositionDetails()
+        {
+            _mode = Mode.Diagnostics;
+            var screen = new CompassUi.Screen
+            {
+                Title = "Position details", Body = PositionDetails(),
+            };
+            screen.Actions.Add(("Refresh", RefreshPlaces));
+            screen.Actions.Add(("Back", ShowPosition));
             _ui.Show(screen);
         }
 
         // Steam Frame has controller rays even when Lepton has no Android soft keyboard. Keep both
         // fields local until Set, and use the same coordinate validation and storage as typed positions.
-        private void ShowCoordinatePad()
+        private void ShowCoordinatePad() => ShowCoordinatePad(fromHome: false);
+
+        private void ShowCoordinatePad(bool fromHome)
         {
             string[] values = { "", "" };
             int field = 0;
@@ -1132,18 +1262,22 @@ namespace Companion.Apps.Compass
                     return;
                 }
                 if (field == 0) { field = 1; Draw(); }
-                else OnTypedPosition(string.Join(",", values));
+                else
+                {
+                    OnTypedPosition(string.Join(",", values));
+                    if (fromHome && !_session.ManualPositionSetAside) ShowHome();
+                }
             }
 
             void Draw()
             {
-                var screen = new CompassUi.Screen { Title = field == 0 ? "Latitude" : "Longitude", ListColumns = 3 };
+                var screen = new CompassUi.Screen { Title = field == 0 ? "Latitude" : "Longitude", ListColumns = 3, Primary = field == 0 ? "Next" : "Set" };
                 foreach (string key in new[] { "1", "2", "3", "4", "5", "6", "7", "8", "9", "+/−", "0", "." })
                     screen.List.Add((key, () => Key(key)));
                 screen.Actions.Add(("Delete", () => Key("Delete")));
                 screen.Actions.Add(("Clear", () => Key("Clear")));
                 if (field == 1) screen.Actions.Add(("Back", () => { field = 0; Draw(); }));
-                screen.Actions.Add(("Cancel", ShowPosition));
+                screen.Actions.Add(("Cancel", () => { if (fromHome) ShowHome(); else ShowPosition(); }));
                 screen.Actions.Add((field == 0 ? "Next" : "Set", Advance));
                 _ui.Show(screen);
                 Refresh();
@@ -1163,7 +1297,7 @@ namespace Companion.Apps.Compass
                 : string.Empty;
             if (!_keyboard.Open("position", current, TouchScreenKeyboardType.NumbersAndPunctuation, false, "latitude, longitude", OnTypedPosition))
             {
-                _positionNote = "This device has no system keyboard here: give the position at launch instead.";
+                _positionNote = "There is no system keyboard here. Choose Enter coordinates to use the number pad.";
                 ShowPosition();
             }
         }
@@ -1238,7 +1372,12 @@ namespace Companion.Apps.Compass
             // Home says so above the next step. A page that does not aim (Position, Settings, the sign-in, History, Search,
             // Filters) stays open: a recentre took the person off the sign-in page while it went on unseen (simulator, 2026-12-01).
             // Back on Home, its next step asks for north again.
-            if (_mode == Mode.Home || _mode == Mode.AimSun || _mode == Mode.PickPlace || _mode == Mode.AimPlace) ShowHome();
+            if (_isHeadset && _ui.Minimised && (_mode == Mode.Home || (_mode == Mode.Search && _selected != null)))
+            {
+                _ui.Minimised = false;
+                ShowHome();
+            }
+            else if (_mode == Mode.Home || _mode == Mode.AimSun || _mode == Mode.PickPlace || _mode == Mode.AimPlace) ShowHome();
         }
     }
 }

@@ -84,7 +84,7 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             yield return Press("Settings");
             StringAssert.Contains("Memory address: memory.example.org (set in Settings)", Body());
             StringAssert.Contains("Memory key: none set", Body());
-            StringAssert.Contains("History and your memories need your Companion Account, or a Memory address and a read-only key.", Body(),
+            StringAssert.Contains("Sign in to see your history, or use a read-only Memory key and address.", Body(),
                 "no claim of a key that is missing (F10)");
 
             yield return Press("Memory key");

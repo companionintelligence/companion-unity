@@ -36,6 +36,8 @@ namespace Companion.Apps.Compass
         private bool _paused, _disposed;
         private string _notice;
         private string _selected;
+        // Sleep clears the scene and all coordinates. Keep only a short-lived identity for the next response.
+        private (LayerKind kind, string id, double observed, double expires)? _resume;
         private List<LayerTarget> _path;
         internal LayerTarget? Tracked { get; private set; }
         internal Func<DateTime> UtcNow = () => DateTime.UtcNow;
@@ -64,6 +66,7 @@ namespace Companion.Apps.Compass
 
         private void StopTracking()
         {
+            _resume = null;
             _selected = null;
             Tracked = null;
             _path = null;
@@ -194,7 +197,10 @@ namespace Companion.Apps.Compass
         internal void Connect(LayerKind kind, string input)
         {
             if (!LayerData.PublicAddress(input)) { Edit(kind, "Use a public HTTPS address without a key."); return; }
-            _addresses[kind] = input.Trim();
+            string address = input.Trim();
+            if (Enabled(kind) && _addresses.TryGetValue(kind, out var old) && address != old)
+                Toggle(kind); // Cancel the old request and its selection before switching providers.
+            _addresses[kind] = address;
             if (!Enabled(kind)) Toggle(kind);
             Edit(kind);
         }
@@ -220,7 +226,8 @@ namespace Companion.Apps.Compass
                 _notes.Remove(k);
                 if (k == LayerKind.Weather) Conditions = null;
                 if (k == LayerKind.Satellites) { _satellitesAt = 0; _satellites.Clear(); }
-                if (_selected != null && _targets.Any(t => t.Kind == k && t.Id == _selected)) StopTracking();
+                if (_resume?.kind == k || (_selected != null && _targets.Any(t => t.Kind == k && t.Id == _selected)))
+                    StopTracking();
                 _targets.RemoveAll(t => t.Kind == k);
                 _labels.Hide();
             }
@@ -239,7 +246,14 @@ namespace Companion.Apps.Compass
             }
             _requests.Clear();
             foreach (var k in _enabled) if (k != LayerKind.Satellites) _next.Remove(k);
+            var resume = _resume;
+            if (Tracked is LayerTarget target && _reports.TryGetValue(target.Kind, out var reports))
+            {
+                var row = reports.Find(r => LayerTarget.Key(r.Kind, r.Id) == target.Id);
+                if (row != null) resume = (target.Kind, target.Id, row.Observed, row.Expires);
+            }
             StopTracking();
+            if (!_disposed) _resume = resume;
             _satellitesAt = 0;
             _satellites.Clear();
             _reports.Clear();
@@ -293,6 +307,16 @@ namespace Companion.Apps.Compass
                             else row.TransitionFrom(older, stamp);
                         }
                     }
+                    if (_resume?.kind == kind)
+                    {
+                        var wanted = _resume.Value;
+                        _resume = null;
+                        // Restore before applying the display budget, only from the first new snapshot.
+                        // The normal target pass below still enforces age, position and distance.
+                        if (stamp <= wanted.expires && rows.Any(r => r.Observed >= wanted.observed &&
+                            LayerTarget.Key(r.Kind, r.Id) == wanted.id))
+                            _selected = wanted.id;
+                    }
                     _reports[kind] = rows;
                     _notes[kind] = rows.Count + " current reports";
                 }
@@ -302,6 +326,7 @@ namespace Companion.Apps.Compass
             {
                 if (source.IsCancellationRequested) return;
                 if (weather) Conditions = null;
+                if (_resume?.kind == kind) _resume = null;
                 _reports.Remove(kind);
                 _notes[kind] = orbit ? "CelesTrak unavailable. Retrying in two hours." : "Unavailable, expired or incompatible feed.";
             }
@@ -316,12 +341,14 @@ namespace Companion.Apps.Compass
             if (_paused || _disposed || _enabled.Count == 0) return;
             if (!here.HasValue || !here.Value.IsValid)
             {
+                StopTracking(); // Loss of position is a reset, even during wake-up.
                 if (_requests.Count > 0 || _targets.Count > 0 || Conditions != null) { Suspend(true); Suspend(false); }
                 return;
             }
             var site = here.Value;
             var utc = UtcNow();
             double now = new DateTimeOffset(utc).ToUnixTimeMilliseconds() / 1000.0;
+            if (_resume.HasValue && now > _resume.Value.expires) _resume = null;
             if (now >= _redrawAt || now < _redrawAt - 2)
             {
                 // Sub-second updates animate recent vehicle observations. Only propagate the full catalogue once a second.

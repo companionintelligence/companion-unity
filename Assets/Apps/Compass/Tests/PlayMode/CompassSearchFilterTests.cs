@@ -116,6 +116,87 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             Assert.IsEmpty(layers.Targets);
         }
 
+        private string BusSnapshot(string id, long stamp, double east = 0)
+        {
+            var site = _app.Session.DevicePosition.Value;
+            var lat = (site.LatitudeDeg + .005).ToString("R", CultureInfo.InvariantCulture);
+            var lon = (site.LongitudeDeg + east).ToString("R", CultureInfo.InvariantCulture);
+            return "{\"entity\":[{\"id\":\"" + id + "\",\"vehicle\":{\"timestamp\":" + stamp +
+                   ",\"trip\":{\"routeId\":\"501\"},\"position\":{\"latitude\":" + lat + ",\"longitude\":" + lon + "}}}]}";
+        }
+
+        private IEnumerator TrackSingleBus()
+        {
+            var layers = _app.Layers;
+            layers.Connect(LayerKind.Buses, "https://agency.example/buses");
+            layers.Show();
+            yield return Until(() => layers.Targets.Count == 1, 6f, "bus available");
+            yield return Press("Track");
+            yield return Press(ListButtons().Single());
+            Assert.AreEqual("Buses:bus-7", layers.Tracked.Value.Id);
+        }
+
+        [UnityTest]
+        public IEnumerator BusResumeWaitsForTheSameVehicleAfterQuestSleep()
+        {
+            yield return StartCompass(memories: false);
+            var layers = _app.Layers;
+            var time = DateTimeOffset.FromUnixTimeSeconds(1800000000);
+            layers.UtcNow = () => time.UtcDateTime;
+            var next = new TaskCompletionSource<string>();
+            int requests = 0;
+            layers.Read = (url, size, token) => ++requests == 1
+                ? Task.FromResult(BusSnapshot("bus-7", time.ToUnixTimeSeconds())) : next.Task;
+            yield return TrackSingleBus();
+            var before = layers.Tracked.Value;
+            _app.SendMessage("OnApplicationPause", true);
+            Assert.IsNull(layers.Tracked);
+            Assert.IsEmpty(layers.Targets);
+            time = time.AddMilliseconds(6725);
+            yield return null;
+            Assert.AreEqual(1, requests, "no downloads while asleep");
+            _app.SendMessage("OnApplicationPause", false);
+            yield return Until(() => requests == 2, 5f, "refresh on wake");
+            yield return null;
+            Assert.IsNull(layers.Tracked, "never display the old coordinates during refresh");
+            next.SetResult(BusSnapshot("bus-7", time.ToUnixTimeSeconds(), .003));
+            yield return Until(() => layers.Targets.Count == 1, 5f, "fresh bus");
+            Assert.IsTrue(layers.Tracked.HasValue, "tracking should survive a short headset sleep");
+            Assert.AreEqual(before.Id, layers.Tracked.Value.Id);
+            Assert.AreNotEqual(before.Azimuth, layers.Tracked.Value.Azimuth);
+            layers.Toggle(LayerKind.Buses);
+            Assert.IsNull(layers.Tracked);
+        }
+
+        [UnityTest]
+        public IEnumerator BusResumeRejectsSubstitutionsAndCancelledSelections()
+        {
+            yield return StartCompass(memories: false);
+            var layers = _app.Layers;
+            var time = DateTimeOffset.FromUnixTimeSeconds(1800000000);
+            layers.UtcNow = () => time.UtcDateTime;
+            string reply = null;
+            layers.Read = (url, size, token) => Task.FromResult(reply);
+            foreach (string reason in new[] { "same route", "older", "expired", "disconnected", "source changed", "position lost" })
+            {
+                reply = BusSnapshot("bus-7", time.ToUnixTimeSeconds());
+                yield return TrackSingleBus();
+                layers.Suspend(true);
+                if (reason == "disconnected") layers.Toggle(LayerKind.Buses);
+                time = time.AddSeconds(reason == "expired" ? 121 : 7);
+                reply = BusSnapshot(reason == "same route" ? "bus-9" : "bus-7",
+                    time.ToUnixTimeSeconds() - (reason == "older" ? 12 : 0), .002);
+                layers.Suspend(false);
+                if (reason == "disconnected") layers.Connect(LayerKind.Buses, "https://agency.example/buses");
+                if (reason == "source changed") layers.Connect(LayerKind.Buses, "https://other.example/buses");
+                if (reason == "position lost") layers.Update(null, Array.Empty<PlaceLabel>());
+                yield return Until(() => layers.Targets.Count == 1, 5f, reason);
+                Assert.IsNull(layers.Tracked, reason);
+                layers.Toggle(LayerKind.Buses);
+                _app.Ui.Minimised = false;
+            }
+        }
+
         [UnityTest]
         public IEnumerator MovingMarkersTrackByIdAndClearOnLoss()
         {

@@ -16,3 +16,11 @@ Both 20-second recordings use the Unity app in PlayMode with local panoramas, sc
 For a device check, set a position and align north. In **Filters → Sky & transport**, enable satellites and connect public vehicle feeds. Minimise the panel, select a label, turn away and look back. Confirm the correct target stays selected and its card updates. Use **Track** to reach overlapping markers. Select the card to stop. Disconnect each feed and check that its markers disappear.
 
 The four optional Moving_ tests use the [panorama setup](../../tools/compass-hdri.md) with 4096 × 2048 RGB24 files named buikslotermeerplein.rgb and night.rgb. They run separately from the ordinary offline suite. Set a new output directory on each run.
+
+## Live feeds
+
+Set a test position near Boston South Station (42.352, −71.055). Connect the [MBTA bus](https://api-v3.mbta.com/vehicles?filter%5Broute_type%5D=3), [MBTA rail](https://api-v3.mbta.com/vehicles?filter%5Broute_type%5D=0,1,2) and [ADSB.lol fixed area](https://api.adsb.lol/v2/point/42.352/-71.055/25) feeds separately. [ADSB.lol publishes its data under ODbL](https://www.adsb.lol/docs/open-data/free-adsb-api). The viewpoint is a public test location. Do not add a private key or use a personal address.
+
+Enable satellites and use **Track**. Keep a vehicle selected across two position reports. Check for a changing range with the same target identity. Turn away, look back and tap the card to stop. Repeat for all three modes. A stationary vehicle is inconclusive. For satellites, check the predicted range and bearing against a second time sample. The prediction uses current orbit elements and does not establish visibility.
+
+[CompassLayerTests](../../Assets/Apps/Compass/Tests/Editor/CompassLayerTests.cs) exercises the ADS-B v2 timestamp units, six-digit GP satellite identifiers against a reference trajectory, stale reports and the 200-marker limit. [Physical device status](https://github.com/companionintelligence/companion-compass/blob/codex/compass-native-layers-1216/docs/DEVICE-TESTING.md#live-layer-checks) distinguishes a diagnostic selection from wearer input.

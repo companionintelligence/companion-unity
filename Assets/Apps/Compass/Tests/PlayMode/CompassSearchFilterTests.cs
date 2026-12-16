@@ -169,6 +169,45 @@ namespace Companion.Apps.Compass.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator BusResumeIgnoresAResponseFromBeforeTheSecondPause()
+        {
+            yield return StartCompass(memories: false);
+            var layers = _app.Layers;
+            var time = DateTimeOffset.FromUnixTimeSeconds(1800000000);
+            layers.UtcNow = () => time.UtcDateTime;
+            var old = new TaskCompletionSource<string>();
+            var current = new TaskCompletionSource<string>();
+            int requests = 0;
+            CancellationToken firstWake = default;
+            layers.Read = (url, size, token) =>
+            {
+                if (++requests == 1) return Task.FromResult(BusSnapshot("bus-7", time.ToUnixTimeSeconds()));
+                if (requests == 2) { firstWake = token; return old.Task; }
+                return current.Task;
+            };
+            yield return TrackSingleBus();
+            _app.SendMessage("OnApplicationPause", true);
+            time = time.AddSeconds(7);
+            _app.SendMessage("OnApplicationPause", false);
+            yield return Until(() => requests == 2, 5f, "initial wake request");
+
+            // The system can return to a boundary dialog while the feed is still loading.
+            _app.SendMessage("OnApplicationPause", true);
+            Assert.IsTrue(firstWake.IsCancellationRequested);
+            time = time.AddSeconds(58);
+            _app.SendMessage("OnApplicationPause", false);
+            yield return Until(() => requests == 3, 5f, "second wake request");
+            old.SetResult(BusSnapshot("bus-9", time.ToUnixTimeSeconds()));
+            yield return null;
+            Assert.IsEmpty(layers.Targets);
+            Assert.IsNull(layers.Tracked);
+            current.SetResult(BusSnapshot("bus-7", time.ToUnixTimeSeconds(), .004));
+            yield return Until(() => layers.Tracked.HasValue, 5f, "recover from the active request");
+            Assert.AreEqual("Buses:bus-7", layers.Tracked.Value.Id);
+            Assert.AreEqual(3, requests);
+        }
+
+        [UnityTest]
         public IEnumerator BusResumeRejectsSubstitutionsAndCancelledSelections()
         {
             yield return StartCompass(memories: false);

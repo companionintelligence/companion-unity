@@ -1,0 +1,144 @@
+[
+  {
+    "device": "quest",
+    "probeSha256": "87365fd0f4837e3dc23fdf8b87e64828e8f6534c6d60b35297a55d916a9e8144",
+    "source": "831491e198d1045ca79832bd756d254e46e2c6b1",
+    "pauseMs": 6736,
+    "recoveryMs": 724,
+    "observationAdvanceSeconds": 20,
+    "sameId": true,
+    "holdAssertion": false,
+    "observedAfterRecoveryMs": 3131,
+    "note": "The same ID returned. A second system pause interrupted the hold assertion. The target was still selected on entry to that pause.",
+    "readings": {
+      "satellites": {
+        "rangeMetres": [
+          1870614.85087601,
+          1892558.24452484
+        ],
+        "bearingDegrees": [
+          113.756401954808,
+          115.601967414854
+        ]
+      },
+      "aircraft": {
+        "rangeMetres": [
+          4048.34065981119,
+          4291.63527422407
+        ],
+        "bearingDegrees": [
+          50.7234153686829,
+          33.339117254226
+        ]
+      },
+      "trains": {
+        "rangeMetres": [
+          500.437060708065,
+          1064.03748942616
+        ],
+        "bearingDegrees": [
+          172.425744644574,
+          189.457663617839
+        ]
+      },
+      "buses": {
+        "rangeMetres": [
+          58.2316037331556,
+          75.3440288996347
+        ],
+        "bearingDegrees": [
+          86.4001814046101,
+          73.7559161170246
+        ]
+      }
+    },
+    "events": [
+      "12-16 13:57:37.281 sleep-ready 75.3440288996347 73.7559161170246 1797458234",
+      "12-16 13:57:38.690 lifecycle pause=True tracked=True pending=False",
+      "12-16 13:57:38.692 asleep pending=True tracked=False targets=0 requests=0",
+      "12-16 13:57:45.426 lifecycle pause=False tracked=False pending=True",
+      "12-16 13:57:46.150 reacquired 57.7398437793238 86.911940254979 1797458254 current=True same=True",
+      "12-16 13:57:49.281 lifecycle pause=True tracked=True pending=False",
+      "12-16 13:58:46.865 lifecycle pause=False tracked=False pending=True",
+      "12-16 13:58:46.974 held-3s False",
+      "12-16 13:58:46.975 done 4/4"
+    ],
+    "installed": {
+      "versionCode": 10,
+      "sha256": "da298d76a661258dc95c417aed9e08b35e663e7248adf9ac32266cd0ea999369",
+      "focused": true,
+      "crash": false,
+      "diagnosticMarkersAbsent": true
+    }
+  },
+  {
+    "device": "aura",
+    "probeSha256": "75faeee8751daa4c45a86c85786466c62edd1a75e47696396e4688c1f3093c87",
+    "source": "831491e198d1045ca79832bd756d254e46e2c6b1",
+    "pauseMs": 6728,
+    "recoveryMs": 491,
+    "observationAdvanceSeconds": 20,
+    "sameId": true,
+    "holdAssertion": true,
+    "observedAfterRecoveryMs": 3142,
+    "note": "The same ID returned and remained selected through the hold assertion.",
+    "readings": {
+      "satellites": {
+        "rangeMetres": [
+          2336714.8027489,
+          2382426.60598095
+        ],
+        "bearingDegrees": [
+          358.782794661592,
+          359.65676602962
+        ]
+      },
+      "aircraft": {
+        "rangeMetres": [
+          4031.99854456102,
+          4211.5617965022
+        ],
+        "bearingDegrees": [
+          42.6475835075775,
+          27.3243358900822
+        ]
+      },
+      "trains": {
+        "rangeMetres": [
+          85.4767497325117,
+          145.916164197738
+        ],
+        "bearingDegrees": [
+          180.788475927745,
+          207.745892286094
+        ]
+      },
+      "buses": {
+        "rangeMetres": [
+          335.140240000383,
+          381.629846620653
+        ],
+        "bearingDegrees": [
+          211.1599936074,
+          233.876536718234
+        ]
+      }
+    },
+    "events": [
+      "12-16 13:59:53.972 sleep-ready 381.629846620653 233.876536718234 1797458373",
+      "12-16 13:59:56.510 lifecycle pause=True tracked=True pending=False",
+      "12-16 13:59:56.511 asleep pending=True tracked=False targets=0 requests=0",
+      "12-16 14:00:03.238 lifecycle pause=False tracked=False pending=True",
+      "12-16 14:00:03.729 reacquired 381.629422548323 233.87658154279 1797458393 current=True same=True",
+      "12-16 14:00:06.871 held-3s True",
+      "12-16 14:00:06.872 done 4/4"
+    ],
+    "installed": {
+      "versionCode": 10,
+      "sha256": "a72ce08206e2a872513ac57f62669a93f00b0b0465397f064552420b3b560560",
+      "focused": true,
+      "crash": false,
+      "diagnosticMarkersAbsent": true
+    }
+  }
+]

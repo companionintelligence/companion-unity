@@ -1,6 +1,6 @@
 # Moving targets in Compass
 
-[Four-device measurements](devices.md) · [Quest and iPad app captures](ipad-quest.mp4) · [XREAL and iPhone app captures](https://github.com/companionintelligence/companion-compass/blob/codex/compass-native-layers-1216/docs/tracking/iphone-xreal.mp4)
+[Bus recovery after sleep](recovery.md) · [Earlier four-device measurements](devices.md) · [Quest and iPad app captures](ipad-quest.mp4) · [XREAL and iPhone app captures](https://github.com/companionintelligence/companion-compass/blob/codex/compass-native-layers-1216/docs/tracking/iphone-xreal.mp4)
 
 `CompassLayerTests.NearbyVehicleMotionIsVisiblePastOneKilometre` covers distance precision. The physical runs measured movement with scripted selection. The older clips below use simulated data.
 

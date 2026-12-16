@@ -20,7 +20,11 @@ namespace Companion.Apps.Compass
         {
             public string Title;
             public string Body;
+            // The headset home uses the list area for a full-width next step.
+            public bool Home;
+            public string Primary;
             public int ListColumns = 2;
+            public int ActionColumns;
             public readonly List<(string label, Action action)> List = new List<(string, Action)>();
             public readonly List<(string label, Action action)> Actions = new List<(string, Action)>();
 
@@ -114,8 +118,33 @@ namespace Companion.Apps.Compass
         private readonly Image _pictureFrame;
         private readonly RawImage _picture;
         private readonly Text _caption;
+        private bool _home;
         private int _rows;
+        private BearingDial _dial;
+        private Text _degrees;
+        private int _lastDegrees = -2;
+        private float _rowHeight = RowHeight;
+
+        public bool Headset { get; private set; }
+        private const float HeadsetWidth = 1024f;
+        private const float HeadsetDistance = 1.6f;
+        private const float HeadsetGap = 16f;
+        private static readonly PanelStyle HeadsetStyle = new PanelStyle(3, 38, 130, 22, 20, 24, 54, 34,
+            2f, cornerRadius: 46, titleIcon: 64, readingDistance: HeadsetDistance);
+        private float Gap => Headset ? HeadsetGap : ColumnGap;
+        private float SectionGap => Headset ? 20f : PartGap;
+
+        public void SetBearing(double? degrees)
+        {
+            if (_dial == null || !_home) return;
+            int angle = degrees.HasValue ? Mathf.RoundToInt(Mathf.Repeat((float)degrees.Value, 360)) % 360 : -1;
+            if (_lastDegrees == angle) return;
+            _lastDegrees = angle;
+            _dial.PointNorth(angle);
+            _degrees.text = angle < 0 ? "" : angle.ToString("000") + "°";
+        }
         private int _actionCount;
+        private int _actionColumns;
         private float _statusHeight = StatusHeight;
         private bool _pictureShown;
         private bool _pictureLarge;
@@ -187,37 +216,60 @@ namespace Companion.Apps.Compass
             _caption = caption;
         }
 
-        public static CompassUi Create(DisplayKind display, Camera viewer)
+        public static CompassUi Create(DisplayKind display, Camera viewer, bool headset = false)
         {
-            WorldPanel panel = WorldPanel.Create("Companion Compass", PanelMm, display, viewer);
-            panel.distance = 1.1f;
-            panel.drop = 0.25f;
+            WorldPanel panel = headset
+                ? WorldPanel.Create("Companion Compass", new Vector2(HeadsetWidth, 640), display, viewer, HeadsetStyle)
+                : WorldPanel.Create("Companion Compass", PanelMm, display, viewer);
+            panel.distance = headset ? HeadsetDistance : 1.1f;
+            panel.drop = headset ? 0.52f : 0.25f;
+            // A level optical view can lose the controls below the lower edge of the display.
+            if (headset && display == DisplayKind.OpticalSeeThrough) panel.drop = 0f;
             // A long title ("Sign in to Companion", "Aim at" a long name) gets smaller instead of losing its end.
             AccountPage.FitTitle(panel);
             // The body text holds the screen's message; the status line sits under it. LayOut places both.
-            panel.Body.fontSize = 24;
+            panel.Body.fontSize = headset ? 34 : 24;
+            if (headset)
+            {
+                // The frame fills the area behind the card. A translucent fill lets the
+                // bright additive frame wash out the text on optical headsets.
+                panel.Fill.color = UiTheme.Hex(0x0c2026, 0.97f);
+                if (display != DisplayKind.OpticalSeeThrough)
+                    panel.Canvas.transform.Find("Frame").GetComponent<Image>().color = UiTheme.Hex(0x648e91, .95f);
+                panel.Title.color = UiTheme.Hex(0xf3fff9);
+                panel.Title.resizeTextMaxSize = 54;
+                panel.Title.resizeTextMinSize = 34;
+                panel.Body.color = UiTheme.Hex(0xc9dfdf);
+            }
 
             Text status = WorldUi.AddText(panel.Content, "Status", string.Empty, 17, panel.Theme.Body);
 
             // The lead line: large, bold and centred, in the title's colour (the lightest on the panel). Best fit shrinks a
             // long one rather than wrapping it onto a second line its band has no room for.
+            if (headset)
+            {
+                status.alignment = TextAnchor.MiddleCenter;
+                status.fontSize = 24;
+                status.color = UiTheme.Hex(0xabc8c8);
+            }
             Text lead = WorldUi.AddText(panel.Content, "Lead", string.Empty, LeadFontSize, panel.Theme.Title, TextAnchor.MiddleCenter, FontStyle.Bold);
             lead.resizeTextForBestFit = true;
             lead.resizeTextMinSize = LeadMinFontSize;
-            lead.resizeTextMaxSize = LeadFontSize;
+            lead.resizeTextMaxSize = headset ? 78 : LeadFontSize;
+            lead.fontSize = lead.resizeTextMaxSize;
             lead.gameObject.SetActive(false);
 
             var list = new GameObject("List", typeof(RectTransform), typeof(GridLayoutGroup)).GetComponent<RectTransform>();
             list.SetParent(panel.Content, false);
             var grid = list.GetComponent<GridLayoutGroup>();
-            grid.spacing = new Vector2(ColumnGap, RowGap);
+            grid.spacing = headset ? Vector2.one * HeadsetGap : new Vector2(ColumnGap, RowGap);
             grid.constraint = GridLayoutGroup.Constraint.FixedColumnCount;
 
             // The actions: one row of up to ActionsPerRow equal buttons across the content, wrapping onto a second row.
             var actions = new GameObject("Actions", typeof(RectTransform), typeof(GridLayoutGroup)).GetComponent<RectTransform>();
             actions.SetParent(panel.Content, false);
             var row = actions.GetComponent<GridLayoutGroup>();
-            row.spacing = new Vector2(ColumnGap, ColumnGap);
+            row.spacing = Vector2.one * (headset ? HeadsetGap : ColumnGap);
             row.constraint = GridLayoutGroup.Constraint.FixedColumnCount;
             row.constraintCount = 1;
             row.cellSize = new Vector2(panel.Content.rect.width, ActionsHeight);
@@ -237,15 +289,16 @@ namespace Companion.Apps.Compass
             // was. The title stops short of the button.
             PanelStyle style = panel.Style;
             Button minimise = WorldUi.AddButton(panel.Fill.transform, "Minimise", string.Empty, panel.Theme, 22, UiIcon.Minimise,
-                ButtonTone.Normal, 34f, 12f);
+                ButtonTone.Normal, headset ? 48 : 34f, headset ? 43 : 12f);
             var minimiseRect = (RectTransform)minimise.transform;
             minimiseRect.anchorMin = minimiseRect.anchorMax = new Vector2(1f, 1f);
-            minimiseRect.pivot = new Vector2(1f, 0.5f);
-            minimiseRect.sizeDelta = new Vector2(MinimiseMm, MinimiseMm);
-            minimiseRect.anchoredPosition = new Vector2(-style.Padding, -(style.TitleInset + style.TitleBand - style.TitleGap) * 0.5f);
+            // Keep the tracked aim point at the centre of the hit area.
+            minimiseRect.pivot = new Vector2(0.5f, 0.5f);
+            minimiseRect.sizeDelta = Vector2.one * (headset ? 86 : MinimiseMm);
+            minimiseRect.anchoredPosition = new Vector2(-style.Padding - minimiseRect.sizeDelta.x * 0.5f, -(style.TitleInset + style.TitleBand - style.TitleGap) * 0.5f);
             RectTransform titleRect = panel.Title.rectTransform;
-            titleRect.offsetMax = new Vector2(-(style.Padding + MinimiseMm + 12f), titleRect.offsetMax.y);
-            MenuChip chip = MenuChip.Create(panel, viewer, ChipMm);
+            titleRect.offsetMax = new Vector2(-(style.Padding + minimiseRect.sizeDelta.x + 12f), titleRect.offsetMax.y);
+            MenuChip chip = MenuChip.Create(panel, viewer, headset ? new Vector2(272, 92) : ChipMm, headset);
 
             // On a headset only the panel's buttons stop a ray: its frame, fill and title let a ray through to a label or pin
             // behind them. The panel stands in front of what the person looks at, and a ray from the hand to a pin straight
@@ -259,7 +312,19 @@ namespace Companion.Apps.Compass
                 }
             }
 
-            var ui = new CompassUi(panel, list, actions, lead, status, CreateReticle(viewer, panel.Theme), frame, picture, caption, minimise, chip);
+            var ui = new CompassUi(panel, list, actions, lead, status, CreateReticle(viewer, panel.Theme, headset), frame, picture, caption, minimise, chip);
+            ui.Headset = headset;
+            if (headset)
+            {
+                ui._dial = BearingDial.Create(panel.TitleIcon.rectTransform);
+                ui._degrees = WorldUi.AddText(panel.Fill.transform, "Heading", "", 38, UiTheme.Hex(0x85efd0),
+                    TextAnchor.MiddleRight, FontStyle.Bold);
+                WorldUi.Stretch(ui._degrees.rectTransform, Vector2.one, Vector2.one,
+                    new Vector2(-292, -110), new Vector2(-152, -22));
+                minimise.colors = WorldUi.Colors(UiTheme.Hex(0x27434a));
+                caption.fontSize = 28;
+                panel.PlaceInFront();
+            }
             minimise.onClick.AddListener(() => ui.Minimised = true);
             chip.Button.onClick.AddListener(() => ui.Minimised = false);
             ui.LayOut();
@@ -271,19 +336,31 @@ namespace Companion.Apps.Compass
         {
             ScreenVersion++;
             ShowScreenParts(true);
-            _panel.SetTitleIcon(screen.TitleIcon);
+            _home = Headset && screen.Home;
+            if (Headset) _chip.ShowShortcuts(_home && !_chip.Guiding);
+            _panel.SetTitleIcon(_home ? UiIcon.Pin : screen.TitleIcon);
+            if (_dial != null)
+            {
+                _dial.gameObject.SetActive(_home);
+                if (_home) _panel.TitleIcon.enabled = false;
+                _panel.Title.rectTransform.offsetMax = new Vector2(-(_panel.Style.Padding + 98 + (_home ? 145 : 0)),
+                    _panel.Title.rectTransform.offsetMax.y);
+                _degrees.gameObject.SetActive(_home);
+            }
             if (_panel.TitleIcon != null) _panel.TitleIcon.color = screen.TitleIconColour ?? _panel.Theme.Accent;
             _panel.Title.text = screen.Title;
             _panel.Body.text = screen.Body ?? string.Empty;
             _lead.text = screen.Lead ?? string.Empty;
-            Fill(_list, screen.List, 18, screen.Checked, screen.ListCategories);
-            Fill(_actions, screen.Actions, 22, null, null);
+            _rowHeight = !Headset ? RowHeight : _home ? 108f : screen.ListColumns >= 6 ? 76f : 86f;
+            Fill(_list, screen.List, Headset ? (_home ? 40 : 32) : 18, screen.Checked, screen.ListCategories, screen.Primary);
+            Fill(_actions, screen.Actions, Headset ? 33 : 22, null, null, screen.Primary);
             int columns = Mathf.Max(1, screen.ListColumns);
             var grid = _list.GetComponent<GridLayoutGroup>();
             grid.constraintCount = columns;
-            grid.cellSize = new Vector2((_panel.Content.rect.width - (columns - 1) * ColumnGap) / columns, RowHeight);
+            grid.cellSize = new Vector2((_panel.Content.rect.width - (columns - 1) * Gap) / columns, _rowHeight);
             _rows = (screen.List.Count + columns - 1) / columns;
             _actionCount = screen.Actions.Count;
+            _actionColumns = screen.ActionColumns;
             _pictureShown = screen.HasPicture;
             _pictureLarge = screen.PictureLarge;
             _pictureMaxMm = screen.PictureMaxMm > 0f ? screen.PictureMaxMm : LargePictureMaxMm;
@@ -331,56 +408,71 @@ namespace Companion.Apps.Compass
         private void LayOut()
         {
             float width = _panel.Content.rect.width;
-            int columns = _actionCount <= ActionsPerRow ? Mathf.Max(1, _actionCount) : Mathf.CeilToInt(_actionCount / 2f);
+            int columns = Headset && _actionCount > 5
+                ? (_actionCount <= 6 ? 3 : 4)
+                : _actionCount <= ActionsPerRow ? Mathf.Max(1, _actionCount) : Mathf.CeilToInt(_actionCount / 2f);
+            if (Headset && _actionCount == 5 && _rows == 0) columns = 3;
+            if (_actionColumns > 0) columns = _actionColumns;
             int actionRows = _actionCount == 0 ? 1 : Mathf.CeilToInt(_actionCount / (float)columns);
             var grid = _actions.GetComponent<GridLayoutGroup>();
             grid.constraintCount = columns;
-            grid.cellSize = new Vector2((width - (columns - 1) * ColumnGap) / columns, ActionsHeight);
-            float actionsHeight = actionRows * ActionsHeight + (actionRows - 1) * ColumnGap;
-
-            float listHeight = _rows > 0 ? _rows * RowHeight + (_rows - 1) * RowGap : 0f;
+            float buttonHeight = Headset ? 92 : ActionsHeight;
+            grid.cellSize = new Vector2((width - (columns - 1) * Gap) / columns, buttonHeight);
+            float actionsHeight = actionRows * buttonHeight + (actionRows - 1) * Gap;
+            float listHeight = _rows > 0 ? _rows * _rowHeight + (_rows - 1) * (Headset ? HeadsetGap : RowGap) : 0f;
             bool large = _pictureShown && _pictureLarge;
             bool thumbnail = _pictureShown && !_pictureLarge;
             Vector2 largeSize = large ? FitPicture(width, _pictureMaxMm) : Vector2.zero;
-            float pictureBlock = large ? largeSize.y + PartGap + CaptionHeight + PartGap : 0f;
+            float pictureBlock = large ? largeSize.y + SectionGap + CaptionHeight + SectionGap : 0f;
 
             // The body's width decides how tall its text is: narrower beside a thumbnail.
             float bodyInset = thumbnail ? ThumbnailMm + 12f : 0f;
             WorldUi.Stretch(_panel.Body.rectTransform, Vector2.zero, Vector2.one, new Vector2(bodyInset, 0f), Vector2.zero);
-            float bodyText = Mathf.Clamp(_panel.Body.preferredHeight, MinBodyHeight, MaxBodyHeight);
+            float bodyText = Headset
+                ? Mathf.Clamp(_panel.Body.preferredHeight + 4f, _home ? 138 : 48, 370)
+                : Mathf.Clamp(_panel.Body.preferredHeight, MinBodyHeight, MaxBodyHeight);
             float body = thumbnail ? Mathf.Max(bodyText, ThumbnailMm) : bodyText;
             bool lead = _lead.text.Length > 0;
-            float leadBlock = lead ? LeadHeight + PartGap : 0f;
+            float leadHeight = Headset ? 104 : LeadHeight;
+            float leadBlock = lead ? leadHeight + SectionGap : 0f;
 
             _statusHeight = StatusHeightFor(_status.text);
-            float content = actionsHeight + PartGap + (listHeight > 0f ? listHeight + PartGap : 0f) + _statusHeight + PartGap + pictureBlock + body +
+            float content = actionsHeight + SectionGap + (listHeight > 0f ? listHeight + SectionGap : 0f) + _statusHeight + SectionGap + pictureBlock + body +
                             leadBlock;
             PanelStyle style = _panel.Style;
             float chrome = 2f * style.Frame + style.TitleBand + style.ContentBottom;
-            SetHeight(Mathf.Max(PanelMm.y, Mathf.Ceil(content + chrome)));
+            SetHeight(Mathf.Max(Headset ? 0 : PanelMm.y, Mathf.Ceil(content + chrome)));
 
             float y = 0f;
+            if (Headset)
+            {
+                Place(_status.rectTransform, y, _statusHeight);
+                y += _statusHeight + SectionGap;
+            }
             Place(_actions, y, actionsHeight);
-            y += actionsHeight + PartGap;
+            y += actionsHeight + SectionGap;
             Place(_list, y, listHeight);
-            if (listHeight > 0f) y += listHeight + PartGap;
-            Place(_status.rectTransform, y, _statusHeight);
-            y += _statusHeight + PartGap;
+            if (listHeight > 0f) y += listHeight + SectionGap;
+            if (!Headset)
+            {
+                Place(_status.rectTransform, y, _statusHeight);
+                y += _statusHeight + SectionGap;
+            }
 
             _pictureFrame.gameObject.SetActive(_pictureShown);
             _caption.gameObject.SetActive(large);
             if (large)
             {
                 Place(_caption.rectTransform, y, CaptionHeight);
-                y += CaptionHeight + PartGap;
+                y += CaptionHeight + SectionGap;
                 // The frame spans the content; the picture keeps its shape, centred in it.
                 Place(_pictureFrame.rectTransform, y, largeSize.y);
                 CentrePicture(largeSize);
-                y += largeSize.y + PartGap;
+                y += largeSize.y + SectionGap;
             }
             // The lead line across the top of the content, and the body in the room between it and the parts under the body.
             _lead.gameObject.SetActive(lead);
-            if (lead) WorldUi.Stretch(_lead.rectTransform, new Vector2(0f, 1f), Vector2.one, new Vector2(0f, -LeadHeight), Vector2.zero);
+            if (lead) WorldUi.Stretch(_lead.rectTransform, new Vector2(0f, 1f), Vector2.one, new Vector2(0f, -leadHeight), Vector2.zero);
             WorldUi.Stretch(_panel.Body.rectTransform, Vector2.zero, Vector2.one, new Vector2(bodyInset, y), new Vector2(0f, -leadBlock));
             if (thumbnail)
             {
@@ -443,7 +535,7 @@ namespace Companion.Apps.Compass
         private void SetHeight(float height)
         {
             var card = (RectTransform)_panel.Canvas.transform;
-            if (Mathf.Abs(card.sizeDelta.y - height) > 0.5f) card.sizeDelta = new Vector2(PanelMm.x, height);
+            if (Mathf.Abs(card.sizeDelta.y - height) > 0.5f) card.sizeDelta = new Vector2(Headset ? HeadsetWidth : PanelMm.x, height);
         }
 
         /// <summary>A band across the content, <paramref name="height"/> tall, its bottom <paramref name="bottom"/> above the content's.</summary>
@@ -481,11 +573,12 @@ namespace Companion.Apps.Compass
         /// <summary>How tall the status band must be for this text at the content's width.</summary>
         private float StatusHeightFor(string text)
         {
-            if (string.IsNullOrEmpty(text)) return StatusHeight;
+            if (string.IsNullOrEmpty(text)) return Headset ? 40 : StatusHeight;
             var settings = _status.GetGenerationSettings(new Vector2(_panel.Content.rect.width, 0f));
             float needed = _status.cachedTextGeneratorForLayout.GetPreferredHeight(text, settings) / Mathf.Max(0.0001f, _status.pixelsPerUnit);
             // Whole lines only, so a status that changes by a few characters does not move the panel.
             float line = Mathf.Max(1f, _status.fontSize * _status.lineSpacing * 1.15f);
+            if (Headset) return Mathf.Clamp(Mathf.Ceil(needed) + 5f, 40f, 200f);
             return Mathf.Clamp(Mathf.Ceil(needed / line) * line + 2f, StatusHeight, MaxStatusHeight);
         }
 
@@ -515,7 +608,7 @@ namespace Companion.Apps.Compass
         public const int ReticleSortingOrder = 50;
 
         private void Fill(RectTransform parent, List<(string label, Action action)> buttons, int fontSize, HashSet<int> on,
-            Dictionary<int, string> categories)
+            Dictionary<int, string> categories, string primary)
         {
             for (int i = parent.childCount - 1; i >= 0; i--)
             {
@@ -528,7 +621,9 @@ namespace Companion.Apps.Compass
             {
                 var (label, action) = buttons[i];
                 bool isOn = on != null && on.Contains(i);
-                Button button = isOn
+                Button button = Headset
+                    ? HeadsetButton(parent, label, fontSize, isOn, label == primary)
+                    : isOn
                     ? WorldUi.AddButton(parent, label, label, _panel.Theme, fontSize, UiIcon.Check, ButtonTone.Primary)
                     : WorldUi.AddButton(parent, label, label, _panel.Theme, fontSize);
                 Action captured = action;
@@ -536,14 +631,49 @@ namespace Companion.Apps.Compass
                 if (categories != null && categories.TryGetValue(i, out string category))
                 {
                     // The category's tile at the row's right end, inside its rounded corner.
-                    RectTransform tile = PlaceStyle.AddTile(button.transform, category, RowTileMm).rectTransform;
+                    RectTransform tile = PlaceStyle.AddTile(button.transform, category, Headset ? 50 : RowTileMm).rectTransform;
                     tile.anchorMin = tile.anchorMax = tile.pivot = new Vector2(1f, 0.5f);
-                    tile.anchoredPosition = new Vector2(-(RowHeight - RowTileMm) * 0.5f, 0f);
+                    tile.anchoredPosition = new Vector2(-(_rowHeight - (Headset ? 50 : RowTileMm)) * 0.5f, 0f);
                 }
             }
         }
 
-        private static GameObject CreateReticle(Camera viewer, UiTheme theme)
+        private Button HeadsetButton(RectTransform parent, string label, int size, bool selected, bool primary)
+        {
+            UiIcon icon = selected ? UiIcon.Check : label switch
+            {
+                "Search" => UiIcon.Detect,
+                "Filters" => UiIcon.Tag,
+                "History" => UiIcon.Clock,
+                "Settings" => UiIcon.Settings,
+                "Position" or "Show places" => UiIcon.Pin,
+                "Back" => UiIcon.Back,
+                "Enter coordinates" or "Letters" => UiIcon.Keyboard,
+                "Refresh" => UiIcon.Reset,
+                "Find" or "Set" or "Next" => UiIcon.Confirm,
+                "Companion Account" => UiIcon.Account,
+                "I face north" => UiIcon.Check,
+                "Aim at a place" => UiIcon.Mountain,
+                "Follow guide" => parent == _list ? UiIcon.Pin : UiIcon.None,
+                _ => UiIcon.None,
+            };
+            var theme = _panel.Theme;
+            bool accent = primary;
+            Button button = WorldUi.AddButton(parent, label, label, theme, size, icon,
+                accent ? ButtonTone.Primary : ButtonTone.Normal, size * 1.15f, 22f);
+            bool optical = theme.Frame == UiTheme.Additive.Frame;
+            Color fill = primary ? UiTheme.Hex(0x72efcd) : selected ? UiTheme.Hex(0x18574e) :
+                optical ? theme.Button : _home && parent == _actions ? UiTheme.Hex(0x23434a) : UiTheme.Hex(0x213d46);
+            ColorBlock colours = WorldUi.Colors(fill);
+            colours.highlightedColor = accent ? UiTheme.Hex(0xc0ffec) : UiTheme.Hex(0x286b73);
+            colours.pressedColor = accent ? UiTheme.Hex(0x53c9a7) : UiTheme.Hex(0x134138);
+            if (selected) button.transform.Find("Icon").GetComponent<Image>().color = UiTheme.Hex(0x79f4cb);
+            colours.fadeDuration = 0.08f;
+            button.colors = colours;
+            return button;
+        }
+
+        private static GameObject CreateReticle(Camera viewer, UiTheme theme, bool headset)
         {
             Canvas canvas = WorldUi.CreateCanvas("Aiming ring", new Vector2(70, 70), viewer, viewer != null ? viewer.transform : null);
             canvas.sortingOrder = ReticleSortingOrder;
@@ -557,8 +687,15 @@ namespace Companion.Apps.Compass
                          (new Vector2(0.0f, 0.47f), new Vector2(0.3f, 0.53f)), (new Vector2(0.7f, 0.47f), new Vector2(1.0f, 0.53f)),
                      })
             {
-                Image bar = WorldUi.AddImage(canvas.transform, "Bar", theme.Accent);
-                WorldUi.Stretch(bar.rectTransform, min, max, Vector2.zero, Vector2.zero);
+                if (headset)
+                {
+                    Image border = WorldUi.AddImage(canvas.transform, "Outline", UiTheme.Hex(0x062024));
+                    WorldUi.Stretch(border.rectTransform, min, max, -Vector2.one * 5, Vector2.one * 5);
+                    border.raycastTarget = false;
+                }
+                Image bar = WorldUi.AddImage(canvas.transform, "Bar", headset ? Color.white : theme.Accent);
+                Vector2 edge = headset ? Vector2.one * 1.5f : Vector2.zero;
+                WorldUi.Stretch(bar.rectTransform, min, max, -edge, edge);
                 bar.raycastTarget = false;
             }
             canvas.gameObject.SetActive(false);

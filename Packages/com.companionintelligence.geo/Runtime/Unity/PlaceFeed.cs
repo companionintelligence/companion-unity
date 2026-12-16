@@ -62,6 +62,9 @@ namespace Companion.Geo.Unity
 
         public bool IsRefreshing => _refresh != null && !_refresh.IsCompleted;
 
+        /// <summary>Advances as individual answers are accepted, even while another layer is still loading.</summary>
+        public uint ResultsVersion { get; private set; }
+
         /// <summary>Raised on Unity's main thread when a refresh has finished.</summary>
         public event Action Changed;
 
@@ -398,6 +401,7 @@ namespace Companion.Geo.Unity
         {
             if (!result.Ok && result.Places.Count == 0) return false;
             _lastGood[half] = result.Places;
+            ResultsVersion++;
             return true;
         }
 
@@ -406,6 +410,7 @@ namespace Companion.Geo.Unity
         private void Store(string source, List<Place> places)
         {
             _lastGood[source] = places;
+            ResultsVersion++;
             _status[source] = places.Count.ToString(CultureInfo.InvariantCulture);
         }
 

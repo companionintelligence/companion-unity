@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
+using Companion.Core.UI;
 using Companion.Geo;
 using Companion.Geo.History;
 using Companion.Geo.Places;
@@ -98,11 +99,20 @@ namespace Companion.Apps.Compass
             if (_keyboard.Field == "search") _keyboard.Close();
         }
 
-        /// <summary>Home > Search: the keyboard opens for the words; the page shows the last results meanwhile.</summary>
-        public void Begin()
+        public void Open()
+        {
+            if (!_ui.Headset) Begin();
+            else if (string.IsNullOrEmpty(_query)) ShowLetters();
+            else ShowResults();
+        }
+
+        /// <summary>Use the system keyboard only when requested on a headset.</summary>
+        public void Begin() => Begin(_query);
+
+        private void Begin(string draft)
         {
             ShowResults();
-            if (!_keyboard.Open("search", _query ?? string.Empty, TouchScreenKeyboardType.Search, false, "Search places and memories", Run))
+            if (!_keyboard.Open("search", draft ?? string.Empty, TouchScreenKeyboardType.Search, false, "Search places and memories", Run))
             {
                 _memoryNote = "Keyboard unavailable. Choose Letters or Type to retry.";
                 ShowResults();
@@ -126,7 +136,7 @@ namespace Companion.Apps.Compass
                 _memoryLoading = true;
                 SearchMemoryAsync(_query, here.Value).Forget();
             }
-            else if (!_memory.IsConfigured)
+            else if (!_memory.IsConfigured && !_ui.Headset)
             {
                 _memoryNote = "Your memories are not searched: set your Memory in Settings.";
             }
@@ -163,7 +173,8 @@ namespace Companion.Apps.Compass
             GeoPoint? here = _session.DevicePosition;
             if (string.IsNullOrEmpty(_query))
             {
-                lines.Add("Search the places around you and your memories by name: Type opens the keyboard.");
+                lines.Add(_ui.Headset ? "Choose Letters to search for a place or a memory."
+                    : "Search the places around you and your memories by name: Type opens the keyboard.");
             }
             else if (!here.HasValue)
             {
@@ -173,14 +184,17 @@ namespace Companion.Apps.Compass
             {
                 lines.Add(_results.Count == 0
                     ? (_memoryLoading ? "Searching…" : "Nothing called that within " + CompassFilters.RadiusName(_filters.RadiusKm) + ".")
-                    : Count(_results.Count) + (_memoryLoading ? " so far" : string.Empty) + ", nearest and best matches first. Pick one to see it.");
+                    : Count(_results.Count) + (_memoryLoading ? " so far" : string.Empty) + (_ui.Headset ? " nearby" : ", nearest and best matches first. Pick one to see it."));
             }
             if (_memoryNote != null) lines.Add(_memoryNote);
             int pages = Mathf.Max(1, (_results.Count + PerPage - 1) / PerPage);
             _page = Mathf.Clamp(_page, 0, pages - 1);
+            if (_ui.Headset && _results.Count <= 4) screen.ListColumns = 1;
             foreach (Result r in _results.Skip(_page * PerPage).Take(PerPage))
             {
                 Result result = r;
+                if (_ui.Headset && screen.ListColumns == 1)
+                    screen.ListCategories[screen.List.Count] = result.Place.Category;
                 screen.List.Add((Short(result.Place.Name, 16) + " · " + Where(result), () =>
                 {
                     _select(result.Place);
@@ -190,7 +204,7 @@ namespace Companion.Apps.Compass
             if (pages > 1) lines.Add(string.Format(CultureInfo.InvariantCulture, "Page {0} of {1}.", _page + 1, pages));
             screen.Body = string.Join("\n", lines);
 
-            screen.Actions.Add(("Type", Begin));
+            if (!_ui.Headset || SystemKeyboard.IsSupported) screen.Actions.Add(("Type", Begin));
             screen.Actions.Add(("Letters", ShowLetters));
             if (_page > 0) screen.Actions.Add(("Previous", () =>
             {
@@ -218,7 +232,11 @@ namespace Companion.Apps.Compass
             _keyboard.Close();
             _onResults = false;
             string draft = _query ?? string.Empty;
-            var screen = new CompassUi.Screen { Title = "Search places and memories", ListColumns = 6 };
+            var screen = new CompassUi.Screen
+            {
+                Title = _ui.Headset && !_memory.IsConfigured ? "Search places" : "Search places and memories",
+                ListColumns = _ui.Headset ? 9 : 6, Primary = "Find",
+            };
             void Draw() => _ui.SetBody(draft.Length == 0 ? "Choose letters, then Find." : draft + "▏");
             void Add(string value)
             {
@@ -237,7 +255,12 @@ namespace Companion.Apps.Compass
                 Draw();
             }));
             screen.Actions.Add(("Clear", () => { draft = string.Empty; Draw(); }));
-            screen.Actions.Add(("Cancel", ShowResults));
+            if (_ui.Headset && SystemKeyboard.IsSupported) screen.Actions.Add(("Type", () => Begin(draft)));
+            screen.Actions.Add(("Cancel", () =>
+            {
+                if (_ui.Headset && string.IsNullOrEmpty(_query)) _home();
+                else ShowResults();
+            }));
             screen.Actions.Add(("Find", () => Run(draft)));
             _ui.Show(screen);
             Draw();
@@ -354,6 +377,15 @@ namespace Companion.Apps.Compass
             };
             bool picture = place.Source == PlaceSource.Wikipedia || (place.Source == PlaceSource.Memory && CompassFilters.IsEvent(place) && _memory.IsConfigured);
             if (picture) screen.PictureExpected = true;
+            if (_ui.Headset)
+            {
+                screen.Primary = GuideAction;
+                screen.Actions.Add((GuideAction, () =>
+                {
+                    if (_session.Estimate.IsPlaced) _ui.Minimised = true;
+                    else _home();
+                }));
+            }
             if (picture) screen.Actions.Add(("Photos", () => ShowPhotos(place, () => ShowCard(place, back))));
             if (_aim != null) screen.Actions.Add(("Aim here", () => _aim(place)));
             screen.Actions.Add(("Clear", () =>
@@ -367,7 +399,9 @@ namespace Companion.Apps.Compass
             if (picture) LoadCardPictureAsync(place, _ui.ScreenVersion).Forget();
         }
 
-        private string CardBody() => _cardDetails + (_cardPlaced
+        private string GuideAction => _cardPlaced ? "Follow guide" : "Align on Home";
+
+        private string CardBody() => _ui.Headset && _cardPlaced ? _cardDetails : _cardDetails + (_cardPlaced
             ? "\nThe arrow below your view points to it."
             : "\nSet your position and find north on Home to see the guide arrow.");
 
@@ -380,7 +414,13 @@ namespace Companion.Apps.Compass
                 return;
             }
             if (_cardPlaced == _session.Estimate.IsPlaced) return;
+            var guide = _ui.Headset ? _ui.Actions.Find(GuideAction) : null;
             _cardPlaced = _session.Estimate.IsPlaced;
+            if (guide != null)
+            {
+                guide.name = GuideAction;
+                guide.GetComponent<IconButton>().SetLabel(GuideAction);
+            }
             _ui.SetBody(CardBody());
         }
 

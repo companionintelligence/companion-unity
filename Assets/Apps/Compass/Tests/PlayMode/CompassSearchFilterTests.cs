@@ -85,6 +85,95 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             Assert.IsTrue(_app.Filters.Has(CompassFilters.Source.Wikipedia));
         }
 
+        internal const string SampleCatalogue = "Aurora 7\n1 94001U 26001A   26327.50000000  .00010000  00000-0  50000-4 0  9998\n2 94001  51.6000  94.0000 0003100   3.0000  40.0000 14.45000000    17";
+
+        [UnityTest]
+        public IEnumerator SatelliteFromTrackListMovesAndStopsWhenDisabled()
+        {
+            yield return StartCompass(memories: false);
+            yield return FaceNorth();
+            var layers = _app.Layers;
+            var clock = new DateTime(2026, 11, 23, 12, 0, 0, DateTimeKind.Utc);
+            layers.UtcNow = () => clock;
+            layers.Read = (address, max, token) => Task.FromResult(SampleCatalogue);
+            layers.Show();
+            yield return Press("Satellites");
+            yield return Until(() => layers.Targets.Count == 1, 6f, "predicted position");
+            yield return Press("Track");
+            yield return Press(ListButtons().Single());
+            Assert.IsTrue(_app.Ui.Minimised);
+            var before = layers.Tracked.Value;
+            Assert.AreEqual("Aurora 7", before.Name);
+            clock = clock.AddSeconds(15);
+            yield return null;
+            yield return null;
+            Assert.AreEqual(before.Id, layers.Tracked.Value.Id);
+            Assert.AreNotEqual(before.Azimuth, layers.Tracked.Value.Azimuth);
+            Assert.AreNotEqual(before.RangeM, layers.Tracked.Value.RangeM);
+            Assert.IsNull(_app.Selected);
+            layers.Toggle(LayerKind.Satellites);
+            Assert.IsNull(layers.Tracked);
+            Assert.IsEmpty(layers.Targets);
+        }
+
+        [UnityTest]
+        public IEnumerator MovingMarkersTrackByIdAndClearOnLoss()
+        {
+            yield return StartCompass(memories: false);
+            yield return FaceNorth();
+            var layers = _app.Layers;
+            var driver = new QuestInputDriver(this);
+            driver.RegisterOpenXrLayouts();
+            var hand = driver.AddTouchPlusController(right: true);
+            var time = DateTimeOffset.FromUnixTimeSeconds(1800000000);
+            layers.UtcNow = () => time.UtcDateTime;
+            bool moved = false;
+            layers.Read = (url, size, token) =>
+            {
+                var site = _app.Session.DevicePosition.Value;
+                var lon = (site.LongitudeDeg + (moved ? .001 : 0)).ToString("R", CultureInfo.InvariantCulture);
+                var lat = (site.LatitudeDeg + .005).ToString("R", CultureInfo.InvariantCulture);
+                string stamp = time.ToUnixTimeSeconds().ToString();
+                return Task.FromResult(url.EndsWith("Aircraft", StringComparison.Ordinal)
+                    ? "{\"now\":" + stamp + ",\"aircraft\":[{\"hex\":\"ab5412\",\"flight\":\"KL614\",\"lat\":" + lat +
+                      ",\"lon\":" + lon + ",\"seen_pos\":0,\"alt_geom\":440}]}"
+                    : "{\"entity\":[{\"id\":\"42\",\"vehicle\":{\"timestamp\":" + stamp +
+                      ",\"position\":{\"latitude\":" + lat + ",\"longitude\":" + lon + "}}}]}");
+            };
+            foreach (var mode in new[] { LayerKind.Buses, LayerKind.Trains, LayerKind.Aircraft })
+            {
+                moved = false;
+                layers.Connect(mode, "https://agency.example/" + mode);
+                _app.Ui.Minimised = true;
+                yield return Until(() => layers.Targets.Count == 1, 6f, "one marker");
+                var button = GameObject.Find("Compass layer").GetComponentInChildren<Button>();
+                Assert.IsTrue(button.targetGraphic.raycastTarget);
+                yield return driver.AimAt(hand, button.transform.position);
+                yield return driver.Click(hand);
+                Assert.IsTrue(layers.Tracked.HasValue, "Controller selected " + mode);
+                var first = layers.Tracked.Value;
+                Assert.AreEqual(mode, first.Kind);
+                Assert.IsNull(_app.Selected);
+                time = time.AddSeconds(31);
+                moved = true;
+                yield return null;
+                yield return null;
+                yield return Until(() => layers.Targets.Count == 1, 5, "updated feed");
+                for (int step = 0; step < 60 && layers.Tracked.Value.Azimuth == first.Azimuth; step++)
+                {
+                    time = time.AddSeconds(1);
+                    yield return null;
+                }
+                Assert.AreEqual(first.Id, layers.Tracked.Value.Id);
+                Assert.AreNotEqual(first.Azimuth, layers.Tracked.Value.Azimuth);
+                layers.Toggle(mode);
+                Assert.IsNull(layers.Tracked);
+                Assert.IsEmpty(layers.Targets);
+                _app.Ui.Minimised = false;
+                time = time.AddSeconds(60);
+            }
+        }
+
         [UnityTest]
         public IEnumerator TurningSourcesAndCategoriesOff_TakesTheirLabelsAway_AndTheFiltersLast()
         {

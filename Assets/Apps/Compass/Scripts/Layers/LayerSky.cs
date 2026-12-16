@@ -13,10 +13,16 @@ namespace Companion.Apps.Compass
     internal readonly struct LayerTarget
     {
         public readonly LayerKind Kind;
-        public readonly string Name;
+        public readonly string Name, Id;
+        public readonly double RangeM, AltitudeM;
+        public bool Trackable => Kind >= LayerKind.Satellites && Kind <= LayerKind.Aircraft && Id != null;
         public readonly double Azimuth, Elevation;
-        public LayerTarget(LayerKind kind, string name, double azimuth, double elevation)
+        public LayerTarget(LayerKind kind, string name, double azimuth, double elevation,
+            string id = null, double rangeM = 0, double altitudeM = 0)
         {
+            Id = id == null ? null : kind + ":" + id;
+            RangeM = rangeM;
+            AltitudeM = altitudeM;
             Kind = kind;
             Name = name;
             Azimuth = azimuth;
@@ -105,7 +111,7 @@ namespace Companion.Apps.Compass
 
         internal sealed class Orbit
         {
-            public string Name;
+            public string Name, Id;
             public TLE Elements;
         }
 
@@ -144,7 +150,7 @@ namespace Companion.Apps.Compass
                     var tle = new TLE(a, b);
                     if (tle.getParseErrors() != null || Math.Abs((utc - tle.getEpoch()).TotalDays) > 7 || !ids.Add(id)) continue;
                     string safe = LayerData.Label(title);
-                    orbits.Add(new Orbit { Name = safe.Length > 0 ? safe : "NORAD " + id, Elements = tle });
+                    orbits.Add(new Orbit { Id = id, Name = safe.Length > 0 ? safe : "NORAD " + id, Elements = tle });
                 }
                 catch (Exception e) when (e is ArgumentException || e is FormatException || e is OverflowException) { }
             }
@@ -152,7 +158,20 @@ namespace Companion.Apps.Compass
             return orbits;
         }
 
-        public static List<LayerTarget> Above(List<Orbit> orbits, GeoPoint point, DateTime utc)
+        public static List<LayerTarget> Path(Orbit orbit, GeoPoint point, DateTime utc)
+        {
+            var samples = new List<LayerTarget>();
+            var single = new List<Orbit> { orbit };
+            for (int dt = -24; dt <= 24; dt += 2)
+            {
+                var position = Above(single, point, utc.AddSeconds(dt));
+                if (position.Count == 0 && samples.Count > 0) break;
+                samples.AddRange(position);
+            }
+            return samples;
+        }
+
+        public static List<LayerTarget> Above(List<Orbit> orbits, GeoPoint point, DateTime utc, string selected = null)
         {
             var targets = new List<LayerTarget>();
             var local = new EnuFrame(point);
@@ -167,10 +186,16 @@ namespace Companion.Apps.Compass
                     1000 * (p[1] * cos - p[0] * sin), 1000 * p[2]));
                 double elevation = Math.Atan2(enu.Up, enu.HorizontalDistance) * 180 / Math.PI;
                 if (elevation > 0 && !double.IsNaN(enu.BearingDeg))
-                    targets.Add(new LayerTarget(LayerKind.Satellites, orbit.Name, enu.BearingDeg, elevation));
+                    targets.Add(new LayerTarget(LayerKind.Satellites, orbit.Name, enu.BearingDeg, elevation,
+                        orbit.Id, Math.Sqrt(enu.HorizontalDistance * enu.HorizontalDistance + enu.Up * enu.Up)));
             }
             targets.Sort((a, b) => b.Elevation.CompareTo(a.Elevation));
-            if (targets.Count > 20) targets.RemoveRange(20, targets.Count - 20);
+            if (targets.Count > 20)
+            {
+                int tracked = selected == null ? -1 : targets.FindIndex(t => t.Id == selected);
+                if (tracked >= 20) targets[19] = targets[tracked];
+                targets.RemoveRange(20, targets.Count - 20);
+            }
             return targets;
         }
     }

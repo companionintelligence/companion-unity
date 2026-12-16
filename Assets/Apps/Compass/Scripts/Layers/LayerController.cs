@@ -23,6 +23,8 @@ namespace Companion.Apps.Compass
         private readonly Dictionary<LayerKind, List<LayerData.Report>> _reports = new Dictionary<LayerKind, List<LayerData.Report>>();
         private readonly List<LayerTarget> _targets = new List<LayerTarget>();
         private readonly LayerLabels _labels;
+        private List<LayerTarget> _satellites = new List<LayerTarget>();
+        private double _satellitesAt, _motionUntil;
         private List<LayerTarget> _fixed = new List<LayerTarget>();
         private List<LayerSky.Orbit> _orbits;
         private double _skyAt, _redrawAt, _expires;
@@ -33,6 +35,11 @@ namespace Companion.Apps.Compass
         private const int PerPage = 5;
         private bool _paused, _disposed;
         private string _notice;
+        private string _selected;
+        private List<LayerTarget> _path;
+        internal LayerTarget? Tracked { get; private set; }
+        internal Func<DateTime> UtcNow = () => DateTime.UtcNow;
+        internal Func<string, int, CancellationToken, Task<string>> Read = LayerData.Read;
         internal string Conditions { get; private set; }
         internal IReadOnlyList<LayerTarget> Targets => _targets;
         internal bool Enabled(LayerKind kind) => _enabled.Contains(kind);
@@ -42,7 +49,24 @@ namespace Companion.Apps.Compass
             _ui = ui;
             _keyboard = keyboard;
             _back = back;
-            _labels = new LayerLabels(camera, session);
+            _labels = new LayerLabels(camera, session, Select);
+        }
+
+        private void Select(string id)
+        {
+            var target = _targets.Find(t => t.Id == id && t.Trackable);
+            if (target.Id == null) return;
+            bool stop = target.Id == _selected;
+            StopTracking();
+            if (!stop) _selected = target.Id;
+            _redrawAt = 0;
+        }
+
+        private void StopTracking()
+        {
+            _selected = null;
+            Tracked = null;
+            _path = null;
         }
 
         private static bool Custom(LayerKind k) => k >= LayerKind.Buses;
@@ -62,10 +86,37 @@ namespace Companion.Apps.Compass
                 }));
             }
             screen.List.Add(("Bearings", () => ShowBearings(0)));
+            screen.Actions.Add(("Track", () => ShowTracks(0)));
             screen.Actions.Add(("Turn all off", () => { foreach (var k in _enabled.ToArray()) Toggle(k); Show(); }));
             screen.Actions.Add(("Back", _back));
             _ui.Show(screen);
             _shown = _ui.ScreenVersion;
+        }
+
+        // Also reachable when several labels share a bearing or the object is behind the user.
+        private void ShowTracks(int page)
+        {
+            var active = _targets.Where(t => t.Trackable).ToList();
+            int last = Math.Max(0, (active.Count - 1) / PerPage);
+            page = Math.Max(0, Math.Min(last, page));
+            var screen = new CompassUi.Screen { Title = "Track a marker", Body = active.Count == 0
+                ? "Enable satellites or connect a vehicle feed first."
+                : $"Page {page + 1} of {last + 1} · Choose a marker. Tap its card to stop." };
+            foreach (var target in active.Skip(page * PerPage).Take(PerPage))
+            {
+                if (_selected == target.Id) screen.Checked.Add(screen.List.Count);
+                screen.List.Add(($"{target.Name}  {Math.Round(target.Azimuth) % 360:0}°", () =>
+                {
+                    if (!_targets.Any(t => t.Id == target.Id)) { ShowTracks(page); return; }
+                    Select(target.Id);
+                    Show();
+                    _ui.Minimised = true;
+                }));
+            }
+            if (page > 0) screen.Actions.Add(("Previous", () => ShowTracks(page - 1)));
+            if (page < last) screen.Actions.Add(("Next", () => ShowTracks(page + 1)));
+            screen.Actions.Add(("Back", Show));
+            _ui.Show(screen);
         }
 
         private void ShowBearings(int page)
@@ -140,7 +191,7 @@ namespace Companion.Apps.Compass
             return format + "\n" + note + "\nThis session only.";
         }
 
-        private void Connect(LayerKind kind, string input)
+        internal void Connect(LayerKind kind, string input)
         {
             if (!LayerData.PublicAddress(input)) { Edit(kind, "Use a public HTTPS address without a key."); return; }
             _addresses[kind] = input.Trim();
@@ -168,6 +219,8 @@ namespace Companion.Apps.Compass
                 _reports.Remove(k);
                 _notes.Remove(k);
                 if (k == LayerKind.Weather) Conditions = null;
+                if (k == LayerKind.Satellites) { _satellitesAt = 0; _satellites.Clear(); }
+                if (_selected != null && _targets.Any(t => t.Kind == k && t.Id == _selected)) StopTracking();
                 _targets.RemoveAll(t => t.Kind == k);
                 _labels.Hide();
             }
@@ -186,6 +239,9 @@ namespace Companion.Apps.Compass
             }
             _requests.Clear();
             foreach (var k in _enabled) if (k != LayerKind.Satellites) _next.Remove(k);
+            StopTracking();
+            _satellitesAt = 0;
+            _satellites.Clear();
             _reports.Clear();
             _targets.Clear();
             _labels.Hide();
@@ -201,16 +257,17 @@ namespace Companion.Apps.Compass
             _notes[kind] = "Checking feed…";
             try
             {
-                string data = await LayerData.Read(orbit ? LayerData.Catalogue : _addresses[kind],
+                string data = await Read(orbit ? LayerData.Catalogue : _addresses[kind],
                     weather ? 65536 : orbit ? 2097152 : 8388608, source.Token);
                 if (source.IsCancellationRequested) return;
-                var utc = DateTime.UtcNow;
-                double stamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                var utc = UtcNow();
+                double stamp = new DateTimeOffset(utc).ToUnixTimeMilliseconds() / 1000.0;
                 if (orbit)
                 {
                     var result = await Task.Run(() => LayerSky.Parse(data, utc), source.Token);
                     if (source.IsCancellationRequested) return;
                     _orbits = result;
+                    _satellitesAt = 0;
                     _notes[kind] = "CelesTrak · predicted positions";
                 }
                 else if (weather)
@@ -224,6 +281,18 @@ namespace Companion.Apps.Compass
                 {
                     var rows = await Task.Run(() => LayerData.Vehicles(kind, data, stamp), source.Token);
                     if (source.IsCancellationRequested) return;
+                    if (_reports.TryGetValue(kind, out var previous))
+                    {
+                        var byId = previous.ToDictionary(r => r.Id);
+                        _motionUntil = stamp + 4;
+                        for (int i = 0; i < rows.Count; i++)
+                        {
+                            var row = rows[i];
+                            if (!byId.TryGetValue(row.Id, out var older)) continue;
+                            if (older.Observed > row.Observed) rows[i] = older;
+                            else row.TransitionFrom(older, stamp);
+                        }
+                    }
                     _reports[kind] = rows;
                     _notes[kind] = rows.Count + " current reports";
                 }
@@ -251,10 +320,12 @@ namespace Companion.Apps.Compass
                 return;
             }
             var site = here.Value;
-            double now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000.0;
+            var utc = UtcNow();
+            double now = new DateTimeOffset(utc).ToUnixTimeMilliseconds() / 1000.0;
             if (now >= _redrawAt || now < _redrawAt - 2)
             {
-                _redrawAt = now + 1;
+                // Sub-second updates animate recent vehicle observations. Only propagate the full catalogue once a second.
+                _redrawAt = now + (now < _motionUntil && _reports.Count > 0 ? .2 : 1);
                 foreach (var kind in _enabled)
                 {
                     if (kind == LayerKind.Stars || kind == LayerKind.Planets || _requests.ContainsKey(kind)) continue;
@@ -266,12 +337,20 @@ namespace Companion.Apps.Compass
                 if (now >= _skyAt || now < _skyAt - 31 || !_skySite.HasValue || Math.Abs(site.LatitudeDeg - _skySite.Value.LatitudeDeg) > .01 ||
                     Math.Abs(site.LongitudeDeg - _skySite.Value.LongitudeDeg) > .01)
                 {
-                    _fixed = LayerSky.Fixed(site, DateTime.UtcNow, Enabled(LayerKind.Stars), Enabled(LayerKind.Planets));
+                    _fixed = LayerSky.Fixed(site, utc, Enabled(LayerKind.Stars), Enabled(LayerKind.Planets));
                     _skyAt = now + 30;
                     _skySite = site;
                 }
                 _targets.Clear();
-                if (Enabled(LayerKind.Satellites) && _orbits != null) _targets.AddRange(LayerSky.Above(_orbits, site, DateTime.UtcNow));
+                if (Enabled(LayerKind.Satellites) && _orbits != null)
+                {
+                    if (now >= _satellitesAt || now < _satellitesAt - 1)
+                    {
+                        _satellites = LayerSky.Above(_orbits, site, utc, _selected);
+                        _satellitesAt = now + 1;
+                    }
+                    _targets.AddRange(_satellites);
+                }
                 var nearby = new List<(double distance, LayerTarget target)>();
                 foreach (var group in _reports)
                 {
@@ -285,12 +364,32 @@ namespace Companion.Apps.Compass
                     }
                     _notes[group.Key] = count + " nearby";
                 }
-                _targets.AddRange(nearby.OrderBy(p => p.distance).Take(200).Select(p => p.target));
+                var vehicles = nearby.OrderBy(p => p.distance).Take(200).Select(p => p.target).ToList();
+                if (_selected != null && vehicles.Count == 200 && vehicles.All(t => t.Id != _selected))
+                {
+                    var match = nearby.Find(p => p.target.Id == _selected);
+                    if (match.target.Id != null) vehicles[199] = match.target;
+                }
+                _targets.AddRange(vehicles);
+                if (_selected != null)
+                {
+                    var match = _targets.Find(t => t.Id == _selected);
+                    if (match.Id == null) StopTracking();
+                    else
+                    {
+                        Tracked = match;
+                        if (match.Kind == LayerKind.Satellites)
+                        {
+                            var orbit = _orbits.Find(o => "Satellites:" + o.Id == match.Id);
+                            _path = orbit == null ? null : LayerSky.Path(orbit, site, utc);
+                        }
+                    }
+                }
                 _targets.AddRange(_fixed);
                 if (_shown == _ui.ScreenVersion)
                     _ui.SetBody(_bearingsPage >= 0 ? Bearings() : _editing.HasValue ? FeedBody(_editing.Value) : Summary());
             }
-            if (_ui.Minimised) _labels.Draw(_targets, places, Conditions);
+            if (_ui.Minimised) _labels.Draw(_targets, places, Conditions, Tracked, _path);
             else _labels.Hide();
         }
 

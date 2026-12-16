@@ -85,18 +85,42 @@ namespace Companion.Apps.Compass
 
         public sealed class Report
         {
-            public string Name;
+            public string Id, Name;
+            private GeoPoint? _from;
+            private double _start;
+
+            // Animate measured motion, stopping at the latest observation.
+            public void TransitionFrom(Report previous, double received)
+            {
+                _from = null;
+                if (previous == null || previous.Id != Id || previous.Kind != Kind ||
+                    previous.Observed >= Observed || previous.Expires < received) return;
+                _from = previous.Point;
+                _start = received;
+            }
+
+            private GeoPoint Position(double now)
+            {
+                double t = (now - _start) / 4;
+                if (!_from.HasValue || t < 0 || t >= 1) return Point;
+                var a = _from.Value;
+                double delta = (Point.LongitudeDeg - a.LongitudeDeg + 540) % 360 - 180;
+                return new GeoPoint(a.LatitudeDeg + (Point.LatitudeDeg - a.LatitudeDeg) * t,
+                    (a.LongitudeDeg + delta * t + 540) % 360 - 180, a.HeightM + (Point.HeightM - a.HeightM) * t);
+            }
+
             public GeoPoint Point;
             public LayerKind Kind;
             public double Observed;
             public double Expires => Observed + (Kind == LayerKind.Aircraft ? 60 : 120);
             public LayerTarget? Target(GeoPoint site, double now, out double range)
             {
-                range = Geodesy.HaversineDistanceM(site.LatitudeDeg, site.LongitudeDeg, Point.LatitudeDeg, Point.LongitudeDeg);
+                var fix = Position(now);
+                range = Geodesy.HaversineDistanceM(site.LatitudeDeg, site.LongitudeDeg, fix.LatitudeDeg, fix.LongitudeDeg);
                 if (now > Expires || now < Observed - 15 || range < 1 || range > (Kind == LayerKind.Aircraft ? 200000 : 20000)) return null;
                 double elevation = Kind == LayerKind.Aircraft
-                    ? Math.Atan2(Point.HeightM - site.HeightM - range * range / 12742000, range) * 180 / Math.PI : 0;
-                return new LayerTarget(Kind, Name, Geodesy.BearingDeg(site, Point), elevation);
+                    ? Math.Atan2(fix.HeightM - site.HeightM - range * range / 12742000, range) * 180 / Math.PI : 0;
+                return new LayerTarget(Kind, Name, Geodesy.BearingDeg(site, fix), elevation, Id, range, fix.HeightM);
             }
         }
 
@@ -111,7 +135,7 @@ namespace Companion.Apps.Compass
                 if (id.Length == 0 || !point.IsValid || Math.Abs(lon) > 180 || !(stamp > 0 && stamp <= now + 15)) return;
                 if (unique.TryGetValue(id, out Report previous) && previous.Observed >= stamp) return;
                 string label = route.Length > 0 ? route : id;
-                var fix = new Report { Point = point, Kind = kind, Observed = stamp,
+                var fix = new Report { Id = id, Point = point, Kind = kind, Observed = stamp,
                     Name = kind == LayerKind.Aircraft ? label : (kind == LayerKind.Buses ? "Bus " : "Train ") + label };
                 if (fix.Expires >= now) unique[id] = fix;
             }

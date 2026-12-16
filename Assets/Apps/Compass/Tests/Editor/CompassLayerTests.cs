@@ -41,6 +41,35 @@ namespace Companion.Apps.Compass.Tests
         }
 
         [Test]
+        public void TracksOnlyMatchingIdsAndFreshPositions()
+        {
+            var point = new GeoPoint(5, 142);
+            var orbits = LayerSky.Parse(Tle, Epoch);
+            var first = LayerSky.Above(orbits, point, Epoch).Single();
+            var next = LayerSky.Above(orbits, point, Epoch.AddSeconds(8)).Single();
+            Assert.AreEqual(first.Id, next.Id);
+            Assert.AreNotEqual(first.Azimuth, next.Azimuth);
+            Assert.AreEqual(1353000, first.RangeM, 1000);
+            Assert.AreEqual(25, LayerSky.Path(orbits.Single(), point, Epoch).Count);
+            foreach (var mode in new[] { LayerKind.Buses, LayerKind.Trains, LayerKind.Aircraft })
+            {
+                var old = new LayerData.Report { Id = "a", Name = "35", Kind = mode, Point = new GeoPoint(5.002, 142), Observed = 100 };
+                var current = new LayerData.Report { Id = "a", Name = "35", Kind = mode, Point = new GeoPoint(5.002, 142.002), Observed = 110 };
+                current.TransitionFrom(old, 110);
+                var start = current.Target(point, 110, out _).Value;
+                var mid = current.Target(point, 112, out _).Value;
+                var end = current.Target(point, 114, out _).Value;
+                Assert.Less(start.Azimuth, mid.Azimuth);
+                Assert.Less(mid.Azimuth, end.Azimuth);
+                Assert.AreEqual(end.Azimuth, current.Target(point, 125, out _).Value.Azimuth);
+                Assert.IsNull(current.Target(point, 231, out _));
+                old.Id = "b";
+                current.TransitionFrom(old, 110);
+                Assert.AreEqual(end.Azimuth, current.Target(point, 110, out _).Value.Azimuth);
+            }
+        }
+
+        [Test]
         public void NorthAlignmentIsAppliedOnce()
         {
             Assert.Less(Vector3.Angle(Vector3.forward, LayerLabels.LocalDirection(45, 0, 45)), .01f);

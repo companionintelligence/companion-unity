@@ -2,6 +2,7 @@
     "name": "Companion.Apps.Compass",
     "rootNamespace": "Companion.Apps.Compass",
     "references": [
+        "Companion.Compass.Astronomy",
         "Companion.Geo",
         "Companion.Geo.Unity",
         "Companion.Core",

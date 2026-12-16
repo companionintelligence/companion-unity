@@ -47,15 +47,18 @@ namespace Companion.Apps.Compass
             _onKinds = false;
         }
 
+        internal Action OpenLayers { get; set; }
+
         public void ShowFilters()
         {
             _onKinds = false;
-            var screen = new CompassUi.Screen { Title = "Filters", Body = _filters.Describe() + "\n" + _filters.Attribution() + "." };
+            var screen = new CompassUi.Screen { Title = "Filters", Body = _ui.Headset ? _filters.Describe() : _filters.Describe() + "\n" + _filters.Attribution() + "." };
             screen.List.Add(("Sources", ShowSources));
             screen.List.Add(("Categories", ShowCategories));
             screen.List.Add(("Radius: " + CompassFilters.RadiusName(_filters.RadiusKm), ShowRadius));
             screen.List.Add(("Memories from: " + _filters.TimeName(), ShowTime));
             screen.List.Add(("Kinds of memory", ShowKinds));
+            if (OpenLayers != null) screen.List.Add(("Sky & transport", OpenLayers));
             screen.Actions.Add(("Show everything", () =>
             {
                 _filters.Reset();

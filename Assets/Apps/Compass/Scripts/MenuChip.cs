@@ -13,11 +13,31 @@ namespace Companion.Apps.Compass
     public sealed class MenuChip : MonoBehaviour
     {
         private WorldPanel _panel;
+        private Button _search;
+        private Button _filters;
+
+        // Move the single return button out of the bearing arrow and its distance label.
+        internal bool Guiding { get; set; }
+
+        public event System.Action SearchRequested;
+        public event System.Action FiltersRequested;
+
+        // Only Home has shortcuts. A hidden keyboard or guide always restores the same page.
+        public void ShowShortcuts(bool visible)
+        {
+            if (_search == null) return;
+            _search.gameObject.SetActive(visible);
+            _filters.gameObject.SetActive(visible);
+            var rect = (RectTransform)transform;
+            rect.sizeDelta = new Vector2(visible ? 826 : 272, rect.sizeDelta.y);
+            WorldUi.Stretch((RectTransform)Button.transform, Vector2.zero, new Vector2(0, 1),
+                new Vector2(4, 4), new Vector2(268, -4));
+        }
 
         /// <summary>The chip's button (tests press it).</summary>
         public Button Button { get; private set; }
 
-        public static MenuChip Create(WorldPanel panel, Camera viewer, Vector2 sizeMm)
+        public static MenuChip Create(WorldPanel panel, Camera viewer, Vector2 sizeMm, bool headset = false)
         {
             Canvas canvas = WorldUi.CreateCanvas("Menu chip", sizeMm, viewer, null, panel.Style.PixelsPerMm);
             var chip = canvas.gameObject.AddComponent<MenuChip>();
@@ -29,10 +49,26 @@ namespace Companion.Apps.Compass
             WorldUi.Stretch(frame.rectTransform, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
             WorldUi.MakeRounded(frame, radius);
             frame.raycastTarget = false;
-            chip.Button = WorldUi.AddButton(canvas.transform, "Show menu", "Menu", panel.Theme, 24, UiIcon.Menu, ButtonTone.Normal, 30f,
+            chip.Button = WorldUi.AddButton(canvas.transform, "Show menu", "Menu", panel.Theme, headset ? 36 : 24, UiIcon.Menu, ButtonTone.Normal, headset ? 40 : 30f,
                 radius - inset);
             chip.Button.colors = WorldUi.Colors(panel.Theme.Panel);
             WorldUi.Stretch((RectTransform)chip.Button.transform, Vector2.zero, Vector2.one, new Vector2(inset, inset), new Vector2(-inset, -inset));
+            if (headset)
+            {
+                Button Shortcut(string label, UiIcon icon, float x)
+                {
+                    var shortcut = WorldUi.AddButton(canvas.transform, label, label, panel.Theme, 34,
+                        icon, ButtonTone.Normal, 38, 41);
+                    WorldUi.Stretch((RectTransform)shortcut.transform, Vector2.zero, new Vector2(0, 1),
+                        new Vector2(x, 4), new Vector2(x + 264, -4));
+                    return shortcut;
+                }
+                chip._search = Shortcut("Search", UiIcon.Detect, 281);
+                chip._filters = Shortcut("Filters", UiIcon.Tag, 558);
+                chip._search.onClick.AddListener(() => chip.SearchRequested?.Invoke());
+                chip._filters.onClick.AddListener(() => chip.FiltersRequested?.Invoke());
+                chip.ShowShortcuts(false);
+            }
             canvas.gameObject.SetActive(false);
             return chip;
         }
@@ -48,7 +84,8 @@ namespace Companion.Apps.Compass
             var card = (RectTransform)_panel.Canvas.transform;
             var own = (RectTransform)transform;
             float drop = (card.rect.height * card.lossyScale.y - own.rect.height * own.lossyScale.y) * 0.5f;
-            transform.SetPositionAndRotation(card.position - card.up * drop, card.rotation);
+            Vector3 side = Guiding ? card.right * (card.rect.width * card.lossyScale.x * 0.42f) : Vector3.zero;
+            transform.SetPositionAndRotation(card.position - card.up * drop + side, card.rotation);
         }
     }
 }

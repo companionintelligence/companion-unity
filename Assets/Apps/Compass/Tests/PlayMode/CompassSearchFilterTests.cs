@@ -3,7 +3,11 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
 using Companion.Core.Auth;
+using Companion.Core.Net;
 using Companion.Core.Settings;
 using Companion.Core.Tests.PlayMode;
 using Companion.Geo;
@@ -57,6 +61,118 @@ namespace Companion.Apps.Compass.Tests.PlayMode
         }
 
         // ---- The flows ---------------------------------------------------------------------------------------------
+
+        [UnityTest]
+        public IEnumerator SkyLayersAreOptInAndClearWithoutChangingPlaceFilters()
+        {
+            yield return StartCompass(memories: false);
+            Assert.IsFalse(_app.Layers.Enabled(LayerKind.Stars));
+            yield return Press("Filters");
+            yield return Press("Sky & transport");
+            yield return Press("Stars");
+            yield return Press("Planets");
+            Assert.IsTrue(_app.Layers.Enabled(LayerKind.Stars));
+            Assert.IsTrue(_app.Layers.Enabled(LayerKind.Planets));
+            Assert.IsFalse(_app.Layers.Enabled(LayerKind.Satellites));
+            yield return Press("Weather");
+            Assert.IsFalse(_app.Layers.Enabled(LayerKind.Weather));
+            yield return Press("Back");
+            yield return Press("Turn all off");
+            Assert.IsEmpty(_app.Layers.Targets);
+            Assert.IsFalse(_app.Layers.Enabled(LayerKind.Stars));
+            yield return Press("Back");
+            yield return Press("Sources");
+            Assert.IsTrue(_app.Filters.Has(CompassFilters.Source.Wikipedia));
+        }
+
+        internal const string SampleCatalogue = "Aurora 7\n1 94001U 26001A   26327.50000000  .00010000  00000-0  50000-4 0  9998\n2 94001  51.6000  94.0000 0003100   3.0000  40.0000 14.45000000    17";
+
+        [UnityTest]
+        public IEnumerator SatelliteFromTrackListMovesAndStopsWhenDisabled()
+        {
+            yield return StartCompass(memories: false);
+            yield return FaceNorth();
+            var layers = _app.Layers;
+            var clock = new DateTime(2026, 11, 23, 12, 0, 0, DateTimeKind.Utc);
+            layers.UtcNow = () => clock;
+            layers.Read = (address, max, token) => Task.FromResult(SampleCatalogue);
+            layers.Show();
+            yield return Press("Satellites");
+            yield return Until(() => layers.Targets.Count == 1, 6f, "predicted position");
+            yield return Press("Track");
+            yield return Press(ListButtons().Single());
+            Assert.IsTrue(_app.Ui.Minimised);
+            var before = layers.Tracked.Value;
+            Assert.AreEqual("Aurora 7", before.Name);
+            clock = clock.AddSeconds(15);
+            yield return null;
+            yield return null;
+            Assert.AreEqual(before.Id, layers.Tracked.Value.Id);
+            Assert.AreNotEqual(before.Azimuth, layers.Tracked.Value.Azimuth);
+            Assert.AreNotEqual(before.RangeM, layers.Tracked.Value.RangeM);
+            Assert.IsNull(_app.Selected);
+            layers.Toggle(LayerKind.Satellites);
+            Assert.IsNull(layers.Tracked);
+            Assert.IsEmpty(layers.Targets);
+        }
+
+        [UnityTest]
+        public IEnumerator MovingMarkersTrackByIdAndClearOnLoss()
+        {
+            yield return StartCompass(memories: false);
+            yield return FaceNorth();
+            var layers = _app.Layers;
+            var driver = new QuestInputDriver(this);
+            driver.RegisterOpenXrLayouts();
+            var hand = driver.AddTouchPlusController(right: true);
+            var time = DateTimeOffset.FromUnixTimeSeconds(1800000000);
+            layers.UtcNow = () => time.UtcDateTime;
+            bool moved = false;
+            layers.Read = (url, size, token) =>
+            {
+                var site = _app.Session.DevicePosition.Value;
+                var lon = (site.LongitudeDeg + (moved ? .001 : 0)).ToString("R", CultureInfo.InvariantCulture);
+                var lat = (site.LatitudeDeg + .005).ToString("R", CultureInfo.InvariantCulture);
+                string stamp = time.ToUnixTimeSeconds().ToString();
+                return Task.FromResult(url.EndsWith("Aircraft", StringComparison.Ordinal)
+                    ? "{\"now\":" + stamp + ",\"aircraft\":[{\"hex\":\"ab5412\",\"flight\":\"KL614\",\"lat\":" + lat +
+                      ",\"lon\":" + lon + ",\"seen_pos\":0,\"alt_geom\":440}]}"
+                    : "{\"entity\":[{\"id\":\"42\",\"vehicle\":{\"timestamp\":" + stamp +
+                      ",\"position\":{\"latitude\":" + lat + ",\"longitude\":" + lon + "}}}]}");
+            };
+            foreach (var mode in new[] { LayerKind.Buses, LayerKind.Trains, LayerKind.Aircraft })
+            {
+                moved = false;
+                layers.Connect(mode, "https://agency.example/" + mode);
+                _app.Ui.Minimised = true;
+                yield return Until(() => layers.Targets.Count == 1, 6f, "one marker");
+                var button = GameObject.Find("Compass layer").GetComponentInChildren<Button>();
+                Assert.IsTrue(button.targetGraphic.raycastTarget);
+                yield return driver.AimAt(hand, button.transform.position);
+                yield return driver.Click(hand);
+                Assert.IsTrue(layers.Tracked.HasValue, "Controller selected " + mode);
+                var first = layers.Tracked.Value;
+                Assert.AreEqual(mode, first.Kind);
+                Assert.IsNull(_app.Selected);
+                time = time.AddSeconds(31);
+                moved = true;
+                yield return null;
+                yield return null;
+                yield return Until(() => layers.Targets.Count == 1, 5, "updated feed");
+                for (int step = 0; step < 60 && layers.Tracked.Value.Azimuth == first.Azimuth; step++)
+                {
+                    time = time.AddSeconds(1);
+                    yield return null;
+                }
+                Assert.AreEqual(first.Id, layers.Tracked.Value.Id);
+                Assert.AreNotEqual(first.Azimuth, layers.Tracked.Value.Azimuth);
+                layers.Toggle(mode);
+                Assert.IsNull(layers.Tracked);
+                Assert.IsEmpty(layers.Targets);
+                _app.Ui.Minimised = false;
+                time = time.AddSeconds(60);
+            }
+        }
 
         [UnityTest]
         public IEnumerator TurningSourcesAndCategoriesOff_TakesTheirLabelsAway_AndTheFiltersLast()
@@ -254,12 +370,9 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             PutPlaces();
             yield return FaceNorth();
             yield return Press("Search");
-            if (!SystemKeyboard.IsSupported)
-            {
-                StringAssert.Contains("keyboard", Body());
-                StringAssert.Contains("Type to retry", Body());
-                StringAssert.DoesNotContain("needs a headset", Body());
-            }
+            Assert.AreEqual(36, ListButtons().Count, "controller keys are on screen immediately");
+            StringAssert.Contains("Find", Body());
+            StringAssert.DoesNotContain("Keyboard unavailable", Body());
 
             _app.TypedSearchForTests("east");
             yield return null;
@@ -287,7 +400,10 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             PlaceLabel selected = UnityEngine.Object.FindObjectsByType<PlaceLabel>(FindObjectsInactive.Include, FindObjectsSortMode.None).Single(l => l.Place.Id == "wiki_palace");
             Assert.IsTrue(selected.Selected, "its pin is highlighted");
             Assert.IsTrue(UnityEngine.Object.FindObjectsByType<PlaceLabel>(FindObjectsInactive.Include, FindObjectsSortMode.None).Where(l => l != selected).All(l => !l.Selected), "and no other");
+            Assert.IsFalse(_app.Arrow.IsShown, "the card stays readable");
+            yield return Press("Follow guide");
             Assert.IsTrue(_app.Arrow.IsShown, "the guide arrow shows");
+            yield return Press(_app.Ui.Chip.Button);
             Assert.AreEqual("wiki_palace", _app.Arrow.Target.Id);
 
             // A memory found by the search gets its own pin when picked.
@@ -322,13 +438,59 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             Assert.IsFalse(_app.Search.Results.Any(r => r.Place.Id == "wiki_pier"), "a 600 m local result is outside the 500 m radius");
         }
 
+        private sealed class SlowMap : IHttpTransport
+        {
+            public readonly TaskCompletionSource<HttpReply> Pending = new TaskCompletionSource<HttpReply>();
+            private bool _sentPark;
+
+            public Task<HttpReply> SendAsync(HttpCall call, CancellationToken cancellationToken = default)
+            {
+                if (_sentPark) return Pending.Task;
+                _sentPark = true;
+                const string park = "{\"elements\":[{\"type\":\"node\",\"id\":42,\"lat\":37.8047,\"lon\":-122.4430," +
+                                    "\"tags\":{\"leisure\":\"park\",\"name\":\"Regional Park\"}}]}";
+                return Task.FromResult(new HttpReply { Status = 200, Text = park, Body = Encoding.UTF8.GetBytes(park) });
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator Search_ShowsTheFirstLayerWhileAnotherMapLayerIsStillPending()
+        {
+            yield return StartCompass(memories: false);
+            yield return Press("Search");
+            _app.TypedSearchForTests("regional park");
+            yield return null;
+            Assert.IsEmpty(_app.Search.Results);
+            int searches = _server.Operations("CompanionCompassSearch").Count;
+            var map = new SlowMap();
+            GeoWeb.TransportForTests = map;
+            _app.Feed.UseOverpass = true;
+            Task refresh = _app.Feed.RefreshAsync(Palace);
+            try
+            {
+                Assert.IsTrue(_app.Feed.Places().Any(p => p.Name == "Regional Park"));
+                yield return new WaitForSecondsRealtime(0.8f);
+                Assert.IsFalse(refresh.IsCompleted);
+                Assert.IsTrue(_app.Search.Results.Any(r => r.Place.Name == "Regional Park"),
+                    "The open search must show an available park before the slower layers finish");
+            }
+            finally
+            {
+                map.Pending.TrySetResult(new HttpReply { Status = 400, Error = "unavailable" });
+            }
+            yield return Until(() => refresh.IsCompleted, 3f, "the remaining map layers");
+            Assert.IsFalse(refresh.IsFaulted);
+            Assert.AreEqual(1, _app.Search.Results.Count(r => r.Place.Name == "Regional Park"));
+            Assert.AreEqual(searches, _server.Operations("CompanionCompassSearch").Count);
+        }
+
         [UnityTest]
         public IEnumerator ControllerSearch_RefreshesLatePlacesWithoutResubmittingToMemory()
         {
             yield return StartCompass(memories: false);
             yield return FaceNorth();
             yield return Press("Search");
-            yield return Press("Letters");
+            Assert.AreEqual(36, ListButtons().Count);
             foreach (string key in new[] { "X", "Clear", "E", "A", "S", "T", "Space", "P", "9", "Delete" })
                 yield return Press(key);
             Assert.IsEmpty(_server.Operations("CompanionCompassSearch"));
@@ -362,12 +524,15 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             yield return FaceNorth();
             yield return Press("Search");
             yield return Press(ListButtons()[0]);
-            StringAssert.Contains("arrow below", Body());
+            Assert.IsNotNull(GameObject.Find("Follow guide"));
             _app.RecentredForTests();
             yield return null;
             yield return null;
             StringAssert.Contains("north", Body());
             StringAssert.DoesNotContain("arrow below", Body());
+            Assert.IsNull(GameObject.Find("Follow guide"));
+            yield return Press("Align on Home");
+            Assert.IsNotNull(Find("I face north"));
             Assert.IsFalse(_app.Arrow.IsShown);
         }
 
@@ -381,12 +546,15 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             _app.TypedSearchForTests("east pier");
             yield return null;
             yield return Press(ListButtons()[0]);
+            yield return Press("Follow guide");
             yield return null;
             yield return null;
             Assert.AreEqual(90, _app.Arrow.TurnDeg, 3, "facing north, the pier 600 m east is a right turn of 90°");
+            yield return Press(_app.Ui.Chip.Button);
             _app.TypedSearchForTests("south gate");
             yield return null;
             yield return Press(ListButtons()[0]);
+            yield return Press("Follow guide");
             yield return null;
             yield return null;
             Assert.AreEqual(180, Mathf.Abs(_app.Arrow.TurnDeg), 3, "the gate behind");
@@ -410,7 +578,10 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             yield return Press("Show on the ground");
             StringAssert.StartsWith("ciserver_event_ev-0-1", _app.Selected.Id);
             yield return null;
+            Assert.IsFalse(_app.Arrow.IsShown);
+            yield return Press(_app.Ui.MinimiseButton);
             Assert.IsTrue(_app.Arrow.IsShown);
+            yield return Press(_app.Ui.Chip.Button);
             yield return Press("Back");
             yield return Press("Back");
             yield return Press("Back");

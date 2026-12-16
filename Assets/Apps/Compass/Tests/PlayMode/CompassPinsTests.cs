@@ -239,7 +239,16 @@ namespace Companion.Apps.Compass.Tests.PlayMode
                 Assert.IsNull(Find("Aim here"));
                 Assert.AreEqual("ahead", _app.Selected.Id);
             }
-            else StringAssert.StartsWith("Aim at North Tower", _app.Ui.Panel.Title.text, QuestInputDriver.Describe(rig, hand));
+            else
+            {
+                Assert.AreEqual("North Tower", _app.Ui.Panel.Title.text, QuestInputDriver.Describe(rig, hand));
+                Assert.IsNotNull(Find("Aim here"), "alignment remains an explicit choice");
+            }
+            Assert.AreEqual("ahead", _app.Selected.Id);
+            Assert.IsNotNull(Find("Follow guide"));
+            yield return Press("Follow guide");
+            Assert.IsTrue(_app.Ui.Minimised);
+            Assert.IsTrue(_app.Session.Estimate.IsPlaced);
         }
 
         [UnityTest]

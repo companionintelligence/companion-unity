@@ -1,0 +1,66 @@
+{
+  "date": "2026-12-16",
+  "viewpoint": "Boston South Station, fixed test position",
+  "vehicles": "MBTA v3 and ADSB.lol (ODbL https://www.adsb.lol/docs/open-data/free-adsb-api)",
+  "satellites": "SGP4 predictions from a shared CelesTrak visual GP catalogue at 19:07 UTC",
+  "diagnostic": "Local signed build 7 at e63eafc with a temporary scripted selector. Each result requires the same Tracked.Id and a change in range. No raw feed or device identifier is included.",
+  "regular": "Build 8 at a4e3cc6 without the selector. Code changes from e63eafc to a4e3cc6 are documentation only.",
+  "devices": {
+    "Quest 3": {
+      "rangeChangeMetres": {
+        "Satellites": 3404.65,
+        "Aircraft": 9.07,
+        "Trains": 14.53,
+        "Buses": 7.46
+      },
+      "sampleTimesPacific": {
+        "Satellites": "11:58:08.154",
+        "Aircraft": "11:58:22.801",
+        "Trains": "11:58:38.968",
+        "Buses": "11:58:40.190"
+      },
+      "diagnostic": {
+        "versionCode": 7,
+        "revision": "e63eafc",
+        "installedSha256": "eea09871120c57638c40d0fa473a7191258e78406c9d5318f1ddcbfaf0ed2d11",
+        "coldActivityStartMs": 399,
+        "openXrFocused": true
+      },
+      "regular": {
+        "versionCode": 8,
+        "revision": "a4e3cc6",
+        "installedSha256": "a4ed2ae2b59ddacf591702325fe489bcb66a622f670a59dfe166ed806b7ce729",
+        "coldActivityStartMs": 178,
+        "openXrFocused": true
+      }
+    },
+    "XREAL Puck": {
+      "rangeChangeMetres": {
+        "Satellites": 3658.31,
+        "Aircraft": 7.82,
+        "Trains": 22.4,
+        "Buses": 2.75
+      },
+      "sampleTimesPacific": {
+        "Satellites": "11:58:05.463",
+        "Aircraft": "11:58:20.657",
+        "Trains": "11:58:35.268",
+        "Buses": "11:58:35.978"
+      },
+      "diagnostic": {
+        "versionCode": 7,
+        "revision": "e63eafc",
+        "installedSha256": "a708650faadc382b207dcc4ad358050fe8c789d65688a1b2971cd4a135b8c28b",
+        "coldActivityStartMs": 194,
+        "openXrFocused": true
+      },
+      "regular": {
+        "versionCode": 8,
+        "revision": "a4e3cc6",
+        "installedSha256": "f715872403cd5d4b8cda9a24908d5eb3acc921ef07265375e4a2589c4276efad",
+        "coldActivityStartMs": 202,
+        "openXrFocused": true
+      }
+    }
+  }
+}

@@ -30,18 +30,24 @@ This folder holds only what the Compass app uses; the geodesy, placement and pla
 | [Steam Frame](#steam-frame) | Controller keypad, saved or launch coordinates, configured phone trail | Face north and confirm | Standalone Lepton preview, opaque VR, hardware validation pending |
 | macOS, Editor | The simulated position in `CompassSettings` or `-compassPosition lat,lon` | Straight ahead (+z) | Mouse look; labels all round |
 
+## Headset controls
+
+[Follow the illustrated headset guide](../../../docs/compass-headset.md) for Quest 3 and 3S, XREAL Aura, PICO 4 Pro and Steam Frame.
+
+Home highlights the next step. Start with **Enter coordinates** if the device has no fix. Confirm **I face north** when facing a known north direction. Once aligned, **Show places** collapses the panel to **Menu**, **Search** and **Filters**. Select a pin for details, then choose **Follow guide**. **Menu** restores the card. **Clear** ends guidance. An active guide leaves a single Menu button to the right of the arrow.
+
 ## Steam Frame
 
 Build with `tools/build.sh compass steamframe ./out/frame`. The standalone Android APK runs through
 [Lepton](https://partner.steamgames.com/doc/steamhardware/steamframe/engines/unity). The controller profile is
 covered by `BuildMatrixTests.SteamFrame_UsesKhronosOpenXR_WithValveUtilitiesOnlyForCompass`.
 
-1. Use **Position → Enter coordinates**. Enter latitude, then longitude in decimal degrees. Use **+/−** for
+1. Choose **Enter coordinates** on Home or under **Position**. Enter latitude, then longitude in decimal degrees. Use **+/−** for
    south or west. **Set** saves both fields. Launch coordinates or a configured phone trail can supply the position instead.
 2. Face a known north direction and press **I face north** on Home. Repeat after recentering. This is a rough
    user alignment. Compass supplies no default position or heading on Frame.
 3. Point a controller at a label and select it to open its place card. The view is opaque. Camera passthrough,
-   real-world aiming, depth occlusion and hand input are off. Search offers Letters for controller input. Account text fields use the system keyboard.
+   real-world aiming, depth occlusion and hand input are off. Search opens the controller keyboard on the first query. Account text fields use the system keyboard.
 
 Hardware checks remain open for cold launch, both controller rays, signed coordinate entry, north after recentering,
 label selection, keyboard access, tracking, readability and sustained frame rate. No SteamVR desktop player or
@@ -49,9 +55,7 @@ label selection, keyboard access, tracking, readability and sustained frame rate
 
 ## Your position
 
-Home > Position shows where the device is and what says so. Type position (phones and headsets other than Frame) opens the
-system keyboard for `latitude, longitude` and an optional accuracy in metres, as a map app shows them for a long press:
-it is the one way to set a position in the app when there is none yet. Once there is one, "I am at" the four nearest
+**Position** shows the active location. On headsets, **Details** lists sensor estimates, feed state, ground and depth, with a **Refresh** control. Every headset has a controller number pad. **Type position** on phones and supported headsets opens the system keyboard for `latitude, longitude` and optional accuracy in metres. Once there is one, "I am at" the four nearest
 places and the moves of 10 m set it by hand too. A position set by hand is remembered for the next launch (the
 `Companion.Geo.ManualPosition` setting). Forget set position drops it and the remembered one; a position given at
 launch stays, and applies again. A manual position stays active until an automatic fix with higher accuracy arrives.
@@ -105,6 +109,18 @@ a small preview is shown. Originals up to 24 MP are still decoded on the main th
 The GraphQL documents are in the geo package (`MemoryHistory`), built against Memory's committed schema; its tests
 check every field against a pinned slice of it and Memory's limits (complexity 150, depth 12).
 
+## Sky, transport and weather
+
+Open **Filters → Sky & transport**. Set your position and align north first. Select **Stars** or **Planets** for local calculations. **Satellites** requests the public CelesTrak visual group in GP JSON without sending the observer position. **Bearings** lists the angles from true north and the horizon. Minimise the panel to see the labels. Predictions do not account for daylight, clouds or buildings.
+
+After minimising the panel, select a bus, train, plane or satellite label. **Track** also lists moving markers outside the view. The selected label changes colour and the tracking card shows its bearing and range. Select the card to stop. The dotted satellite path shows up to 24 seconds before and after the predicted position. Vehicles move between fresh reports over four seconds and stop at the last observation. The selection clears if the source disconnects, the report expires, the satellite sets or the app pauses. These targets never replace the user's place destination.
+
+See the PlayMode tests in [CompassSearchFilterTests](Tests/PlayMode/CompassSearchFilterTests.cs), [orbit and vehicle tests](Tests/Editor/CompassLayerTests.cs) and [simulated tracking clips](../../../docs/compass-headset/tracking.md).
+
+For **Buses**, **Trains**, **Aircraft** or **Weather**, enter a public HTTPS URL or choose **Paste URL**, check the host and select **Connect**. Select the feed again to disconnect. The app keeps addresses in memory for this session. Use a separate single-mode GTFS Realtime JSON, MBTA or SIRI endpoint for each transit layer. Aircraft accept readsb aircraft.json and ADS-B v2 responses with an `ac` list and a timestamp in seconds or milliseconds. See the [Boston live check](../../../docs/compass-headset/tracking.md#live-feeds). Fixed weather stations supply current.time as Unix seconds, temperature_2m, relative_humidity_2m and wind_speed_10m with current_units in °C and m/s or km/h. Weather expires after 30 minutes, vehicle reports after 120 seconds and aircraft positions after 60 seconds.
+
+[CompassLayerTests](Tests/Editor/CompassLayerTests.cs) checks projection, feed formats, expiry, and the SGP4 reference case. [The Play Mode controls](Tests/PlayMode/CompassSearchFilterTests.cs) check layer selection, disconnect and place filter isolation. [Screenshot tests](Tests/PlayMode/CompassScreenshotTests.cs) exercise the Quest layout. Credits are in [the third-party notices](../../../THIRD_PARTY_NOTICES.md).
+
 ## Search, select and filter
 
 **Home > Filters:**
@@ -128,7 +144,7 @@ a Memory refuses `mapPins` to a sign-in, `search`'s, below). Places
 the user knows (not events) have no time and stay. The build's own switches in `CompassSettings` still turn a source off
 for good.
 
-**Home > Search** opens the system keyboard. **Letters** also works with controller rays if the overlay is missing.
+**Search** opens letter and number keys on the headset, or returns to the last results. Use **Letters** to edit a query, or **Type** for the system keyboard where available. Phones still start with the system keyboard.
 **Find** submits the draft, **Cancel** keeps the previous results. Cached results obey the radius and memory time
 and kind settings. A filter change clears the old results. Late places update Search and Aim at a place as they arrive
 (`CompassSearchFilterTests`, `CompassPositionAndNorthTests`). Search looks in two places:
@@ -140,7 +156,7 @@ and kind settings. A filter change clears the old results. Late places update Se
 
 Results say how far and which way (16 points of the compass). Picking one selects it:
 - its pin is highlighted, and a memory that had no pin gets one;
-- the guide arrow below the line of sight turns to it;
+- the guide arrow points towards it when the panel is collapsed on a headset,
 - its card opens: its category's icon in its colour before the name, the source, the distance and bearing, a picture (an article's lead image, or the memory's photo by
   `event(id)`), Photos, Aim here, and Clear.
 
@@ -176,8 +192,7 @@ memories, then Wikipedia, then OpenStreetMap, nearest first (`SelectionOptions.P
 filters or the radius leave out keeps its pin too, in the first free row
 (`PlaceSelection.LowestFreeStack`). Each displaced card has a leader line back toward its original position.
 
-**Pressing a label:** on Home, Aim at a place and an aim page, pressing a label or a pin's card aims at that place (a
-place too close for the position's accuracy is refused, and Home says why). A press brings a minimised panel back. The hands' rays reach 70 m in Compass (the
+On a headset, selecting a pin from Home or during place guidance opens its card. Select **Aim at a place** or **Aim here** deliberately to calibrate where supported. A landmark too close for the current accuracy produces an explanation on Home. A press brings a minimised panel back. The hands' rays reach 70 m in Compass (the
 render distance and 10 m, `CompanionRig.RayReach`), so every label can be pressed; the rig's own 20 m stopped short of
 every far one. On a headset the panel stands in front of what the person looks at, so only its buttons stop a ray:
 its frame, fill and text let a ray through to a label behind them. A phone's tap still stops on the panel.
@@ -202,17 +217,12 @@ where a pin asks. A snapshot whose buffer has been filled again gives no depth.
 
 Compass's Quest build doesn't turn on Meta's occlusion feature, which would add the scene permission. Until it does, a
 Quest gives no depth and pins are never faded there. Pulled-in cards are never hidden by depth: they stand in for places
-far beyond any surface. Position shows which ground and which depth are in use.
+far beyond any surface. Headsets show the active ground and depth sources under Position → Details.
 
 **Off-screen arrow:** while the selected place's pin is out of view, an arrow on the panel's edge points the way to turn
 (`OffscreenArrow`). The guide arrow below the line of sight stays as well.
 
-**Putting the panel away:** the button at the right of the panel's title minimises it (`CompassUi.Minimised`): its
-contents go, and a small Menu chip stays at the middle of its lower edge, following the head as the panel would, so the
-horizon is clear (`MenuChip`). The chip brings the panel back, as do pressing a label, which shows that place, and on a
-headset the left controller's menu button and the left hand's palm-up pinch (`MenuToggle`; the right hand's are Meta's
-own). A page that changes meanwhile, such as one that finishes loading, waits behind the chip. While the panel is away
-its off-screen arrow goes too; the guide arrow stays.
+The down arrow collapses the panel. **Menu** restores the same page. The left controller menu button and supported left-hand palm-up pinch also toggle the panel. On headsets, the Home dock offers Search and Filters when exploring. During guidance Menu sits to one side. A recenter while exploring or following a place returns to alignment when needed. Other open tasks, including sign-in, stay open.
 
 ## Launch options
 

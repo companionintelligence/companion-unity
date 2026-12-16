@@ -6,6 +6,9 @@ carry their own licences. Add an entry whenever third-party code is vendored or 
 
 | Code | Where | Licence | From |
 | --- | --- | --- | --- |
+| Astronomy Engine | [C# source with license](Assets/Apps/Compass/Scripts/Layers/Vendor/astronomy.cs) | MIT © Don Cross | [cosinekitty/astronomy](https://github.com/cosinekitty/astronomy/blob/865d3da7d8112bbc7911238052c6af4aaf877181/source/csharp/astronomy.cs) |
+| SGP4 | [SGP4.cs, ElsetRec.cs and TLE.cs](Assets/Apps/Compass/Scripts/Layers/Vendor/) | [Unlicense](Assets/Apps/Compass/Scripts/Layers/Vendor/SGP4-LICENSE.txt) | [aholinch/sgp4](https://github.com/aholinch/sgp4/tree/552cb1489a52c3023ae70cb6c7e239e84c5950fe/src/csharp) |
+| Star positions | [LayerSky.cs](Assets/Apps/Compass/Scripts/Layers/LayerSky.cs) | CC BY | Adapted from the [IAU Catalog of Star Names](https://github.com/mirandadam/iau-starnames/blob/master/catalog_data/IAU-CSN.txt) via Companion Compass. The selection uses J2000 coordinates. |
 | Project Nayuki's QR Code generator, ported to C# | `Packages/com.companionintelligence.core/Runtime/Shared/Qr/QrCode.cs` | MIT | The TypeScript version (`nayuki/QR-Code-generator`, `typescript-javascript/qrcodegen.ts`) as Companion-Scan vendors it unchanged in `src/third-party/qrcodegen/` |
 
 ## QR Code generator (Project Nayuki)

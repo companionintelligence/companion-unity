@@ -81,8 +81,90 @@ namespace Companion.Apps.Compass.Tests.PlayMode
         [UnityTest, Explicit, Timeout(1800000)]
         public IEnumerator Hdri_Opaque_Video_MacOS() => Demo("macos", CompanionDevice.MacOS, true, opaque: true);
 
+        [UnityTest, Explicit, Timeout(1800000)]
+        public IEnumerator Moving_Aura() => Demo("aura", CompanionDevice.XrealAura, true, moving: true);
+        [UnityTest, Explicit, Timeout(1800000)]
+        public IEnumerator Moving_Quest() => Demo("quest", CompanionDevice.Quest3, true, moving: true);
+        [UnityTest, Explicit, Timeout(1800000)]
+        public IEnumerator Moving_AuraVertical() => Demo("aura-vertical", CompanionDevice.XrealAura, true, moving: true, portrait: true);
+        [UnityTest, Explicit, Timeout(1800000)]
+        public IEnumerator Moving_QuestVertical() => Demo("quest-vertical", CompanionDevice.Quest3, true, moving: true, portrait: true);
+
+        // Local fixture data only. The actual layer controllers parse, project and select each report.
+        private IEnumerator MovingStory()
+        {
+            yield return Press("I face north");
+            var rig = CompanionRig.Instance;
+            var layers = _app.Layers;
+            var epoch = new DateTime(2026, 11, 23, 12, 0, 0, DateTimeKind.Utc);
+            var clock = epoch;
+            var site = _app.Session.DevicePosition.Value;
+            var frame = new EnuFrame(site.LatitudeDeg, site.LongitudeDeg);
+            layers.UtcNow = () => clock;
+
+            yield return Press("Show places");
+            Assert.IsTrue(_app.Ui.Minimised);
+            Scene("buikslotermeerplein", 134);
+            foreach (var kind in new[] { LayerKind.Buses, LayerKind.Trains, LayerKind.Aircraft, LayerKind.Satellites })
+            {
+                bool orbit = kind == LayerKind.Satellites, plane = kind == LayerKind.Aircraft;
+                bool rail = kind == LayerKind.Trains;
+                clock = epoch;
+                layers.Read = (url, limit, token) =>
+                {
+                    if (orbit) return System.Threading.Tasks.Task.FromResult(CompassSearchFilterTests.SampleCatalogue);
+                    bool moved = clock != epoch;
+                    double x = plane ? (moved ? 580 : -670) : rail ? (moved ? 130 : 260) : (moved ? -20 : -86);
+                    double y = plane ? (moved ? 3800 : 4800) : rail ? (moved ? 707 : 863) : (moved ? 286 : 350);
+                    var point = frame.ToGeodetic(x, y, 0);
+                    var stamp = new DateTimeOffset(clock).ToUnixTimeSeconds();
+                    string lat = point.LatitudeDeg.ToString("R", System.Globalization.CultureInfo.InvariantCulture);
+                    string lon = point.LongitudeDeg.ToString("R", System.Globalization.CultureInfo.InvariantCulture);
+                    string data = plane
+                        ? "{\"now\":" + stamp + ",\"aircraft\":[{\"hex\":\"ab5412\",\"flight\":\"KL 614\",\"lat\":" + lat +
+                          ",\"lon\":" + lon + ",\"seen_pos\":0,\"alt_geom\":" + (moved ? 5010 : 5400) + "}]}"
+                        : "{\"entity\":[{\"id\":\"42\",\"vehicle\":{\"timestamp\":" + stamp + ",\"trip\":{\"routeId\":\"" +
+                          (rail ? "M52" : "35") + "\"},\"position\":{\"latitude\":" + lat + ",\"longitude\":" + lon + "}}}]}";
+                    return System.Threading.Tasks.Task.FromResult(data);
+                };
+                if (orbit) { Scene("night", 94); layers.Toggle(kind); }
+                else layers.Connect(kind, "https://agency.example/" + kind);
+                yield return Until(() => layers.Targets.Count == 1, 10f, "moving " + kind);
+                var first = layers.Targets.Single();
+                float start = Mathf.DeltaAngle(0, (float)first.Azimuth);
+                for (int j = 0; j < 150; j++)
+                {
+                    float t = j / 149f;
+                    if (orbit) clock = epoch.AddSeconds(t * 21);
+                    else if (j >= 30) clock = epoch.AddSeconds(31 + (j - 30) / 30.0);
+                    float yaw = start + Mathf.SmoothStep(rail || orbit ? 7 : -7, rail || orbit ? -7 : 9, t);
+                    float pitch = -(float)first.Elevation + (plane ? -3 : 0) + Mathf.Sin(t * Mathf.PI * 2) * 1.5f;
+                    rig.Head.rotation = _front * Quaternion.Euler(pitch, yaw, 0);
+                    yield return null;
+                    if (j == 30)
+                    {
+                        var button = GameObject.Find("Compass layer").GetComponentInChildren<UnityEngine.UI.Button>();
+                        Assert.IsTrue(button.targetGraphic.raycastTarget);
+                        yield return Press(button);
+                    }
+                    if (j >= 30) Assert.AreEqual(first.Id, layers.Tracked?.Id);
+                    View(yaw, pitch, _h > _w ? 56 : 41, false);
+                    _picture.GetRawTextureData<byte>().CopyTo(_tmp);
+                    _pipe.Write(_tmp, 0, _tmp.Length);
+                    _count++;
+                }
+                Assert.AreNotEqual(first.Azimuth, layers.Tracked.Value.Azimuth);
+                Debug.Log($"[Track] {_name} {first.Name} {first.Azimuth:F2} to {layers.Tracked.Value.Azimuth:F2}");
+                layers.Toggle(kind);
+                Assert.IsNull(layers.Tracked);
+                _app.Ui.Minimised = false;
+                yield return null;
+                _app.Ui.Minimised = true;
+            }
+        }
+
         private IEnumerator Demo(string name, CompanionDevice device, bool movie, int width = 0, int height = 0, float dp = 1,
-                                 bool opaque = false)
+                                 bool opaque = false, bool moving = false, bool portrait = false)
         {
             if ((!opaque && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("COMPASS_HDR_DIR"))) ||
                 string.IsNullOrEmpty(Environment.GetEnvironmentVariable(DirectoryVariable)))
@@ -108,10 +190,12 @@ namespace Companion.Apps.Compass.Tests.PlayMode
                 width = _movie ? 1920 : 2560;
                 height = _movie ? 1080 : 1440;
             }
+            if (portrait) (width, height) = (height, width);
             _w = width;
             _h = height;
             Debug.Log("[HDRI] " + _name + " profile " + device + " " + width + "x" + height + " movie " + _movie);
-            yield return StartCompassSignedOut(device);
+            if (moving) yield return StartCompass(device, memoryAddress: false, seedPosition: true);
+            else yield return StartCompassSignedOut(device, seedPosition: _captureScreen != null || device == CompanionDevice.MacOS);
             Transform head = CompanionRig.Instance.Head;
             // Only this test drives the camera during capture. An attached simulator
             // may otherwise supply another pose between successive video frames.
@@ -152,7 +236,7 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             _picture = new Texture2D(width, height, TextureFormat.RGB24, false);
             if (_movie)
                 BeginVideo();
-            yield return Story();
+            yield return moving ? MovingStory() : Story();
         }
 
         // The Unity runner can stop a parent iterator without executing its finally
@@ -349,6 +433,16 @@ namespace Companion.Apps.Compass.Tests.PlayMode
                 At("osm_node_407", "South Gate", PlaceCategories.Buildings, 157, 147, "Park entrance")
             });
         }
+        private IEnumerator Coordinate(string shot, string value)
+        {
+            foreach (char c in value)
+            {
+                yield return Press(c == '-' ? "+/−" : c.ToString());
+                if (_movie) yield return Shot(shot + "-digit", .23f, true, 0, 0);
+            }
+            yield return Shot(shot, 1.4f, true, 0, 0);
+        }
+
         // Follow actual buttons and wait for the application to resolve the fake Portal and Memory.
 
         private IEnumerator Story()
@@ -357,20 +451,42 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             bool desktop = _name == "macos";
             if (!desktop)
             {
-                if (_name != "steamframe")
-                    yield return Press("Aim at a place");
+                if (_app.Ui.Headset)
+                {
+                    Assert.IsFalse(_app.Session.Estimate.HasPosition, "start without a stored fix");
+                    yield return Shot("00-start", 2.8f, true, -1, 0);
+                    yield return Press("Enter coordinates");
+                    yield return Coordinate("00-latitude", "37.8029");
+                    yield return Press("Next");
+                    yield return Coordinate("00-longitude", "-122.4484");
+                    yield return Press("Set");
+                    yield return Until(() => _app.Session.DevicePosition.HasValue, 5, "Manual position");
+                    Assert.Less(Geodesy.HaversineDistanceM(_app.Session.DevicePosition.Value, Palace), 1.0);
+                    yield return Until(() => ListButtons().Any(b => b.name == "I face north"), 6, "North step");
+                    yield return Shot("00-align", 2.4f, true, -1, 1);
+                }
+                else yield return Press("Aim at a place");
                 yield return Press("I face north");
             }
             Assert.IsTrue(_app.Session.Estimate.HasYaw, "The simulated north alignment did not take effect.");
             _app.Filters.SetRadius(5);
             PutPlaces();
             yield return new WaitForSecondsRealtime(.65f);
-            yield return Press(_app.Ui.MinimiseButton);
+            if (_app.Ui.Headset)
+            {
+                yield return Shot("02-home", 2.7f, true, 2, 0);
+                yield return Press("Show places");
+            }
+            else yield return Press(_app.Ui.MinimiseButton);
             yield return Shot("01-explore", 5, false, -29, 25, 7, 66);
-            yield return Press(_app.Ui.Chip.Button);
-            yield return Shot("02-home", 2.2f, true, 2, 0);
-            yield return Press("Search");
-            yield return Press("Letters");
+            if (_app.Ui.Headset) yield return Press("Search");
+            else
+            {
+                yield return Press(_app.Ui.Chip.Button);
+                yield return Shot("02-home", 2.2f, true, 2, 0);
+                yield return Press("Search");
+                yield return Press("Letters");
+            }
             foreach (string letter in new[] { "G", "A", "R", "D", "E", "N" })
             {
                 yield return Press(letter);
@@ -386,7 +502,8 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             yield return Press(ListButtons().First(b => b.name.StartsWith("Rose Garden", StringComparison.Ordinal)));
             Assert.AreEqual("osm_node_402", _app.Selected.Id);
             yield return Shot("05-place", 2.6f, true, 2, -1);
-            yield return Press(_app.Ui.MinimiseButton);
+            if (_app.Ui.Headset) yield return Press("Follow guide");
+            else yield return Press(_app.Ui.MinimiseButton);
             yield return Until(() => _app.Arrow.IsShown, 5, "Guide arrow");
             yield return Shot("06-guide", 4.2f, false, 24, -10, 14, 64);
             yield return Press(_app.Ui.Chip.Button);
@@ -409,10 +526,12 @@ namespace Companion.Apps.Compass.Tests.PlayMode
                 yield return Shot("09-nudge", 2.2f, true, 0, 1);
                 yield return Press("Back");
             }
-            else if (_name == "steamframe")
+            else if (_name == "steamframe" || (_name == "pico" && _opaque))
             {
                 yield return Press("Position");
                 yield return Shot("08-position", 2.1f, true, 1, 0);
+                var entry = (RectTransform)_app.Ui.Actions.Find("Enter coordinates");
+                Assert.GreaterOrEqual(entry.rect.width, 300f, "Space for the controller keypad action");
                 yield return Press("Enter coordinates");
                 yield return Press("3");
                 yield return Press("7");
@@ -425,7 +544,12 @@ namespace Companion.Apps.Compass.Tests.PlayMode
                 yield return Press("Aim at a place");
                 yield return Shot("08-landmarks", 2.1f, true, 1, 0);
                 yield return Press(ListButtons()[0]);
-                yield return Shot("09-alignment", 2.2f, true, 0, 1);
+                if (_app.Ui.Headset)
+                {
+                    Assert.IsTrue(_app.Ui.Reticle.gameObject.activeInHierarchy);
+                    yield return Shot("09-alignment", 2.2f, true, 0, 1, -7, 50);
+                }
+                else yield return Shot("09-alignment", 2.2f, true, 0, 1);
                 yield return Press("Cancel");
             }
             // The city scene replaces the park fixture. Both use the harness location so the
@@ -441,6 +565,7 @@ namespace Companion.Apps.Compass.Tests.PlayMode
                                   new Place("osm_node_602", "Public Library", PlaceSource.OpenStreetMap, PlaceCategories.Buildings,
                                             gate.LatitudeDeg, gate.LongitudeDeg) { Description = "Reading room" } });
             yield return Press("Settings");
+            if (_app.Ui.Headset) yield return Shot("09-account", 3.2f, true, 0, 1);
             yield return Press("Companion Account");
             bool mirror = _surface == null && !desktop;
             yield return Until(() => _app.Ui.Lead.text.Length > 0 && (mirror || _app.AccountPage.Qr != null), 8, "Login code");

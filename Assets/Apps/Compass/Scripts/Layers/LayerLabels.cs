@@ -117,9 +117,11 @@ namespace Companion.Apps.Compass
                 if (_trail[i].gameObject.activeSelf) _trail[i].gameObject.SetActive(false);
         }
 
-        private static string Description(LayerTarget t)
+        internal static string Description(LayerTarget t)
         {
-            string distance = t.RangeM >= 1000 ? $"{t.RangeM / 1000:0.0} km" : $"{t.RangeM:0} m";
+            // Keep small changes visible on a selected vehicle beyond the first kilometre.
+            string distance = t.Kind == LayerKind.Satellites ? $"{t.RangeM / 1000:0.0} km" :
+                t.RangeM >= 10000 ? $"{t.RangeM / 1000:0.00} km" : $"{t.RangeM:0} m";
             string detail = t.Kind == LayerKind.Satellites ? "Predicted · visibility unknown" :
                 t.Kind == LayerKind.Aircraft ? $"Altitude {t.AltitudeM:0} m" : "Vehicle position";
             return $"{t.Name}  ·  {distance}\n{Math.Round(t.Azimuth, 1) % 360:0.0}° true  ·  {t.Elevation:+0.0;-0.0;0}° elevation\n{detail}  ·  Tap to stop";

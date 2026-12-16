@@ -110,6 +110,17 @@ namespace Companion.Apps.Compass.Tests
         }
 
         [Test]
+        public void NearbyVehicleMotionIsVisiblePastOneKilometre()
+        {
+            string Card(double range) => LayerLabels.Description(new LayerTarget(LayerKind.Buses, "Bus 24", 344.94, 0, "24", range));
+            StringAssert.Contains("1298 m", Card(1298.2));
+            StringAssert.Contains("1305 m", Card(1304.6));
+            Assert.AreNotEqual(Card(1298.2), Card(1304.6));
+            StringAssert.Contains("km", Card(14172.5));
+            StringAssert.Contains("km", LayerLabels.Description(new LayerTarget(LayerKind.Satellites, "Orbit", 10, 4, "1", 401000)));
+        }
+
+        [Test]
         public void NorthAlignmentIsAppliedOnce()
         {
             Assert.Less(Vector3.Angle(Vector3.forward, LayerLabels.LocalDirection(45, 0, 45)), .01f);

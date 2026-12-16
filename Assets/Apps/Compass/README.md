@@ -109,6 +109,14 @@ a small preview is shown. Originals up to 24 MP are still decoded on the main th
 The GraphQL documents are in the geo package (`MemoryHistory`), built against Memory's committed schema; its tests
 check every field against a pinned slice of it and Memory's limits (complexity 150, depth 12).
 
+## Sky, transport and weather
+
+Open **Filters → Sky & transport**. Set your position and align north first. Select **Stars** or **Planets** for local calculations. **Satellites** requests public CelesTrak elements without sending the observer position. **Bearings** lists the angles from true north and the horizon. Minimise the panel to see the labels. Predictions do not account for daylight, clouds or buildings.
+
+For **Buses**, **Trains**, **Aircraft** or **Weather**, enter a public HTTPS URL or choose **Paste URL**, check the host and select **Connect**. Select the feed again to disconnect. The app keeps addresses in memory for this session. Use a separate single-mode GTFS Realtime JSON, MBTA or SIRI endpoint for each transit layer. Aircraft use readsb aircraft.json. Fixed weather stations supply current.time as Unix seconds, temperature_2m, relative_humidity_2m and wind_speed_10m with current_units in °C and m/s or km/h. Weather expires after 30 minutes, vehicle reports after 120 seconds and aircraft positions after 60 seconds.
+
+[CompassLayerTests](Tests/Editor/CompassLayerTests.cs) checks projection, feed formats, expiry, and the SGP4 reference case. [The Play Mode controls](Tests/PlayMode/CompassSearchFilterTests.cs) check layer selection, disconnect and place filter isolation. [Screenshot tests](Tests/PlayMode/CompassScreenshotTests.cs) exercise the Quest layout. Credits are in [the third-party notices](../../../THIRD_PARTY_NOTICES.md).
+
 ## Search, select and filter
 
 **Home > Filters:**

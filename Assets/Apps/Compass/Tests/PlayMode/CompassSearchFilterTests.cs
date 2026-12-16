@@ -63,6 +63,29 @@ namespace Companion.Apps.Compass.Tests.PlayMode
         // ---- The flows ---------------------------------------------------------------------------------------------
 
         [UnityTest]
+        public IEnumerator SkyLayersAreOptInAndClearWithoutChangingPlaceFilters()
+        {
+            yield return StartCompass(memories: false);
+            Assert.IsFalse(_app.Layers.Enabled(LayerKind.Stars));
+            yield return Press("Filters");
+            yield return Press("Sky & transport");
+            yield return Press("Stars");
+            yield return Press("Planets");
+            Assert.IsTrue(_app.Layers.Enabled(LayerKind.Stars));
+            Assert.IsTrue(_app.Layers.Enabled(LayerKind.Planets));
+            Assert.IsFalse(_app.Layers.Enabled(LayerKind.Satellites));
+            yield return Press("Weather");
+            Assert.IsFalse(_app.Layers.Enabled(LayerKind.Weather));
+            yield return Press("Back");
+            yield return Press("Turn all off");
+            Assert.IsEmpty(_app.Layers.Targets);
+            Assert.IsFalse(_app.Layers.Enabled(LayerKind.Stars));
+            yield return Press("Back");
+            yield return Press("Sources");
+            Assert.IsTrue(_app.Filters.Has(CompassFilters.Source.Wikipedia));
+        }
+
+        [UnityTest]
         public IEnumerator TurningSourcesAndCategoriesOff_TakesTheirLabelsAway_AndTheFiltersLast()
         {
             yield return StartCompass(memories: false);

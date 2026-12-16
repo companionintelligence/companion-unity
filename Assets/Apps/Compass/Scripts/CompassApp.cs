@@ -100,6 +100,8 @@ namespace Companion.Apps.Compass
         private HistoryPages _history;
         private CompassFilters _filters;
         private FiltersPages _filtersPages;
+        private LayerController _layers;
+        internal LayerController Layers => _layers;
         private SearchPages _search;
         private GuideArrow _arrow;
         private GroundModel _ground;
@@ -199,7 +201,8 @@ namespace Companion.Apps.Compass
             _arrow = GuideArrow.Create(_session, _rig.Camera, _theme);
             _offscreen = OffscreenArrow.Create(_ui.Panel, _rig.Camera, _session, _theme, () => _selected);
             _arrow.transform.SetParent(transform, false);
-            _filtersPages = new FiltersPages(_ui, _filters, _memory, ShowHome);
+            _layers = new LayerController(_ui, _keyboard, OpenFilters, _rig.Camera, _session);
+            _filtersPages = new FiltersPages(_ui, _filters, _memory, ShowHome) { OpenLayers = _layers.Show };
             _search = new SearchPages(_ui, _memory, _session, _feed, _filters, _media, _viewer, _keyboard, ShowHome, Select,
                 ClearSelection, IsSteamFrame ? null : (Action<Place>)StartAimAtPlace);
             // The Companion Account: a CI Portal sign-in (Settings > Companion Account) whose token reads the Memory the person
@@ -285,8 +288,11 @@ namespace Companion.Apps.Compass
                 e.PositionSigmaM, KindName(e.PositionKind), e.YawSigmaDeg, YawName(e.YawSource)));
         }
 
+        private void OnApplicationPause(bool paused) => _layers?.Suspend(paused);
+
         private void OnDestroy()
         {
+            _layers?.Dispose();
             if (_portal != null) _portal.Changed -= OnPortalChanged;
             _viewer?.Clear();
             _media?.Clear();
@@ -452,6 +458,7 @@ namespace Companion.Apps.Compass
         {
             if (_session == null) return;
             _keyboard.Update();
+            _layers?.Update(_session.DevicePosition, _labels.Values);
             if (_isHeadset && _mode == Mode.Home && !_ui.Minimised) _ui.SetBearing(_session.ViewerBearingDeg);
             _portal?.Tick();
             if (_mode == Mode.Home && _isHeadset && _shownStep != Step) ShowHome();
@@ -489,7 +496,8 @@ namespace Companion.Apps.Compass
         private string StatusLine()
         {
             // Keep data credits legible on every card. Provider diagnostics live under Position.
-            return _isHeadset ? _filters.Attribution(ShownSources()) : Diagnostics();
+            string status = _isHeadset ? _filters.Attribution(ShownSources()) : Diagnostics();
+            return _layers?.Conditions == null ? status : "Station · " + _layers.Conditions + "\n" + status;
         }
 
         private string Diagnostics()

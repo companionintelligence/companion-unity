@@ -92,6 +92,29 @@ namespace Companion.Apps.Compass.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator SkyAndTransport_OnAQuest()
+        {
+            yield return StartCompass(CompanionDevice.Quest3);
+            yield return Press("Filters");
+            yield return Press("Sky & transport");
+            yield return Press("Stars");
+            yield return Press("Planets");
+            yield return Until(() => _app.Layers.Targets.Count > 0, 5f, "local sky");
+            yield return CaptureQuest("quest", "sky-and-transport");
+            yield return Press("Bearings");
+            StringAssert.Contains("elevation", Body());
+            yield return CaptureQuest("quest", "layer-bearings");
+            yield return Press("Next");
+            StringAssert.Contains("Page 2", Body());
+            yield return Press("Back");
+            yield return Press("Weather");
+            yield return CaptureQuest("quest", "weather-feed");
+            yield return Press("Back");
+            yield return Press("Turn all off");
+            Assert.IsEmpty(_app.Layers.Targets);
+        }
+
+        [UnityTest]
         public IEnumerator SteamFrame_CoordinateEntryAndAlignment()
         {
             yield return StartCompass(CompanionDevice.SteamFrame, memoryAddress: false);

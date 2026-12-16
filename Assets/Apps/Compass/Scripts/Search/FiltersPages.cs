@@ -47,6 +47,8 @@ namespace Companion.Apps.Compass
             _onKinds = false;
         }
 
+        internal Action OpenLayers { get; set; }
+
         public void ShowFilters()
         {
             _onKinds = false;
@@ -56,6 +58,7 @@ namespace Companion.Apps.Compass
             screen.List.Add(("Radius: " + CompassFilters.RadiusName(_filters.RadiusKm), ShowRadius));
             screen.List.Add(("Memories from: " + _filters.TimeName(), ShowTime));
             screen.List.Add(("Kinds of memory", ShowKinds));
+            if (OpenLayers != null) screen.List.Add(("Sky & transport", OpenLayers));
             screen.Actions.Add(("Show everything", () =>
             {
                 _filters.Reset();

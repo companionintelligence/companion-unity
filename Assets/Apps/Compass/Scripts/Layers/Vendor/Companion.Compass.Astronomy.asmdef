@@ -1,0 +1,6 @@
+{
+    "name": "Companion.Compass.Astronomy",
+    "autoReferenced": false,
+    "noEngineReferences": true,
+    "defineConstraints": ["UNITY_EDITOR || COMPANION_PRODUCT_COMPASS"]
+}

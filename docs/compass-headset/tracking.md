@@ -24,3 +24,16 @@ Set a test position near Boston South Station (42.352, −71.055). Connect the [
 Enable satellites and use **Track**. Keep a vehicle selected across two position reports. Check for a changing range with the same target identity. Turn away, look back and tap the card to stop. Repeat for all three modes. A stationary vehicle is inconclusive. For satellites, check the predicted range and bearing against a second time sample. The prediction uses current orbit elements and does not establish visibility.
 
 [CompassLayerTests](../../Assets/Apps/Compass/Tests/Editor/CompassLayerTests.cs) exercises the ADS-B v2 timestamp units, six-digit GP satellite identifiers against a reference trajectory, stale reports and the 200-marker limit. [Physical device status](https://github.com/companionintelligence/companion-compass/blob/codex/compass-native-layers-1216/docs/DEVICE-TESTING.md#live-layer-checks) distinguishes a diagnostic selection from wearer input.
+
+## Physical headset run on 16 December 2026
+
+Both units ran in parallel at a fixed Boston viewpoint. The temporary signed diagnostic build 7 used the production layer controller with scripted selection. Each test required a matching target ID and a change in range. The vehicle inputs were current MBTA and ADSB.lol reports. Satellite positions were local predictions from the same CelesTrak GP download as the Apple run. The satellites were not observed optically.
+
+| Device | Plane | Bus | Train | Satellite | Final build 8 |
+|---|---|---|---|---|---|
+| Quest 3 | 9.07 m | 7.46 m | 14.53 m | 3,404.65 m | 178 ms activity start, OpenXR focused |
+| XREAL Puck with glasses | 7.82 m | 2.75 m | 22.40 m | 3,658.31 m | 202 ms activity start, OpenXR focused |
+
+Values are absolute range changes over short samples. They do not measure vehicle speed or accuracy. The [per-device record](live-checks.json) includes the observation times, revisions and installed SHA-256 digests. Both devices were updated in place. The final APKs used the XR release key and passed 16 KB alignment and signature checks. A metadata check confirmed that the diagnostic selector and its launch option were absent.
+
+Both standalone APKs logged a Google Play `AssetPackManager` class lookup failure at startup. The base APKs contain the Unity assets, the generated Gradle projects have no Play asset packs, and neither application crashed in the measured run. Recheck this separately for any future Play asset delivery configuration. The device run did not validate wearer alignment, controller aiming or optical contrast.

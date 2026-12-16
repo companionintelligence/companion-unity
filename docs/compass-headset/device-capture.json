@@ -1,0 +1,224 @@
+{
+  "date": "2026-12-16",
+  "viewpoint": "Fixed Boston South Station (42.352, -71.055)",
+  "appRevision": "8f18ab7",
+  "note": "Automated selected-target samples across full takes. Excerpts are 8 seconds. On mobile, entries contain card text. Unity pairs contain range in metres then true azimuth in degrees. Capture counts exclude held video frames.",
+  "captures": [
+    {
+      "device": "quest",
+      "layer": "buses",
+      "size": [
+        1440,
+        900
+      ],
+      "captured_frames": 132,
+      "used_frames": 115,
+      "seconds": 8,
+      "range": [
+        [
+          "143.095946846745",
+          "297.043949988414"
+        ],
+        [
+          "231.951796022402",
+          "329.026847347756"
+        ]
+      ],
+      "videoSHA256": "66025be7103923df2e01b153a4aab03c419407edebc1928b340eae9ba142b68b",
+      "decoded": 240,
+      "minContrast": 11.93,
+      "screenshotSHA256": "39f79d8bbfbfd30cdb784bf53c1ce32b83f5947e51082a89067b622f8195e37a"
+    },
+    {
+      "device": "quest",
+      "layer": "trains",
+      "size": [
+        1440,
+        900
+      ],
+      "captured_frames": 132,
+      "used_frames": 115,
+      "seconds": 8,
+      "range": [
+        [
+          "792.540864944558",
+          "299.910494063445"
+        ],
+        [
+          "785.590388641363",
+          "282.692726932199"
+        ]
+      ],
+      "videoSHA256": "65f0b8e9dab387311ecef4d4d0d28153c714d72620191c56a0f6fa5896564ddb",
+      "decoded": 240,
+      "minContrast": 17.97,
+      "screenshotSHA256": "c6e19587b377052fbb240b31e9c47e101fd1a18e0dc33ee86df1b25da828f561"
+    },
+    {
+      "device": "quest",
+      "layer": "aircraft",
+      "size": [
+        1440,
+        900
+      ],
+      "captured_frames": 130,
+      "used_frames": 113,
+      "seconds": 8,
+      "range": [
+        [
+          "4338.86215242271",
+          "70.6360364997616"
+        ],
+        [
+          "3973.83968470836",
+          "57.6874699744671"
+        ]
+      ],
+      "videoSHA256": "f1cb286aa8e8833c3298bd2b8c1893c05998fcde8546cec391300346f52809ae",
+      "decoded": 240,
+      "minContrast": 17.52,
+      "screenshotSHA256": "63dbccc4d332298c7c5c4017b936fba1dc73758962d73e01465b9958dbe75232"
+    },
+    {
+      "device": "quest",
+      "layer": "satellites",
+      "size": [
+        1440,
+        900
+      ],
+      "captured_frames": 129,
+      "used_frames": 112,
+      "seconds": 8,
+      "range": [
+        [
+          "1705710.73918321",
+          "170.116708504187"
+        ],
+        [
+          "1649559.98395408",
+          "169.591619907157"
+        ]
+      ],
+      "videoSHA256": "4774d12fdb089c36d5abf8f1fa943eed3c086b5e731a5816b5063d3c51669804",
+      "decoded": 240,
+      "minContrast": 18.6,
+      "screenshotSHA256": "b8616ab534b27f5391d5b19e136390994b511d9f3e73a7325a5744c1b8e1e653"
+    },
+    {
+      "device": "aura",
+      "layer": "buses",
+      "size": [
+        1440,
+        900
+      ],
+      "captured_frames": 114,
+      "used_frames": 99,
+      "seconds": 8,
+      "range": [
+        [
+          "401.927771308737",
+          "69.9852496541068"
+        ],
+        [
+          "636.009602235068",
+          "83.9276577411985"
+        ]
+      ],
+      "videoSHA256": "fff83294006e41362770b69f72e1b328537b9e7e00d6744298418a1213b131df",
+      "decoded": 240,
+      "minContrast": 17.24,
+      "screenshotSHA256": "649558237b1a4c19188e83dba9adef03964decc48a391966ecf1695376661a0b"
+    },
+    {
+      "device": "aura",
+      "layer": "trains",
+      "size": [
+        1440,
+        900
+      ],
+      "captured_frames": 114,
+      "used_frames": 98,
+      "seconds": 8,
+      "range": [
+        [
+          "614.937072023903",
+          "325.913362147493"
+        ],
+        [
+          "790.234906160024",
+          "343.3273602299"
+        ]
+      ],
+      "videoSHA256": "5d80f77a6cd7b1677a130ec03b3238adf734d2c9d2bbf2a978522020b5596811",
+      "decoded": 240,
+      "minContrast": 17.89,
+      "screenshotSHA256": "1417cb495c524f3c8cba4de548af5e5d6cf67f0afd3f085e8b15f6efb7c7dfd1"
+    },
+    {
+      "device": "aura",
+      "layer": "aircraft",
+      "size": [
+        1440,
+        900
+      ],
+      "captured_frames": 114,
+      "used_frames": 99,
+      "seconds": 8,
+      "range": [
+        [
+          "3885.42496271323",
+          "52.4177234582613"
+        ],
+        [
+          "3842.47177116022",
+          "39.1198991314475"
+        ]
+      ],
+      "videoSHA256": "0822fa00ca27cc63c9d12b48e89ba8dd9ca84ceb3b21a119ba49b5d123ba0f2a",
+      "decoded": 240,
+      "minContrast": 19.02,
+      "screenshotSHA256": "721ca03e99e2d3735e5279f7e204ba8be32ca596a30826bdb3888304a87d3099"
+    },
+    {
+      "device": "aura",
+      "layer": "satellites",
+      "size": [
+        1440,
+        900
+      ],
+      "captured_frames": 112,
+      "used_frames": 96,
+      "seconds": 8,
+      "range": [
+        [
+          "2510877.25747508",
+          "169.455896119574"
+        ],
+        [
+          "2563391.03804116",
+          "169.933728627752"
+        ]
+      ],
+      "videoSHA256": "7ed1ba4a63c28e03ad8a4b3ef08329a249ebb1ac5666e1696f0e54fb0ef2d467",
+      "decoded": 240,
+      "minContrast": 19.11,
+      "screenshotSHA256": "a20986124f4c56b565e2f3147f55d550269212741e52d10d6adb0584566db99d"
+    }
+  ],
+  "regularBuild9": {
+    "quest": {
+      "action": "9",
+      "utc": "2026-12-16T21:16:24.097461+00:00",
+      "hash": "f7fa57ef2501ace2dda378d5794bbb6948393417bb15ea5f75fe0e561c1bdee8",
+      "focused": true,
+      "crash": false
+    },
+    "aura": {
+      "action": "9",
+      "utc": "2026-12-16T21:13:28.578002+00:00",
+      "hash": "2cb5e6cb214f2ed856ab06625af97864d95621e0387c447721334bc7541dc42a",
+      "focused": true,
+      "crash": false
+    }
+  }
+}

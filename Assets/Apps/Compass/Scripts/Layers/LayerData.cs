@@ -14,7 +14,7 @@ namespace Companion.Apps.Compass
 {
     internal static class LayerData
     {
-        public const string Catalogue = "https://celestrak.org/NORAD/elements/gp.php?GROUP=visual&FORMAT=tle";
+        public const string Catalogue = "https://celestrak.org/NORAD/elements/gp.php?GROUP=visual&FORMAT=json";
 
         public static bool PublicAddress(string raw)
         {
@@ -63,7 +63,7 @@ namespace Companion.Apps.Compass
         }
 
         private static string Field(JToken t) => t is JValue ? Label(t.ToString()) : "";
-        private static double Number(JToken t) => t is JValue v && double.TryParse(Convert.ToString(v.Value, CultureInfo.InvariantCulture),
+        internal static double Number(JToken t) => t is JValue v && double.TryParse(Convert.ToString(v.Value, CultureInfo.InvariantCulture),
             NumberStyles.Float, CultureInfo.InvariantCulture, out double n) && !double.IsInfinity(n) ? n : double.NaN;
         private static double Time(JToken t) => DateTimeOffset.TryParse(Field(t), CultureInfo.InvariantCulture,
             DateTimeStyles.AssumeUniversal, out var d) ? d.ToUnixTimeSeconds() : double.NaN;
@@ -148,9 +148,10 @@ namespace Companion.Apps.Compass
             if (kind == LayerKind.Aircraft)
             {
                 double generated = Number(root["now"]);
+                if (generated >= 1e12) generated /= 1000; // ADS-B v2 can report Unix milliseconds.
                 if (!(generated > 0)) throw new FormatException();
                 if (generated < now - 60 || generated > now + 15) return new List<Report>();
-                foreach (var row in Items(root["aircraft"]))
+                foreach (var row in Items(root["aircraft"] ?? root["ac"]))
                 {
                     string hex = Field(row["hex"]).ToLowerInvariant();
                     double age = Number(row["seen_pos"]), feet = Number(row["alt_geom"] ?? row["alt_baro"]);

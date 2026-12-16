@@ -5,6 +5,8 @@ using System.Text.RegularExpressions;
 using Companion.Geo;
 using CosineKitty;
 using sgp4;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 
 namespace Companion.Apps.Compass
 {
@@ -115,9 +117,77 @@ namespace Companion.Apps.Compass
             public TLE Elements;
         }
 
+        // Initialise SGP4 directly from general perturbations data. Formatting it as a
+        // two-line element set would truncate precision and lose six-digit catalogue IDs.
+        private sealed class GeneralPerturbations : TLE
+        {
+            internal GeneralPerturbations(JObject row, string id, DateTime time)
+            {
+                objectID = id;
+                epoch = time;
+                var jd = SGP4.jday(time.Year, time.Month, time.Day, time.Hour, time.Minute,
+                    time.Second + (time.Ticks % TimeSpan.TicksPerSecond) / (double)TimeSpan.TicksPerSecond);
+                rec = new ElsetRec { epochyr = time.Year % 100, epochdays = time.DayOfYear + time.TimeOfDay.TotalDays,
+                    jdsatepoch = jd[0], jdsatepochF = jd[1] };
+                double Field(string key, double low, double high)
+                {
+                    double value = LayerData.Number(row[key]);
+                    if (!(value >= low && value < high)) throw new FormatException();
+                    return value;
+                }
+                n = Field("MEAN_MOTION", .01, 18);
+                ecc = Field("ECCENTRICITY", 0, 1);
+                incDeg = Field("INCLINATION", 0, 181);
+                if (incDeg > 180) throw new FormatException();
+                raanDeg = Field("RA_OF_ASC_NODE", 0, 360);
+                argpDeg = Field("ARG_OF_PERICENTER", 0, 360);
+                maDeg = Field("MEAN_ANOMALY", 0, 360);
+                bstar = Field("BSTAR", -1e6, 1e6);
+                ndot = Field("MEAN_MOTION_DOT", -1e6, 1e6);
+                nddot = Field("MEAN_MOTION_DDOT", -1e6, 1e6);
+                setValsToRec();
+                if (rec.error != 0) throw new FormatException();
+            }
+        }
+
+        private static List<Orbit> ParseGp(string text, DateTime utc)
+        {
+            using var reader = new JsonTextReader(new System.IO.StringReader(text))
+                { MaxDepth = 20, DateParseHandling = DateParseHandling.None };
+            JArray rows;
+            try { rows = JArray.Load(reader); if (reader.Read()) throw new FormatException(); }
+            catch (JsonException e) { throw new FormatException("Invalid GP catalogue", e); }
+            if (rows.Count > 2000) throw new FormatException();
+            var list = new List<Orbit>();
+            var ids = new HashSet<string>();
+            foreach (var item in rows)
+            {
+                if (!(item is JObject row)) continue;
+                string id = row["NORAD_CAT_ID"]?.ToString() ?? "";
+                bool Matches(string key, string value) => row[key] == null || row[key].ToString() == value;
+                if (!Regex.IsMatch(id, @"^[1-9][0-9]{0,8}\z") || ids.Contains(id) || !Matches("CENTER_NAME", "EARTH") ||
+                    !Matches("REF_FRAME", "TEME") || !Matches("TIME_SYSTEM", "UTC") || !Matches("MEAN_ELEMENT_THEORY", "SGP4") ||
+                    !Matches("EPHEMERIS_TYPE", "0")) continue;
+                if (!DateTime.TryParseExact(row["EPOCH"]?.ToString()?.TrimEnd('Z'), "yyyy-MM-dd'T'HH:mm:ss.FFFFFFF",
+                    CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var epoch) ||
+                    Math.Abs((epoch - utc).TotalDays) > 7) continue;
+                try
+                {
+                    var elements = new GeneralPerturbations(row, id, epoch);
+                    string name = LayerData.Label(row["OBJECT_NAME"]?.ToString());
+                    list.Add(new Orbit { Id = id, Name = name.Length > 0 ? name : "NORAD " + id, Elements = elements });
+                    ids.Add(id);
+                }
+                catch (FormatException) { } // A bad object must not discard other valid orbits.
+            }
+            if (list.Count == 0) throw new FormatException();
+            return list;
+        }
+
         internal static List<Orbit> Parse(string text, DateTime utc)
         {
             if (text.Length > 2 * 1024 * 1024) throw new FormatException();
+            if (text.TrimStart().StartsWith("[", StringComparison.Ordinal)) return ParseGp(text, utc);
             var orbits = new List<Orbit>();
             var ids = new HashSet<string>();
             string name = "";

@@ -41,6 +41,35 @@ namespace Companion.Apps.Compass.Tests
         }
 
         [Test]
+        public void CurrentGpJsonPreservesSixDigitIdsAndMatchesVallado()
+        {
+            StringAssert.EndsWith("FORMAT=json", LayerData.Catalogue);
+            const string row = @"[{""NORAD_CAT_ID"":100657,""OBJECT_NAME"":""Check"",""EPOCH"":""2000-06-27T18:50:19.733568"",
+                ""MEAN_MOTION"":10.82419157,""ECCENTRICITY"":0.1859667,""INCLINATION"":34.2682,""RA_OF_ASC_NODE"":348.7242,
+                ""ARG_OF_PERICENTER"":331.7664,""MEAN_ANOMALY"":19.3264,""BSTAR"":0.000028098,""MEAN_MOTION_DOT"":0.00000023,""MEAN_MOTION_DDOT"":0}]";
+            var o = LayerSky.Parse(row, Epoch);
+            var t = LayerSky.Above(o, new GeoPoint(5, 142), Epoch).Single();
+            Assert.AreEqual("Satellites:100657", t.Id);
+            Assert.AreEqual(121.7931, t.Azimuth, .001);
+            Assert.AreEqual(30.4978, t.Elevation, .001);
+            Assert.Throws<FormatException>(() => LayerSky.Parse(row, Epoch.AddDays(8)));
+            Assert.Throws<FormatException>(() => LayerSky.Parse(row.Replace("10.82419157", "0"), Epoch));
+            Assert.Throws<FormatException>(() => LayerSky.Parse(row.Replace("100657", "-1"), Epoch));
+        }
+
+        [Test]
+        public void AdsbSnapshotMillisAndSecondsRetainFixAge()
+        {
+            const string body = @"{""now"":1800000000000,""ac"":[{""hex"":""abc123"",""lat"":42.34,""lon"":-71.03,""alt_baro"":11000,""seen_pos"":3}]}";
+            foreach (var data in new[] { body, body.Replace("1800000000000", "1800000000") })
+            {
+                var plane = LayerData.Vehicles(LayerKind.Aircraft, data, 1800000000).Single();
+                Assert.AreEqual(1799999997, plane.Observed);
+                Assert.IsEmpty(LayerData.Vehicles(LayerKind.Aircraft, data, 1800000058));
+            }
+        }
+
+        [Test]
         public void TracksOnlyMatchingIdsAndFreshPositions()
         {
             var point = new GeoPoint(5, 142);
@@ -67,6 +96,17 @@ namespace Companion.Apps.Compass.Tests
                 current.TransitionFrom(old, 110);
                 Assert.AreEqual(end.Azimuth, current.Target(point, 110, out _).Value.Azimuth);
             }
+        }
+
+        [Test]
+        public void DenseGroundTrafficLeavesEveryModeAndTheSelectionReachable()
+        {
+            var sorted = Enumerable.Range(0, 350).Select(i => new LayerTarget(LayerKind.Buses, "bus", 0, 0, i.ToString())).ToList();
+            sorted.Add(new LayerTarget(LayerKind.Trains, "train", 0, 0, "1"));
+            sorted.Add(new LayerTarget(LayerKind.Aircraft, "flight", 0, 0, "1"));
+            var kept = LayerController.VehicleWindow(sorted, "Buses:349");
+            Assert.AreEqual(200, kept.Count);
+            CollectionAssert.AreEqual(new[] { "Buses:349", "Trains:1", "Aircraft:1" }, kept.Skip(197).Select(t => t.Id));
         }
 
         [Test]

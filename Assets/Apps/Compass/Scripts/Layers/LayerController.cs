@@ -184,7 +184,7 @@ namespace Companion.Apps.Compass
             string format = kind switch
             {
                 LayerKind.Weather => "Fixed station JSON, °C and Unix timestamps",
-                LayerKind.Aircraft => "readsb aircraft.json",
+                LayerKind.Aircraft => "readsb or ADS-B v2 JSON",
                 _ => "Single mode GTFS Realtime JSON, MBTA or SIRI",
             };
             string note = _notice ?? (_notes.TryGetValue(kind, out string n) ? n : "Public HTTPS only. No keys or device location.");
@@ -364,13 +364,7 @@ namespace Companion.Apps.Compass
                     }
                     _notes[group.Key] = count + " nearby";
                 }
-                var vehicles = nearby.OrderBy(p => p.distance).Take(200).Select(p => p.target).ToList();
-                if (_selected != null && vehicles.Count == 200 && vehicles.All(t => t.Id != _selected))
-                {
-                    var match = nearby.Find(p => p.target.Id == _selected);
-                    if (match.target.Id != null) vehicles[199] = match.target;
-                }
-                _targets.AddRange(vehicles);
+                _targets.AddRange(VehicleWindow(nearby.OrderBy(p => p.distance).Select(p => p.target).ToList(), _selected));
                 if (_selected != null)
                 {
                     var match = _targets.Find(t => t.Id == _selected);
@@ -391,6 +385,20 @@ namespace Companion.Apps.Compass
             }
             if (_ui.Minimised) _labels.Draw(_targets, places, Conditions, Tracked, _path);
             else _labels.Hide();
+        }
+
+        // Keep the nearest representative of each mode even when a dense ground network fills the list.
+        internal static List<LayerTarget> VehicleWindow(List<LayerTarget> sorted, string selected)
+        {
+            if (sorted.Count <= 200) return sorted;
+            var keep = new HashSet<string>(sorted.GroupBy(t => t.Kind).Select(g => g.First().Id));
+            if (selected != null && sorted.Any(t => t.Id == selected)) keep.Add(selected);
+            foreach (var t in sorted)
+            {
+                if (keep.Count == 200) break;
+                keep.Add(t.Id);
+            }
+            return sorted.Where(t => keep.Contains(t.Id)).ToList();
         }
 
         public void Dispose()

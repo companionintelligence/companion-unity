@@ -144,6 +144,31 @@ namespace Companion.Apps.Compass.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator OpticalHeadset_ShowsHomeAndPositionInALevelNarrowView()
+        {
+            yield return StartCompass(Launch, withPlaces: false, CompanionDevice.XrealAura);
+            CheckBounds("Home");
+            yield return Press("Position");
+            CheckBounds("Position");
+
+            void CheckBounds(string page)
+            {
+                Canvas.ForceUpdateCanvases();
+                var corners = new Vector3[4];
+                _app.Ui.Panel.Card.GetWorldCorners(corners);
+                // Check a level 16:10 view with a 30 degree vertical field, without aiming the camera at the card.
+                foreach (Vector3 corner in corners)
+                {
+                    Vector3 point = _app.Session.viewer.InverseTransformPoint(corner);
+                    float halfHeight = point.z * Mathf.Tan(15f * Mathf.Deg2Rad);
+                    Assert.Greater(point.z, 0, page);
+                    Assert.Less(Mathf.Abs(point.y), halfHeight, page + " vertical bounds");
+                    Assert.Less(Mathf.Abs(point.x), halfHeight * 1.6f, page + " horizontal bounds");
+                }
+            }
+        }
+
+        [UnityTest]
         public IEnumerator InvalidSample_StillStartsTheNormalAndroidProvider()
         {
             _settings.SetString(LaunchKey, "not a coordinate");

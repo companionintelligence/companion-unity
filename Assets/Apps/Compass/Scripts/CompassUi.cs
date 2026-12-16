@@ -223,6 +223,8 @@ namespace Companion.Apps.Compass
                 : WorldPanel.Create("Companion Compass", PanelMm, display, viewer);
             panel.distance = headset ? HeadsetDistance : 1.1f;
             panel.drop = headset ? 0.52f : 0.25f;
+            // A level optical view can lose the controls below the lower edge of the display.
+            if (headset && display == DisplayKind.OpticalSeeThrough) panel.drop = 0f;
             // A long title ("Sign in to Companion", "Aim at" a long name) gets smaller instead of losing its end.
             AccountPage.FitTitle(panel);
             // The body text holds the screen's message; the status line sits under it. LayOut places both.

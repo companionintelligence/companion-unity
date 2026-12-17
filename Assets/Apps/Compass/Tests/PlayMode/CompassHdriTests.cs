@@ -351,8 +351,17 @@ namespace Companion.Apps.Compass.Tests.PlayMode
                 if (turnHead)
                 {
                     // Drive the tracked viewer as well as the render camera so the real turn cue follows the pan.
-                    CompanionRig.Instance.Head.rotation = _front * Quaternion.Euler(pitch, pan, 0);
+                    var head = CompanionRig.Instance.Head;
+                    head.rotation = _front * Quaternion.Euler(pitch, pan, 0);
                     yield return null;
+                    if (_app.Ui.Panel.drop > 0f)
+                    {
+                        // Require room for both the half-width of the guide and that of the return button.
+                        var button = _app.Ui.Chip.transform.position - head.position;
+                        var flat = Vector3.ProjectOnPlane(button, Vector3.up);
+                        Assert.Greater(Vector3.SignedAngle(Vector3.ProjectOnPlane(head.forward, Vector3.up), flat, Vector3.up),
+                            18f, "The menu must not slide across the guide mid-turn.");
+                    }
                 }
                 View(pan, pitch + Mathf.Sin(t * 2f * Mathf.PI) * .55f, fov, panel);
                 if (_movie)

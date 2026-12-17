@@ -84,6 +84,7 @@ namespace Companion.Apps.Compass
                 var button = background.gameObject.AddComponent<Button>();
                 button.targetGraphic = background;
                 button.transition = Selectable.Transition.None;
+                PinDrag.Attach(button);
                 var item = new Pin { Canvas = root, Text = text, Button = button };
                 button.onClick.AddListener(() => { Pick(item.Id); });
                 _pool.Add(item);

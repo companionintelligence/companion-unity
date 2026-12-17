@@ -1,0 +1,157 @@
+using System;
+using System.Collections.Generic;
+using System.Net.Http;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using Companion.Geo;
+using Companion.Geo.Places;
+using Companion.Geo.Registration;
+using Companion.Geo.Unity;
+using Newtonsoft.Json.Linq;
+
+namespace Companion.Apps.Compass
+{
+    internal sealed class WalkingPages
+    {
+        private readonly CompassUi _ui;
+        private readonly GeoSession _session;
+        private readonly GuideArrow _arrow;
+        private readonly Action _finish;
+        private CancellationTokenSource _pending;
+        private int _itinerary = -1;
+        private Action _return;
+        private static readonly Lazy<HttpClient> Client = new Lazy<HttpClient>(() => new HttpClient(
+            new HttpClientHandler { UseCookies = false, AllowAutoRedirect = false, UseDefaultCredentials = false })
+            { MaxResponseContentBufferSize = 2000000 });
+        internal Func<GeoPoint, GeoPoint, CancellationToken, Task<string>> Fetch = Download;
+
+        internal WalkingPages(CompassUi ui, GeoSession session, GuideArrow arrow, Action finish)
+        {
+            _ui = ui;
+            _session = session;
+            _arrow = arrow;
+            _finish = finish;
+            ui.MinimisedChanged += hidden =>
+            {
+                if (hidden) Cancel();
+                else if (_arrow.Route != null && _itinerary == ui.ScreenVersion)
+                    Steps(_arrow.Target, _arrow.Route, _return);
+            };
+        }
+
+        private static async Task<string> Download(GeoPoint from, GeoPoint to, CancellationToken token)
+        {
+            JObject Point(GeoPoint p) => new JObject { ["lat"] = p.LatitudeDeg, ["lon"] = p.LongitudeDeg };
+            var body = new JObject
+            {
+                ["costing"] = "pedestrian", ["units"] = "kilometers", ["locations"] = new JArray(Point(from), Point(to))
+            };
+            using var request = new HttpRequestMessage(HttpMethod.Post, "https://valhalla1.openstreetmap.de/route");
+            request.Headers.Add("X-Client-Id", "xr.ci.computer");
+            request.Content = new StringContent(body.ToString(), Encoding.UTF8, "application/json");
+            using var response = await Client.Value.SendAsync(request, token).ConfigureAwait(false);
+            response.EnsureSuccessStatusCode();
+            return await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+        }
+
+        internal static bool Public(Place p) => p.Source == PlaceSource.OpenStreetMap || p.Source == PlaceSource.Wikipedia;
+        internal void Cancel() => _pending?.Cancel();
+
+        internal void Open(Place place, Action back)
+        {
+            if (!Public(place)) return;
+            if (_arrow.Route != null && place.Id == _arrow.Target?.Id) Steps(place, _arrow.Route, back);
+            else Consent(place, back);
+        }
+
+        private void Consent(Place place, Action back, string error = "")
+        {
+            string label = error == "" ? "Get route" : "Retry";
+            var screen = new CompassUi.Screen
+            {
+                Title = "Walk to " + SearchPages.Short(place.Name, 26), Primary = label,
+                Body = error + "Send your position and destination to Valhalla at openstreetmap.de for one walking route? " +
+                       "Place names and account details stay here."
+            };
+            screen.Actions.Add((label, () => Request(place, back).Forget()));
+            screen.Actions.Add(("Back", back));
+            _ui.Show(screen);
+        }
+
+        private async Task Request(Place place, Action back)
+        {
+            var from = _session.DevicePosition;
+            if (!_session.Estimate.IsPlaced || !from.HasValue || !(_session.Estimate.PositionSigmaM <= 25))
+            {
+                Consent(place, back, "Set an accurate position and north first.\n");
+                return;
+            }
+            Cancel();
+            using var source = new CancellationTokenSource();
+            _pending = source;
+            source.CancelAfter(12000);
+            var wait = new CompassUi.Screen { Title = "Finding a walking route", Body = SearchPages.Short(place.Name, 36) };
+            wait.Actions.Add(("Cancel", () => { Cancel(); back(); }));
+            _ui.Show(wait);
+            int version = _ui.ScreenVersion;
+            WalkingRoute result = null;
+            try
+            {
+                var json = await Fetch(from.Value, place.Point, source.Token);
+                result = WalkingRoute.Parse(json, from.Value, place.Point);
+            }
+            catch (Exception) { /* A route or transport error must not log the response or coordinates. */ }
+            if (_pending != source) return;
+            _pending = null;
+            if (_ui.ScreenVersion != version || !_session || !_arrow || _arrow.Target?.Id != place.Id) return;
+            var now = _session.DevicePosition;
+            if (result == null || source.IsCancellationRequested || !now.HasValue || Geodesy.HaversineDistanceM(from.Value, now.Value) > 20)
+                Consent(place, back, "No usable route. Check your connection or try a closer entrance.\n");
+            else Steps(place, result, back);
+        }
+
+        private void Steps(Place place, WalkingRoute route, Action back, int page = -1)
+        {
+            bool live = _arrow.Route == route;
+            bool arrived = live && route.State == WalkingRoute.Status.Arrived;
+            if (page < 0) page = route.Step / 4;
+            string label = arrived ? "Finish" : live ? "Resume" : "Start walk";
+            var lines = new List<string>
+            {
+                arrived ? "Arrived near destination" :
+                    live && route.State == WalkingRoute.Status.OffPath ? "Off route · Return to the path or reroute" :
+                    route.Summary + (live ? " left" : " on foot")
+            };
+            for (int i = page * 4; i < Math.Min(route.Steps.Count, page * 4 + 4); i++)
+            {
+                var step = route.Steps[i];
+                string length = i + 1 < route.Steps.Count ? "  ·  " + Geodesy.FormatDistance(route.Steps[i + 1].Start - step.Start) : "";
+                lines.Add((live && route.Step == i ? "Now  " : "") + (i + 1) + ". " + SearchPages.Short(step.Text, 44) + length);
+            }
+            if (_session.Estimate.PositionKind == FixKind.Manual) lines.Add("Manual origin · Check alignment as you move.");
+            lines.Add("Valhalla · © OpenStreetMap contributors");
+            var screen = new CompassUi.Screen
+                { Title = SearchPages.Short(place.Name, 36), Body = string.Join("\n", lines), Primary = label };
+            screen.Actions.Add((label, () =>
+            {
+                if (arrived) { _finish(); return; }
+                if (!_session.Estimate.IsPlaced || _arrow.Target?.Id != place.Id) { back(); return; }
+                _arrow.Route = route;
+                _return = back;
+                _itinerary = _ui.ScreenVersion;
+                _ui.Minimised = true;
+            }));
+            if (page > 0) screen.Actions.Add(("Previous", () => Steps(place, route, back, page - 1)));
+            if ((page + 1) * 4 < route.Steps.Count) screen.Actions.Add(("More steps", () => Steps(place, route, back, page + 1)));
+            if (live && !arrived)
+            {
+                screen.Actions.Add(("Reroute", () => Consent(place, () => Steps(place, route, back))));
+                screen.Actions.Add(("End walk", _finish));
+            }
+            if (!live) screen.Actions.Add(("Back", back));
+            _ui.Show(screen);
+            if (live) _itinerary = _ui.ScreenVersion;
+        }
+    }
+}

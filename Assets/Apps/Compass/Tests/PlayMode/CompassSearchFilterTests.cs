@@ -725,29 +725,59 @@ namespace Companion.Apps.Compass.Tests.PlayMode
         }
 
         [UnityTest]
-        public IEnumerator HorizonDragCommitsOnlyOnReleaseAndPreservesTheWorldAnchor()
+        public IEnumerator CalibratingFromACardRequiresAnExplicitNorthConfirmation()
+        {
+            yield return StartCompass(memories: false);
+            PutPlaces();
+            yield return FaceNorth();
+            yield return Press("Search");
+            _app.TypedSearchForTests("east pier");
+            yield return null;
+            yield return Press(ListButtons()[0]);
+            Assert.IsNotNull(Find("Follow guide"));
+            var before = _app.Session.Estimate;
+            yield return Press("Calibrate");
+            StringAssert.Contains("north", Body());
+            Assert.IsNotNull(Find("Set"));
+            yield return Press("Cancel");
+            Assert.AreEqual("wiki_pier", _app.Selected.Id);
+            Assert.AreEqual(before.HasYaw, _app.Session.Estimate.HasYaw);
+            Assert.AreEqual(before.YawDeg, _app.Session.Estimate.YawDeg, .01);
+            yield return Press("Follow guide");
+            Assert.IsTrue(_app.Ui.Minimised);
+            Assert.AreEqual("wiki_pier", _app.Arrow.Target.Id);
+        }
+
+        [UnityTest]
+        public IEnumerator PinDragCommitsOnlyOnReleaseAndPreservesTheWorldAnchor()
         {
             yield return StartCompass(memories: false);
             PutPlaces();
             yield return FaceNorth();
             _app.Ui.Minimised = true;
-            yield return Until(() => UnityEngine.Object.FindFirstObjectByType<HorizonStrip>() != null, 4f, "horizon");
-            var strip = UnityEngine.Object.FindFirstObjectByType<HorizonStrip>();
-            var e = new UnityEngine.EventSystems.PointerEventData(UnityEngine.EventSystems.EventSystem.current);
-            void Aim(float x)
-            {
-                e.pointerCurrentRaycast = new UnityEngine.EventSystems.RaycastResult
-                {
-                    gameObject = strip.gameObject,
-                    worldPosition = strip.transform.TransformPoint(new Vector3(x, -22f, 0))
-                };
-            }
-            Aim(-235);
-            strip.OnPointerDown(e);
-            Aim(0);
-            strip.OnDrag(e);
+            yield return Until(() => LabelNames().Contains("East Pier") && LabelNames().Contains("Wiki Palace"), 5, "pins for dragging");
+            Assert.IsNull(GameObject.Find("Bearing scale"));
+            var pins = UnityEngine.Object.FindObjectsByType<PlaceLabel>(FindObjectsSortMode.None);
+            var source = pins.First(p => p.Place.Id == "wiki_pier").Card.GetComponentInChildren<PinDrag>();
+            var target = pins.First(p => p.Place.Id == "wiki_palace").Card.GetComponentInChildren<PinDrag>();
+            var e = new UnityEngine.EventSystems.PointerEventData(UnityEngine.EventSystems.EventSystem.current) { pointerId = 31, eligibleForClick = true };
+            void Aim(PinDrag pin) => e.pointerCurrentRaycast = new UnityEngine.EventSystems.RaycastResult { gameObject = pin ? pin.gameObject : null };
+            Aim(source);
+            source.OnBeginDrag(e);
+            Assert.IsFalse(e.eligibleForClick);
+            Aim(target);
+            source.OnDrag(e);
+            Assert.IsTrue(target.GetComponent<UnityEngine.UI.Outline>().enabled);
             Assert.IsNull(_app.Selected);
-            strip.OnPointerUp(e);
+            Aim(null);
+            source.OnEndDrag(e);
+            Assert.IsNull(_app.Selected);
+            Assert.IsFalse(target.GetComponent<UnityEngine.UI.Outline>().enabled);
+            Aim(source);
+            source.OnBeginDrag(e);
+            Aim(target);
+            source.OnDrag(e);
+            source.OnEndDrag(e);
             yield return null;
             Assert.AreEqual("wiki_palace", _app.Selected.Id);
             Assert.AreEqual("Wiki Palace", Title());
@@ -763,6 +793,19 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             Assert.Less(Vector3.Distance(world, label.transform.position), .05f);
             Assert.AreEqual("wiki_palace", _app.Arrow.Target.Id);
             head.localRotation = saved;
+            yield return null;
+            // Previewing a second place must not consume the route on Back.
+            source.GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+            yield return null;
+            Assert.AreEqual("wiki_pier", _app.Selected.Id);
+            yield return Press("Back");
+            Assert.IsTrue(_app.Ui.Minimised);
+            Assert.AreEqual("wiki_palace", _app.Arrow.Target.Id);
+            source.GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+            yield return null;
+            yield return Press("Clear");
+            Assert.IsNull(_app.Selected);
+            Assert.IsNull(_app.Arrow.Target);
         }
 
         [UnityTest]

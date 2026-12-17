@@ -29,6 +29,27 @@ namespace Companion.Core.Tests
                 Object.DestroyImmediate(system.gameObject);
         }
 
+        [TestCase("K")]
+        [TestCase("Private destination")]
+        public void ReleaseDiagnosticsDoNotLogHoveredOrPressedLabels(string label)
+        {
+            var button = new GameObject(label);
+            button.transform.SetParent(_root.transform);
+            Assert.AreEqual("UI", XrInputDiagnostics.UiTarget(button, path: false, development: false));
+            Assert.AreEqual("UI", XrInputDiagnostics.UiTarget(button, path: true, development: false));
+            Assert.AreEqual("-", XrInputDiagnostics.UiTarget(null, path: false, development: false));
+            Assert.AreEqual("?", XrInputDiagnostics.UiTarget(null, path: true, development: false));
+        }
+
+        [Test]
+        public void DevelopmentDiagnosticsKeepThePathForQuestOperator()
+        {
+            var button = new GameObject("Test button");
+            button.transform.SetParent(_root.transform);
+            Assert.AreEqual("Test button", XrInputDiagnostics.UiTarget(button, path: false, development: true));
+            Assert.AreEqual("Rig under test/Test button", XrInputDiagnostics.UiTarget(button, path: true, development: true));
+        }
+
         private CompanionRig Build(CompanionDevice device)
         {
             var rig = _root.AddComponent<CompanionRig>();

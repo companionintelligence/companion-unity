@@ -236,13 +236,14 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             if (device == CompanionDevice.SteamFrame)
             {
                 Assert.AreEqual("North Tower", _app.Ui.Panel.Title.text, QuestInputDriver.Describe(rig, hand));
-                Assert.IsNull(Find("Aim here"));
+                Assert.IsNull(Find("Calibrate"));
                 Assert.AreEqual("ahead", _app.Selected.Id);
             }
             else
             {
                 Assert.AreEqual("North Tower", _app.Ui.Panel.Title.text, QuestInputDriver.Describe(rig, hand));
-                Assert.IsNotNull(Find("Aim here"), "alignment remains an explicit choice");
+                Assert.IsNull(Find("Aim here"), "a second navigation-like action is ambiguous");
+                Assert.IsNotNull(Find("Calibrate"), "alignment remains an explicit choice");
             }
             Assert.AreEqual("ahead", _app.Selected.Id);
             Assert.IsNotNull(Find("Follow guide"));

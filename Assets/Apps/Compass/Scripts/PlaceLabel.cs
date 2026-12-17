@@ -157,6 +157,14 @@ namespace Companion.Apps.Compass
             }
         }
 
+        internal void Preview(bool over)
+        {
+            if (!_title || !_fill) return;
+            _title.text = SearchPages.Short(Place.Name, over ? 22 : 12);
+            if (over) _fill.color = Color.Lerp(_theme.Panel, _theme.Accent, .65f);
+            else Selected = _selected;
+        }
+
         public static PinBand BandFor(float distanceM) => distanceM <= NearM ? PinBand.Near : distanceM <= FarM ? PinBand.Mid : PinBand.Far;
 
         /// <summary>
@@ -270,6 +278,7 @@ namespace Companion.Apps.Compass
             _fill.raycastPadding = new Vector4(-2f, -6f, -2f, -6f);
             var button = _fill.gameObject.AddComponent<Button>();
             button.targetGraphic = _fill;
+            PinDrag.Attach(button);
             button.onClick.AddListener(() => Clicked?.Invoke(this));
 
             _ring = Line("Ring", colour, 32, loop: true);

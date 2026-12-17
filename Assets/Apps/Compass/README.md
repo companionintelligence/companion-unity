@@ -158,7 +158,7 @@ Results say how far and which way (16 points of the compass). Picking one select
 - its pin is highlighted, and a memory that had no pin gets one;
 - the guide arrow points towards it when the panel is collapsed on a headset,
 - its card opens: its category's icon in its colour before the name, the source, the distance and bearing, a picture (an article's lead image, or the memory's photo by
-  `event(id)`), Photos, Aim here, and Clear.
+  `event(id)`), Photos, Calibrate (Aim here on a flat screen), and Clear.
 
 History's event card has Show on the ground, which selects the event the same way.
 
@@ -192,7 +192,7 @@ memories, then Wikipedia, then OpenStreetMap, nearest first (`SelectionOptions.P
 filters or the radius leave out keeps its pin too, in the first free row
 (`PlaceSelection.LowestFreeStack`). Each displaced card has a leader line back toward its original position.
 
-On a headset, selecting a pin from Home or during place guidance opens its card. Select **Aim at a place** or **Aim here** deliberately to calibrate where supported. A landmark too close for the current accuracy produces an explanation on Home. A press brings a minimised panel back. The hands' rays reach 70 m in Compass (the
+On a headset, selecting a pin from Home or during place guidance opens its card. Choose **Follow guide** to see directions. **Calibrate** uses the real landmark to set north where supported. Cancel leaves the destination selected (see `CalibratingFromACardRequiresAnExplicitNorthConfirmation`). A landmark too close for the current accuracy produces an explanation on Home. A press brings a minimised panel back. The hands' rays reach 70 m in Compass (the
 render distance and 10 m, `CompanionRig.RayReach`), so every label can be pressed; the rig's own 20 m stopped short of
 every far one. On a headset the panel stands in front of what the person looks at, so only its buttons stop a ray:
 its frame, fill and text let a ray through to a label behind them. A phone's tap still stops on the panel.

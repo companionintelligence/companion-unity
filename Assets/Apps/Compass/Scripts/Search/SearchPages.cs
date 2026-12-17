@@ -18,7 +18,7 @@ namespace Companion.Apps.Compass
     /// whatever the filters show) and asks the user's Memory for events at places of that name (<c>search(places)</c>,
     /// within the filters' radius, time range and kinds). Each result says how far the place is and in which direction;
     /// picking one selects it (its pin is highlighted, the guide arrow turns to it) and opens its card. The card has the place's source,
-    /// distance, bearing and picture, and Aim here, Photos and Clear.
+    /// distance, bearing and picture, and actions for alignment, photos and clearing the selection.
     /// </summary>
     public sealed class SearchPages
     {
@@ -36,10 +36,12 @@ namespace Companion.Apps.Compass
             public bool FromMemory;
         }
 
+        internal WalkingPages Walks { get; set; }
         private readonly CompassUi _ui;
         private readonly MemoryConnection _memory;
         private readonly GeoSession _session;
         private readonly PlaceFeed _feed;
+        private readonly IEnumerable<PlaceLabel> _pins;
         private readonly CompassFilters _filters;
         private readonly CompassMedia _media;
         private readonly PhotoViewer _viewer;
@@ -91,12 +93,14 @@ namespace Companion.Apps.Compass
         private bool _onResults;
 
         internal SearchPages(CompassUi ui, MemoryConnection memory, GeoSession session, PlaceFeed feed, CompassFilters filters, CompassMedia media,
-            PhotoViewer viewer, SystemKeyboard keyboard, Action home, Action<Place> select, Action clear, Action<Place> aim)
+            PhotoViewer viewer, SystemKeyboard keyboard, Action home, Action<Place> select, Action clear, Action<Place> aim,
+            IEnumerable<PlaceLabel> pins)
         {
             _ui = ui;
             _memory = memory;
             _session = session;
             _feed = feed;
+            _pins = pins;
             _filters = filters;
             _media = media;
             _viewer = viewer;
@@ -439,6 +443,8 @@ namespace Companion.Apps.Compass
                 lines.Add(string.Format(CultureInfo.InvariantCulture, "{0} to the {1} ({2:0}°)", Geodesy.FormatDistance(d), CompassPoint(b), b));
             }
             if (!string.IsNullOrEmpty(place.Description) && place.Description != SourceName(place)) lines.Add(place.Description);
+            if (_ui.Headset && place.AltitudeM.HasValue)
+                lines.Add($"Elevation {place.AltitudeM.Value:0} m");
             _cardDetails = string.Join("\n", lines);
             _cardPlaced = _session.Estimate.IsPlaced;
             // The category's icon in its colour before the name, as on the place's card in the world.
@@ -458,8 +464,15 @@ namespace Companion.Apps.Compass
                     else _home();
                 }));
             }
+            if (_ui.Headset)
+            {
+                if (Walks != null && WalkingPages.Public(place))
+                    screen.Actions.Add(("Walk", () => Walks.Open(place, () => ShowCard(place, back))));
+                screen.Actions.Add(("Nearby", () => ShowNearby(place, back)));
+                screen.Actions.Add(("Details", () => ShowDetails(place, back)));
+            }
             if (picture) screen.Actions.Add(("Photos", () => ShowPhotos(place, () => ShowCard(place, back))));
-            if (_aim != null) screen.Actions.Add(("Aim here", () => _aim(place)));
+            if (_aim != null) screen.Actions.Add((_ui.Headset ? "Calibrate" : "Aim here", () => _aim(place)));
             screen.Actions.Add(("Clear", () =>
             {
                 _clear();
@@ -469,6 +482,69 @@ namespace Companion.Apps.Compass
             _ui.Show(screen);
             _cardVersion = _ui.ScreenVersion;
             if (picture) LoadCardPictureAsync(place, _ui.ScreenVersion).Forget();
+        }
+
+        private void ShowDetails(Place place, Action back, int offset = 0)
+        {
+            var details = new List<string> { SourceName(place) };
+            if (!string.IsNullOrWhiteSpace(place.Description)) details.Add(Short(place.Description, 54));
+            void Detail(string key, string value)
+            {
+                if (!string.IsNullOrWhiteSpace(value)) details.Add(key + "  " + Short(value.Replace('<', '‹').Replace('>', '›'), 44));
+            }
+            Detail("Address", place.Address);
+            Detail("Hours", place.OpeningHours);
+            Detail("Wheelchair", place.Wheelchair);
+            Detail("Entry fee", place.Fee);
+            Detail("Operator", place.Operator);
+            var here = _session.DevicePosition;
+            if (here.HasValue)
+            {
+                double distance = Geodesy.HaversineDistanceM(here.Value.LatitudeDeg, here.Value.LongitudeDeg, place.LatitudeDeg, place.LongitudeDeg);
+                double bearing = Geodesy.BearingDeg(here.Value.LatitudeDeg, here.Value.LongitudeDeg, place.LatitudeDeg, place.LongitudeDeg);
+                details.Add($"Direct distance  {Geodesy.FormatDistance(distance)}  ·  {CompassPoint(bearing)} {bearing:000}°");
+                if (_session.ViewerBearingDeg is double view)
+                {
+                    float turn = Mathf.DeltaAngle((float)view, (float)bearing);
+                    details.Add(Mathf.Abs(turn) < 6 ? "Straight ahead" : $"Turn {Mathf.Abs(turn):0}° {(turn > 0 ? "right" : "left")}");
+                }
+            }
+            if (place.AltitudeM.HasValue) details.Add($"Elevation  {place.AltitudeM.Value:0} m");
+            if (place.LowConfidence) details.Add("Original date unknown");
+            else if (place.WhenUtc.HasValue) details.Add(place.WhenUtc.Value.ToLocalTime().ToString("d MMM yyyy HH:mm"));
+            details.Add(string.Format(CultureInfo.InvariantCulture, "{0:F5}°,  {1:F5}°", place.LatitudeDeg, place.LongitudeDeg));
+            var screen = new CompassUi.Screen { Title = Short(place.Name, 34), Body = string.Join("\n", details.Skip(offset).Take(6)) };
+            if (offset > 0) screen.Actions.Add(("Previous", () => ShowDetails(place, back, offset - 6)));
+            if (details.Count > offset + 6) screen.Actions.Add(("More", () => ShowDetails(place, back, offset + 6)));
+            if (Walks != null && WalkingPages.Public(place))
+                screen.Actions.Add(("Walk", () => Walks.Open(place, () => ShowDetails(place, back, offset))));
+            screen.Actions.Add(("Back", () => ShowCard(place, back)));
+            _ui.Show(screen);
+        }
+
+        // Compare locally visible places from the card, without disclosing a private pin to a routing service.
+        private void ShowNearby(Place centre, Action back)
+        {
+            var screen = new CompassUi.Screen { Title = "Near " + Short(centre.Name, 26), ListColumns = 1 };
+            var close = _pins
+                .Where(label => label && label.isActiveAndEnabled && label.Place != null && label.Place.Id != centre.Id)
+                .Select(label => label.Place)
+                .Select(p => new { Place = p, Metres = Geodesy.HaversineDistanceM(centre.LatitudeDeg, centre.LongitudeDeg, p.LatitudeDeg, p.LongitudeDeg) })
+                .OrderBy(item => item.Metres).ThenBy(item => item.Place.Id, StringComparer.Ordinal).Take(4);
+            foreach (var other in close)
+            {
+                var target = other.Place;
+                screen.ListCategories[screen.List.Count] = target.Category;
+                screen.List.Add((Short(target.Name, 23) + " · " + Geodesy.FormatDistance(other.Metres), () =>
+                {
+                    _select(target);
+                    ShowCard(target, back);
+                }));
+            }
+            screen.Body = screen.List.Count == 0 ? "No other visible places. Try a wider radius in Filters." :
+                "Straight-line distance from " + Short(centre.Name, 32);
+            screen.Actions.Add(("Back", () => ShowCard(centre, back)));
+            _ui.Show(screen);
         }
 
         private string GuideAction => _cardPlaced ? "Follow guide" : "Align on Home";

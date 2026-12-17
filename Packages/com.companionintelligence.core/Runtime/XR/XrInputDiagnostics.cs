@@ -18,10 +18,11 @@ namespace Companion.Core.XR
     /// <item>at start, the OpenXR runtime and the Input System's background behaviour;</item>
     /// <item>every XR device the OpenXR plug-in adds or removes, with its layout and hand;</item>
     /// <item>focus changes (an unfocused session gets no hand or controller input);</item>
-    /// <item>each ray's source, tracking, aim and what it is over, every few seconds while that changes;</item>
-    /// <item>every UI click, with the element's path and which hand made it;</item>
+    /// <item>each ray's source, tracking and whether it hits UI, every few seconds while that changes;</item>
+    /// <item>every UI click and which hand made it;</item>
     /// <item>warnings when the UI wiring is wrong: no XR UI module, more than one EventSystem, a ray the module does not know.</item>
     /// </list>
+    /// Only development builds include the ray pose and target names used by Quest Operator.
     /// The rig adds it on headsets. It costs a string build every half second and allocates only when something changed.
     /// </summary>
     [DisallowMultipleComponent]
@@ -201,17 +202,21 @@ namespace Companion.Core.XR
                      .Append(", ").Append(pose != null ? pose.positionInput.action.controls.Count : 0).Append(" bound)");
                 int tracking = pose != null ? ReadInt(pose.trackingStateInput.action) : 0;
                 _text.Append(" tracking=").Append(tracking);
-                Vector3 p = ray.transform.position, f = ray.transform.forward;
-                _text.Append(" at ").Append(p.x.ToString("F2")).Append(',').Append(p.y.ToString("F2")).Append(',').Append(p.z.ToString("F2"));
-                _text.Append(" aim ").Append(f.x.ToString("F2")).Append(',').Append(f.y.ToString("F2")).Append(',').Append(f.z.ToString("F2"));
-                _text.Append(" over ").Append(ray.TryGetCurrentUIRaycastResult(out RaycastResult hit) && hit.gameObject != null ? hit.gameObject.name : "-");
+                if (Debug.isDebugBuild)
+                {
+                    Vector3 p = ray.transform.position, f = ray.transform.forward;
+                    _text.Append(" at ").Append(p.x.ToString("F2")).Append(',').Append(p.y.ToString("F2")).Append(',').Append(p.z.ToString("F2"));
+                    _text.Append(" aim ").Append(f.x.ToString("F2")).Append(',').Append(f.y.ToString("F2")).Append(',').Append(f.z.ToString("F2"));
+                }
+                var hovered = ray.TryGetCurrentUIRaycastResult(out RaycastResult hit) ? hit.gameObject : null;
+                _text.Append(" over ").Append(UiTarget(hovered, path: false, development: Debug.isDebugBuild));
                 InputAction select = ray.selectInput.inputActionPerformed;
                 _text.Append(" select=").Append(select != null && select.IsPressed() ? "down" : "up");
                 bool left = ray == _rig.LeftRay;
                 PokePoint point = _rig.PokePointOf(left);
                 if (point != null)
                 {
-                    _text.Append("; ").Append(point.Describe());
+                    _text.Append("; ").Append(Debug.isDebugBuild ? point.Describe() : "poke " + point.Current);
                     XRPokeInteractor poke = point.Interactor;
                     if (poke != null && poke.isActiveAndEnabled && TrackedDeviceGraphicRaycaster.IsPokeInteractingWithUI(poke))
                         _text.Append(TrackedDeviceGraphicRaycaster.IsPokeSelectingWithUI(poke) ? " pressing" : " touching UI");
@@ -227,7 +232,7 @@ namespace Companion.Core.XR
             string who = data is TrackedDeviceEventData tracked && tracked.interactor is Component c ? c.name : data.pointerId.ToString();
             // The module can report the click after the pressed object was cleared; fall back to what the pointer pressed.
             GameObject pressed = target != null ? target : data.pointerClick != null ? data.pointerClick : data.lastPress != null ? data.lastPress : data.rawPointerPress;
-            Debug.Log(Tag + " click " + PathOf(pressed) + " by " + who);
+            Debug.Log(Tag + " click " + UiTarget(pressed, path: true, development: Debug.isDebugBuild) + " by " + who);
         }
 
         private void OnDeviceChange(InputDevice device, InputDeviceChange change)
@@ -260,9 +265,12 @@ namespace Companion.Core.XR
             catch (System.InvalidOperationException) { return 0; }
         }
 
-        private static string PathOf(GameObject go)
+        // GameObject names can contain a keyboard key or the title of a private place.
+        internal static string UiTarget(GameObject go, bool path, bool development)
         {
-            if (go == null) return "?";
+            if (go == null) return path ? "?" : "-";
+            if (!development) return "UI";
+            if (!path) return go.name;
             var names = new List<string>();
             for (Transform t = go.transform; t != null && names.Count < 6; t = t.parent) names.Add(t.name);
             names.Reverse();

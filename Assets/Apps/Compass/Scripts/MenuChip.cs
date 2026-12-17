@@ -13,6 +13,7 @@ namespace Companion.Apps.Compass
     public sealed class MenuChip : MonoBehaviour
     {
         private WorldPanel _panel;
+        private Transform _viewer;
         private Button _search;
         private Button _filters;
 
@@ -42,6 +43,7 @@ namespace Companion.Apps.Compass
             Canvas canvas = WorldUi.CreateCanvas("Menu chip", sizeMm, viewer, null, panel.Style.PixelsPerMm);
             var chip = canvas.gameObject.AddComponent<MenuChip>();
             chip._panel = panel;
+            chip._viewer = viewer != null ? viewer.transform : null;
             // A small piece of the panel: its frame round its fill, so it reads against bright passthrough as well as dark.
             float radius = sizeMm.y * 0.5f;
             float inset = panel.Style.Frame;
@@ -81,6 +83,18 @@ namespace Companion.Apps.Compass
         public void Place()
         {
             if (_panel == null || _panel.Canvas == null) return;
+            // The lower panel eases into a turn. Its edge can cross the guide while it catches up.
+            // Optical displays have no panel drop and keep the button in their narrower field of view.
+            if (Guiding && _viewer != null && _panel.drop > 0f)
+            {
+                Vector3 flat = Vector3.ProjectOnPlane(_viewer.forward, Vector3.up);
+                if (flat.sqrMagnitude < 1e-6f) flat = Vector3.forward;
+                var yaw = Quaternion.LookRotation(flat, Vector3.up);
+                // Offset by 22 degrees. The label spans 13 degrees either side and the button another 5.
+                Vector3 offset = yaw * new Vector3(.4f, -.36f, 1f) * _panel.distance;
+                transform.SetPositionAndRotation(_viewer.position + offset, Quaternion.LookRotation(offset, Vector3.up));
+                return;
+            }
             var card = (RectTransform)_panel.Canvas.transform;
             var own = (RectTransform)transform;
             float drop = (card.rect.height * card.lossyScale.y - own.rect.height * own.lossyScale.y) * 0.5f;

@@ -10,12 +10,10 @@ namespace Companion.Apps.Compass.Tests
     public class CompassPinsEditTests
     {
         [Test]
-        public void HorizonKeepsNorthContinuousAndSeparatesDistanceBands()
+        public void NavigationKeepsNorthContinuousAndPinsUseDistanceBands()
         {
-            Assert.AreEqual(2f, HorizonStrip.Offset(1, 359), .01);
-            Assert.AreEqual(-2f, HorizonStrip.Offset(359, 1), .01);
-            Assert.Less(HorizonStrip.Lane(249), HorizonStrip.Lane(250));
-            Assert.Less(HorizonStrip.Lane(1999), HorizonStrip.Lane(2000));
+            Assert.AreNotEqual(PlaceLabel.BandFor(PlaceLabel.NearM), PlaceLabel.BandFor(PlaceLabel.NearM + 1));
+            Assert.AreNotEqual(PlaceLabel.BandFor(PlaceLabel.FarM), PlaceLabel.BandFor(PlaceLabel.FarM + 1));
             Assert.AreEqual(0, GuideArrow.Cue(-2));
             Assert.AreEqual(90, GuideArrow.Cue(91));
             Assert.AreEqual(GuideArrow.Cue(179), GuideArrow.Cue(-179));

@@ -6,7 +6,9 @@
 
 Each narrated excerpt runs for 32 seconds. Open the raw file to play it if GitHub shows a download link. The bus starts at 0:00, the train at 0:08, the aircraft at 0:16 and the predicted satellite at 0:24. Each pair shows separate runs. The devices can select different vehicles.
 
-## Device status
+[Latest device status and pause tests](recovery.md)
+
+## Recording session before the sleep fix
 
 | Device | Regular build installed after capture | Bus range | Train range | Flight range | Predicted satellite bearing |
 |---|---|---|---|---|---|
@@ -21,8 +23,8 @@ The table gives start and end readings for the same selected ID over each comple
 
 - **Apple** used the compiled Capacitor shell at `0e34bd9`. The test invoked the feed controls, list and Track button. App-only snapshots show a scripted camera against illustrative panoramas. The native Swift client is a separate target. The test camera now reads raw RGB rows from the bottom up. A level view keeps sky above ground. The iPad sampled about four frames per second.
 - **Headsets** used temporary signed Unity build 8 based on `8f18ab7`. The script called the layer selector, then rendered the running label and tracking code into a second, monoscopic camera with a solid background. The video excludes the room and system overlays. Installed build 9 omits the capture code. Both installed APK hashes matched the release files.
-- **Media checks** decoded all 3,840 frames across the 16 individual clips. The clips hold samples according to elapsed time at 30 fps. The first Quest orbit take contained blank frames and was replaced. A second bus lost its selection in the retake, so the verified first bus take is shown. Two stationary Apple trains were replaced with moving trains.
-- **Still open** are wearer input, physical taps, real GPS, north alignment, through-lens legibility and resume behavior. The app views are diagnostic evidence. Store release is tracked separately.
+- **Media checks** decoded all 3,840 frames across the 16 individual clips. The clips hold samples according to elapsed time at 30 fps. The first Quest orbit take contained blank frames and was replaced. The Quest went to sleep during the second bus take. The video uses the complete first take. The [recovery tests](https://github.com/companionintelligence/companion-unity/pull/106) followed that interruption. Two stationary Apple trains were replaced with moving trains.
+- **Still open** are wearer input, physical taps, real GPS, north alignment, through-lens legibility and process restart recovery. The app views are diagnostic evidence. Store release is tracked separately.
 
 ## Credits
 

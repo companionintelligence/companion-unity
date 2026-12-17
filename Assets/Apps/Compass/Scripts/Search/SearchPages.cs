@@ -9,6 +9,7 @@ using Companion.Geo.History;
 using Companion.Geo.Places;
 using Companion.Geo.Unity;
 using UnityEngine;
+using UnityEngine.InputSystem;
 
 namespace Companion.Apps.Compass
 {
@@ -43,6 +44,35 @@ namespace Companion.Apps.Compass
         private readonly CompassMedia _media;
         private readonly PhotoViewer _viewer;
         private readonly SystemKeyboard _keyboard;
+        private Keyboard _hardware;
+        private Action<char> _typed;
+        private Action _submit, _delete, _redraw;
+        private int _typingVersion = -1;
+
+        internal void EndTyping()
+        {
+            if (_hardware != null && _typed != null) _hardware.onTextInput -= _typed;
+            _hardware = null;
+            _typed = null;
+            _submit = _delete = _redraw = null;
+            _typingVersion = -1;
+        }
+
+        internal void TickTyping()
+        {
+            if (_typed == null) return;
+            if (_typingVersion != _ui.ScreenVersion) { EndTyping(); return; }
+            var keyboard = !_ui.Minimised && Application.isFocused && !_keyboard.IsOpen ? Keyboard.current : null;
+            if (keyboard != _hardware)
+            {
+                if (_hardware != null) _hardware.onTextInput -= _typed;
+                _hardware = keyboard;
+                if (keyboard != null) keyboard.onTextInput += _typed;
+            }
+            if (keyboard == null) return;
+            if (keyboard.backspaceKey.wasPressedThisFrame) _delete();
+            if (keyboard.enterKey.wasPressedThisFrame || keyboard.numpadEnterKey.wasPressedThisFrame) _submit();
+        }
         private readonly Action _home;
         private readonly Action<Place> _select;
         private readonly Action _clear;
@@ -87,6 +117,7 @@ namespace Companion.Apps.Compass
 
         internal void ForgetResults()
         {
+            EndTyping();
             _request++;
             _query = null;
             _results.Clear();
@@ -111,11 +142,19 @@ namespace Companion.Apps.Compass
 
         private void Begin(string draft)
         {
+            EndTyping();
             ShowResults();
-            if (!_keyboard.Open("search", draft ?? string.Empty, TouchScreenKeyboardType.Search, false, "Search places and memories", Run))
+            int version = _ui.ScreenVersion;
+            if (!_keyboard.Open("search", draft ?? string.Empty, TouchScreenKeyboardType.Search, false, "Search places and memories",
+                text => { if (_ui.ScreenVersion == version) Run(text); },
+                text => { if (_ui.ScreenVersion == version) Preview(text); }))
             {
-                _memoryNote = "Keyboard unavailable. Choose Letters or Type to retry.";
-                ShowResults();
+                if (_ui.Headset) ShowLetters(draft);
+                else
+                {
+                    _memoryNote = "Keyboard unavailable. Choose Letters or Type to retry.";
+                    ShowResults();
+                }
             }
         }
 
@@ -145,16 +184,17 @@ namespace Companion.Apps.Compass
 
         // Local labels can come from cached or still-loading feeds. Search hidden sources too, but apply
         // the same distance, time and Memory-kind limits to these results as to a live Memory query.
-        private IEnumerable<Result> LocalResults(GeoPoint here)
+        private IEnumerable<Result> LocalResults(GeoPoint here, string query = null)
         {
             DateTime now = DateTime.UtcNow;
-            return MatchPlaces(_feed.Places().Where(p => _filters.MatchesMemoryFilters(p, now)), _query, here)
+            return MatchPlaces(_feed.Places().Where(p => _filters.MatchesMemoryFilters(p, now)), query ?? _query, here)
                 .Where(r => r.DistanceM <= _filters.RadiusM);
         }
 
         internal void RefreshLocalResults()
         {
-            if (!_onResults || _ui.ScreenVersion != _shownVersion || string.IsNullOrEmpty(_query)) return;
+            if (_typingVersion == _ui.ScreenVersion) { _redraw?.Invoke(); return; }
+            if (_keyboard.Field == "search" || !_onResults || _ui.ScreenVersion != _shownVersion || string.IsNullOrEmpty(_query)) return;
             GeoPoint? here = _session.DevicePosition;
             if (!here.HasValue) return;
             var local = LocalResults(here.Value).ToList();
@@ -227,42 +267,74 @@ namespace Companion.Apps.Compass
 
         // A headset can advertise a keyboard but never display its overlay. Keep a ray-operated
         // alternative available even when the platform reported success. Nothing is sent until Find.
-        private void ShowLetters()
+        // Preview only already-loaded places. Memory receives a query only on explicit submission.
+        private void Preview(string draft)
         {
+            var here = _session.DevicePosition;
+            string line = "Type a name or place · Find to search";
+            if (here.HasValue && !string.IsNullOrWhiteSpace(draft))
+            {
+                var matches = LocalResults(here.Value, draft).Take(2).ToList();
+                line = matches.Count == 0 ? "No nearby match yet · Find to search" :
+                    string.Join("    ", matches.Select(m => Short(m.Place.Name, 16) + " · " + Geodesy.FormatDistance(m.DistanceM)));
+            }
+            string tail = draft ?? string.Empty;
+            if (tail.Length > 35) tail = "…" + tail.Substring(StringInfo.ParseCombiningCharacters(tail).Last(i => i <= tail.Length - 32));
+            _ui.SetBody(tail + "▏\n" + line);
+        }
+
+        private void ShowLetters() => ShowLetters(_query);
+
+        private void ShowLetters(string text)
+        {
+            EndTyping();
             _keyboard.Close();
+            _request++;
+            _memoryLoading = false;
             _onResults = false;
-            string draft = _query ?? string.Empty;
+            string draft = text ?? string.Empty;
             var screen = new CompassUi.Screen
             {
                 Title = _ui.Headset && !_memory.IsConfigured ? "Search places" : "Search places and memories",
-                ListColumns = _ui.Headset ? 9 : 6, Primary = "Find",
+                ListColumns = 10, Primary = "Find",
             };
-            void Draw() => _ui.SetBody(draft.Length == 0 ? "Choose letters, then Find." : draft + "▏");
+            void Draw() => Preview(draft);
             void Add(string value)
             {
-                if (draft.Length >= 64) return;
+                if (draft.Length + value.Length > 64) return;
                 draft += value;
                 Draw();
             }
-            foreach (char key in "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")
-                screen.List.Add((key.ToString(), () => Add(char.ToLowerInvariant(key).ToString())));
-            screen.Actions.Add(("Space", () => Add(" ")));
-            screen.Actions.Add(("Delete", () =>
+            void Delete()
             {
                 if (draft.Length == 0) return;
                 int[] starts = StringInfo.ParseCombiningCharacters(draft);
                 draft = draft.Substring(0, starts[starts.Length - 1]);
                 Draw();
-            }));
+            }
+            foreach (char key in "1234567890QWERTYUIOPASDFGHJKL'ZXCVBNM-.,")
+                screen.List.Add((key.ToString(), () => Add(char.ToLowerInvariant(key).ToString())));
+            screen.Actions.Add(("Space", () => Add(" ")));
+            screen.Actions.Add(("Delete", Delete));
             screen.Actions.Add(("Clear", () => { draft = string.Empty; Draw(); }));
-            if (_ui.Headset && SystemKeyboard.IsSupported) screen.Actions.Add(("Type", () => Begin(draft)));
+            if (SystemKeyboard.IsSupported) screen.Actions.Add(("Type", () => Begin(draft)));
             screen.Actions.Add(("Cancel", () =>
             {
+                EndTyping();
                 if (_ui.Headset && string.IsNullOrEmpty(_query)) _home();
                 else ShowResults();
             }));
             screen.Actions.Add(("Find", () => Run(draft)));
             _ui.Show(screen);
+            _typingVersion = _ui.ScreenVersion;
+            _redraw = Draw;
+            _delete = Delete;
+            _submit = () => Run(draft);
+            _typed = c =>
+            {
+                if (_ui.ScreenVersion == _typingVersion && !_ui.Minimised && !_keyboard.IsOpen &&
+                    Application.isFocused && !char.IsControl(c)) Add(c.ToString());
+            };
             Draw();
         }
 

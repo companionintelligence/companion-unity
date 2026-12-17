@@ -8,7 +8,7 @@ Before the first frame, the screenshot harness disables the phone tracking fallb
 
 ## Prepare local textures
 
-Use two trusted 4096 × 2048 equirectangular EXRs. Keep source files, textures and output outside the repository. With Node 24 and a Companion-Compass checkout that provides `tests-e2e/ar-sim/panorama.ts` and its installed dependencies, run these commands from this repo's root.
+Use trusted 4096 × 2048 equirectangular EXRs. The optional third photo supplies the night sky for the four `Moving_` tests. Keep source files, textures and output outside the repository. With Node 24 and a Companion-Compass checkout that provides `tests-e2e/ar-sim/panorama.ts` and its installed dependencies, run these commands from this repo's root.
 
 ```bash
 export COMPASS_HDR_DIR="$(mktemp -d)"
@@ -16,10 +16,11 @@ export COMPASS_SCREENSHOT_DIR="$(mktemp -d)"
 export COMPASS_FFMPEG="$(command -v ffmpeg)"
 node --experimental-transform-types tools/compass-hdri.mjs ../Companion-Compass \
    "$HOME/Downloads/360HDRI/symmetrical_garden_02_4k.exr" \
-   "$HOME/Downloads/360HDRI/buikslotermeerplein_4k.exr"
+   "$HOME/Downloads/360HDRI/buikslotermeerplein_4k.exr" \
+   "$HOME/Downloads/360HDRI/rogland_moonlit_night_4k.exr"
 ```
 
-The two local RGB textures are 8 bits per channel with the southernmost row first. The web simulator's tone mapper sets the garden exposure to −0.1 stops and the square to zero. You can supply your own pair of photos or write those RGB files directly. Only the opaque scenes run without textures.
+The local RGB textures are 8 bits per channel with the southernmost row first. The web simulator's tone mapper sets the garden exposure to −0.1 stops, the square to zero and the optional `night.rgb` to −2.3 stops. You can supply your own photos or write those RGB files directly. Only the opaque scenes run without textures.
 
 ## Render
 
@@ -32,7 +33,7 @@ Close the Editor on this checkout before opening it in batch mode. Keep graphics
   -logFile "$COMPASS_SCREENSHOT_DIR/editor.log"
 ```
 
-Choose a new output folder per run. For a subset, use a narrower test filter like `Hdri_Stills_Quest`, `Hdri_Video_Android` or `Hdri_Opaque_`. A complete run requests 22 tests, each covering one walkthrough in one output mode. Check the XML result before using any captures.
+Choose a new output folder per run. For the four moving layer videos, change the filter to `CompassScreenshotTests.Moving_` and use a separate empty `COMPASS_SCREENSHOT_DIR` to avoid overwriting the headset walkthroughs. For a subset, use a narrower test filter like `Hdri_Stills_Quest`, `Hdri_Video_Android` or `Hdri_Opaque_`. A complete run requests 22 tests, each covering one walkthrough in one output mode. Check the XML result before using any captures.
 
 | Test suffix | Profile | PNG resolution |
 | --- | --- | --- |

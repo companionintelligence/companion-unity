@@ -19,10 +19,11 @@ namespace Companion.Apps.Compass
         public readonly double RangeM, AltitudeM;
         public bool Trackable => Kind >= LayerKind.Satellites && Kind <= LayerKind.Aircraft && Id != null;
         public readonly double Azimuth, Elevation;
+        internal static string Key(LayerKind kind, string id) => id == null ? null : kind + ":" + id;
         public LayerTarget(LayerKind kind, string name, double azimuth, double elevation,
             string id = null, double rangeM = 0, double altitudeM = 0)
         {
-            Id = id == null ? null : kind + ":" + id;
+            Id = Key(kind, id);
             RangeM = rangeM;
             AltitudeM = altitudeM;
             Kind = kind;

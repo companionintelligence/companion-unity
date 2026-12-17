@@ -59,7 +59,7 @@ namespace Companion.Apps.Compass
             guide._renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             guide._arrow = arrow.transform;
 
-            guide._canvas = WorldUi.CreateCanvas("Guide label", new Vector2(260, 40), viewer, go.transform, WorldUi.PixelsPerMm(AheadM));
+            guide._canvas = WorldUi.CreateCanvas("Guide label", new Vector2(345, 62), viewer, go.transform, WorldUi.PixelsPerMm(AheadM));
             guide._label = WorldUi.AddText(guide._canvas.transform, "Text", string.Empty, 18, theme.Title, TextAnchor.MiddleCenter, FontStyle.Bold);
             WorldUi.Stretch(guide._label.rectTransform, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
             guide._canvas.GetComponent<GraphicRaycaster>().enabled = false;
@@ -75,6 +75,13 @@ namespace Companion.Apps.Compass
         }
 
         public void Clear() => Target = null;
+
+        internal static float Cue(float turn)
+        {
+            if (Mathf.Abs(turn) < 6f) return 0;
+            if (Mathf.Abs(turn) > 165f) return 180;
+            return Mathf.Sign(turn) * (Mathf.Abs(turn) < 60f ? 45f : Mathf.Abs(turn) < 120f ? 90f : 135f);
+        }
 
         private void LateUpdate()
         {
@@ -97,8 +104,9 @@ namespace Companion.Apps.Compass
             Vector3 toPlace = PlaceInWorld(Target) - eye;
             toPlace.y = 0f;
             if (toPlace.sqrMagnitude < 1e-6f) toPlace = forward;
-            _arrow.rotation = Quaternion.LookRotation(toPlace.normalized, Vector3.up);
             TurnDeg = Vector3.SignedAngle(forward, toPlace, Vector3.up);
+            // Only the turn cue follows the viewer. Do not counter-rotate for each degree of head motion.
+            _arrow.rotation = Quaternion.AngleAxis(Cue(TurnDeg), Vector3.up) * Quaternion.LookRotation(forward, Vector3.up);
 
             // The label stands above the arrow, facing the viewer.
             Transform card = _canvas.transform;
@@ -106,12 +114,14 @@ namespace Companion.Apps.Compass
             card.rotation = Quaternion.LookRotation(card.position - eye, Vector3.up);
             if (Time.unscaledTime >= _nextText)
             {
-                _nextText = Time.unscaledTime + 0.5f;
+                _nextText = Time.unscaledTime + 0.15f;
                 GeoPoint? here = _session.DevicePosition;
                 string distance = here.HasValue
                     ? " · " + Geodesy.FormatDistance(Geodesy.HaversineDistanceM(here.Value.LatitudeDeg, here.Value.LongitudeDeg, Target.LatitudeDeg, Target.LongitudeDeg))
                     : string.Empty;
-                _label.text = SearchPages.Short(Target.Name, 28) + distance;
+                string turn = Mathf.Abs(TurnDeg) < 6 ? "Straight ahead" : Mathf.Abs(TurnDeg) > 165 ? "Turn around" :
+                    $"{Mathf.Abs(TurnDeg):0}° {(TurnDeg > 0 ? "right" : "left")}";
+                _label.text = SearchPages.Short(Target.Name, 20) + distance + "\n" + turn;
             }
         }
 

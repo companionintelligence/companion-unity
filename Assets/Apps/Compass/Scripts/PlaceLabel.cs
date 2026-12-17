@@ -41,9 +41,11 @@ namespace Companion.Apps.Compass
         public const float NearM = 50f;
         public const float FarM = 2000f;
 
-        /// <summary>The label's size at 1 m, in millimetres: about 13 degrees wide at its largest.</summary>
-        private static readonly Vector2 SizeMm = new Vector2(230, 64);
+        /// <summary>The label's size at 1 m, in millimetres: about 9 degrees wide at its largest.</summary>
+        private static readonly Vector2 SizeMm = new Vector2(156, 54);
+        // Keep the original 64 mm vertical slot for a ray hit even as the visible card shrinks.
         private const float StackSpacing = 1.15f;
+        private const float SlotHeightMm = 64f;
 
         /// <summary>
         /// The smallest a card gets (at <see cref="SmallestAtM"/> and beyond): 0.6 of its full size, the size horizon
@@ -65,12 +67,12 @@ namespace Companion.Apps.Compass
         /// <summary>The card's border, in its category's colour.</summary>
         private const float FrameMm = 2f;
         /// <summary>The category's tile at the card's left: its icon on its colour.</summary>
-        private const float TileMm = 48f;
+        private const float TileMm = 24f;
         /// <summary>Where the card's words start, right of the tile.</summary>
-        private const float TextLeftMm = 62f;
+        private const float TextLeftMm = 35f;
 
         /// <summary>
-        /// How far apart in bearing two labels can be and still overlap: a card's width (230 mm at 1 m, about 13°).
+        /// How far apart in bearing two labels can be and still overlap: a card's width (156 mm at 1 m, about 9°).
         /// Compass stacks labels closer than this; at 6° the 2026-12-01 simulator test found cards beside each other
         /// covering half of one another.
         /// </summary>
@@ -84,10 +86,10 @@ namespace Companion.Apps.Compass
         public const float CardAboveEyeDeg = 1f;
 
         /// <summary>
-        /// Degrees between stacked cards: a little more than a card's height (64 mm at 1 m). With far labels at eye level
+        /// Degrees between stacked cards: a little more than a card's height (54 mm at 1 m). With far labels at eye level
         /// and the others <see cref="CardAboveEyeDeg"/> higher, no two levels of one stack overlap, whatever their bands.
         /// </summary>
-        public static readonly float StackStepDeg = StackSpacing * Mathf.Atan(SizeMm.y / 1000f) * Mathf.Rad2Deg;
+        public static readonly float StackStepDeg = StackSpacing * Mathf.Atan(SlotHeightMm / 1000f) * Mathf.Rad2Deg;
         /// <summary>A near pin's card is never drawn nearer than this, so it is never larger than about 1 m across.</summary>
         private const float NearestCardM = 2f;
 
@@ -245,9 +247,9 @@ namespace Companion.Apps.Compass
             _tile = PlaceStyle.AddTile(_fill.transform, Place.Category, TileMm);
             RectTransform tile = _tile.rectTransform;
             tile.anchorMin = tile.anchorMax = tile.pivot = new Vector2(0f, 0.5f);
-            tile.anchoredPosition = new Vector2((SizeMm.y - 2f * FrameMm - TileMm) * 0.5f, 0f);
-            _title = WorldUi.AddText(_fill.transform, "Name", Place.Name, 22, _theme.Title, TextAnchor.UpperLeft, FontStyle.Bold);
-            WorldUi.Stretch(_title.rectTransform, new Vector2(0, 0.45f), new Vector2(1, 1), new Vector2(TextLeftMm, 0), new Vector2(-8, -6));
+            tile.anchoredPosition = new Vector2(5f, 10f);
+            _title = WorldUi.AddText(_fill.transform, "Name", SearchPages.Short(Place.Name, 12), 22, _theme.Title, TextAnchor.UpperLeft, FontStyle.Bold);
+            WorldUi.Stretch(_title.rectTransform, new Vector2(0, 0.45f), new Vector2(1, 1), new Vector2(TextLeftMm, 0), new Vector2(-5, -2));
             // A long name gets smaller rather than losing its end.
             _title.resizeTextForBestFit = true;
             _title.resizeTextMaxSize = 22;
@@ -255,7 +257,7 @@ namespace Companion.Apps.Compass
             // The distance first, bold, in the title's colour, then what the place is (a far card: the distance alone, in Detail).
             _distance = WorldUi.AddText(_fill.transform, "Distance", string.Empty, 16, _theme.Title, TextAnchor.MiddleLeft, FontStyle.Bold);
             _distance.horizontalOverflow = HorizontalWrapMode.Overflow;
-            WorldUi.Stretch(_distance.rectTransform, new Vector2(0, 0), new Vector2(0, 0.45f), new Vector2(TextLeftMm, 4), new Vector2(TextLeftMm, 0));
+            WorldUi.Stretch(_distance.rectTransform, new Vector2(0, 0), new Vector2(0, 0.45f), new Vector2(5f, 2), new Vector2(5f, 0));
             _subtitle = WorldUi.AddText(_fill.transform, "Detail", string.Empty, 16, _theme.Body, TextAnchor.MiddleLeft);
             WorldUi.Stretch(_subtitle.rectTransform, new Vector2(0, 0), new Vector2(1, 0.45f), new Vector2(TextLeftMm, 4), new Vector2(-8, 0));
             // A long description gets smaller rather than losing its end, down to 12, where it is cut (the place's page has
@@ -265,6 +267,7 @@ namespace Companion.Apps.Compass
             _subtitle.resizeTextMinSize = 12;
 
             // The whole card is a button: a ray, a tap or a click picks the place.
+            _fill.raycastPadding = new Vector4(-2f, -6f, -2f, -6f);
             var button = _fill.gameObject.AddComponent<Button>();
             button.targetGraphic = _fill;
             button.onClick.AddListener(() => Clicked?.Invoke(this));
@@ -489,16 +492,16 @@ namespace Companion.Apps.Compass
                 _distance.text = string.Empty;
                 _subtitle.text = distance;
                 _subtitle.fontStyle = FontStyle.Bold;
-                _subtitle.rectTransform.offsetMin = new Vector2(TextLeftMm, 4f);
+                _subtitle.rectTransform.offsetMin = new Vector2(5f, 2f);
                 return;
             }
             string what = Place.Description ?? string.Empty;
             if (Place.LowConfidence && !what.Contains("date unknown")) what += " · date unknown";
             _distance.text = distance;
-            _subtitle.text = distance.Length > 0 && what.Length > 0 ? "·  " + what : what;
+            _subtitle.text = what;
             _subtitle.fontStyle = FontStyle.Normal;
-            float left = distance.Length > 0 ? TextLeftMm + _distance.preferredWidth + 6f : TextLeftMm;
-            _subtitle.rectTransform.offsetMin = new Vector2(left, 4f);
+            float left = distance.Length > 0 ? 5f + _distance.preferredWidth + 6f : 5f;
+            _subtitle.rectTransform.offsetMin = new Vector2(left, 2f);
         }
 
         /// <summary>A category's colour (<see cref="PlaceStyle.Colour"/>).</summary>

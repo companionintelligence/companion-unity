@@ -21,7 +21,7 @@ namespace Companion.Apps.Compass
         [Header("Places")]
         [Tooltip("The radius asked of OpenStreetMap and CI-Server, metres (Wikipedia's is at most 10 km).")]
         public float placeRadiusM = 5000;
-        public int maxLabels = 30;
+        public int maxLabels = 80;
         public float maxLabelDistanceM = 20000;
         public bool wikipedia = true;
         public bool openStreetMap = true;

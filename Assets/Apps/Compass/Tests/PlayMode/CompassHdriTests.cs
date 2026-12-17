@@ -437,7 +437,15 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             {
                 GeoPoint p =
                     frame.ToGeodetic(Math.Sin(degrees * Math.PI / 180) * distance, Math.Cos(degrees * Math.PI / 180) * distance, 0);
-                return new Place(id, label, PlaceSource.OpenStreetMap, kind, p.LatitudeDeg, p.LongitudeDeg) { Description = caption };
+                var place = new Place(id, label, PlaceSource.OpenStreetMap, kind, p.LatitudeDeg, p.LongitudeDeg) { Description = caption };
+                if (WalkFilm && id == "osm_node_402")
+                {
+                    place.Address = "12 Garden Walk";
+                    place.OpeningHours = "Mo-Su 08:00-18:00";
+                    place.Wheelchair = "yes";
+                    place.Fee = "no";
+                }
+                return place;
             }
             _app.Feed.Put("Garden walk", new List<Place> {
                 At("osm_node_402", "Rose Garden", PlaceCategories.Parks, 8, 42, "Terraced gardens"),
@@ -460,6 +468,74 @@ namespace Companion.Apps.Compass.Tests.PlayMode
         }
 
         // Follow actual buttons and wait for the application to resolve the fake Portal and Memory.
+
+        private bool WalkFilm => _app.Ui.Headset && Environment.GetEnvironmentVariable("COMPASS_WALK") == "1";
+
+        // A synthetic 147 m walk. Only the network reply and the tracking inputs are simulated.
+        private IEnumerator WalkStory()
+        {
+            const string fixture = @"{""trip"":{""legs"":[{""shape"":""gxhbgA~_tphFoU??b^ob@?"",""summary"":{""time"":116},""maneuvers"":[{""type"":1,""instruction"":""Walk north on Garden Walk."",""travel_mode"":""pedestrian"",""begin_shape_index"":0,""end_shape_index"":1},{""type"":15,""instruction"":""Turn left on Rose Lane."",""travel_mode"":""pedestrian"",""begin_shape_index"":1,""end_shape_index"":2},{""type"":10,""instruction"":""Turn right on Pavilion Path."",""travel_mode"":""pedestrian"",""begin_shape_index"":2,""end_shape_index"":3},{""type"":4,""instruction"":""Arrive at Garden Pavilion."",""travel_mode"":""pedestrian"",""begin_shape_index"":3,""end_shape_index"":3}]}]}}";
+            int requests = 0;
+            _app.Walks.Fetch = (from, to, token) => System.Threading.Tasks.Task.FromResult(++requests == 1 ? "{}" : fixture);
+            yield return Press(ListButtons().First(b => b.name.StartsWith("Garden Pavilion", StringComparison.Ordinal)));
+            Assert.AreEqual("osm_node_403", _app.Selected.Id);
+            yield return Shot("05-pavilion", 2.6f, true, 1, 0);
+            yield return Press("Walk");
+            Assert.AreEqual(0, requests);
+            yield return Shot("06-consent", 4, true, 0, 1);
+            yield return Press("Get route");
+            yield return Shot("07-retry", 3, true, 1, 0);
+            yield return Press("Retry");
+            yield return Shot("08-route", 5, true, 0, -1);
+            yield return Press("Start walk");
+            var route = _app.Arrow.Route;
+            Assert.NotNull(route);
+            var head = CompanionRig.Instance.Head;
+            var initial = head.rotation;
+            _app.Session.rememberManualPosition = false;
+            IEnumerator Move(double lat, double lon)
+            {
+                _app.Session.SetManualPosition(new GeoPoint(lat, lon), 4);
+                yield return new WaitForSecondsRealtime(.28f);
+            }
+            try
+            {
+                yield return Shot("09-walk", 3, false, -9, 0, 14, 64, true);
+                yield return Move(37.80316, -122.4484);
+                Assert.AreEqual(0, route.Step);
+                yield return Shot("10-approach", 2, false, 0, 1, 14, 64, true);
+                yield return Move(37.80326, -122.4484);
+                Assert.AreEqual(1, route.Step);
+                yield return Shot("11-left", 4, false, 0, -90, 14, 64, true);
+                yield return Move(37.80326, -122.44873);
+                yield return Shot("12-west", 2.4f, false, -90, -88, 14, 64, true);
+                yield return Move(37.80326, -122.448898);
+                Assert.AreEqual(2, route.Step);
+                yield return Shot("13-right", 4, false, -90, 0, 14, 64, true);
+                yield return Move(37.80326, -122.44926);
+                Assert.AreEqual(WalkingRoute.Status.OffPath, route.State);
+                yield return Shot("14-off", 2.6f, false, 0, 2, 14, 64, true);
+                head.rotation = initial;
+                yield return Press(_app.Ui.Chip.Button);
+                yield return Shot("15-resume", 3, true, 0, 1);
+                yield return Press("Resume");
+                yield return Move(37.80348, -122.448898);
+                Assert.AreEqual(WalkingRoute.Status.Walking, route.State);
+                yield return Shot("16-return", 2.6f, false, -4, 3, 14, 64, true);
+                yield return Move(37.803828, -122.448898);
+                Assert.AreEqual(WalkingRoute.Status.Arrived, route.State);
+                yield return Shot("17-arrival", 3, false, 3, 0, 14, 64, true);
+                head.rotation = initial;
+                yield return Press(_app.Ui.Chip.Button);
+                yield return Shot("18-finish", 2.5f, true, 0, 0);
+                yield return Press("Finish");
+                Assert.IsNull(_app.Selected);
+                Assert.IsNull(_app.Arrow.Route);
+                Assert.AreEqual(2, requests);
+                yield return Shot("19-explore", 3, false, -2, 12, 6, 64);
+            }
+            finally { head.rotation = initial; }
+        }
 
         private IEnumerator Story()
         {
@@ -513,7 +589,12 @@ namespace Companion.Apps.Compass.Tests.PlayMode
                 Assert.AreEqual("osm_node_402", _app.Selected.Id);
                 yield return Shot("01c-card", 2.8f, true, 0, 1);
                 yield return Press("Details");
-                yield return Shot("01d-details", 2.8f, true, 0, -1);
+                yield return Shot("01d-details", WalkFilm ? 4f : 2.8f, true, 0, -1);
+                if (WalkFilm)
+                {
+                    yield return Press("More");
+                    yield return Shot("01d-location", 2.7f, true, -1, 0);
+                }
                 yield return Press("Back");
                 yield return Press("Nearby");
                 yield return Shot("01e-nearby", 2.4f, true, 0, 1);
@@ -544,6 +625,11 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             yield return Until(() => ListButtons().Any(b => b.name.StartsWith("Rose Garden", StringComparison.Ordinal)), 8,
                                "Garden results");
             yield return Shot("04-results", 3.1f, true, 0, 2);
+            if (WalkFilm)
+            {
+                yield return WalkStory();
+                yield break;
+            }
             yield return Press(ListButtons().First(b => b.name.StartsWith("Rose Garden", StringComparison.Ordinal)));
             Assert.AreEqual("osm_node_402", _app.Selected.Id);
             yield return Shot("05-place", 2.6f, true, 2, -1);

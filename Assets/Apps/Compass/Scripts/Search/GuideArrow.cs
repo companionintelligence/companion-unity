@@ -28,6 +28,8 @@ namespace Companion.Apps.Compass
         private Canvas _canvas;
         private Text _label;
         private float _nextText;
+        internal WalkingRoute Route { get; set; }
+        private bool _wide;
 
         /// <summary>The place it points to, or null.</summary>
         public Place Target { get; private set; }
@@ -79,11 +81,12 @@ namespace Companion.Apps.Compass
 
         public void Point(Place place)
         {
+            if (place == null || place.Id != Target?.Id) Route = null;
             Target = place;
             _nextText = 0f;
         }
 
-        public void Clear() => Target = null;
+        public void Clear() => Point(null);
 
         internal static float Cue(float turn)
         {
@@ -95,7 +98,16 @@ namespace Companion.Apps.Compass
         private void LateUpdate()
         {
             bool show = !HiddenByPanel && Target != null && _viewer != null && _session != null && _session.Estimate.IsPlaced;
-            if (_arrow.gameObject.activeSelf != show) _arrow.gameObject.SetActive(show);
+            if (_wide != (Route != null))
+            {
+                _wide = Route != null;
+                ((RectTransform)_canvas.transform).sizeDelta = _wide ? new Vector2(414, 94) : new Vector2(334, 80);
+                _nextText = 0;
+            }
+            if (show && Route != null && Time.unscaledTime >= _nextText && _session.DevicePosition is GeoPoint position)
+                Route.Locate(position, _session.Estimate.PositionSigmaM);
+            bool directional = show && (Route == null || Route.State == WalkingRoute.Status.Walking);
+            if (_arrow.gameObject.activeSelf != directional) _arrow.gameObject.SetActive(directional);
             if (_canvas.gameObject.activeSelf != show) _canvas.gameObject.SetActive(show);
             if (!show)
             {
@@ -114,6 +126,8 @@ namespace Companion.Apps.Compass
             toPlace.y = 0f;
             if (toPlace.sqrMagnitude < 1e-6f) toPlace = forward;
             TurnDeg = Vector3.SignedAngle(forward, toPlace, Vector3.up);
+            if (Route != null && _session.ViewerBearingDeg is double yaw)
+                TurnDeg = Mathf.DeltaAngle((float)yaw, (float)Route.Bearing);
             // Only the turn cue follows the viewer. Do not counter-rotate for each degree of head motion.
             _arrow.rotation = Quaternion.AngleAxis(Cue(TurnDeg), Vector3.up) * Quaternion.LookRotation(forward, Vector3.up);
 
@@ -124,6 +138,17 @@ namespace Companion.Apps.Compass
             if (Time.unscaledTime >= _nextText)
             {
                 _nextText = Time.unscaledTime + 0.15f;
+                if (Route != null)
+                {
+                    bool arrived = Route.State == WalkingRoute.Status.Arrived;
+                    string status = arrived ? SearchPages.Short(Target.Name, 22) + " · Menu to finish" :
+                        directional ? Route.Summary + " left" : "Menu for steps";
+                    string text = Route.Cue;
+                    if (directional && Mathf.Abs(TurnDeg) > 40)
+                        text = Mathf.Abs(TurnDeg) > 150 ? "Turn around" : TurnDeg > 0 ? "Turn right now" : "Turn left now";
+                    _label.text = SearchPages.Short(text, 58) + "\n" + status;
+                    return;
+                }
                 GeoPoint? here = _session.DevicePosition;
                 string distance = here.HasValue
                     ? " · " + Geodesy.FormatDistance(Geodesy.HaversineDistanceM(here.Value.LatitudeDeg, here.Value.LongitudeDeg, Target.LatitudeDeg, Target.LongitudeDeg))

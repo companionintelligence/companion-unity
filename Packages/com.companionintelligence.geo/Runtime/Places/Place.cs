@@ -62,6 +62,11 @@ namespace Companion.Geo.Places
 
         /// <summary>A short line under the name: a place's kind, a memory's type and date.</summary>
         public string Description { get; set; }
+        public string Address { get; set; }
+        public string OpeningHours { get; set; }
+        public string Wheelchair { get; set; }
+        public string Fee { get; set; }
+        public string Operator { get; set; }
 
         /// <summary>A memory's kind of event ("photo", "visited", …), as Memory's How filter names it; null for other places.</summary>
         public string Kind { get; set; }

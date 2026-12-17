@@ -8,6 +8,24 @@ At 13:13:47.521 Pacific time the diagnostic selected a second bus. The headset t
 
 [`OnApplicationPause`](../../Assets/Apps/Compass/Scripts/CompassApp.cs) calls [`LayerController.Suspend`](../../Assets/Apps/Compass/Scripts/Layers/LayerController.cs). It used to discard the selection along with the labels and coordinates. Now it removes reports, labels and requests, and retains only the vehicle type, ID and timestamps in memory until the original report expires. The first response from the original feed must include a matching ID with an observation at least as recent. A position and range check still applies. Compass cannot recover this selection after process termination.
 
+## Walking directions in the simulator
+
+The draft adds walking directions to public OpenStreetMap and Wikipedia cards. The direct compass guide still works without a route. Private Memory pins and moving targets do not offer a walking request. Places can show an address, listed hours, wheelchair access, fee and operator when the map supplies those tags. Hours are source text, with no claim that a place is open now.
+
+| Journey | What to check |
+|---|---|
+| Explore and compare | Drag from Picnic Lawn to Rose Garden. Read the address, hours and access information. Compare Nearby and return to search. |
+| Find a route | Choose Garden Pavilion, then Walk. Back out without sending anything. Get route sends only start and destination coordinates with pedestrian routing options. A failed route offers an explicit retry. |
+| Review | Check the route distance, approximate walking time and ordered steps. Start walk replaces the current guide. Bearings and distances to pins are direct measurements. |
+| Follow | Walk north, turn left, then right. The arrow points along the path while the selected place stays fixed. A poor fix pauses guidance. An off-route fix offers a return to the path or a fresh request. No automatic rerouting. |
+| Finish | Return to the path, approach the mapped endpoint and finish. The user can also end a walk early. |
+
+The demo uses simulated location fixes and a synthetic garden path. Its panorama rotates with the camera and stays at a single viewpoint. This is a UI check. Physical positioning, route accuracy on real streets, permission prompts and safe use on each device still require separate review. Each request goes to the [Valhalla public demo](https://github.com/valhalla/valhalla#demo-server) on openstreetmap.de. Resolve production service capacity, attribution and store privacy disclosures before release. No offline routing is bundled.
+
+Use Menu during a walk to review the steps, resume, reroute or finish. A manually entered origin depends on local tracking and alignment. It does not establish outdoor GPS accuracy.
+
+Follow [the local capture guide](../../tools/compass-hdri.md) with `COMPASS_WALK=1` and the filters `CompassScreenshotTests.Hdri_Video_Quest;CompassScreenshotTests.Hdri_Video_Aura;CompassScreenshotTests.Hdri_Stills_Quest;CompassScreenshotTests.Hdri_Stills_Aura`. [The scripted walk](../../Assets/Apps/Compass/Tests/PlayMode/CompassHdriTests.cs) runs the headset buttons, keyboard, drag events and tracked head turns, injects the response at the HTTP boundary and verifies completion. [EditMode cases](../../Assets/Apps/Compass/Tests/Editor/CompassWalkingTests.cs) exercise the route reader, location updates and the Memory exclusion.
+
 ## Explore and navigate · simulator review
 
 Development builds only. The redesign removes the bearing strip. The selection target is the pin in the scene. Review the simulated paths before a new installation or submission. Build 11 on the two headsets and mobile build 7 still have the earlier controls.

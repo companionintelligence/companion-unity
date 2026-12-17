@@ -153,6 +153,12 @@ namespace Companion.Geo.Places
             string idText = id.ToString(CultureInfo.InvariantCulture);
             var place = new Place("osm_" + type + "_" + idText, name, PlaceSource.OpenStreetMap, category, lat, lon)
             {
+                Address = ((tags["addr:housenumber"].AsString() ?? "") + " " + tags["addr:street"].AsString() +
+                           " " + tags["addr:city"].AsString()).Trim(),
+                OpeningHours = tags["opening_hours"].AsString(),
+                Wheelchair = tags["wheelchair"].AsString(),
+                Fee = tags["fee"].AsString(),
+                Operator = tags["operator"].AsString(),
                 Description = tags["description"].AsString() ?? tags["wikipedia"].AsString() ?? DescriptionFor(category),
                 Url = "https://www.openstreetmap.org/" + type + "/" + idText,
             };

@@ -104,6 +104,7 @@ namespace Companion.Apps.Compass
         internal LayerController Layers => _layers;
         private SearchPages _search;
         private GuideArrow _arrow;
+        internal WalkingPages Walks { get; private set; }
         private GroundModel _ground;
         private EnvironmentDepthSource _depthSource;
         private readonly DepthSwitch _depth = new DepthSwitch();
@@ -205,6 +206,16 @@ namespace Companion.Apps.Compass
             _filtersPages = new FiltersPages(_ui, _filters, _memory, ShowHome) { OpenLayers = _layers.Show };
             _search = new SearchPages(_ui, _memory, _session, _feed, _filters, _media, _viewer, _keyboard, ShowHome, Select,
                 ClearSelection, IsSteamFrame ? null : (Action<Place>)StartAimAtPlace, _labels.Values);
+            if (_isHeadset)
+            {
+                Walks = new WalkingPages(_ui, _session, _arrow, () =>
+                {
+                    ClearSelection();
+                    ShowHome();
+                    _ui.Minimised = true;
+                });
+                _search.Walks = Walks;
+            }
             // The Companion Account: a CI Portal sign-in (Settings > Companion Account) whose token reads the Memory the person
             // picked, found through the Portal. A kept sign-in carries on, and its Memory is looked up, once the address is known.
             _portal = new CompassPortal(PortalTransportForTests ?? new UnityHttpTransport(), PortalSettingsForTests, SystemInfo.deviceModel,
@@ -288,10 +299,15 @@ namespace Companion.Apps.Compass
                 e.PositionSigmaM, KindName(e.PositionKind), e.YawSigmaDeg, YawName(e.YawSource)));
         }
 
-        private void OnApplicationPause(bool paused) => _layers?.Suspend(paused);
+        private void OnApplicationPause(bool paused)
+        {
+            if (paused) Walks?.Cancel();
+            _layers?.Suspend(paused);
+        }
 
         private void OnDestroy()
         {
+            Walks?.Cancel();
             _search?.EndTyping();
             _layers?.Dispose();
             if (_portal != null) _portal.Changed -= OnPortalChanged;
@@ -699,6 +715,7 @@ namespace Companion.Apps.Compass
             // Explore is reachable from a collapsed Filters, Search or transport panel too.
             if (_mode == Mode.AimSun || (!_ui.Minimised && _mode != Mode.Home && _mode != Mode.Search)) return;
             var previous = _selected;
+            var previousRoute = _arrow.Route;
             bool exploring = _isHeadset && _ui.Minimised;
             _keyboard.Close();
             _search.EndTyping();
@@ -711,7 +728,11 @@ namespace Companion.Apps.Compass
                 // Back from a preview returns to the same view. Clear explicitly ends guidance.
                 if (exploring && _selected != null)
                 {
-                    if (previous != null && _labels.TryGetValue(previous.Id, out var original)) Select(original.Place);
+                    if (previous != null && _labels.TryGetValue(previous.Id, out var original))
+                    {
+                        Select(original.Place);
+                        _arrow.Route = previousRoute;
+                    }
                     else ClearSelection();
                 }
                 ShowHome();
@@ -739,6 +760,7 @@ namespace Companion.Apps.Compass
                         ShowCoordinatePad(fromHome: true);
                     }),
                     HomeStep.North => ("I face north", FaceNorth),
+                    HomeStep.Guide when _arrow.Route != null => ("Walking steps", () => Walks.Open(_selected, ShowHome)),
                     HomeStep.Guide => ("Follow guide", () => _ui.Minimised = true),
                     _ => ("Show places", () => _ui.Minimised = true),
                 };
@@ -1062,6 +1084,7 @@ namespace Companion.Apps.Compass
                     HomeStep.North => IsSteamFrame
                         ? "Now find north. Turn to face north, then confirm below."
                         : "Now find north. Face north and confirm, or use Aim at a place to align with a landmark.",
+                    HomeStep.Guide when _arrow.Route != null => "Walking to " + Short(_selected.Name) + ". " + _arrow.Route.Cue,
                     HomeStep.Guide => "Heading to " + Short(_selected.Name) + ". Follow guide shows the bearing and distance.",
                     _ => _labels.Count == 0
                         ? "No nearby pins yet. Check Filters or open Position for source details."

@@ -36,6 +36,7 @@ namespace Companion.Apps.Compass
             public bool FromMemory;
         }
 
+        internal WalkingPages Walks { get; set; }
         private readonly CompassUi _ui;
         private readonly MemoryConnection _memory;
         private readonly GeoSession _session;
@@ -465,6 +466,8 @@ namespace Companion.Apps.Compass
             }
             if (_ui.Headset)
             {
+                if (Walks != null && WalkingPages.Public(place))
+                    screen.Actions.Add(("Walk", () => Walks.Open(place, () => ShowCard(place, back))));
                 screen.Actions.Add(("Nearby", () => ShowNearby(place, back)));
                 screen.Actions.Add(("Details", () => ShowDetails(place, back)));
             }
@@ -481,10 +484,19 @@ namespace Companion.Apps.Compass
             if (picture) LoadCardPictureAsync(place, _ui.ScreenVersion).Forget();
         }
 
-        private void ShowDetails(Place place, Action back)
+        private void ShowDetails(Place place, Action back, int offset = 0)
         {
             var details = new List<string> { SourceName(place) };
-            if (!string.IsNullOrWhiteSpace(place.Description)) details.Add(place.Description);
+            if (!string.IsNullOrWhiteSpace(place.Description)) details.Add(Short(place.Description, 54));
+            void Detail(string key, string value)
+            {
+                if (!string.IsNullOrWhiteSpace(value)) details.Add(key + "  " + Short(value.Replace('<', '‹').Replace('>', '›'), 44));
+            }
+            Detail("Address", place.Address);
+            Detail("Hours", place.OpeningHours);
+            Detail("Wheelchair", place.Wheelchair);
+            Detail("Entry fee", place.Fee);
+            Detail("Operator", place.Operator);
             var here = _session.DevicePosition;
             if (here.HasValue)
             {
@@ -501,7 +513,11 @@ namespace Companion.Apps.Compass
             if (place.LowConfidence) details.Add("Original date unknown");
             else if (place.WhenUtc.HasValue) details.Add(place.WhenUtc.Value.ToLocalTime().ToString("d MMM yyyy HH:mm"));
             details.Add(string.Format(CultureInfo.InvariantCulture, "{0:F5}°,  {1:F5}°", place.LatitudeDeg, place.LongitudeDeg));
-            var screen = new CompassUi.Screen { Title = Short(place.Name, 34), Body = string.Join("\n", details) };
+            var screen = new CompassUi.Screen { Title = Short(place.Name, 34), Body = string.Join("\n", details.Skip(offset).Take(6)) };
+            if (offset > 0) screen.Actions.Add(("Previous", () => ShowDetails(place, back, offset - 6)));
+            if (details.Count > offset + 6) screen.Actions.Add(("More", () => ShowDetails(place, back, offset + 6)));
+            if (Walks != null && WalkingPages.Public(place))
+                screen.Actions.Add(("Walk", () => Walks.Open(place, () => ShowDetails(place, back, offset))));
             screen.Actions.Add(("Back", () => ShowCard(place, back)));
             _ui.Show(screen);
         }

@@ -112,7 +112,6 @@ namespace Companion.Apps.Compass
         // The place picked from a pin, search or an event's card: its pin is highlighted and
         // the guide arrow points to it until it is cleared.
         private Place _selected;
-        private HorizonStrip _horizon;
         private string _memoryUrlSource;
         private string _memoryKeySource;
         // The address and key typed in, given at launch or built in: Compass uses them while no Portal sign-in gives a Memory.
@@ -203,10 +202,9 @@ namespace Companion.Apps.Compass
             _offscreen = OffscreenArrow.Create(_ui.Panel, _rig.Camera, _session, _theme, () => _selected);
             _arrow.transform.SetParent(transform, false);
             _layers = new LayerController(_ui, _keyboard, OpenFilters, _rig.Camera, _session);
-            if (_isHeadset) _horizon = HorizonStrip.Create(_rig.Camera, OnLabelClicked, _layers.Follow);
             _filtersPages = new FiltersPages(_ui, _filters, _memory, ShowHome) { OpenLayers = _layers.Show };
             _search = new SearchPages(_ui, _memory, _session, _feed, _filters, _media, _viewer, _keyboard, ShowHome, Select,
-                ClearSelection, IsSteamFrame ? null : (Action<Place>)StartAimAtPlace);
+                ClearSelection, IsSteamFrame ? null : (Action<Place>)StartAimAtPlace, _labels.Values);
             // The Companion Account: a CI Portal sign-in (Settings > Companion Account) whose token reads the Memory the person
             // picked, found through the Portal. A kept sign-in carries on, and its Memory is looked up, once the address is known.
             _portal = new CompassPortal(PortalTransportForTests ?? new UnityHttpTransport(), PortalSettingsForTests, SystemInfo.deviceModel,
@@ -295,7 +293,6 @@ namespace Companion.Apps.Compass
         private void OnDestroy()
         {
             _search?.EndTyping();
-            if (_horizon) Destroy(_horizon.transform.parent.gameObject);
             _layers?.Dispose();
             if (_portal != null) _portal.Changed -= OnPortalChanged;
             _viewer?.Clear();
@@ -464,9 +461,6 @@ namespace Companion.Apps.Compass
             _keyboard.Update();
             _search.TickTyping();
             _layers?.Update(_session.DevicePosition, _labels.Values);
-            if (_horizon) _horizon.Refresh(_ui.Minimised && _session.Estimate.IsPlaced &&
-                _mode != Mode.AimPlace && _mode != Mode.AimSun && _mode != Mode.PickPlace,
-                _rig.Camera.transform, _labels.Values, _layers, _session.ViewerBearingDeg);
             if (_isHeadset && _mode == Mode.Home && !_ui.Minimised) _ui.SetBearing(_session.ViewerBearingDeg);
             _portal?.Tick();
             if (_mode == Mode.Home && _isHeadset && _shownStep != Step) ShowHome();
@@ -704,13 +698,25 @@ namespace Companion.Apps.Compass
             }
             // Explore is reachable from a collapsed Filters, Search or transport panel too.
             if (_mode == Mode.AimSun || (!_ui.Minimised && _mode != Mode.Home && _mode != Mode.Search)) return;
+            var previous = _selected;
+            bool exploring = _isHeadset && _ui.Minimised;
             _keyboard.Close();
             _search.EndTyping();
             _ui.Minimised = false;
             _message = null;
             _mode = Mode.Search;
             Select(label.Place);
-            _search.ShowCard(label.Place, ShowHome);
+            _search.ShowCard(label.Place, () =>
+            {
+                // Back from a preview returns to the same view. Clear explicitly ends guidance.
+                if (exploring && _selected != null)
+                {
+                    if (previous != null && _labels.TryGetValue(previous.Id, out var original)) Select(original.Place);
+                    else ClearSelection();
+                }
+                ShowHome();
+                if (exploring && _session.Estimate.IsPlaced) _ui.Minimised = true;
+            });
         }
 
         // ---- Screens ---------------------------------------------------------------------------------------------
@@ -1146,7 +1152,7 @@ namespace Companion.Apps.Compass
             var screen = new CompassUi.Screen
             {
                 Title = "Aim at " + Short(place.Name),
-                Body = _isHeadset ? "Centre the crosshair on the real landmark, then press Set."
+                Body = _isHeadset ? "Centre the crosshair on the real landmark. Press Set to recalibrate north."
                     : "Turn until " + place.Name + " itself, not its label, is inside the ring, then press Set.",
                 Primary = _isHeadset ? "Set" : null,
             };

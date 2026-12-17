@@ -13,6 +13,7 @@ using Companion.Geo.Unity;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.TestTools;
+using UnityEngine.EventSystems;
 using UnityEngine.InputSystem.XR;
 using Process = System.Diagnostics.Process;
 using Object = UnityEngine.Object;
@@ -334,7 +335,7 @@ namespace Companion.Apps.Compass.Tests.PlayMode
         // The motion path uses the same camera, projected labels and controls as still capture.
 
         private IEnumerator Shot(string id, float seconds, bool panel = true, float start = -3, float end = 2, float pitch = 0,
-                                 float fov = 42f)
+                                 float fov = 42f, bool turnHead = false)
         {
             yield return new WaitForSecondsRealtime(0.20f);
             bool Ready() => Mathf.Abs(CompanionRig.Instance.Head.position.y - _app.Ui.Panel.transform.position.y -
@@ -347,6 +348,12 @@ namespace Companion.Apps.Compass.Tests.PlayMode
                     yield return Until(Ready, 5, "Panel height");
                 float t = _movie ? (float)j / (frames - 1) : 0.5f;
                 float pan = Mathf.Lerp(start, end, Mathf.SmoothStep(0, 1, t));
+                if (turnHead)
+                {
+                    // Drive the tracked viewer as well as the render camera so the real turn cue follows the pan.
+                    CompanionRig.Instance.Head.rotation = _front * Quaternion.Euler(pitch, pan, 0);
+                    yield return null;
+                }
                 View(pan, pitch + Mathf.Sin(t * 2f * Mathf.PI) * .55f, fov, panel);
                 if (_movie)
                 {
@@ -479,7 +486,36 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             }
             else yield return Press(_app.Ui.MinimiseButton);
             yield return Shot("01-explore", 5, false, -29, 25, 7, 66);
-            if (_app.Ui.Headset) yield return Press("Search");
+            if (_app.Ui.Headset)
+            {
+                var pins = Object.FindObjectsByType<PlaceLabel>(FindObjectsSortMode.None);
+                PinDrag Pin(string id) => pins.First(pin => pin.Place.Id == id).Card.GetComponentInChildren<PinDrag>();
+                var lawn = Pin("osm_node_401");
+                var garden = Pin("osm_node_402");
+                var pointer = new PointerEventData(EventSystem.current) { pointerId = 10 };
+                pointer.pointerCurrentRaycast = new RaycastResult { gameObject = lawn.gameObject };
+                ExecuteEvents.Execute(lawn.gameObject, pointer, ExecuteEvents.beginDragHandler);
+                yield return Shot("01a-hold", 1.4f, false, -12, -7, 6, 53);
+                pointer.pointerCurrentRaycast = new RaycastResult { gameObject = garden.gameObject };
+                ExecuteEvents.Execute(lawn.gameObject, pointer, ExecuteEvents.dragHandler);
+                Assert.IsNull(_app.Selected);
+                yield return Shot("01b-preview", 1.8f, false, -7, 9, 6, 53);
+                ExecuteEvents.Execute(lawn.gameObject, pointer, ExecuteEvents.endDragHandler);
+                Assert.AreEqual("osm_node_402", _app.Selected.Id);
+                yield return Shot("01c-card", 2.8f, true, 0, 1);
+                yield return Press("Details");
+                yield return Shot("01d-details", 2.8f, true, 0, -1);
+                yield return Press("Back");
+                yield return Press("Nearby");
+                yield return Shot("01e-nearby", 2.4f, true, 0, 1);
+                yield return Press(ListButtons().First(b => b.name.StartsWith("Picnic Lawn", StringComparison.Ordinal)));
+                Assert.AreEqual("osm_node_401", _app.Selected.Id);
+                yield return Shot("01f-compare", 2.5f, true, 0, 0);
+                yield return Press("Back");
+                Assert.IsTrue(_app.Ui.Minimised);
+                Assert.IsNull(_app.Selected);
+                yield return Press("Search");
+            }
             else
             {
                 yield return Press(_app.Ui.Chip.Button);
@@ -505,10 +541,31 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             if (_app.Ui.Headset) yield return Press("Follow guide");
             else yield return Press(_app.Ui.MinimiseButton);
             yield return Until(() => _app.Arrow.IsShown, 5, "Guide arrow");
-            yield return Shot("06-guide", 4.2f, false, 24, -10, 14, 64);
+            if (_app.Ui.Headset && _movie)
+            {
+                var head = CompanionRig.Instance.Head;
+                var initial = head.rotation;
+                try
+                {
+                    yield return Shot("06-guide", 3.6f, false, -12, 28, 14, 64, true);
+                    Assert.Less(_app.Arrow.TurnDeg, -12f, "Rose Garden should now be to the left.");
+                    yield return Shot("06-return", 2.7f, false, 28, 8, 14, 64, true);
+                    yield return Shot("06-ahead", 1.6f, false, 8, 8, 14, 64, true);
+                    Assert.Less(Mathf.Abs(_app.Arrow.TurnDeg), 6f);
+                    Assert.AreEqual("osm_node_402", _app.Arrow.Target.Id);
+                }
+                finally { head.rotation = initial; }
+            }
+            else yield return Shot("06-guide", 4.2f, false, 24, -10, 14, 64);
             yield return Press(_app.Ui.Chip.Button);
             yield return Press("Clear");
             yield return Press("Back");
+            if (Environment.GetEnvironmentVariable("COMPASS_EXPLORE_ONLY") == "1")
+            {
+                Assert.IsNull(_app.Selected);
+                yield return Shot("06-cleared", 1.6f, true, 0, 0);
+                yield break;
+            }
             yield return Press("Filters");
             yield return Press("Categories");
             yield return Press("Parks");

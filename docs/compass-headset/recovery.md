@@ -8,6 +8,30 @@ At 13:13:47.521 Pacific time the diagnostic selected a second bus. The headset t
 
 [`OnApplicationPause`](../../Assets/Apps/Compass/Scripts/CompassApp.cs) calls [`LayerController.Suspend`](../../Assets/Apps/Compass/Scripts/Layers/LayerController.cs). It used to discard the selection along with the labels and coordinates. Now it removes reports, labels and requests, and retains only the vehicle type, ID and timestamps in memory until the original report expires. The first response from the original feed must include a matching ID with an observation at least as recent. A position and range check still applies. Compass cannot recover this selection after process termination.
 
+## Explore and navigate · simulator review
+
+Development builds only. The redesign removes the bearing strip. The selection target is the pin in the scene. Review the simulated paths before a new installation or submission. Build 11 on the two headsets and mobile build 7 still have the earlier controls.
+
+| Path | Check | Evidence and limits |
+|---|---|---|
+| Explore | Start on one pin, drag across another, release over empty space. Repeat and release on a pin. | The preview changes without opening a card. Only the final hit opens. Unity PlayMode uses scripted pointer events. The phone simulation uses browser input. |
+| Inspect | Open Rose Garden, then Nearby and Picnic Lawn. | Nearby measures direct distance **from the open place**. The card measures distance **from the viewer**. Category, source, coordinates, description and elevation depend on available data. |
+| Navigate | Follow a guide and turn past the target. On mobile reopen the destination, search for a different place, switch, then stop. | The turn cue changes and the world pin stays on its bearing. This is straight-line guidance. No street route or obstacle detection is implied. |
+| Return | Back out of Nearby or Details, then dismiss a preview or clear a destination. | Headset Back returns to exploration. Clear stops guidance. Closing the phone card keeps its guide. |
+| Search | Try a partial name and choose the matching place. | The Unity keyboard and browser list are separate paths. Recheck headset typing and controller precision with a wearer after review. |
+| Calibration | Choose Calibrate from a headset card or Align compass on mobile. | Keep alignment separate from navigation. Verify the confirmation, permission and cancellation flows on hardware in the next round. |
+
+The garden scenes use a panorama and local synthetic landmarks. A browser sensor profile does not test a native shell or its permissions. Unity Editor does not verify optical comfort, peripheral visibility, the controller ray on hardware or live service availability. See `tests-e2e/horizon.spec.ts`, `CompassSearchFilterTests.PinDragCommitsOnlyOnReleaseAndPreservesTheWorldAnchor`, `CalibratingFromACardRequiresAnExplicitNorthConfirmation` and `CompassHdriTests.cs`.
+
+## Installed build 11 · 16 December
+
+| Device | Verified on the signed APK | Still unverified |
+|---|---|---|
+| Quest 3 | Updated 10 in place, SHA-256 matched, OpenXR focused. After an interruption the wearer opened places, used the old bearing scale, chose Aim here and Set, then cleared the destination. | Follow guide while turning and completing a search. |
+| XREAL Puck | Updated 10 in place, SHA-256 matched, OpenXR focused. Three Search presses and five keyboard events. The sample loaded 54 labels despite two unsuccessful building queries. | Search result selection, alignment, drag and guide completion. |
+
+The installed copies predate the removal of the scale and the release diagnostic changes. Keep raw headset logs private. No temporary copies were installed.
+
 ## Physical rerun
 
 The test used the signed diagnostic variant of `831491e` at the same fixed Boston viewpoint on both headsets. Each run selected one ID per layer and measured it over nine seconds. The vehicle feeds were MBTA and ADSB.lol. Satellite bearings were calculated from the same CelesTrak orbital elements.
@@ -28,22 +52,22 @@ The app cleared all targets and requests on both devices. Each resumed observati
 
 [Mobile #163](https://github.com/companionintelligence/companion-compass/pull/163) tracks the iPhone rerun and store submissions. The iPad was excluded from this rerun.
 
-### Horizon and search controls under test
+### Pin and search checks for the next build
 
 | Surface | Interaction | What to verify on hardware |
 |---|---|---|
-| Unity headsets | Select a label from the minimized menu or Filters. Drag along the colored strip and release on another mark. | The first press opens the correct card. The preview shows name, range and bearing. Releasing outside cancels. |
-| Mobile shell and browser | Tap a place or drag between nearby anchors. On the scale, arrow keys preview and Enter selects. | A drag opens just the final place. Pinch zoom and the map remain available. |
+| Unity headsets | Hold an existing label, drag to another and release. Repeat over empty sky. | The final pin opens once. Empty space cancels. Check Back with a guide already active. |
+| Mobile shell and browser | Tap a place or drag between nearby anchors. Focus the scene, preview with the arrow keys and select with Enter. | A drag opens just the final place. Pinch zoom and the map remain available. |
 | Search | Use QWERTY or the native keyboard. Try two words in reverse order. | Local labels appear before Find. Check delete, accents, cancellation and resuming the previous query. |
 | Follow guide | Turn from 359° to 1° and then face away. | The marker stays on the destination. The separate guide shows distance and a turn instruction. Check that it does not spin when directly behind. |
 
-The scale separates ranges below 250 m, from 250 m to under 2 km, and from 2 km onward. Only marks on the scale move sideways for legibility. The default Unity place limit is 80 and its sky and vehicle overlay draws up to 40 items. Collision and visibility rules still apply. These controls are in the PRs and private Steam Frame kit 11. The installed Quest 10 and Apple and Play builds do not include them.
+Unity uses a near pin through 50 m, a middle band through 2 km and a far label beyond that. See `PlaceLabel.BandFor`. The earlier moving-layer runs used other builds.
 
-**Navigation regression check.** In Unity, `HorizonDragCommitsOnlyOnReleaseAndPreservesTheWorldAnchor` turned the viewer 40° after selecting Wiki Palace. The target ID stayed the same and its world position moved less than 5 cm. `HorizonKeepsNorthContinuousAndSeparatesDistanceBands` checks the same turn cue at 179° and −179°. The browser regression first showed a placeholder on selection in Chromium and WebKit. It now checks immediate destination changes, position loss and a turn through north and directly behind the viewer.
+**Navigation regression check.** `PinDragCommitsOnlyOnReleaseAndPreservesTheWorldAnchor` checks the selected ID and a position change under 5 cm after a 40° turn. `NavigationKeepsNorthContinuousAndPinsUseDistanceBands` covers the distance transitions and the turn cue near 180°. The browser cases in `horizon.spec.ts` cover switching, position loss, keyboard selection and crossing north.
 
 **Automated results.** Unity `758cf48` passed 95 EditMode tests and 100 regular PlayMode tests. The capture run passed 106 PlayMode tests including six additional rendering checks, with 20 other opt-in cases skipped. The mobile shell passed 329 focused tests with the physical iPhone landscape test skipped, and passed all 24 Chromium and WebKit checks covering the horizon, map recovery and moving layers. Headset comfort and physical alignment still need a wearer check.
 
-[Mobile horizon tests](https://github.com/companionintelligence/companion-compass/blob/codex/compass-wake-evidence-1216/tests/horizon.test.ts) · [Browser drag and keyboard test](https://github.com/companionintelligence/companion-compass/blob/codex/compass-wake-evidence-1216/tests-e2e/horizon.spec.ts) · [Unity interaction tests](https://github.com/companionintelligence/companion-unity/blob/codex/compass-wake-tracking-1216/Assets/Apps/Compass/Tests/PlayMode/CompassSearchFilterTests.cs) · [Angular spacing tests](https://github.com/companionintelligence/companion-unity/blob/codex/compass-wake-tracking-1216/Assets/Apps/Compass/Tests/Editor/CompassPinsEditTests.cs)
+[Earlier mobile horizon tests](https://github.com/companionintelligence/companion-compass/blob/codex/compass-wake-evidence-1216/tests/horizon.test.ts) · [Browser drag and keyboard test](https://github.com/companionintelligence/companion-compass/blob/codex/compass-wake-evidence-1216/tests-e2e/horizon.spec.ts) · [Unity interaction tests](https://github.com/companionintelligence/companion-unity/blob/codex/compass-wake-tracking-1216/Assets/Apps/Compass/Tests/PlayMode/CompassSearchFilterTests.cs) · [Angular spacing tests](https://github.com/companionintelligence/companion-unity/blob/codex/compass-wake-tracking-1216/Assets/Apps/Compass/Tests/Editor/CompassPinsEditTests.cs)
 
 ## Multiple interruptions
 

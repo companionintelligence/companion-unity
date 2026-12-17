@@ -59,9 +59,18 @@ namespace Companion.Apps.Compass
             guide._renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             guide._arrow = arrow.transform;
 
-            guide._canvas = WorldUi.CreateCanvas("Guide label", new Vector2(345, 62), viewer, go.transform, WorldUi.PixelsPerMm(AheadM));
-            guide._label = WorldUi.AddText(guide._canvas.transform, "Text", string.Empty, 18, theme.Title, TextAnchor.MiddleCenter, FontStyle.Bold);
-            WorldUi.Stretch(guide._label.rectTransform, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
+            guide._canvas = WorldUi.CreateCanvas("Guide label", new Vector2(334, 80), viewer, go.transform, WorldUi.PixelsPerMm(AheadM));
+            var backdrop = WorldUi.AddImage(guide._canvas.transform, "Contrast", new Color(.025f, .10f, .12f, .94f));
+            backdrop.raycastTarget = false;
+            WorldUi.Stretch(backdrop.rectTransform, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
+            WorldUi.MakeRounded(backdrop, 16);
+            guide._label = WorldUi.AddText(guide._canvas.transform, "Text", string.Empty, 25, Color.white, TextAnchor.MiddleCenter, FontStyle.Bold);
+            guide._label.resizeTextForBestFit = true;
+            guide._label.resizeTextMinSize = 17;
+            guide._label.resizeTextMaxSize = 25;
+            guide._label.raycastTarget = false;
+            guide._label.supportRichText = false;
+            WorldUi.Stretch(guide._label.rectTransform, Vector2.zero, Vector2.one, new Vector2(8, 2), new Vector2(-8, -2));
             guide._canvas.GetComponent<GraphicRaycaster>().enabled = false;
             arrow.SetActive(false);
             guide._canvas.gameObject.SetActive(false);
@@ -110,7 +119,7 @@ namespace Companion.Apps.Compass
 
             // The label stands above the arrow, facing the viewer.
             Transform card = _canvas.transform;
-            card.position = at + Vector3.up * 0.06f;
+            card.position = at + Vector3.up * 0.087f;
             card.rotation = Quaternion.LookRotation(card.position - eye, Vector3.up);
             if (Time.unscaledTime >= _nextText)
             {
@@ -121,7 +130,8 @@ namespace Companion.Apps.Compass
                     : string.Empty;
                 string turn = Mathf.Abs(TurnDeg) < 6 ? "Straight ahead" : Mathf.Abs(TurnDeg) > 165 ? "Turn around" :
                     $"{Mathf.Abs(TurnDeg):0}° {(TurnDeg > 0 ? "right" : "left")}";
-                _label.text = SearchPages.Short(Target.Name, 20) + distance + "\n" + turn;
+                string bearing = here.HasValue ? $"  ·  {Geodesy.BearingDeg(here.Value.LatitudeDeg, here.Value.LongitudeDeg, Target.LatitudeDeg, Target.LongitudeDeg):000}°" : "";
+                _label.text = SearchPages.Short(Target.Name, 20) + distance + "\n" + turn + bearing;
             }
         }
 

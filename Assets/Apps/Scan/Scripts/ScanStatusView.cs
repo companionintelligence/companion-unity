@@ -53,6 +53,9 @@ namespace Companion.Apps.Scan
         private RectTransform _title;
         // How far the title's right edge stays from the panel's: the badge, the padding beside it, and a gap.
         private float _titleClear;
+        private float _rowHeight;
+        private int _focus = Server;
+        private bool _serverHidden;
 
         /// <summary>The badge's width in canvas units: a button in the title band goes left of it (ScanApp's Help).</summary>
         public float BadgeWidth { get; private set; }
@@ -73,6 +76,7 @@ namespace Companion.Apps.Scan
             UiTheme theme = panel.Theme;
             int size = style.BodySize;
             float rowHeight = size * 1.65f;
+            view._rowHeight = rowHeight;
             float icon = size * 1.15f;
             float labelLeft = icon + size * 0.6f;
             float labelWidth = size * 5.6f;
@@ -164,6 +168,27 @@ namespace Companion.Apps.Scan
             _rows[row].Value.text = value ?? "";
             _rows[row].Tone = tone;
             _rows[row].Light.color = ColorOf(tone);
+        }
+
+        // Mirror the phone's status chip on the hand panel. Lead with the live count,
+        // then the save result. A server problem stays visible even while recording.
+        internal void FocusOnCapture(bool recording, bool saving)
+        {
+            int focus = recording ? Frames : saving ? Upload : Server;
+            bool hideServer = focus != Server && _rows[Server].Tone == StatusTone.Ok;
+            if (focus == _focus && hideServer == _serverHidden) return;
+            _focus = focus;
+            _serverHidden = hideServer;
+            _rows[Server].Root.SetActive(!hideServer);
+            for (int i = 0; i < _rows.Length; i++)
+            {
+                Row row = _rows[i];
+                int slot = i == focus ? 0 : i == Server ? focus : i;
+                if (hideServer && slot > focus) slot--;
+                WorldUi.Stretch((RectTransform)row.Root.transform, new Vector2(0f, 1f), new Vector2(1f, 1f),
+                                new Vector2(0f, -(slot + 1) * _rowHeight), new Vector2(0f, -slot * _rowHeight));
+                row.Value.fontStyle = i == focus && focus != Server ? FontStyle.Bold : FontStyle.Normal;
+            }
         }
 
         public void SetNotice(string text)

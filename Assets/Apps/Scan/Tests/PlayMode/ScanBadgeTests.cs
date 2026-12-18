@@ -27,6 +27,33 @@ namespace Companion.Apps.Scan.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator HeadsetsKeepFinishInTheStartTargetAndShowSavingBeforeAReceipt(
+            [Values(CompanionDevice.Quest3, CompanionDevice.XrealAura, CompanionDevice.Pico4Pro)] CompanionDevice device)
+        {
+            yield return ScanTestScene.Load(device, ScanTestScene.TestServer);
+            yield return ScanTestScene.WaitForButton("Start");
+            ScanApp app = ScanTestScene.App();
+            var start = (RectTransform)ScanTestScene.FindButton("Start").transform;
+            var add = (RectTransform)ScanTestScene.FindButton("AddTag").transform;
+            Assert.Greater(start.rect.width, add.rect.width);
+            app.SetPhaseForTests("Recording");
+            var stop = ScanTestScene.FindButton("Stop");
+            Assert.IsTrue(stop.interactable);
+            Assert.AreEqual("Stop & save", stop.GetComponent<Companion.Core.UI.IconButton>().Label.text);
+            var finish = (RectTransform)stop.transform;
+            Assert.AreEqual(start.anchorMin, finish.anchorMin);
+            Assert.AreEqual(start.anchorMax, finish.anchorMax);
+            Assert.AreEqual(start.sizeDelta, finish.sizeDelta);
+            app.SetPhaseForTests("Finalizing");
+            Assert.IsNull(ScanTestScene.FindButton("Stop"));
+            Assert.IsFalse(ScanTestScene.FindButton("Start").interactable);
+            Assert.AreEqual("SAVING", app.Status.Badge);
+            Assert.AreEqual(StatusTone.Busy, app.Status.Tone(ScanStatusView.Upload));
+            StringAssert.Contains(device == CompanionDevice.Pico4Pro ? "this headset" : "Saving scan",
+                                  app.Status.Value(ScanStatusView.Upload));
+        }
+
+        [UnityTest]
         public IEnumerator OnATagsPages_TheClockGoesOn_AndStopEndsRec(
             [Values("Tag", "TagType", "TagField", "TagAdd", "TagNewType")] string page)
         {
@@ -106,15 +133,20 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             Stage(app, DetectionPinner.ExportStep.Waiting);
             Assert.AreEqual("waiting for the last tags…", app.Status.Value(ScanStatusView.Upload));
             Stage(app, DetectionPinner.ExportStep.Building);
-            Assert.AreEqual("building the 3D model (glTF)…", app.Status.Value(ScanStatusView.Upload));
+            Assert.AreEqual("Building the 3D model…", app.Status.Value(ScanStatusView.Upload));
             Stage(app, DetectionPinner.ExportStep.Uploading, "uploading " + glb);
-            Assert.AreEqual("uploading " + glb + "…", app.Status.Value(ScanStatusView.Upload));
+            Assert.AreEqual("Sending the 3D model…", app.Status.Value(ScanStatusView.Upload));
             Assert.AreEqual(StatusTone.Busy, app.Status.Tone(ScanStatusView.Upload));
 
             Stage(app, DetectionPinner.ExportStep.Uploaded, "uploaded", glb);
             Assert.AreEqual("SAVED", app.Status.Badge);
             Assert.AreEqual(StatusTone.Ok, app.Status.BadgeTone);
-            StringAssert.StartsWith("uploaded: " + glb, app.Status.Value(ScanStatusView.Upload));
+            Assert.AreEqual("Saved on the Scan server", app.Status.Value(ScanStatusView.Upload));
+            app.SetPhaseForTests("Finalizing");
+            Assert.AreEqual("SAVING", app.Status.Badge);
+            Assert.AreEqual("Sent. Waiting for the server…", app.Status.Value(ScanStatusView.Upload));
+            Assert.AreEqual(StatusTone.Busy, app.Status.Tone(ScanStatusView.Upload));
+            app.SetPhaseForTests(null);
 
             app.Capture.FinalizeFailedForTests(true);
             Assert.AreEqual("NOT FINALIZED", app.Status.Badge, "the model is there, but the session does not name it");

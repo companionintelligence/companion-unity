@@ -120,7 +120,7 @@ namespace Companion.Apps.Scan
                     // The scan's tags are fixed at Stop: a recording kept on the device is not sent again (TagBook.Resavable).
                     sb.AppendLine("Start scan asks once before it records (" + ScanConsent.Allow + " or " + ScanConsent.Decline +
                                   "), then records where the headset goes: the badge reads REC and the time.");
-                    sb.AppendLine("Stop scan ends it, and keeps where the headset went and the scan's tags on this headset. Nothing is sent: this headset gives apps no camera frames.");
+                    sb.AppendLine(StopLabel + " ends it, and keeps where the headset went and the scan's tags on this headset. Nothing is sent: this headset gives apps no camera frames.");
                     sb.AppendLine(addTag + "; then choose what it is. Select a tag's pin to change, confirm or delete it while the scan records.");
                     sb.AppendLine("Withdraw deletes this scan's recording on this headset: " + confirmWithdraw);
                     if (XrPlatform.Extras != null) sb.AppendLine("Space Setup maps your room's layout. Stop the scan first.");
@@ -128,7 +128,7 @@ namespace Companion.Apps.Scan
                 case 1:
                     sb.AppendLine("Start scan asks once per Scan server before it sends camera frames and the room (" + ScanConsent.Allow + " or " +
                                   ScanConsent.Decline + "; on /detect, at every Start), then records: the badge reads REC and the time.");
-                    sb.AppendLine("Stop scan saves the scan: SAVING, then SAVED once the Scan server has it.");
+                    sb.AppendLine(StopLabel + " ends recording. Wait for SAVING to change to SAVED once the Scan server has it.");
                     sb.AppendLine(addTag + "; then choose what it is. Select a tag's pin to change, confirm or delete it, until the next scan starts.");
                     sb.AppendLine("Detect turns the tagging of keyframes on or off.");
                     sb.AppendLine("Withdraw deletes what this device sent for the scan from the Scan server: " + confirmWithdraw + (phone ? " It is in Settings." : ""));

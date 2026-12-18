@@ -706,10 +706,16 @@ namespace Companion.Apps.Scan
             };
             UiTheme theme = _panel.Theme;
 
-            _start = Add(Mode.Main, "Start", "Start scan", UiIcon.Record, ButtonTone.Primary, theme, 0, 0, 3, OnStart);
-            _stop = Add(Mode.Main, "Stop", "Stop scan", UiIcon.Stop, ButtonTone.Danger, theme, 0, 0, 3, OnStop);
-            _addTag = Add(Mode.Main, "AddTag", "Add tag", UiIcon.TagAdd, ButtonTone.Normal, theme, 0, 1, 3, OnAddTag);
-            _detect = Add(Mode.Main, "Detect", "Detect: on", UiIcon.Detect, ButtonTone.Normal, theme, 0, 2, 3, ToggleDetect);
+            // Keep the primary target fixed across Start, Stop and the wait for the server.
+            // A headset gets a wider finish action without changing the hand-panel gap.
+            bool headset = _traits.IsHeadset;
+            int columns = headset ? 7 : 3;
+            int primary = headset ? 3 : 1;
+            int secondary = headset ? 2 : 1;
+            _start = Add(Mode.Main, "Start", "Start scan", UiIcon.Record, ButtonTone.Primary, theme, 0, 0, columns, OnStart, primary);
+            _stop = Add(Mode.Main, "Stop", StopLabel, UiIcon.Stop, ButtonTone.Danger, theme, 0, 0, columns, OnStop, primary);
+            _addTag = Add(Mode.Main, "AddTag", "Add tag", UiIcon.TagAdd, ButtonTone.Normal, theme, 0, primary, columns, OnAddTag, secondary);
+            _detect = Add(Mode.Main, "Detect", "Detect: on", UiIcon.Detect, ButtonTone.Normal, theme, 0, primary + secondary, columns, ToggleDetect, secondary);
             // Settings and Withdraw at the row's two ends.
             Add(Mode.Main, "Settings", "Settings", UiIcon.Settings, ButtonTone.Normal, theme, 1, 0, 3, () => Show(Mode.Settings));
             _spaceSetup = Add(Mode.Main, "SpaceSetup", "Space Setup", UiIcon.Room, ButtonTone.Normal, theme, 1, 1, 3, OnSpaceSetup);
@@ -2435,6 +2441,12 @@ namespace Companion.Apps.Scan
             RefreshTaggingRow(posesOnly, recording);
             RefreshRoomRow();
             RefreshUploadRow(posesOnly, phase);
+            if (_traits.IsHeadset)
+            {
+                bool finishing = phase == ScanCapture.Phase.Finalizing || resaving;
+                bool receipt = phase == ScanCapture.Phase.Idle && !posesOnly && _status.Tone(ScanStatusView.Upload) != StatusTone.Idle;
+                _status.FocusOnCapture(recording, finishing || receipt);
+            }
             _status.SetNotice(NoticeText(posesOnly, phase));
             RefreshDock(phase, posesOnly);
         }
@@ -2485,6 +2497,8 @@ namespace Companion.Apps.Scan
 
         /// The chip's line while the step at the start of a scan asks for movement (ScanCapture.DepthStep is Moving).
         internal const string DepthStepLine = "Move slowly side to side to measure depth";
+
+        private string StopLabel => _traits.IsHeadset ? "Stop & save" : "Stop scan";
 
         private string StartLabel(ScanCapture.Phase phase)
         {
@@ -2697,7 +2711,10 @@ namespace Companion.Apps.Scan
         {
             if (posesOnly)
             {
-                _status.SetRow(ScanStatusView.Upload, "kept on the headset", StatusTone.Idle);
+                if (phase == ScanCapture.Phase.Finalizing)
+                    _status.SetRow(ScanStatusView.Upload, "Saving on this headset…", StatusTone.Busy);
+                else
+                    _status.SetRow(ScanStatusView.Upload, "kept on the headset", StatusTone.Idle);
                 return;
             }
             if (_capture.LastFinalizeFailed && phase == ScanCapture.Phase.Idle)
@@ -2727,10 +2744,16 @@ namespace Companion.Apps.Scan
                     _status.SetRow(ScanStatusView.Upload, "waiting for the last tags…", StatusTone.Busy);
                     return;
                 case DetectionPinner.ExportStep.Building:
-                    _status.SetRow(ScanStatusView.Upload, "building the 3D model (glTF)…", StatusTone.Busy);
+                    _status.SetRow(ScanStatusView.Upload, _traits.IsHeadset ? "Building the 3D model…" : "building the 3D model (glTF)…", StatusTone.Busy);
                     return;
                 case DetectionPinner.ExportStep.Uploading:
-                    _status.SetRow(ScanStatusView.Upload, _pinner.ExportStatus + "…", StatusTone.Busy);
+                    _status.SetRow(ScanStatusView.Upload, _traits.IsHeadset ? "Sending the 3D model…" : _pinner.ExportStatus + "…", StatusTone.Busy);
+                    return;
+                case DetectionPinner.ExportStep.Uploaded when _traits.IsHeadset && (phase == ScanCapture.Phase.Finalizing || _capture.IsResaving):
+                    _status.SetRow(ScanStatusView.Upload, "Sent. Waiting for the server…", StatusTone.Busy);
+                    return;
+                case DetectionPinner.ExportStep.Uploaded when _traits.IsHeadset && phase == ScanCapture.Phase.Idle:
+                    _status.SetRow(ScanStatusView.Upload, "Saved on the Scan server", StatusTone.Ok);
                     return;
                 case DetectionPinner.ExportStep.Uploaded:
                     _status.SetRow(ScanStatusView.Upload, phase == ScanCapture.Phase.Finalizing
@@ -2741,7 +2764,12 @@ namespace Companion.Apps.Scan
                     _status.SetRow(ScanStatusView.Upload, _pinner.ExportStatus, StatusTone.Bad);
                     return;
             }
-            _status.SetRow(ScanStatusView.Upload, phase == ScanCapture.Phase.Recording ? "built and uploaded when you stop" : "nothing sent yet", StatusTone.Idle);
+            if (_traits.IsHeadset && phase == ScanCapture.Phase.Finalizing)
+                _status.SetRow(ScanStatusView.Upload, "Saving scan. Keep Scan open.", StatusTone.Busy);
+            else if (_traits.IsHeadset && phase == ScanCapture.Phase.Recording)
+                _status.SetRow(ScanStatusView.Upload, "Cover the floor, walls and ceiling.", StatusTone.Idle);
+            else
+                _status.SetRow(ScanStatusView.Upload, phase == ScanCapture.Phase.Recording ? "built and uploaded when you stop" : "nothing sent yet", StatusTone.Idle);
         }
 
         /// The latest message: the app's own notice, else the capture's; while Start waits for a permission's prompt, the

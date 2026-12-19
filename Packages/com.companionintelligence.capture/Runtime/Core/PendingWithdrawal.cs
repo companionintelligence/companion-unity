@@ -47,8 +47,8 @@ namespace Companion.Capture
         /// The server took the delete (202): it asked the jobs using the scan or its frames to stop, hides them meanwhile,
         /// and deletes them once those jobs have ended. Asked again until the answer is 404.
         Accepted,
-        /// Not done for now: no answer (status 0: offline, or out of time), 408, 409 (a server from before 2026-12-02
-        /// refuses while a job runs on the scan), 429 or a 5xx. Asked again, with a growing wait.
+        /// Not done for now: no answer (status 0: offline, or out of time), 408, 409 (a replaced scan was restored, or an older
+        /// server refused while a job ran on the scan), 429 or a 5xx. Asked again, with a growing wait.
         TryAgain,
         /// A sign-in is missing (401, 403). Kept, and asked again later (PendingWithdrawalStore.AskedLater).
         Waiting,

@@ -109,6 +109,12 @@ namespace Companion.Perception.Tests
             ScanContract.AssertFits(sidecar, ScanContract.Fields(contract, "fields"), true, "the sidecar of the " + source + " scan",
                                     ScanContract.Values(contract, "values"));
 
+            // Unity has no geographic bearing in this capture. A local AR heading cannot supply its north reference.
+            Assert.IsNull(ScanContract.At(sidecar, "geoBearing"));
+            Assert.IsNull(ScanContract.At(sidecar, "geoBearingReference"));
+            Assert.AreEqual("string|null?", ScanContract.Fields(contract, "fields")["geoBearingReference"]);
+            CollectionAssert.AreEquivalent(new[] { "magnetic", "true" }, ScanContract.Values(contract, "values")["geoBearingReference"]);
+
             Assert.AreEqual(source, ScanContract.Text(sidecar, "sceneGraph.source"));
             foreach (string records in new[] { "planes", "meshes", "volumes" })
             {

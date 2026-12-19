@@ -3,6 +3,8 @@
   <PropertyGroup>
     <TargetFramework>netstandard2.1</TargetFramework>
     <AssemblyName>Companion.Capture</AssemblyName>
+    <!-- These tests exercise the Editor capture profile. Keep generated frames out of player assemblies. -->
+    <DefineConstants>$(DefineConstants);UNITY_EDITOR</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../../Runtime/Core/**/*.cs" />

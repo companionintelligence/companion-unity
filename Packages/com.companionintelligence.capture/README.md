@@ -359,8 +359,11 @@ a device that sends none is told that nothing is sent.
     say whether a model made from them is left, also when that scan's other deletes confirm later. A delete may take
     30 s (`UploadPolicy.DeleteTimeoutSeconds`): the Scan server first asks the jobs working on the scan to stop and
     waits 5 s for them. A 202 means the server took the delete and deletes once those jobs have ended, so it is asked
-    again until the answer is 404. No answer, 408, 409 (a server from before 2026-12-02 refused while a job ran), 429
-    and a 5xx are asked again too: after 0.5 s, the wait doubling up to a minute, while the app runs, and at the next
+    again until the answer is 404. A 409 with `restored: true` means the server put back the scan that a recent upload
+    replaced. Withdrawal keeps asking until deletion is confirmed, including after restart
+    (`ScanContractTests.RestoringAReplacedScan_KeepsTheWithdrawalAcrossRestart_UntilDeletionIsConfirmed`).
+    The app retries on no answer, 408, 409, 429 and 5xx. The first retry comes after 0.5 s and the wait doubles up to a
+    minute while the app runs. It also retries at the next
     launch (`Configure`, or `SetClient` for a delete on another server). A delete waiting for a sign-in (401, 403) is
     asked only then, when the app is back, and once the person signs in (`RetryPendingNow`, which also ends the wait of a
     loop asking that server's other deletes), as each 401 may open the sign-in page; any other 4xx of the server's own is
@@ -566,4 +569,9 @@ code and hold it to `Tests/Fixtures~/scan-contract`, a copy of Companion-Scan's 
 field; they read the contract's replies with the app's parsers. Companion-Scan tests its server against the same files.
 After a change there, `tools/sync-scan-contract.sh <Companion-Scan checkout>` copies the folder and prints what changed.
 With `COMPANION_SCAN_DIR` set to a Companion-Scan checkout, the capture tests also check that the copy is the checkout's,
-byte for byte.
+byte for byte. To check from the other direction, run the following from the Unity root with the same variable set.
+
+```sh
+export COMPANION_UNITY_DIR="$PWD"
+(cd "$COMPANION_SCAN_DIR" && node --test tests/unit/server/scan_contract.test.ts)
+```

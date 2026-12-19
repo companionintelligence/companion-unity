@@ -496,6 +496,37 @@ namespace Companion.Capture.Tests
         }
 
         [Test]
+        public void RestoringAReplacedScan_KeepsTheWithdrawalAcrossRestart_UntilDeletionIsConfirmed()
+        {
+            var restored = ScanContract.List(ScanContract.Load("withdrawal.json"), "reply.restored").Select(Status).ToArray();
+            CollectionAssert.Contains(restored, 409L);
+            foreach (long status in restored)
+            {
+                const string server = "https://scan.example.org/";
+                string saved = null;
+                var store = new PendingWithdrawalStore(() => saved, text => saved = text);
+                var scan = new PendingDelete
+                {
+                    Kind = WithdrawnKind.Scan, Server = server, Name = ScanFile, SessionId = Session,
+                    SavedAtUtc = new DateTime(2026, 12, 19, 10, 0, 0, DateTimeKind.Utc),
+                };
+                store.Put(scan);
+                string body = "{\"error\":\"Previous copy restored\",\"filename\":\"" + ScanFile + "\",\"restored\":true,\"job\":\"job-2\"}";
+                DeleteVerdict verdict = PendingWithdrawalStore.Verdict(scan.Kind, false, status, body);
+                Assert.AreEqual(DeleteVerdict.TryAgain, verdict);
+                Assert.IsTrue(store.Settle(scan, verdict, status));
+
+                var restarted = new PendingWithdrawalStore(() => saved, text => saved = text);
+                var retry = restarted.On(server).Single();
+                Assert.AreEqual(ScanFile, retry.Name);
+                Assert.AreEqual(status, retry.LastStatus);
+                Assert.IsFalse(PendingWithdrawalStore.AskedLater(retry), "retry automatically, without another sign-in");
+                Assert.IsFalse(restarted.Settle(retry, Verdict(retry.Kind, 200), 200));
+                Assert.IsEmpty(restarted.All());
+            }
+        }
+
+        [Test]
         public void EveryAnswerTheContractCallsGone_EndsAWithdrawalsDeletion_AndOneItCallsPending_IsAskedAgain()
         {
             var call = ScanContract.Load("withdrawal.json");

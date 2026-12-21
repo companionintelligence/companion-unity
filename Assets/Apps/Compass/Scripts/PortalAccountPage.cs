@@ -26,7 +26,7 @@ namespace Companion.Apps.Compass
     public sealed class PortalAccountPage
     {
         /// <summary>The page's title until signed in, and after (core's AccountPage's own).</summary>
-        public const string Title = "Sign in to Companion";
+        public const string Title = "Sign in with Companion Account";
         public const string SignedInTitle = "Companion Account";
 
         /// <summary>The QR code's side, under the text.</summary>
@@ -128,6 +128,9 @@ namespace Companion.Apps.Compass
             {
                 Title = _portal.SignedIn ? SignedInTitle : Title,
                 TitleIcon = UiIcon.Account,
+                Primary = !_portal.HasAddress ? "Portal address" : _portal.SignedIn
+                    ? (_portal.State == CompassPortal.MemoryState.Failed ? "Find my Memory" : "Back")
+                    : code ? (_onScreen ? "Open link" : _mirrorQr ? "Hide QR" : "Show QR") : "New code",
                 Lead = code ? signIn.GroupedCode : null,
                 Body = Body(),
                 Picture = _qr,
@@ -189,13 +192,13 @@ namespace Companion.Apps.Compass
                 case DeviceSignInState.ShowingCode:
                     // The code is the lead line above this text (Build). The address is the Portal's own, on a line of its own
                     // (one person types it), with no "CI Portal" line under it. Each line fits the panel's width at the body's size.
-                    lines.Add("On your phone or computer, open");
+                    lines.Add("1. On your phone, open");
                     lines.Add(AsTyped(signIn.VerificationUri));
-                    lines.Add("and enter the code above.");
+                    lines.Add("2. Enter the code above.");
                     lines.Add("It expires in " + (signIn.SecondsLeft / 60).ToString(CultureInfo.InvariantCulture) + ":" +
                               (signIn.SecondsLeft % 60).ToString("00", CultureInfo.InvariantCulture) + ".");
-                    if (_onScreen) lines.Add("Or press Open link to approve it here.");
-                    lines.Add("That page then asks which Memory to read.");
+                    if (_onScreen) lines.Add("Or use Open link on this device.");
+                    lines.Add("3. Sign in and choose your Memory.");
                     // The sign-in's own "Approve this code on your phone." says again what the first line does, and its
                     // line pushed the page's last one off a phone's panel: only a problem shows.
                     if (signIn.Problem != DeviceSignInProblem.None) lines.Add(signIn.Message);

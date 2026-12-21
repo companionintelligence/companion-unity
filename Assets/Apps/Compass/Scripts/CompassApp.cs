@@ -766,6 +766,12 @@ namespace Companion.Apps.Compass
                 };
                 screen.List.Add(next);
                 screen.Primary = next.label;
+                // Memory can supply a position before a headset has a fix. Keep manual setup first.
+                if (_shownStep == HomeStep.Position && _portal != null && !_portal.SignedIn)
+                {
+                    screen.ListColumns = 2;
+                    screen.List.Add(("Companion Account", ShowAccount));
+                }
             }
             else
             {
@@ -871,11 +877,10 @@ namespace Companion.Apps.Compass
         {
             _mode = Mode.Settings;
             _ui.ReticleVisible = false;
-            var screen = new CompassUi.Screen { Title = "Settings", Body = SettingsBody() };
+            var screen = new CompassUi.Screen { Title = "Settings", Body = SettingsBody(), Primary = "Companion Account" };
             if (_isHeadset)
             {
                 screen.ListColumns = 1;
-                screen.Primary = "Companion Account";
                 screen.List.Add(("Companion Account", ShowAccount));
             }
             else screen.Actions.Add(("Companion Account", ShowAccount));

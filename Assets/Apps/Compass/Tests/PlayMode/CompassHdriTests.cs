@@ -85,6 +85,8 @@ namespace Companion.Apps.Compass.Tests.PlayMode
         [UnityTest, Explicit, Timeout(1800000)]
         public IEnumerator Moving_Aura() => Demo("aura", CompanionDevice.XrealAura, true, moving: true);
         [UnityTest, Explicit, Timeout(1800000)]
+        public IEnumerator Hdri_GameNight_Quest() => Demo("games", CompanionDevice.Quest3, true, moving: true);
+        [UnityTest, Explicit, Timeout(1800000)]
         public IEnumerator Moving_Quest() => Demo("quest", CompanionDevice.Quest3, true, moving: true);
         [UnityTest, Explicit, Timeout(1800000)]
         public IEnumerator Moving_AuraVertical() => Demo("aura-vertical", CompanionDevice.XrealAura, true, moving: true, portrait: true);
@@ -92,6 +94,57 @@ namespace Companion.Apps.Compass.Tests.PlayMode
         public IEnumerator Moving_QuestVertical() => Demo("quest-vertical", CompanionDevice.Quest3, true, moving: true, portrait: true);
 
         // Local fixture data only. The actual layer controllers parse, project and select each report.
+        private IEnumerator GameNight()
+        {
+            Scene("games_room", 68f);
+            yield return Press("I face north");
+            var site = _app.Session.DevicePosition.Value;
+            var frame = new EnuFrame(site.LatitudeDeg, site.LongitudeDeg);
+            Place Saved(string id, string name, double bearing, double metres, string note)
+            {
+                double radians = bearing * Math.PI / 180;
+                var point = frame.ToGeodetic(Math.Sin(radians) * metres, Math.Cos(radians) * metres, 0);
+                return new Place("ciserver_place_" + id, name, PlaceSource.Memory, PlaceCategories.Memories,
+                    point.LatitudeDeg, point.LongitudeDeg) { Description = note };
+            }
+            _app.Filters.SetRadius(5);
+            _app.Feed.Put("Game night", new List<Place> {
+                Saved("arcade", "Maple Arcade", -12, 810, "Saturday afternoon. Bring tokens."),
+                Saved("club", "Puzzle Club", 9, 240, "Friday at six. Bring the blue puzzle."),
+                Saved("shop", "Game Shop", 37, 540, "Collect the expansion on Thursday."),
+                Saved("cafe", "Corner Café", -41, 380, "Meet by the window.")
+            });
+            yield return new WaitForSecondsRealtime(.65f);
+            yield return Shot("room", 3.5f, true, -12, 3, 0, 62);
+            yield return Press("Show places");
+            yield return Shot("places", 6.5f, false, -37, 25, 15, 72);
+            var pins = Object.FindObjectsByType<PlaceLabel>(FindObjectsSortMode.None);
+            PinDrag Pin(string id) => pins.First(p => p.Place.Id == "ciserver_place_" + id).Card.GetComponentInChildren<PinDrag>();
+            var from = Pin("arcade");
+            var pointer = new PointerEventData(EventSystem.current) { pointerId = 11 };
+            pointer.pointerCurrentRaycast = new RaycastResult { gameObject = from.gameObject };
+            ExecuteEvents.Execute(from.gameObject, pointer, ExecuteEvents.beginDragHandler);
+            yield return Shot("hold", 2, false, 25, -11, 12, 65);
+            pointer.pointerCurrentRaycast = new RaycastResult { gameObject = Pin("club").gameObject };
+            ExecuteEvents.Execute(from.gameObject, pointer, ExecuteEvents.dragHandler);
+            Assert.IsNull(_app.Selected);
+            yield return Shot("preview", 2, false, -11, 9, 12, 65);
+            ExecuteEvents.Execute(from.gameObject, pointer, ExecuteEvents.endDragHandler);
+            Assert.AreEqual("ciserver_place_club", _app.Selected.Id);
+            Assert.AreEqual(PlaceSource.Memory, _app.Selected.Source);
+            yield return Shot("selected", 4.5f, true, 0, -1);
+            Assert.IsNull(Find("Walk"), "No public routing for private places");
+            yield return Press("Details");
+            Assert.IsNull(Find("Walk"), "Details must not offer a route for a saved place");
+            StringAssert.Contains("blue puzzle", Body());
+            yield return Shot("plan", 5, true, -1, 0);
+            yield return Press("Back");
+            yield return Press("Follow guide");
+            yield return Until(() => _app.Arrow.IsShown, 5, "Guide arrow");
+            yield return Shot("guide", 6, false, -18, 9, 14, 67, true);
+            Assert.AreEqual("ciserver_place_club", _app.Selected.Id);
+        }
+
         private IEnumerator MovingStory()
         {
             yield return Press("I face north");
@@ -237,7 +290,7 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             _picture = new Texture2D(width, height, TextureFormat.RGB24, false);
             if (_movie)
                 BeginVideo();
-            yield return moving ? MovingStory() : Story();
+            yield return name == "games" ? GameNight() : moving ? MovingStory() : Story();
         }
 
         // The Unity runner can stop a parent iterator without executing its finally
@@ -337,6 +390,16 @@ namespace Companion.Apps.Compass.Tests.PlayMode
         private IEnumerator Shot(string id, float seconds, bool panel = true, float start = -3, float end = 2, float pitch = 0,
                                  float fov = 42f, bool turnHead = false)
         {
+            if (FieldStory)
+            {
+                Debug.Log($"[FieldStory] {id} frame {_count}");
+                // Scene changes are cuts between separate locations, never motion inferred from one panorama.
+                if (id == "02-home") Scene("symmetrical_garden_02", 0);
+                if (id == "11-left") Scene("garden_lawn", 144);
+                if (id == "16-return") Scene("pavilion", 107);
+                if (id == "01-explore") seconds = 7;
+                if (id == "01c-card" || id == "01d-details" || id == "17-arrival") seconds = 5;
+            }
             yield return new WaitForSecondsRealtime(0.20f);
             bool Ready() => Mathf.Abs(CompanionRig.Instance.Head.position.y - _app.Ui.Panel.transform.position.y -
                                         _app.Ui.Panel.drop) < .06f;
@@ -469,6 +532,7 @@ namespace Companion.Apps.Compass.Tests.PlayMode
 
         // Follow actual buttons and wait for the application to resolve the fake Portal and Memory.
 
+        private bool FieldStory => WalkFilm && Environment.GetEnvironmentVariable("COMPASS_FIELD_STORY") == "1";
         private bool WalkFilm => _app.Ui.Headset && Environment.GetEnvironmentVariable("COMPASS_WALK") == "1";
 
         // A synthetic 147 m walk. Only the network reply and the tracking inputs are simulated.
@@ -539,13 +603,15 @@ namespace Companion.Apps.Compass.Tests.PlayMode
 
         private IEnumerator Story()
         {
-            Scene("symmetrical_garden_02", 180f);
+            if (FieldStory) Scene("games_room", 70f);
+            else Scene("symmetrical_garden_02", 180f);
             bool desktop = _name == "macos";
             if (!desktop)
             {
                 if (_app.Ui.Headset)
                 {
                     Assert.IsFalse(_app.Session.Estimate.HasPosition, "start without a stored fix");
+                    if (FieldStory) yield return Shot("00-room", 4, true, -16, 0, 0, 65);
                     yield return Shot("00-start", 2.8f, true, -1, 0);
                     yield return Press("Enter coordinates");
                     yield return Coordinate("00-latitude", "37.8029");

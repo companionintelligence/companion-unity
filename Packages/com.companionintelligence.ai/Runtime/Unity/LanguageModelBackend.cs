@@ -11,7 +11,7 @@ namespace Companion.AI.Unity
     /// <see cref="LlmConfig"/>. At start, and whenever <see cref="Reconnect"/> runs (a new server or model), it loads both
     /// models at their context windows, so the first question does not wait for the loads and its check does not time out.
     /// </summary>
-    public sealed class LanguageModelBackend : MonoBehaviour, ILanguageModel, IReplyChecker
+    public sealed class LanguageModelBackend : MonoBehaviour, IChatLanguageModel, IReplyChecker
     {
         [SerializeField] private LlmConfig config;
         [Tooltip("Load both models on the server at start.")]
@@ -93,6 +93,16 @@ namespace Companion.AI.Unity
             client.ListModels(done);
         }
 
+        public int PriorTurns => Client?.PriorTurns ?? 0;
+        public string SessionScope => Client?.SessionScope;
+
+        public bool AskChat(string prompt, System.Collections.Generic.IReadOnlyList<AiReply> history, Action<LlmReply> done)
+        {
+            var client = Client;
+            if (client == null) return Ask(prompt, null, done);
+            return client.AskChat(prompt, history, done);
+        }
+
         // ILanguageModel
         public bool IsBusy => _client != null && _client.IsBusy;
         public string ModelName => config != null ? config.settings.Model : string.Empty;
@@ -129,6 +139,8 @@ namespace Companion.AI.Unity
             checker.Check(question, reply, done);
         }
 
-        private void OnDestroy() => _client?.Cancel();
+        internal void CancelQuestion() => _client?.Cancel();
+
+        private void OnDestroy() => CancelQuestion();
     }
 }

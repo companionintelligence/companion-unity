@@ -41,6 +41,28 @@ namespace Companion.AI
         public const string ChatPath = "/api/chat";
         public const string TagsPath = "/api/tags";
 
+        /// <summary>Role-separated chat. Scene context goes only with the current question.</summary>
+        public static string BuildChatJson(LlmSettings settings, string prompt, System.Collections.Generic.IReadOnlyList<AiReply> history)
+        {
+            var w = new JsonWriter().BeginObject()
+                .Property("model", settings.Model)
+                .Property("stream", false)
+                .Name("messages").BeginArray()
+                .BeginObject().Property("role", "system").Property("content", settings.BuildSystemMessage()).EndObject();
+            foreach (var turn in history)
+            {
+                if (turn.Hidden) continue;
+                w.BeginObject().Property("role", "user").Property("content", turn.Question).EndObject();
+                w.BeginObject().Property("role", "assistant").Property("content", turn.Reply).EndObject();
+            }
+            return w.BeginObject().Property("role", "user").Property("content", prompt ?? string.Empty).EndObject()
+                .EndArray().Name("options").BeginObject()
+                    .Property("num_predict", settings.maxTokens)
+                    .Property("temperature", settings.temperature)
+                    .Property("num_ctx", settings.ContextLength)
+                .EndObject().EndObject().ToString();
+        }
+
         /// <summary>The <c>/api/generate</c> body.</summary>
         public static string BuildGenerateJson(LlmSettings settings, string prompt, string[] imagesBase64)
         {
@@ -63,7 +85,7 @@ namespace Companion.AI
         /// Reads a <c>/api/generate</c> answer. A model the server lacks is named with the command that installs it; any other
         /// failure gives a short reason. The reply text is never logged here.
         /// </summary>
-        public static LlmReply ReadGenerateReply(string model, HttpReply response)
+        public static LlmReply ReadGenerateReply(string model, HttpReply response, bool chat = false)
         {
             if (response == null) return LlmReply.Failed("the LLM server gave no answer.");
             var body = JsonNode.TryParse(AiHttp.TextOf(response), out _);
@@ -76,7 +98,7 @@ namespace Companion.AI
             if (!response.IsSuccess) return LlmReply.Failed("the LLM server refused the request (HTTP " + response.Status + ").");
             if (serverError != null) return LlmReply.Failed("the LLM server reported an error running " + model + ".");
 
-            string text = body?["response"]?.AsString;
+            string text = chat ? body?["message"]?["content"]?.AsString : body?["response"]?.AsString;
             if (text == null) return LlmReply.Failed("the LLM server's answer could not be read.");
             return LlmReply.Ok(text);
         }

@@ -15,6 +15,7 @@ namespace Companion.AI.Avatar
         private int _left = -1, _right = -1;
         private IAvatarBlinkDriver _expressionDriver;
         private float _next;
+        private float _leftScale, _rightScale;
         private float _blinkStart = -1f;
 
         public void Configure(SkinnedMeshRenderer face)
@@ -28,9 +29,13 @@ namespace Companion.AI.Avatar
         private void Bind()
         {
             _left = _right = -1;
+            _expressionDriver = null;
+            _blinkStart = -1f;
             if (faceRenderer == null || faceRenderer.sharedMesh == null) return;
             _left = FindShapeIndex(faceRenderer.sharedMesh, Visemes.BlinkLeft);
             _right = FindShapeIndex(faceRenderer.sharedMesh, Visemes.BlinkRight);
+            _leftScale = AvatarLipSync.FullWeight(faceRenderer.sharedMesh, _left);
+            _rightScale = AvatarLipSync.FullWeight(faceRenderer.sharedMesh, _right);
             _expressionDriver = FindExpressionDriver(faceRenderer.transform);
             _next = Time.time + Random.Range(intervalSeconds.x, intervalSeconds.y);
         }
@@ -64,12 +69,12 @@ namespace Companion.AI.Avatar
             }
 
             float t = (Time.time - _blinkStart) / Mathf.Max(0.05f, blinkSeconds);
-            float weight = t < 1f ? Mathf.Sin(t * Mathf.PI) * 100f : 0f; // close, then open
-            if (_expressionDriver != null) _expressionDriver.SetBlink(weight / 100f);
+            float weight = t < 1f ? Mathf.Sin(t * Mathf.PI) : 0f; // close, then open
+            if (_expressionDriver != null) _expressionDriver.SetBlink(weight);
             else
             {
-                if (_left >= 0) faceRenderer.SetBlendShapeWeight(_left, weight);
-                if (_right >= 0) faceRenderer.SetBlendShapeWeight(_right, weight);
+                if (_left >= 0) faceRenderer.SetBlendShapeWeight(_left, weight * _leftScale);
+                if (_right >= 0) faceRenderer.SetBlendShapeWeight(_right, weight * _rightScale);
             }
             if (t >= 1f)
             {

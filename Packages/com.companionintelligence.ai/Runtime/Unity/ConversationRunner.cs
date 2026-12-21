@@ -81,6 +81,11 @@ namespace Companion.AI.Unity
                 speechPlayer.Started -= RaiseChanged;
                 speechPlayer.Finished -= RaiseChanged;
             }
+            // Disposal invalidates callbacks first. A component can outlive the
+            // runner, and a cancellation can call back before it returns.
+            if (languageModel != null) languageModel.CancelQuestion();
+            if (speechToText != null) speechToText.Discard();
+            if (speechPlayer != null && speechPlayer.IsSpeaking) speechPlayer.Stop();
         }
 
         private void Update() => _conversation?.Tick();
@@ -88,8 +93,9 @@ namespace Companion.AI.Unity
         /// <summary>Push to talk: the control went down.</summary>
         public void BeginTalking()
         {
-            if (speechPlayer != null && speechPlayer.IsSpeaking) speechPlayer.Stop(); // the user interrupts the companion
-            speechToText?.StartListening();
+            // OnMicrophone interrupts the reply once capture actually starts.
+            // Permission denial and releasing early must leave playback alone.
+            if (_conversation != null && speechToText != null) speechToText.StartListening();
         }
 
         /// <summary>Push to talk: the control came up.</summary>
@@ -108,12 +114,32 @@ namespace Companion.AI.Unity
             return sent;
         }
 
+        /// <summary>Invalidate callbacks before cancellation, which can complete synchronously.</summary>
+        public void Interrupt()
+        {
+            InterruptReply();
+            speechToText?.Discard();
+            RaiseChanged();
+        }
+
+        private void InterruptReply()
+        {
+            _conversation?.Interrupt();
+            languageModel?.CancelQuestion();
+        }
+
         private void OnHeard(string text)
         {
             if (!Ask(text)) UserNotices.Post("The companion is still answering; ask again in a moment.");
         }
 
-        private void OnMicrophone(SpeechToText.Phase phase) => RaiseChanged();
+        private void OnMicrophone(SpeechToText.Phase phase)
+        {
+            // An earlier model response must not start speaking into the new
+            // recording. Wait for capture to start so denial keeps the pending turn.
+            if (phase == SpeechToText.Phase.Listening) InterruptReply();
+            RaiseChanged();
+        }
 
         private void RaiseChanged() => Changed?.Invoke();
     }

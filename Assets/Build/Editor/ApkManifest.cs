@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Xml.Linq;
 using Companion.Core.Devices;
 
 namespace Companion.Build
@@ -13,6 +14,9 @@ namespace Companion.Build
     public sealed class ApkManifest
     {
         public string PackageName { get; private set; }
+        public int? VersionCode { get; private set; }
+        public string VersionName { get; private set; }
+        public bool Debuggable { get; private set; }
         public int? MinSdk { get; private set; }
         public int? TargetSdk { get; private set; }
         public string LaunchableActivity { get; private set; }
@@ -28,6 +32,27 @@ namespace Companion.Build
 
         public bool Requires(string feature) => RequiredFeatures.Contains(feature);
 
+        internal static ApkManifest ParseBundleXml(XElement root)
+        {
+            XNamespace android = "http://schemas.android.com/apk/res/android";
+            var sdk = root.Element("uses-sdk");
+            var result = new ApkManifest
+            {
+                PackageName = (string)root.Attribute("package"),
+                VersionCode = (int?)root.Attribute(android + "versionCode"),
+                VersionName = (string)root.Attribute(android + "versionName"),
+                Debuggable = (bool?)root.Element("application")?.Attribute(android + "debuggable") ?? false,
+                MinSdk = (int?)sdk?.Attribute(android + "minSdkVersion"),
+                TargetSdk = (int?)sdk?.Attribute(android + "targetSdkVersion")
+            };
+            foreach (var permission in root.Elements("uses-permission"))
+                AddOnce(result.Permissions, (string)permission.Attribute(android + "name"));
+            foreach (var feature in root.Elements("uses-feature"))
+                AddOnce((bool?)feature.Attribute(android + "required") == false ? result.OptionalFeatures : result.RequiredFeatures,
+                        (string)feature.Attribute(android + "name"));
+            return result;
+        }
+
         /// <summary>Parses <c>aapt2 dump badging</c> output.</summary>
         public static ApkManifest ParseBadging(string text)
         {
@@ -35,7 +60,13 @@ namespace Companion.Build
             foreach (string raw in (text ?? string.Empty).Split('\n'))
             {
                 string line = raw.Trim();
-                if (line.StartsWith("package:", StringComparison.Ordinal)) manifest.PackageName = Quoted(line, "name");
+                if (line.StartsWith("package:", StringComparison.Ordinal))
+                {
+                    manifest.PackageName = Quoted(line, "name");
+                    manifest.VersionName = Quoted(line, "versionName");
+                    if (int.TryParse(Quoted(line, "versionCode"), out int version)) manifest.VersionCode = version;
+                }
+                else if (line.StartsWith("application-debuggable", StringComparison.Ordinal)) manifest.Debuggable = true;
                 // aapt2 prints minSdkVersion; the older aapt printed sdkVersion.
                 else if (line.StartsWith("minSdkVersion:", StringComparison.Ordinal) || line.StartsWith("sdkVersion:", StringComparison.Ordinal))
                     manifest.MinSdk = Number(line);
@@ -125,7 +156,7 @@ namespace Companion.Build
 
         public static ManifestExpectations None => new ManifestExpectations();
 
-        public static ManifestExpectations For(BuildProfile profile)
+        public static ManifestExpectations For(BuildProfile profile, bool juneStore = false, bool preview = false)
         {
             if (profile?.Product == CompanionProduct.Compass && profile.Route == XrRoute.PicoIntegration)
                 return new ManifestExpectations
@@ -134,6 +165,18 @@ namespace Companion.Build
                     RequirePicoSdkVersion = true,
                     AbsentPermissions = ProductPermissionPatcher.Removed(profile.Product, profile.Route),
                 };
+            if (juneStore && profile?.Product == CompanionProduct.Avatar)
+            {
+                bool aura = profile.Device == CompanionDevice.XrealAura;
+                return new ManifestExpectations
+                {
+                    Permissions = preview ? new[] { Internet } : new[] { Internet, RecordAudio },
+                    AbsentPermissions = preview ? new[] { RecordAudio } : Array.Empty<string>(),
+                    RequiredFeatures = aura ? new[] { OpenXrFeature } : Array.Empty<string>(),
+                    NotRequiredFeatures = aura ? new[] { ControllerFeature, ArCoreFeature } : Array.Empty<string>(),
+                    MaxMinSdk = aura ? (int?)AuraApiLevel : null
+                };
+            }
             if (profile == null || profile.Product != CompanionProduct.Scan) return None;
             switch (profile.Device)
             {

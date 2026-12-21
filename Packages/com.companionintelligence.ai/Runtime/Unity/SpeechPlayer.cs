@@ -34,6 +34,7 @@ namespace Companion.AI.Unity
         public event Action<string> Failed;
 
         public AudioSource Source => _source != null ? _source : (_source = GetComponent<AudioSource>());
+        public TimedVisemes Timings { get; private set; }
         public bool IsSpeaking => _playing || _pending != null;
 
         public void Configure(VoiceConfig voiceConfig, IHttpTransport transport = null)
@@ -75,7 +76,7 @@ namespace Companion.AI.Unity
                     Fail(result.Error);
                     return;
                 }
-                if (result.Format == "wav") PlayWav(result.Audio, generation);
+                if (result.Format == "wav") PlayWav(result.Audio, generation, result.Timings);
                 else StartCoroutine(PlayCompressed(result.Audio, generation));
             }, pending.Token);
         }
@@ -89,7 +90,7 @@ namespace Companion.AI.Unity
             StopPlayback();
         }
 
-        private void PlayWav(byte[] bytes, int generation)
+        private void PlayWav(byte[] bytes, int generation, TimedVisemes timings)
         {
             var audio = WavCodec.Decode(bytes, out string error);
             if (audio == null || audio.Frames == 0)
@@ -99,6 +100,11 @@ namespace Companion.AI.Unity
             }
             var clip = AudioClip.Create("Speech", audio.Frames, audio.Channels, audio.SampleRate, false);
             clip.SetData(audio.Samples, 0);
+            if (timings != null && timings.EndSeconds <= clip.length + .1)
+            {
+                Timings = timings;
+                Debug.Log("[SpeechPlayer] Timed speech: " + timings.Count + " visemes.");
+            }
             Play(clip, generation);
         }
 
@@ -140,6 +146,7 @@ namespace Companion.AI.Unity
         {
             if (_playing && !Source.isPlaying)
             {
+                Timings = null;
                 _playing = false;
                 Finished?.Invoke();
             }
@@ -147,6 +154,7 @@ namespace Companion.AI.Unity
 
         private void StopPlayback()
         {
+            Timings = null;
             if (_source != null && _source.isPlaying) _source.Stop();
             if (_playing)
             {

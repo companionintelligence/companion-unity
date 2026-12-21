@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using Companion.Core;
 using Companion.Core.Auth;
 using Companion.Core.Devices;
 using Companion.Core.Net;
@@ -72,6 +73,7 @@ namespace Companion.Apps.Compass
             Search,
             Filters,
             Diagnostics,
+            ErrorSharing,
         }
 
         private CompassPortal _portal;
@@ -867,6 +869,19 @@ namespace Companion.Apps.Compass
 
         // ---- Settings and the Companion Account ---------------------------------------------------------------------
 
+        private void ShowErrorSharing()
+        {
+            _mode = Mode.ErrorSharing;
+            var screen = new CompassUi.Screen { Title = "Share error codes", Body = OptionalDiagnostics.Explanation };
+            screen.Actions.Add((OptionalDiagnostics.ActionLabel, () =>
+            {
+                OptionalDiagnostics.Toggle();
+                ShowErrorSharing();
+            }));
+            screen.Actions.Add(("Back", ShowSettings));
+            _ui.Show(screen);
+        }
+
         private void ShowSettings()
         {
             _mode = Mode.Settings;
@@ -881,6 +896,7 @@ namespace Companion.Apps.Compass
             else screen.Actions.Add(("Companion Account", ShowAccount));
             screen.Actions.Add(("Memory address", TypeMemoryAddress));
             screen.Actions.Add(("Memory key", TypeMemoryKey));
+            if (OptionalDiagnostics.Available) screen.List.Add(("Share error codes", ShowErrorSharing));
             screen.Actions.Add(("Back", ShowHome));
             _ui.Show(screen);
         }

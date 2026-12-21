@@ -32,6 +32,7 @@ namespace Companion.AI.Unity
         private string _device;
         private double _startedAt;
         private bool _awaitingPermission;
+        private int _permissionGeneration;
         private bool _stopRequested;
         private System.Threading.CancellationTokenSource _pending;
 
@@ -92,8 +93,10 @@ namespace Companion.AI.Unity
             _stopRequested = false;
             _awaitingPermission = true;
             SetState(Phase.AskingPermission);
+            int generation = ++_permissionGeneration;
             Permissions.Ensure(AppPermissions.Microphone, state =>
             {
+                if (generation != _permissionGeneration) return;
                 _awaitingPermission = false;
                 if (state != PermissionState.Granted)
                 {
@@ -212,14 +215,20 @@ namespace Companion.AI.Unity
             _clip = null;
         }
 
-        private void OnDisable()
+        private void OnDisable() => Discard();
+
+        /// <summary>Cancel without sending a partial recording, even if a permission dialog is still open.</summary>
+        public void Discard()
         {
+            _permissionGeneration++;
+            _awaitingPermission = false;
+            _stopRequested = true;
             if (State == Phase.Listening && _device != null) Microphone.End(_device);
             var pending = _pending;
             _pending = null;
             pending?.Cancel();
             DropClip();
-            State = Phase.Idle;
+            SetState(Phase.Idle);
         }
     }
 }

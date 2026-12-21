@@ -1,0 +1,75 @@
+name: June private headset signing
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Store package
+        type: choice
+        required: true
+        options: [quest3, aura, pico4pro, steamframe]
+      code:
+        description: Reserved version code for this store
+        type: string
+        required: true
+      diagnostics:
+        description: Offer optional error codes after disclosure review
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: june-store-signing
+  cancel-in-progress: false
+jobs:
+  store:
+    if: github.ref == 'refs/heads/main' && vars.JUNE_SIGNING_ENABLED == '1'
+    environment: june-${{ inputs.target }}
+    runs-on:
+      group: june-signing
+      labels: [self-hosted, macOS, ARM64]
+    timeout-minutes: 150
+    env:
+      DEVICE: ${{ inputs.target }}
+      CODE: ${{ inputs.code }}
+      STAGE: ${{ vars.JUNE_PRIVATE_STAGE }}
+      JUNE_CERT_SHA256: ${{ vars.JUNE_CERT_SHA256 }}
+      AVATAR_SENTRY_DSN: ${{ inputs.diagnostics && vars.AVATAR_SENTRY_DSN || '' }}
+      OFFER_REPORTS: ${{ inputs.diagnostics }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          clean: false
+          path: june-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Check input and assets
+        working-directory: june-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          [[ "$STAGE" == /* && -d "$STAGE" && ! -L "$STAGE" ]]
+          [[ "$OFFER_REPORTS" == false || -n "$AVATAR_SENTRY_DSN" ]]
+          python3 tools/june_store.py "$DEVICE" "$CODE"
+          python3 tools/test_june_assets.py
+          python3 tools/test_june_store.py
+          umask 077
+          out=$(mktemp -d "$STAGE/june-$DEVICE-$CODE.XXXXXXXX")
+          echo "OUT=$out" >> "$GITHUB_ENV"
+      - name: Build signed player
+        working-directory: june-${{ github.run_id }}-${{ github.run_attempt }}
+        env:
+          COMPANION_PICO_ROUTE: khronos
+          JUNE_KEYSTORE_PATH: ${{ secrets.JUNE_KEYSTORE_PATH }}
+          JUNE_KEY_ALIAS: ${{ secrets.JUNE_KEY_ALIAS }}
+          JUNE_KEYSTORE_PASSWORD: ${{ secrets.JUNE_KEYSTORE_PASSWORD }}
+          JUNE_KEY_PASSWORD: ${{ secrets.JUNE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          export GRADLE_USER_HOME="$RUNNER_TEMP/june-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          bash tools/build.sh avatar "$DEVICE" "$OUT" -juneStore -buildNumber "$CODE"
+      - name: Match signed package to channel and configured destination
+        working-directory: june-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 tools/june_store.py "$DEVICE" "$CODE" "$OUT"
+          cat "$OUT/verified/SHA256SUMS" >> "$GITHUB_STEP_SUMMARY"

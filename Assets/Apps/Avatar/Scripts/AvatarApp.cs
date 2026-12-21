@@ -18,7 +18,7 @@ namespace Companion.Avatar
     /// Companion Avatar's start-up and main screen, on every device: the transport policy, the first-run AI notice, the
     /// avatar placed in front of the user and turned toward them, push-to-talk, and a panel with what the companion is
     /// doing and its last checked reply. The settings panel opens from the panel, the left controller's menu button or F1,
-    /// and by itself while the LLM or speech server is not usable. On phones and tablets the controls are on the screen
+    /// and by itself while the LLM or speech server is not usable. On phones, tablets and desktops the controls are on the screen
     /// (<see cref="AvatarPhoneDock"/>) and the notice and Settings fill it while open; elsewhere they are cards in the world.
     /// <para>Talk: hold either controller's grip (or a hand's pinch on the Hold to talk button), the button on a phone, or
     /// Space on a desktop. A typed question works on phones and desktops.</para>
@@ -54,6 +54,8 @@ namespace Companion.Avatar
         private InputAction _talk;
         private InputAction _menu;
         private bool _talking;
+        private int? _talkPointer;
+        private bool _paused, _unfocused, _requireRelease;
         private bool _placed;
         private AvatarModelUrlLoader _avatarModelLoader;
         private string _toast;
@@ -73,6 +75,7 @@ namespace Companion.Avatar
         }
 
         /// <summary>Tests only: the main panel's status line and transcript, as shown.</summary>
+        internal bool HoldingTalk => _talking;
         internal string StatusShown => _status != null ? _status.text : null;
         internal string TranscriptShown => _transcript != null ? _transcript.text : null;
 
@@ -82,9 +85,9 @@ namespace Companion.Avatar
         internal WorldPanel NoticePanel => _notice;
         internal AvatarSettingsPanel SettingsPanel => settings;
 
-        /// <summary>Phones and tablets: a flat touch screen with AR through AR Foundation. Their UI is on the screen.</summary>
+        /// <summary>Flat displays need a dock so a world-space panel cannot obscure the speaker.</summary>
         internal static bool UsesScreenLayout(DeviceTraits traits) =>
-            !traits.IsHeadset && traits.Display == DisplayKind.Screen && traits.UsesArFoundation;
+            !traits.IsHeadset && traits.Display == DisplayKind.Screen;
 
         private void Awake()
         {
@@ -129,6 +132,7 @@ namespace Companion.Avatar
 
         private void OnDisable()
         {
+            CancelHold();
             _menu.performed -= OnMenu;
             _talk.Disable();
             _menu.Disable();
@@ -310,9 +314,10 @@ namespace Companion.Avatar
         private void BuildMainPanel()
         {
             var traits = Traits;
+            // A world panel on a flat display sits directly between the viewer and the speaker.
             if (UsesScreenLayout(traits))
             {
-                BuildPhoneScreen(traits);
+                BuildScreenDock(traits);
                 return;
             }
             bool aura = traits.Display == DisplayKind.OpticalSeeThrough;
@@ -338,10 +343,14 @@ namespace Companion.Avatar
                 _typed.onEndEdit.AddListener(OnTyped);
             }
 
+#if COMPANION_JUNE_PREVIEW
+            var talk = WorldUi.AddButton(content, "Tour", "Recorded tour", _main.Theme, 28);
+            talk.onClick.AddListener(ToggleSettings);
+#else
             var talk = WorldUi.AddButton(content, "Talk", "Hold to talk", _main.Theme, 28);
-            WorldUi.Stretch((RectTransform)talk.transform, new Vector2(0, 0), new Vector2(0.5f, 0), new Vector2(0, 0), new Vector2(-8, 64));
             AddHold(talk.gameObject);
-
+#endif
+            WorldUi.Stretch((RectTransform)talk.transform, new Vector2(0, 0), new Vector2(0.5f, 0), new Vector2(0, 0), new Vector2(-8, 64));
             var settingsButton = WorldUi.AddButton(content, "Settings", "Settings", _main.Theme, 28);
             WorldUi.Stretch((RectTransform)settingsButton.transform, new Vector2(0.5f, 0), new Vector2(0.78f, 0), new Vector2(8, 0), new Vector2(-4, 64));
             settingsButton.onClick.AddListener(ToggleSettings);
@@ -352,10 +361,9 @@ namespace Companion.Avatar
         }
 
         /// <summary>
-        /// A phone or tablet: the dock on the screen and no card, so the avatar is in view; the notice and Settings are
-        /// full-screen cards of their own while they are open.
+        /// Keep the speaker visible above the controls on phones, tablets and desktops.
         /// </summary>
-        private void BuildPhoneScreen(DeviceTraits traits)
+        private void BuildScreenDock(DeviceTraits traits)
         {
             _main = WorldPanel.CreateOnScreen(DeviceCatalog.ProductName(CompanionProduct.Avatar), traits.Display, Viewer, PanelStyle.Screen);
             _main.transform.SetParent(transform, false);
@@ -443,10 +451,39 @@ namespace Companion.Avatar
             else settings.Open();
         }
 
-        private void OnMenu(InputAction.CallbackContext _) => ToggleSettings();
+        private void OnMenu(InputAction.CallbackContext _)
+        {
+            if (!_paused && !_unfocused) ToggleSettings();
+        }
+
+        private void OnApplicationPause(bool paused)
+        {
+            _paused = paused;
+            if (!paused) return;
+            _talkPointer = null;
+            _talking = false;
+            _requireRelease = true;
+            conversation?.Interrupt();
+        }
+
+        private void OnApplicationFocus(bool focused)
+        {
+            _unfocused = !focused;
+            if (!focused) CancelHold();
+        }
+
+        private void CancelHold()
+        {
+            _requireRelease = true;
+            if (!_talking) return;
+            _talkPointer = null;
+            _talking = false;
+            conversation?.SpeechToText?.Discard();
+        }
 
         private void Update()
         {
+            if (_paused || _unfocused) return;
             if (!_placed && Viewer != null && Time.frameCount > 2) PlaceAvatar();
 
             // Push to talk with a controller grip or Space; not while a panel takes the input. A page opened while the
@@ -454,9 +491,16 @@ namespace Companion.Avatar
             bool pageOpen = IsPageOpen;
             if (_dock != null) _dock.SetVisible(!pageOpen);
             bool blocked = pageOpen || (_typed != null && _typed.isFocused);
-            bool held = _talk.IsPressed() && !blocked;
-            if (held && !_talking) BeginTalking();
-            else if (_talking && (pageOpen || (!held && !_holdingButton))) EndTalking();
+            bool pressed = _talk.IsPressed();
+            // A grip held through a notice, typing, another pointer's turn or a focus change
+            // must be released before it can start a new recording.
+            if (!pressed) _requireRelease = false;
+            else if (blocked || _talkPointer.HasValue) _requireRelease = true;
+#if !COMPANION_JUNE_PREVIEW
+            if (pressed && !blocked && !_talking) BeginTalking();
+            else
+#endif
+            if (_talking && (pageOpen || (!_talkPointer.HasValue && (!pressed || blocked)))) EndTalking();
 
             if (_toast != null && Time.unscaledTime > _toastUntil)
             {
@@ -469,16 +513,14 @@ namespace Companion.Avatar
             if (rig != null && rig.Traits.IsHeadset && (rig.Holds(true) != _heldLeft || rig.Holds(false) != _heldRight)) RefreshStatus();
         }
 
-        private bool _holdingButton;
-
         /// <summary>The notice or Settings is open, and takes the input.</summary>
         private bool IsPageOpen => IsNoticeOpen || (settings != null && settings.IsOpen);
 
-        private void BeginTalking(bool fromButton = false)
+        private void BeginTalking(int? pointer = null)
         {
-            if (conversation == null || _talking || IsPageOpen) return;
+            if (!isActiveAndEnabled || _paused || _unfocused || _requireRelease || conversation == null || _talking || IsPageOpen) return;
             _talking = true;
-            _holdingButton |= fromButton;
+            _talkPointer = pointer;
             conversation.BeginTalking();
             RefreshStatus();
         }
@@ -487,7 +529,7 @@ namespace Companion.Avatar
         {
             if (!_talking) return;
             _talking = false;
-            _holdingButton = false;
+            _talkPointer = null;
             conversation.EndTalking();
             RefreshStatus();
         }
@@ -514,7 +556,11 @@ namespace Companion.Avatar
             CompanionRig rig = CompanionRig.Instance;
             _heldLeft = rig != null ? rig.Holds(true) : CompanionRig.HeldInput.None;
             _heldRight = rig != null ? rig.Holds(false) : CompanionRig.HeldInput.None;
+#if COMPANION_JUNE_PREVIEW
+            string status = _toast ?? "Recorded tour only · microphone off";
+#else
             string status = _toast ?? StatusLine();
+#endif
             string transcript = TranscriptText(conversation != null ? conversation.LastQuestion : string.Empty, AiReplies.Last);
             if (_dock != null)
             {
@@ -566,7 +612,7 @@ namespace Companion.Avatar
             if (conversation.IsSpeaking) return "Speaking.";
             var llm = conversation.LanguageModel;
             if (llm != null && llm.WarmUpProblem != null && llm.WarmUpProblem != "not yet") return "The language model is not ready: " + llm.WarmUpProblem;
-            return Traits.IsHeadset ? HeadsetTalkHint(_heldLeft, _heldRight) : UsesScreenLayout(Traits) || Application.isMobilePlatform
+            return Traits.IsHeadset ? HeadsetTalkHint(_heldLeft, _heldRight) : Traits.UsesArFoundation || Application.isMobilePlatform
                 ? "Hold the button and talk, or type a question."
                 : "Hold Space or the button and talk, or type a question.";
         }
@@ -576,9 +622,16 @@ namespace Companion.Avatar
         {
             var trigger = target.AddComponent<EventTrigger>();
             var press = new EventTrigger.Entry { eventID = EventTriggerType.PointerDown };
-            press.callback.AddListener(_ => BeginTalking(true));
+            press.callback.AddListener(e =>
+            {
+                if (e is PointerEventData pointer) BeginTalking(pointer.pointerId);
+            });
             var release = new EventTrigger.Entry { eventID = EventTriggerType.PointerUp };
-            release.callback.AddListener(_ => EndTalking());
+            release.callback.AddListener(e =>
+            {
+                // A second hand or finger must never submit a recording it didn't start.
+                if (e is PointerEventData pointer && _talkPointer == pointer.pointerId) EndTalking();
+            });
             trigger.triggers.Add(press);
             trigger.triggers.Add(release);
         }

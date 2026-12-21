@@ -2,6 +2,14 @@ using System;
 
 namespace Companion.AI
 {
+    /// <summary>Optional session memory. Empty history on the first turn still uses the chat protocol.</summary>
+    public interface IChatLanguageModel : ILanguageModel
+    {
+        int PriorTurns { get; }
+        string SessionScope { get; }
+        bool AskChat(string prompt, System.Collections.Generic.IReadOnlyList<AiReply> history, Action<LlmReply> done);
+    }
+
     /// <summary>
     /// The language model as the conversation loop sees it: one question at a time, a reply or a reason. The default is
     /// <see cref="OllamaClient"/>; tests and other backends (a Companion server, a cloud model) implement it too.

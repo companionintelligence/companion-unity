@@ -4,6 +4,7 @@ using System.IO;
 using Companion.AI.Avatar;
 using Companion.AI;
 using Companion.AI.Unity;
+using Companion.Core;
 using Companion.Core.Auth;
 using Companion.Core.Devices;
 using Companion.Core.Settings;
@@ -438,6 +439,15 @@ namespace Companion.Avatar
             AddPersonalityRow();
             AddVoiceRow();
             foreach (SettingRow row in Model.BuildRows()) AddRow(row);
+            if (OptionalDiagnostics.Available)
+            {
+                var line = AddLine("Diagnostics", "Diagnostics", OptionalDiagnostics.Explanation, false);
+                AddButton(line, OptionalDiagnostics.ActionLabel, WorldButtonsFrom, 1f, () =>
+                {
+                    OptionalDiagnostics.Toggle();
+                    Refresh();
+                });
+            }
             Layout();
         }
 

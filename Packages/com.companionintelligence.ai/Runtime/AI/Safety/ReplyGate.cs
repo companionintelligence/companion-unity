@@ -91,6 +91,9 @@ namespace Companion.AI
                 "the safety check did not answer within " + pending.Timeout.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) + " seconds."));
         }
 
+        // Discard a suspended turn. A stale check callback cannot release a later reply.
+        internal void CancelPending() => _pending = null;
+
         private void Complete(int ticket, ReplyCheckResult result)
         {
             var pending = _pending;

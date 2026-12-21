@@ -10,13 +10,13 @@ namespace Companion.AI.Avatar
     /// the <see cref="Companion.AI.Unity.SpeechPlayer"/> plays through, so it needs no extra wiring. Ported from
     /// companion-agent-unity's <c>AvatarLipSync</c> and <c>VisemeController</c>.
     /// </summary>
+    [DefaultExecutionOrder(500)] // Apply timing after the acoustic driver writes its LateUpdate weights.
     public sealed class AvatarLipSync : MonoBehaviour
     {
         [SerializeField] private AudioSource audioSource;
         [SerializeField] private SkinnedMeshRenderer faceRenderer;
 
-        // Oculus visemes are authored for 0 to 100%. uLipSync applies weight = ratio * maxWeight * volume * 100, so a
-        // value above 1 over-extrudes the mesh.
+        // Normalized gain. The imported frame weight supplies each shape’s authored range.
         [SerializeField, Range(0f, 1f)] private float maxWeight = 1.0f;
 #pragma warning disable CS0414 // read only with uLipSync; kept serialized so a scene keeps its values either way
         [SerializeField] private bool blendVisemes = true;
@@ -36,6 +36,27 @@ namespace Companion.AI.Avatar
         private int _mouthOpen = -1;
         private int _aa = -1;
         private float _current;
+        private float _jawScale, _vowelScale;
+        private bool _directShapes;
+        private float _lastPhoneme = float.NegativeInfinity;
+
+        private Companion.AI.Unity.SpeechPlayer _player;
+        private readonly float[] _weights = new float[Visemes.Oculus.Count];
+        private readonly int[] _shapes = new int[Visemes.Oculus.Count];
+        private readonly float[] _scales = new float[Visemes.Oculus.Count];
+        private bool _wasTimed;
+        private bool _canTime;
+
+        // glTFast writes a full morph at 1. Unity FBX and other importers often use 100.
+        // Cache per channel when binding, including when the user changes avatars.
+        internal static float FullWeight(Mesh mesh, int index)
+        {
+            if (mesh == null || index < 0 || index >= mesh.blendShapeCount) return 0f;
+            int count = mesh.GetBlendShapeFrameCount(index);
+            if (count == 0) return 0f;
+            float full = mesh.GetBlendShapeFrameWeight(index, count - 1);
+            return full > 0f && !float.IsInfinity(full) ? full : 0f;
+        }
 
         /// <summary>True when the phoneme lip sync (uLipSync) drives the mouth.</summary>
         public bool UsesPhonemes { get; private set; }
@@ -54,6 +75,8 @@ namespace Companion.AI.Avatar
             maxWeight = Mathf.Clamp01(maxWeight);
             _mouthOpen = _aa = -1;
             UsesPhonemes = false;
+            _directShapes = false;
+            _lastPhoneme = float.NegativeInfinity;
             if (faceRenderer == null || faceRenderer.sharedMesh == null)
             {
                 Debug.LogWarning("[AvatarLipSync] No face mesh; the mouth does not move.");
@@ -63,6 +86,17 @@ namespace Companion.AI.Avatar
             _mouthOpen = FindShapeIndex(mesh, Visemes.MouthOpen);
             if (_mouthOpen < 0) _mouthOpen = FindShapeIndex(mesh, Visemes.JawOpen);
             _aa = FindShapeIndex(mesh, "viseme_aa");
+            _player = audioSource != null ? audioSource.GetComponent<Companion.AI.Unity.SpeechPlayer>() : null;
+            _canTime = _player != null;
+            for (int i = 1; i < _shapes.Length; i++)
+            {
+                _shapes[i] = FindShapeIndex(mesh, Visemes.Oculus[i]);
+                _scales[i] = FullWeight(mesh, _shapes[i]);
+                _canTime &= _scales[i] > 0f;
+            }
+            _jawScale = FullWeight(mesh, _mouthOpen) / 100f;
+            _vowelScale = FullWeight(mesh, _aa) / 100f;
+            _current = 0f;
             if (_mouthOpen < 0 && _aa < 0 && mesh.blendShapeCount == 0)
                 Debug.LogWarning("[AvatarLipSync] This avatar has no facial blend shapes; mouth movement is unavailable.");
 
@@ -72,6 +106,12 @@ namespace Companion.AI.Avatar
         }
 
 #if COMPANION_ULIPSYNC
+        private void ObservePhonemes(uLipSync.LipSyncInfo info)
+        {
+            if (info.rawVolume > 0.001f && info.phonemeRatios != null && info.phonemeRatios.Count > 0)
+                _lastPhoneme = Time.unscaledTime;
+        }
+
         private bool BindPhonemes(Mesh mesh)
         {
             // uLipSync reads the AudioSource on its own GameObject (OnAudioFilterRead).
@@ -122,7 +162,7 @@ namespace Companion.AI.Avatar
             {
                 int index = FindShapeIndex(mesh, pair.Value);
                 if (index < 0 || !activeProfile.mfccs.Exists(data => data.name == pair.Key)) continue;
-                mappedShapes.Add(new uLipSync.uLipSyncBlendShape.BlendShapeInfo { phoneme = pair.Key, index = index, maxWeight = maxWeight });
+                mappedShapes.Add(new uLipSync.uLipSyncBlendShape.BlendShapeInfo { phoneme = pair.Key, index = index, maxWeight = maxWeight * FullWeight(mesh, index) / 100f });
             }
             if (mappedShapes.Count == 0)
             {
@@ -142,6 +182,9 @@ namespace Companion.AI.Avatar
             shapes.blendShapes.AddRange(mappedShapes);
             analyzer.onLipSyncUpdate.RemoveListener(shapes.OnLipSyncUpdate);
             analyzer.onLipSyncUpdate.AddListener(shapes.OnLipSyncUpdate);
+            analyzer.onLipSyncUpdate.RemoveListener(ObservePhonemes);
+            analyzer.onLipSyncUpdate.AddListener(ObservePhonemes);
+            _directShapes = true;
             return true;
         }
 #endif
@@ -154,21 +197,50 @@ namespace Companion.AI.Avatar
             return Visemes.FindShapeIndex(names, channel);
         }
 
-        private void Update()
+        private void LateUpdate()
         {
-            if (UsesPhonemes || faceRenderer == null || (_mouthOpen < 0 && _aa < 0)) return;
+            if (faceRenderer == null || (_mouthOpen < 0 && _aa < 0)) return;
+            var track = _canTime && _player != null ? _player.Timings : null;
+            if (track != null || _wasTimed)
+            {
+                _wasTimed = track != null;
+                var clip = audioSource.clip;
+                if (track != null && clip != null && audioSource.isPlaying)
+                    track.Sample((double)audioSource.timeSamples / clip.frequency, _weights);
+                else System.Array.Clear(_weights, 0, _weights.Length);
+                if (_mouthOpen >= 0) faceRenderer.SetBlendShapeWeight(_mouthOpen, 0f);
+                for (int i = 1; i < _shapes.Length; i++)
+                    if (_shapes[i] >= 0)
+                        faceRenderer.SetBlendShapeWeight(_shapes[i], _weights[i] * _scales[i] * maxWeight);
+                _current = 0f;
+                return;
+            }
+            // A valid profile does not guarantee that the audio mixer is delivering samples.
+            // VRM drivers own their expressions. Only a direct rig can use this fallback.
+            if (UsesPhonemes && (!_directShapes || Time.unscaledTime - _lastPhoneme < 0.14f))
+            {
+                if (_current > 0f && _mouthOpen >= 0 && _mouthOpen != _aa)
+                    faceRenderer.SetBlendShapeWeight(_mouthOpen, 0f);
+                _current = 0f;
+                return;
+            }
 
             float target = 0f;
             if (audioSource != null && audioSource.isPlaying)
             {
-                audioSource.GetOutputData(_samples, 0);
+                // Read a decoded speech clip at the playhead even when the mixer is silent.
+                var clip = audioSource.clip;
+                if (clip == null || clip.loadType != AudioClipLoadType.DecompressOnLoad ||
+                    clip.channels != 1 || clip.samples < _samples.Length ||
+                    !clip.GetData(_samples, Mathf.Clamp(audioSource.timeSamples, 0, clip.samples - _samples.Length)))
+                    audioSource.GetOutputData(_samples, 0);
                 float sum = 0f;
                 for (int i = 0; i < _samples.Length; i++) sum += _samples[i] * _samples[i];
-                target = Mathf.Clamp(Mathf.Sqrt(sum / _samples.Length) * gain, 0f, 100f);
+                target = Mathf.Clamp(Mathf.Sqrt(sum / _samples.Length) * gain * 2f, 0f, 72f);
             }
             _current = Mathf.Lerp(_current, target, Time.deltaTime * response);
-            if (_mouthOpen >= 0) faceRenderer.SetBlendShapeWeight(_mouthOpen, _current * maxWeight);
-            if (_aa >= 0 && _aa != _mouthOpen) faceRenderer.SetBlendShapeWeight(_aa, _current * 0.4f * maxWeight);
+            if (_mouthOpen >= 0) faceRenderer.SetBlendShapeWeight(_mouthOpen, _current * _jawScale * maxWeight);
+            if (_aa >= 0 && _aa != _mouthOpen) faceRenderer.SetBlendShapeWeight(_aa, _current * 0.4f * _vowelScale * maxWeight);
         }
     }
 }

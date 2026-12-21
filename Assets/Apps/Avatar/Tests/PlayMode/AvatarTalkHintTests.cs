@@ -1,6 +1,8 @@
 using System.Collections;
 using Companion.AI.Unity;
+using Companion.Core.Devices;
 using Companion.Core.Settings;
+using UnityEngine.EventSystems;
 using Companion.Core.Tests.PlayMode;
 using Companion.Core.XR;
 using NUnit.Framework;
@@ -51,9 +53,9 @@ namespace Companion.Avatar.Tests.PlayMode
             base.TearDown();
         }
 
-        private IEnumerator StartAvatar()
+        private IEnumerator StartAvatar(CompanionDevice device = CompanionDevice.Quest3)
         {
-            QuestInputDriver.BuildQuestRig(out _root);
+            QuestInputDriver.BuildRig(device, out _root);
             _config = ScriptableObject.CreateInstance<AiConfig>();
             _config.llm = ScriptableObject.CreateInstance<LlmConfig>();
             _config.voice = ScriptableObject.CreateInstance<VoiceConfig>();
@@ -63,9 +65,140 @@ namespace Companion.Avatar.Tests.PlayMode
             _app = _host.AddComponent<AvatarApp>();
             _app.ConfigureForTests(_config, runner);
             _host.SetActive(true);
+            // Awake installs the runtime. Keep disclosure state in memory before Start reads it.
+            ConfigOverrides.Store = new MemorySettingsStore();
             yield return null;
             yield return null;
             Assert.IsNotNull(_app.StatusShown, "the main panel is built");
+        }
+
+        // No SpeechToText is wired. We observe the talk control itself, never a live microphone.
+        [UnityTest]
+        public IEnumerator Quest_GripPressedBehindNotice_DoesNotStartOnDismissal()
+        {
+            yield return StartAvatar();
+            Assert.IsTrue(_app.IsNoticeOpen);
+            var left = _driver.AddTouchPlusController(right: false);
+            Press(left.Grip);
+            yield return null;
+            yield return null;
+            Assert.IsFalse(_app.HoldingTalk);
+            _app.AcknowledgeNotice();
+            yield return null;
+            yield return null;
+            Assert.IsFalse(_app.HoldingTalk, "a grip already held when the notice closed must not start a turn");
+            Release(left.Grip);
+            yield return null;
+            Press(left.Grip);
+            yield return null;
+            Assert.IsTrue(_app.HoldingTalk);
+            Release(left.Grip);
+            yield return null;
+            Assert.IsFalse(_app.HoldingTalk);
+        }
+
+        [UnityTest]
+        public IEnumerator Quest_GripSurvivesAnUnrelatedPointerRelease()
+        {
+            yield return StartAvatar();
+            _app.AcknowledgeNotice();
+            var right = _driver.AddTouchPlusController(right: true);
+            Press(right.Grip);
+            yield return null;
+            Assert.IsTrue(_app.HoldingTalk);
+            Pointer(3, true);
+            Pointer(3, false);
+            Assert.IsTrue(_app.HoldingTalk, "only the grip can release a talk it began");
+            Release(right.Grip);
+            yield return null;
+            Assert.IsFalse(_app.HoldingTalk);
+        }
+
+        [UnityTest]
+        public IEnumerator Quest_HeldGripCannotRestartAfterPauseOrFocusLoss()
+        {
+            yield return StartAvatar();
+            _app.AcknowledgeNotice();
+            var right = _driver.AddTouchPlusController(right: true);
+            foreach (string action in new[] { "OnApplicationPause", "OnApplicationFocus" })
+            {
+                bool pause = action == "OnApplicationPause";
+                Press(right.Grip);
+                yield return null;
+                Assert.IsTrue(_app.HoldingTalk);
+                _app.SendMessage(action, pause);
+                yield return null;
+                Assert.IsFalse(_app.HoldingTalk);
+                _app.SendMessage(action, !pause);
+                yield return null;
+                Assert.IsFalse(_app.HoldingTalk, "requires a fresh press after resume");
+                Release(right.Grip);
+                yield return null;
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator Aura_OnlyThePointerThatBeganTalkingCanSend()
+        {
+            yield return StartAvatar(CompanionDevice.XrealAura);
+            _app.AcknowledgeNotice();
+            Pointer(1, true);
+            Assert.IsTrue(_app.HoldingTalk);
+            Pointer(2, true);
+            Pointer(2, false);
+            Assert.IsTrue(_app.HoldingTalk, "a second hand cannot submit the first hand's turn");
+            Pointer(1, false);
+            Assert.IsFalse(_app.HoldingTalk);
+        }
+
+        [UnityTest]
+        public IEnumerator Aura_FocusLossDiscardsAndAnOldReleaseCannotSendANewTurn()
+        {
+            yield return StartAvatar(CompanionDevice.XrealAura);
+            _app.AcknowledgeNotice();
+            Pointer(1, true);
+            Assert.IsTrue(_app.HoldingTalk);
+            _app.SendMessage("OnApplicationFocus", false);
+            Assert.IsFalse(_app.HoldingTalk);
+            Pointer(2, true);
+            Assert.IsFalse(_app.HoldingTalk);
+            _app.SendMessage("OnApplicationFocus", true);
+            yield return null;
+            yield return null;
+            Pointer(2, true);
+            Assert.IsTrue(_app.HoldingTalk);
+            Pointer(1, false);
+            Assert.IsTrue(_app.HoldingTalk, "a delayed release must not submit the next turn");
+            Pointer(2, false);
+            Assert.IsFalse(_app.HoldingTalk);
+        }
+
+        [UnityTest]
+        public IEnumerator Aura_DisablingTheAppDiscardsAHold()
+        {
+            yield return StartAvatar(CompanionDevice.XrealAura);
+            _app.AcknowledgeNotice();
+            Pointer(6, true);
+            Assert.IsTrue(_app.HoldingTalk);
+            _app.enabled = false;
+            Assert.IsFalse(_app.HoldingTalk);
+            Pointer(7, true);
+            Assert.IsFalse(_app.HoldingTalk);
+            _app.enabled = true;
+            yield return null;
+            yield return null;
+            Pointer(8, true);
+            Assert.IsTrue(_app.HoldingTalk);
+            Pointer(8, false);
+            Assert.IsFalse(_app.HoldingTalk);
+        }
+
+        private void Pointer(int id, bool down)
+        {
+            var target = _app.MainPanel.Content.Find("Talk").gameObject;
+            var pointer = new PointerEventData(EventSystem.current) { pointerId = id };
+            if (down) ExecuteEvents.Execute(target, pointer, ExecuteEvents.pointerDownHandler);
+            else ExecuteEvents.Execute(target, pointer, ExecuteEvents.pointerUpHandler);
         }
 
         [UnityTest]

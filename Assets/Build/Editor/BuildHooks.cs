@@ -16,6 +16,8 @@ namespace Companion.Build
     public static class BuildContext
     {
         public static BuildProfile Current { get; internal set; }
+        internal static bool JuneStore { get; set; }
+        internal static bool JunePreview { get; set; }
 
         /// <summary>True while <see cref="CLI"/> makes a development build.</summary>
         public static bool Development { get; internal set; }
@@ -81,8 +83,12 @@ namespace Companion.Build
     {
         public int callbackOrder => 1200;
 
-        public void OnPostGenerateGradleAndroidProject(string path) =>
-            Apply(Path.Combine(path, StreamingAssetsFolder(BuildTarget.Android)), Addresses);
+        public void OnPostGenerateGradleAndroidProject(string path)
+        {
+            string assets = Path.Combine(path, StreamingAssetsFolder(BuildTarget.Android));
+            Apply(assets, Addresses);
+            JuneStoreBuild.StageNotice(assets, BuildContext.JuneStore);
+        }
 
         public void OnPostprocessBuild(BuildReport report) =>
             AfterPlayerBuild(report.summary.platform, report.summary.outputPath, Addresses, app => SignAgain(app, CodeSignWithUnity));
@@ -297,7 +303,7 @@ namespace Companion.Build
         {
             var profile = BuildContext.Current;
             if (profile == null) return;
-            var remove = Removed(profile.Product, profile.Route);
+            var remove = BuildContext.JunePreview ? new[] { ManifestExpectations.RecordAudio } : Removed(profile.Product, profile.Route);
             if (remove.Length == 0) return;
             var root = Directory.GetParent(path)?.FullName ?? path;
             var launcher = Path.Combine(root, "launcher", "src", "main", "AndroidManifest.xml");

@@ -28,7 +28,7 @@ namespace Companion.AI
     /// allows, and none is sent while it is unusable. One question at a time. Callbacks run on the thread that completes
     /// the transport's task (<see cref="AiHttp"/>). Ported from companion-agent-unity's <c>OllamaBackend</c>.
     /// </summary>
-    public sealed class OllamaClient : ILanguageModel
+    public sealed class OllamaClient : IChatLanguageModel
     {
         /// <summary>Seconds a warm-up may take: loading a 7B model from disk on a busy server.</summary>
         public const float WarmUpTimeoutSeconds = 120f;
@@ -62,7 +62,16 @@ namespace Companion.AI
             return check.Url.ToString();
         }
 
-        public bool Ask(string prompt, string[] imagesBase64, Action<LlmReply> done)
+        public int PriorTurns => _settings.priorTurns;
+        public string SessionScope => BaseUrl(out _) + "\n" + ModelName;
+
+        public bool Ask(string prompt, string[] imagesBase64, Action<LlmReply> done) =>
+            Send(prompt, imagesBase64, null, done);
+
+        public bool AskChat(string prompt, IReadOnlyList<AiReply> history, Action<LlmReply> done) =>
+            Send(prompt, null, history ?? throw new ArgumentNullException(nameof(history)), done);
+
+        private bool Send(string prompt, string[] imagesBase64, IReadOnlyList<AiReply> history, Action<LlmReply> done)
         {
             if (done == null) throw new ArgumentNullException(nameof(done));
             if (_pending != null) return false;
@@ -75,8 +84,11 @@ namespace Companion.AI
             }
 
             string model = _settings.Model;
-            var call = AiHttp.PostJson(baseUrl + OllamaProtocol.GeneratePath,
-                OllamaProtocol.BuildGenerateJson(_settings, prompt, imagesBase64), _settings.requestTimeoutSeconds);
+            bool chat = history != null;
+            string path = chat ? OllamaProtocol.ChatPath : OllamaProtocol.GeneratePath;
+            string json = chat ? OllamaProtocol.BuildChatJson(_settings, prompt, history)
+                               : OllamaProtocol.BuildGenerateJson(_settings, prompt, imagesBase64);
+            var call = AiHttp.PostJson(baseUrl + path, json, _settings.requestTimeoutSeconds);
             var pending = new CancellationTokenSource();
             _pending = pending;
             AiHttp.Send(_transport, call, pending.Token, reply =>
@@ -84,7 +96,7 @@ namespace Companion.AI
                 if (ReferenceEquals(_pending, pending)) _pending = null;
                 Deliver(done, pending.IsCancellationRequested
                     ? LlmReply.Failed("the request was cancelled.")
-                    : OllamaProtocol.ReadGenerateReply(model, reply));
+                    : OllamaProtocol.ReadGenerateReply(model, reply, chat));
             });
             return true;
         }

@@ -100,6 +100,23 @@ namespace Companion.Build
             }
 
             var profile = BuildMatrix.Get(product, device, development);
+            JuneStoreBuild store = null;
+            bool preview = args.Contains("-junePreview", StringComparer.OrdinalIgnoreCase);
+            bool publishable = args.Contains("-juneStore", StringComparer.OrdinalIgnoreCase);
+            if (preview && publishable)
+            {
+                Debug.LogError("[Companion.Build] Choose either -junePreview or -juneStore.");
+                return ExitUsage;
+            }
+            if (preview || publishable)
+            {
+                try { store = new JuneStoreBuild(profile, development, overrides.Count != 0, Value(args, BuildNumberArgument), preview); }
+                catch (ArgumentException e)
+                {
+                    Debug.LogError("[Companion.Build] " + e.Message);
+                    return ExitUsage;
+                }
+            }
             Debug.Log("[Companion.Build] Building " + profile + " into " + outDir + (development ? " (development)" : ""));
             foreach (var pair in overrides)
                 Debug.Log("[Companion.Build] This build's " + pair.Key + ": " + Companion.Core.Settings.BuildOverrides.DescribeWithoutHost(pair.Value) +
@@ -141,11 +158,17 @@ namespace Companion.Build
             // -buildNumber, and PlayerConfigurator for the avatar's own build step, set the iOS build number's variable for
             // this run: put back afterwards.
             var buildNumberBefore = new VariableSnapshot(IosProject.BuildNumberVariable);
+            bool bundleBefore = EditorUserBuildSettings.buildAppBundle;
+            string keystorePassBefore = store == null ? null : PlayerSettings.Android.keystorePass;
+            string aliasPassBefore = store == null ? null : PlayerSettings.Android.keyaliasPass;
             var clock = Stopwatch.StartNew();
             bool registeredPicoSettings = false;
             try
             {
                 BuildContext.Current = profile;
+                BuildContext.JuneStore = store != null;
+                BuildContext.JunePreview = preview;
+                if (preview) record.defines = profile.Defines.Concat(new[] { JuneStoreBuild.PreviewDefine }).ToArray();
                 BuildContext.Development = development;
                 BuildContext.Overrides = overrides;
                 BuildContext.PostBuildProblems.Clear();
@@ -153,6 +176,7 @@ namespace Companion.Build
                 if (preflight != null) throw new InvalidOperationException(preflight);
                 ApplyBuildNumberArgument(args, Environment.SetEnvironmentVariable);
                 PlayerConfigurator.Apply(profile, development);
+                store?.Apply(record);
                 record.xrSetup = XrConfigurator.Apply(profile);
                 if (profile.Product == CompanionProduct.Compass && profile.Route == XrRoute.PicoIntegration)
                     registeredPicoSettings = XrConfigurator.RegisterPicoSettings();
@@ -166,11 +190,11 @@ namespace Companion.Build
                 }
                 AssetDatabase.SaveAssets();
 
-                bool nightShift = args.Contains("-nightShift");
+                bool nightShift = store != null || args.Contains("-nightShift");
                 if (nightShift && product != CompanionProduct.Avatar)
                     throw new InvalidOperationException("-nightShift is an Avatar scene.");
                 var scenes = nightShift
-                    ? new[] { "Assets/Apps/Avatar/Scenes/NightShift.unity" }
+                    ? new[] { JuneStoreBuild.Scene }
                     : profile.Scenes(ProjectRoot);
                 record.scenes = scenes;
                 record.missing = KnownGaps.For(profile, development, scenes).ToArray();
@@ -178,7 +202,8 @@ namespace Companion.Build
                 if (absent.Length > 0) throw new InvalidOperationException("Scenes not found: " + string.Join(", ", absent));
 
                 Directory.CreateDirectory(outDir);
-                var location = Path.Combine(outDir, profile.ArtifactName);
+                var location = Path.Combine(outDir, store?.Bundle == true
+                    ? Path.ChangeExtension(profile.ArtifactName, ".aab") : profile.ArtifactName);
                 DeleteArtifact(location);
                 var options = new BuildPlayerOptions
                 {
@@ -187,17 +212,20 @@ namespace Companion.Build
                     target = profile.Target,
                     targetGroup = profile.Group,
                     options = development ? BuildOptions.Development : BuildOptions.None,
-                    extraScriptingDefines = profile.Defines,
+                    extraScriptingDefines = record.defines,
                 };
                 var report = BuildPipeline.BuildPlayer(options);
                 record.Read(report, location);
                 if (profile.Target == BuildTarget.Android && File.Exists(location))
                 {
+                    if (store != null) JuneStoreBuild.CheckArchive(location);
                     record.CheckXrOperator(location, development);
                     record.CheckKeystorePlugin(location);
-                    record.permissions = ApkContents.Permissions(location).ToArray();
-                    var expectations = ManifestExpectations.For(profile);
-                    record.CheckManifest(ApkContents.Manifest(location, expectations.RequirePicoSdkVersion), expectations);
+                    var expectations = ManifestExpectations.For(profile, store != null, preview);
+                    var manifest = store?.Bundle == true ? JuneStoreBuild.ReadBundle(location) : ApkContents.Manifest(location, expectations.RequirePicoSdkVersion);
+                    record.permissions = store?.Bundle == true ? manifest.Permissions.ToArray() : ApkContents.Permissions(location).ToArray();
+                    record.CheckManifest(manifest, expectations);
+                    store?.CheckIdentity(manifest);
                 }
                 record.CheckPackage(profile, report.summary.result, location, overrides, BuildContext.PostBuildProblems);
                 if (profile.Target == BuildTarget.iOS && report.summary.result == BuildResult.Succeeded && Directory.Exists(location))
@@ -212,6 +240,8 @@ namespace Companion.Build
             finally
             {
                 BuildContext.Current = null;
+                BuildContext.JuneStore = false;
+                BuildContext.JunePreview = false;
                 BuildContext.Development = false;
                 BuildContext.Overrides = new Dictionary<string, string>();
                 BuildContext.PostBuildProblems.Clear();
@@ -219,6 +249,12 @@ namespace Companion.Build
                 if (registeredPicoSettings) EditorBuildSettings.RemoveConfigObject(XrConfigurator.PicoSettingsKey);
                 try { snapshot.Restore(); }
                 catch (Exception e) { Debug.LogWarning("[Companion.Build] Restoring the settings failed: " + e.Message); }
+                if (store != null)
+                {
+                    EditorUserBuildSettings.buildAppBundle = bundleBefore;
+                    PlayerSettings.Android.keystorePass = keystorePassBefore;
+                    PlayerSettings.Android.keyaliasPass = aliasPassBefore;
+                }
                 VendorPackages.RestoreIfChanged();
                 record.seconds = Math.Round(clock.Elapsed.TotalSeconds, 1);
                 record.Write(outDir);
@@ -698,6 +734,8 @@ namespace Companion.Build
                 foreach (var entry in zip.Entries)
                 {
                     string name = entry.FullName;
+                    if (apkPath.EndsWith(".aab", StringComparison.OrdinalIgnoreCase) && name.StartsWith("base/dex/", StringComparison.Ordinal))
+                        name = name.Substring("base/dex/".Length);
                     if (name.IndexOf('/') >= 0 || !name.StartsWith("classes", StringComparison.Ordinal) ||
                         !name.EndsWith(".dex", StringComparison.Ordinal))
                         continue;

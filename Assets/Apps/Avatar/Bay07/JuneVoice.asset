@@ -17,7 +17,7 @@ MonoBehaviour:
     cloudOptIn: 0
     selfHostedBaseUrl:
     sttPath: /v1/audio/transcriptions
-    ttsPath: /v1/audio/speech
+    ttsPath: /api/tts/timed
     selfHostedRequiresToken: 0
     cloudSttEndpoint: https://api.openai.com/v1/audio/transcriptions
     cloudTtsEndpoint: https://api.openai.com/v1/audio/speech

@@ -61,6 +61,33 @@ namespace Companion.AI.Tests
         }
 
         [Test]
+        public void InterruptedModelReply_CannotPlayOrBecomeHistory()
+        {
+            Assert.IsTrue(_conversation.Ask("interrupted"));
+            _conversation.Interrupt();
+            _llm.Answer("Stale.");
+            Assert.IsNull(AiReplies.Last);
+            CollectionAssert.IsEmpty(_speaker.Lines);
+            Ask("after resume", "Fresh.");
+            CollectionAssert.AreEqual(new[] { "Fresh." }, _speaker.Lines);
+        }
+
+        [Test]
+        public void InterruptedSafetyCheck_CannotReleaseAReplyAfterResume()
+        {
+            _checker.Hold = true;
+            Ask("before pause", "First.");
+            var stale = _checker.Pending;
+            _conversation.Interrupt();
+            Assert.AreEqual(ConversationState.Idle, _conversation.State);
+            Ask("after resume", "Second.");
+            stale(ReplyCheckResult.Safe());
+            CollectionAssert.IsEmpty(_speaker.Lines);
+            _checker.Pending(ReplyCheckResult.Safe());
+            CollectionAssert.AreEqual(new[] { "Second." }, _speaker.Lines);
+        }
+
+        [Test]
         public void ASafeReply_IsSpokenAndRecorded()
         {
             Ask("what is on the table?", "A cup and a lamp.");
@@ -136,6 +163,50 @@ namespace Companion.AI.Tests
             _checker.Pending(ReplyCheckResult.Blocked("harm"));
             _checker.Pending(ReplyCheckResult.Safe());
             AssertWithheld("Two books.", ReplySafety.BlockedLine);
+        }
+
+        [Test]
+        public void NewQuestion_CannotHearThePreviousCheckWhileTheModelIsThinking()
+        {
+            _checker.Hold = true;
+            Ask("first question", "Stale.");
+            var oldCheck = _checker.Pending;
+
+            Assert.IsTrue(_conversation.Ask("follow-up"));
+            oldCheck(ReplyCheckResult.Safe());
+
+            CollectionAssert.IsEmpty(_speaker.Lines);
+            Assert.IsNull(AiReplies.Last);
+            Assert.AreEqual(ConversationState.Thinking, _conversation.State);
+            _llm.Answer("Newest.");
+            _checker.Pending(ReplyCheckResult.Safe());
+            CollectionAssert.AreEqual(new[] { "Newest." }, _speaker.Lines);
+            Assert.AreEqual("follow-up", AiReplies.Last.Question);
+        }
+
+        [Test]
+        public void SupersededCheck_CannotTimeOutOverTheNextQuestion()
+        {
+            _checker.Hold = true;
+            Ask("first", "Stale.");
+            Assert.IsTrue(_conversation.Ask("next"));
+            _now += _checker.TimeoutSeconds + 1;
+            _conversation.Tick();
+
+            CollectionAssert.IsEmpty(_speaker.Lines);
+            CollectionAssert.IsEmpty(_notices);
+            _llm.Fail("unavailable");
+            CollectionAssert.AreEqual(new[] { Conversation.ModelUnavailableLine }, _speaker.Lines);
+        }
+
+        [Test]
+        public void BlankInput_DoesNotCancelAnActiveCheck()
+        {
+            _checker.Hold = true;
+            Ask("first", "Current.");
+            Assert.IsFalse(_conversation.Ask("  "));
+            _checker.Pending(ReplyCheckResult.Safe());
+            CollectionAssert.AreEqual(new[] { "Current." }, _speaker.Lines);
         }
 
         [Test]

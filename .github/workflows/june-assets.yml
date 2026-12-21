@@ -1,0 +1,25 @@
+name: June headset source checks
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'Assets/Apps/Avatar/**'
+      - 'Assets/Build/**'
+      - 'Packages/com.companionintelligence.core/**'
+      - 'tools/*june*.py'
+      - 'tools/JuneBundleSigner.java'
+      - '.github/workflows/june-store.yml'
+      - '.github/workflows/june-assets.yml'
+permissions:
+  contents: read
+jobs:
+  night-shift:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: python3 tools/test_june_assets.py
+      - run: python3 tools/test_june_store.py
+      - run: javac -d "$RUNNER_TEMP" tools/JuneBundleSigner.java

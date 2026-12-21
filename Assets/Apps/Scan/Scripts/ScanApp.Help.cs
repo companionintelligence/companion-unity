@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
 using Companion.Capture;
+using Companion.Core;
 using Companion.Core.Devices;
 using Companion.Core.UI;
 using UnityEngine;
@@ -25,6 +26,8 @@ namespace Companion.Apps.Scan
         private Mode _helpFrom = Mode.Main;
         private int _helpTopic;
         private Button _helpNext;
+        private Button _diagnosticsButton;
+        private bool _showDiagnostics;
         // The pages with a Help button in the title band, whose title stops short of it (Show), and the button's width.
         private readonly HashSet<Mode> _helpInTitle = new HashSet<Mode>();
         private float _helpWidth;
@@ -60,14 +63,27 @@ namespace Companion.Apps.Scan
             Add(Mode.Help, "Back", "Back", UiIcon.Back, ButtonTone.Normal, theme, 0, 0, 3, () => Show(_helpFrom));
             _helpNext = Add(Mode.Help, "NextTopic", "Next", UiIcon.Book, ButtonTone.Normal, theme, 0, 1, 3, () =>
             {
+                if (_showDiagnostics)
+                {
+                    OptionalDiagnostics.Toggle();
+                    RefreshHelp();
+                    return;
+                }
                 _helpTopic = (_helpTopic + 1) % HelpTopics.Length;
                 Show(Mode.Help);
-            }, 2);
+            }, OptionalDiagnostics.Available ? 1 : 2);
+            if (OptionalDiagnostics.Available)
+                _diagnosticsButton = Add(Mode.Help, "Diagnostics", "Diagnostics", UiIcon.Settings, ButtonTone.Normal, theme, 0, 2, 3, () =>
+                {
+                    _showDiagnostics = !_showDiagnostics;
+                    RefreshHelp();
+                });
         }
 
         /// Opens Help at its first topic; Back returns to <paramref name="from"/>.
         private void OpenHelp(Mode from)
         {
+            _showDiagnostics = false;
             _helpFrom = from;
             _helpTopic = 0;
             Show(Mode.Help);
@@ -75,10 +91,21 @@ namespace Companion.Apps.Scan
 
         private void RefreshHelp()
         {
+            if (_diagnosticsButton != null)
+            {
+                SetLabel(_diagnosticsButton, _showDiagnostics ? "Help" : "Diagnostics");
+                SetLabel(_helpNext, _showDiagnostics ? OptionalDiagnostics.ActionLabel : "Next");
+                if (_showDiagnostics)
+                {
+                    _panel.Title.text = "Diagnostics";
+                    _panel.Body.text = OptionalDiagnostics.Explanation;
+                    return;
+                }
+            }
             _panel.Title.text = "Help: " + HelpTopics[_helpTopic] + " (" + (_helpTopic + 1).ToString(CultureInfo.InvariantCulture) + " of " +
                                 HelpTopics.Length.ToString(CultureInfo.InvariantCulture) + ")";
             _panel.Body.text = HelpText(_helpTopic);
-            SetLabel(_helpNext, "Next: " + HelpTopics[(_helpTopic + 1) % HelpTopics.Length]);
+            if (_diagnosticsButton == null) SetLabel(_helpNext, "Next: " + HelpTopics[(_helpTopic + 1) % HelpTopics.Length]);
         }
 
         /// <summary>

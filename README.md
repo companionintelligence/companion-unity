@@ -90,6 +90,23 @@ typed in its Settings.
 
 Sign-in goes through CI Portal, and memories come from CI-Server (Companion Memory).
 
+### Optional error reports
+
+For a clean CLI build, set just the selected product's public Sentry project address in
+`SCAN_SENTRY_DSN`, `AVATAR_SENTRY_DSN` or `COMPASS_SENTRY_DSN`. The Unity manual workflow
+uses the corresponding repository variable. Only public HTTPS Sentry SaaS ingest addresses are
+accepted. Never put an authentication token in these variables. Leave them empty to omit reporting.
+
+Users opt in from Scan **Help → Diagnostics**, Avatar **Settings → Diagnostics** or Compass
+**Settings → Share error codes**. Turn sharing off in the same place. A different project requires
+new consent. The Editor and the macOS Scan Sessions viewer have no reporting.
+
+At most one report per category per launch is attempted for main-thread errors, assertions and
+exceptions after consent. Each report contains the product and category, timestamp, random event ID,
+level and platform. Sentry receives the connection IP. No images, scene data, account details,
+raw messages or stacks are included. Failed sends are dropped. Before enabling a release, confirm
+project privacy settings, update store disclosures and test the actual build with synthetic errors.
+
 ## Where the code comes from
 
 - **Device setup and rigs:** CI-AR-Common (a separate repository). It belongs to the owner's

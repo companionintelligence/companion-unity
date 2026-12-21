@@ -101,6 +101,26 @@ jobs:
           test "$(printf '%s\n' "$pin" | wc -l)" -eq 1
           jq --arg pin "$pin" '.dependencies["com.valvesoftware.openxr.utils"] = $pin' Packages/manifest.json > Packages/manifest.tmp
           mv Packages/manifest.tmp Packages/manifest.json
+      # GameCI mounts the workspace in its editor container. Pass just this player's
+      # public ingest address. Never place an auth token in a player or a build log.
+      - name: Select optional diagnostics project
+        id: diagnostics
+        env:
+          PRODUCT: ${{ inputs.product }}
+          SCAN_SENTRY_DSN: ${{ vars.SCAN_SENTRY_DSN }}
+          AVATAR_SENTRY_DSN: ${{ vars.AVATAR_SENTRY_DSN }}
+          COMPASS_SENTRY_DSN: ${{ vars.COMPASS_SENTRY_DSN }}
+        run: |
+          set -eu
+          case "$PRODUCT" in
+            scan) address="$SCAN_SENTRY_DSN" ;;
+            avatar) address="$AVATAR_SENTRY_DSN" ;;
+            compass) address="$COMPASS_SENTRY_DSN" ;;
+            *) exit 1 ;;
+          esac
+          umask 077
+          mkdir .companion-diagnostics
+          printf '%s' "$address" > ".companion-diagnostics/$PRODUCT"
       - uses: game-ci/unity-builder@v4
         id: unity_build
         env:
@@ -112,8 +132,15 @@ jobs:
           buildMethod: Companion.Build.CLI.Build
           # -buildNumber: counted here, on the runner, so the editor in the builder's container need not run git. A release
           # iPhone build without a number stops (Assets/Build/README.md).
-          customParameters: -product ${{ inputs.product }} -device ${{ inputs.device }} -out build/companion -buildNumber ${{ steps.commits.outputs.count }}
+          customParameters: -product ${{ inputs.product }} -device ${{ inputs.device }} -out build/companion -readDiagnosticsFile -buildNumber ${{ steps.commits.outputs.count }}
           allowDirtyBuild: true
+      - name: Remove diagnostics build input
+        if: always() && steps.diagnostics.outcome == 'success'
+        env:
+          PRODUCT: ${{ inputs.product }}
+        run: |
+          rm -f ".companion-diagnostics/$PRODUCT"
+          rmdir .companion-diagnostics
       - uses: actions/upload-artifact@v4
         if: always()
         id: build_artifact

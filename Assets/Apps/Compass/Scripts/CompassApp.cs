@@ -301,12 +301,13 @@ namespace Companion.Apps.Compass
 
         private void OnApplicationPause(bool paused)
         {
-            if (paused) Walks?.Cancel();
+            if (paused) { Walks?.Cancel(); _accountPage?.PauseScan(); }
             _layers?.Suspend(paused);
         }
 
         private void OnDestroy()
         {
+            _accountPage?.StopScan();
             Walks?.Cancel();
             _search?.EndTyping();
             _layers?.Dispose();
@@ -478,6 +479,7 @@ namespace Companion.Apps.Compass
             _search.TickTyping();
             _layers?.Update(_session.DevicePosition, _labels.Values);
             if (_isHeadset && _mode == Mode.Home && !_ui.Minimised) _ui.SetBearing(_session.ViewerBearingDeg);
+            if (_mode != Mode.Account && _accountPage != null) _accountPage.StopScan();
             _portal?.Tick();
             if (_mode == Mode.Home && _isHeadset && _shownStep != Step) ShowHome();
             // Expanded cards and the guide label share the lower field of view.

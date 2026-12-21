@@ -11,6 +11,11 @@ carry their own licences. Add an entry whenever third-party code is vendored or 
 | Star positions | [LayerSky.cs](Assets/Apps/Compass/Scripts/Layers/LayerSky.cs) | CC BY | Adapted from the [IAU Catalog of Star Names](https://github.com/mirandadam/iau-starnames/blob/master/catalog_data/IAU-CSN.txt) via Companion Compass. The selection uses J2000 coordinates. |
 | Project Nayuki's QR Code generator, ported to C# | `Packages/com.companionintelligence.core/Runtime/Shared/Qr/QrCode.cs` | MIT | The TypeScript version (`nayuki/QR-Code-generator`, `typescript-javascript/qrcodegen.ts`) as Companion-Scan vendors it unchanged in `src/third-party/qrcodegen/` |
 
+## Headset QR reader
+
+Quest 3 and XREAL Aura Compass builds use [ZXing Core 3.5.3](https://github.com/zxing/zxing/tree/zxing-3.5.3/core)
+through Gradle. Copyright ZXing authors. [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0).
+
 ## QR Code generator (Project Nayuki)
 
 Ported 2026-11-30 for the Companion Account's sign-in page, which shows the QR code of the approval address. The port

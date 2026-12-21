@@ -3,6 +3,7 @@
     "rootNamespace": "Companion.Apps.Compass.Editor",
     "references": [
         "Companion.Apps.Compass",
+        "Companion.Build",
         "Companion.Core",
         "Companion.Core.Shared",
         "Companion.Core.XR"

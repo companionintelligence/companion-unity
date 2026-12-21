@@ -47,6 +47,10 @@ namespace Companion.Apps.Compass
         private Texture2D _qr;
         private string _qrPayload;
         private bool _mirrorQr;
+        private readonly BrowserPair _pair = new BrowserPair();
+        private bool CanScan => !_onScreen && !_mirrorQr && BrowserPair.Supported(_portal.Origin);
+        public void PauseScan() => _pair.Pause();
+        public void StopScan() { if (_pair.Active || _pair.Message != null) _pair.Reset(); }
         private int _shownVersion = -1;
         private string _shownActions;
 
@@ -110,7 +114,11 @@ namespace Companion.Apps.Compass
         /// <summary>Each half second while it shows: the code's countdown.</summary>
         public void Tick()
         {
-            if (IsShowing && State == DeviceSignInState.ShowingCode) _ui.SetBody(Body());
+            if (!IsShowing || State != DeviceSignInState.ShowingCode) { StopScan(); return; }
+            _pair.CheckCode(_portal.SignIn.SignIn.UserCode);
+            _pair.Tick();
+            if (CanScan) Refresh();
+            else _ui.SetBody(Body());
         }
 
         private DeviceSignInState State => _portal.SignIn != null ? _portal.SignIn.SignIn.State : DeviceSignInState.Idle;
@@ -121,6 +129,7 @@ namespace Companion.Apps.Compass
             DeviceSignIn signIn = _portal.SignIn?.SignIn;
             DeviceSignInState state = State;
             bool code = state == DeviceSignInState.ShowingCode && _portal.HasAddress;
+            _pair.CheckCode(code && CanScan ? signIn.UserCode : null);
             // Never leave the previous code in a cast view after expiry, renewal or approval.
             if (!code || (_qrPayload != null && _qrPayload != signIn.VerificationUriComplete)) _mirrorQr = false;
             ShowQr(code && (_onScreen || _mirrorQr) ? signIn.VerificationUriComplete : null);
@@ -130,7 +139,7 @@ namespace Companion.Apps.Compass
                 TitleIcon = UiIcon.Account,
                 Primary = !_portal.HasAddress ? "Portal address" : _portal.SignedIn
                     ? (_portal.State == CompassPortal.MemoryState.Failed ? "Find my Memory" : "Back")
-                    : code ? (_onScreen ? "Open link" : _mirrorQr ? "Hide QR" : "Show QR") : "New code",
+                    : code ? (_onScreen ? "Open link" : CanScan ? (_pair.Active ? "Stop scan" : "Scan browser QR") : _mirrorQr ? "Hide QR" : "Show QR") : "New code",
                 Lead = code ? signIn.GroupedCode : null,
                 Body = Body(),
                 Picture = _qr,
@@ -154,14 +163,22 @@ namespace Companion.Apps.Compass
                 screen.Actions.Add(("Back", Close));
                 return screen;
             }
+            if (code && CanScan)
+                screen.Actions.Add((_pair.Active ? "Stop scan" : "Scan browser QR", () =>
+                {
+                    if (_pair.Active) StopScan();
+                    else _pair.Begin(signIn.UserCode);
+                    Refresh();
+                }));
             bool underWay = state == DeviceSignInState.Checking || code;
             if (state != DeviceSignInState.Checking && signIn != null && signIn.CanAskForCode)
-                screen.Actions.Add(("New code", () => _portal.SignIn?.SignIn.NewCode()));
+                screen.Actions.Add(("New code", () => { StopScan(); _portal.SignIn?.SignIn.NewCode(); }));
             if (code && _onScreen && !string.IsNullOrEmpty(signIn.VerificationUriComplete))
                 screen.Actions.Add(("Open link", () => OpenLink(signIn.VerificationUriComplete)));
             if (code && !_onScreen && !string.IsNullOrEmpty(signIn.VerificationUriComplete))
                 screen.Actions.Add((_mirrorQr ? "Hide QR" : "Show QR", () =>
                 {
+                    StopScan();
                     _mirrorQr = !_mirrorQr;
                     Show();
                 }));
@@ -190,6 +207,15 @@ namespace Companion.Apps.Compass
             switch (signIn.State)
             {
                 case DeviceSignInState.ShowingCode:
+                    if (CanScan)
+                    {
+                        lines.Add("Open hub.ci.computer/device");
+                        lines.Add("Choose Show QR for Compass headset.");
+                        lines.Add(_pair.Message ?? "Scan it here or enter the letters above in your browser.");
+                        lines.Add("Approve only if the letters match.");
+                        if (signIn.Problem != DeviceSignInProblem.None) lines.Add(signIn.Message);
+                        return Join(lines);
+                    }
                     // The code is the lead line above this text (Build). The address is the Portal's own, on a line of its own
                     // (one person types it), with no "CI Portal" line under it. Each line fits the panel's width at the body's size.
                     lines.Add("1. On your phone, open");
@@ -252,6 +278,7 @@ namespace Companion.Apps.Compass
 
         private void Close()
         {
+            StopScan();
             DeviceSignIn signIn = _portal.SignIn?.SignIn;
             if (signIn != null && (signIn.State == DeviceSignInState.Checking || signIn.State == DeviceSignInState.ShowingCode)) signIn.Cancel();
             _mirrorQr = false;

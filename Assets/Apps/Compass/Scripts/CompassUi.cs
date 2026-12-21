@@ -233,13 +233,13 @@ namespace Companion.Apps.Compass
             {
                 // The frame fills the area behind the card. A translucent fill lets the
                 // bright additive frame wash out the text on optical headsets.
-                panel.Fill.color = UiTheme.Hex(0x0c2026, 0.97f);
+                panel.Fill.color = UiTheme.Hex(0x081e28, 0.98f);
                 if (display != DisplayKind.OpticalSeeThrough)
-                    panel.Canvas.transform.Find("Frame").GetComponent<Image>().color = UiTheme.Hex(0x648e91, .95f);
-                panel.Title.color = UiTheme.Hex(0xf3fff9);
+                    panel.Canvas.transform.Find("Frame").GetComponent<Image>().color = UiTheme.Hex(0x3b676b, .95f);
+                panel.Title.color = UiTheme.Hex(0xf1faf6);
                 panel.Title.resizeTextMaxSize = 54;
                 panel.Title.resizeTextMinSize = 34;
-                panel.Body.color = UiTheme.Hex(0xc9dfdf);
+                panel.Body.color = UiTheme.Hex(0xc6dfda);
             }
 
             Text status = WorldUi.AddText(panel.Content, "Status", string.Empty, 17, panel.Theme.Body);
@@ -250,7 +250,7 @@ namespace Companion.Apps.Compass
             {
                 status.alignment = TextAnchor.MiddleCenter;
                 status.fontSize = 24;
-                status.color = UiTheme.Hex(0xabc8c8);
+                status.color = UiTheme.Hex(0xb1d0ca);
             }
             Text lead = WorldUi.AddText(panel.Content, "Lead", string.Empty, LeadFontSize, panel.Theme.Title, TextAnchor.MiddleCenter, FontStyle.Bold);
             lead.resizeTextForBestFit = true;
@@ -317,7 +317,7 @@ namespace Companion.Apps.Compass
             if (headset)
             {
                 ui._dial = BearingDial.Create(panel.TitleIcon.rectTransform);
-                ui._degrees = WorldUi.AddText(panel.Fill.transform, "Heading", "", 38, UiTheme.Hex(0x85efd0),
+                ui._degrees = WorldUi.AddText(panel.Fill.transform, "Heading", "", 38, UiTheme.Hex(0x7cddd3),
                     TextAnchor.MiddleRight, FontStyle.Bold);
                 WorldUi.Stretch(ui._degrees.rectTransform, Vector2.one, Vector2.one,
                     new Vector2(-292, -110), new Vector2(-152, -22));
@@ -662,11 +662,11 @@ namespace Companion.Apps.Compass
             Button button = WorldUi.AddButton(parent, label, label, theme, size, icon,
                 accent ? ButtonTone.Primary : ButtonTone.Normal, size * 1.15f, 22f);
             bool optical = theme.Frame == UiTheme.Additive.Frame;
-            Color fill = primary ? UiTheme.Hex(0x72efcd) : selected ? UiTheme.Hex(0x18574e) :
-                optical ? theme.Button : _home && parent == _actions ? UiTheme.Hex(0x23434a) : UiTheme.Hex(0x213d46);
+            Color fill = primary ? UiTheme.Hex(0xc3e7dc) : selected ? UiTheme.Hex(0x06635b) :
+                optical ? theme.Button : _home && parent == _actions ? UiTheme.Hex(0x10343d) : UiTheme.Hex(0x12343d);
             ColorBlock colours = WorldUi.Colors(fill);
-            colours.highlightedColor = accent ? UiTheme.Hex(0xc0ffec) : UiTheme.Hex(0x286b73);
-            colours.pressedColor = accent ? UiTheme.Hex(0x53c9a7) : UiTheme.Hex(0x134138);
+            colours.highlightedColor = accent ? UiTheme.Hex(0xe0f7ed) : UiTheme.Hex(0x286b73);
+            colours.pressedColor = accent ? UiTheme.Hex(0x72ddd4) : UiTheme.Hex(0x134138);
             if (selected) button.transform.Find("Icon").GetComponent<Image>().color = UiTheme.Hex(0x79f4cb);
             colours.fadeDuration = 0.08f;
             button.colors = colours;

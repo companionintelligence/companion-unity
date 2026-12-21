@@ -58,3 +58,14 @@ The [illustrated headset guide](../docs/compass-headset.md) shows the flow. The 
 ## Review boundaries
 
 Login and connection shots 10 and 11 show a **fake** account and QR code. Keep them out of public material. Review listing media against the submitted binary, distribution rights and applicable store rules. Editor renders cannot verify a headset compositor, visibility through glasses, device tracking, real-world camera permissions, actual sign-in or a running store build. The Unity phone rig is separate from Swift and Capacitor.
+
+## Quest field stories
+
+Use the same graphics-enabled PlayMode runner and a fresh output directory for each story. Supply local 4096 × 2048 RGB8 files with the south pole first. Keep these assets outside the repository. The fixtures exercise Compass with a scripted viewpoint and XR pointer. Distances and locations are invented.
+
+| Filter | Extra environment | Textures | Journey |
+| --- | --- | --- | --- |
+| `Hdri_GameNight_Quest` | None | `games_room.rgb` | Four synthetic Memory places. Look around from the sofa, drag from Maple Arcade to Puzzle Club, release, read Friday’s note and follow the bearing. Neither card may offer external walking directions for this private place. |
+| `Hdri_Video_Quest` | `COMPASS_WALK=1 COMPASS_FIELD_STORY=1` | `games_room.rgb`, `symmetrical_garden_02.rgb`, `garden_lawn.rgb`, `pavilion.rgb` | Set the sample position, compare public places, check hours, search for the pavilion, consent, retry a failed request, follow turns, recover and finish. |
+
+For the second story the garden path faces forward. The view changes at cuts to the lawn and pavilion. Those cuts do not demonstrate continuous tracking or a safe physical route. Keep the full uncut recording for QA. Label social edits as simulations and review any real faces, voices or private locations before publishing.

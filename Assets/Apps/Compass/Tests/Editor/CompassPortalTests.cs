@@ -554,9 +554,9 @@ namespace Companion.Apps.Compass.Tests
             Assert.AreEqual(new[] { "New code", "Open link", "Cancel" }, Labels(screen));
             Assert.AreEqual("WDJB-MJHT", screen.Lead, "the code, grouped, in large type above the text");
             StringAssert.DoesNotContain("WDJB-MJHT", screen.Body, "said once");
-            StringAssert.StartsWith("On your phone or computer, open\nportal.example.org/device\nand enter the code above.\nIt expires in ", screen.Body,
+            StringAssert.StartsWith("1. On your phone, open\nportal.example.org/device\n2. Enter the code above.\nIt expires in ", screen.Body,
                 "the address as it is typed, on a line of its own");
-            StringAssert.Contains("which Memory to read", screen.Body);
+            StringAssert.Contains("3. Sign in and choose your Memory.", screen.Body);
             StringAssert.DoesNotContain("CI Portal:", screen.Body, "the address above is the Portal's");
             StringAssert.DoesNotContain("Purpose.", screen.Body);
             Assert.IsNotNull(screen.Picture, "the QR code of the address with the code in it");

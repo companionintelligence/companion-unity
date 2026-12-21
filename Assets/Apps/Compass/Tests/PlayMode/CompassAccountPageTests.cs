@@ -152,6 +152,8 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             yield return Press(controller, "Companion Account");
             Assert.AreEqual(PortalAccountPage.Title, Title);
             Assert.IsTrue(_app.AccountPage.IsShowing);
+            StringAssert.Contains("Sign in and choose your Memory", Body);
+            Assert.AreEqual("Show QR", _app.AccountPage.Build().Primary);
             Assert.AreEqual("WDJB-MJHT", Lead.text, "the code, grouped, in large type");
             Assert.IsTrue(Lead.gameObject.activeInHierarchy);
             Assert.Greater(Lead.fontSize, 2 * _app.Ui.Panel.Body.fontSize, "more than twice the body's size");

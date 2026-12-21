@@ -46,6 +46,8 @@ namespace Companion.Apps.Compass
         private bool _active;
         private float _nextRead;
         private bool _reading;
+        private bool _listening;
+        private uint _generation;
         private string _why = "not started";
 
         // The newest GPU frame (headsets).
@@ -77,8 +79,18 @@ namespace Companion.Apps.Compass
             {
                 if (_active == value) return;
                 _active = value;
+                // AR Foundation dispatches a final frame from OnDisable. It asks
+                // the subsystem for keywords even on headsets without a provider.
+                // Detach before stopping and subscribe only once depth is running.
+                if (!value)
+                {
+                    StopListening();
+                    _generation++;
+                    _hasGpuFrame = false;
+                    _texture = null;
+                    Latest = null;
+                }
                 if (_ownsManager && _manager != null) _manager.enabled = value;
-                if (!value) Latest = null;
             }
         }
 
@@ -105,15 +117,20 @@ namespace Companion.Apps.Compass
             source._manager.requestedEnvironmentDepthMode = EnvironmentDepthMode.Fastest;
             // Compass draws no occlusion of its own into the depth buffer: pulled-in labels must never be hidden by it.
             source._manager.requestedOcclusionPreferenceMode = OcclusionPreferenceMode.NoOcclusion;
-            source._manager.frameReceived += source.OnFrame;
             source._cameraManager = camera.GetComponent<ARCameraManager>();
             if (source._cameraManager != null) source._cameraManager.frameReceived += source.OnCameraFrame;
             return source;
         }
 
+        private void StopListening()
+        {
+            if (_listening && _manager != null) _manager.frameReceived -= OnFrame;
+            _listening = false;
+        }
+
         private void OnDestroy()
         {
-            if (_manager != null) _manager.frameReceived -= OnFrame;
+            StopListening();
             if (_cameraManager != null) _cameraManager.frameReceived -= OnCameraFrame;
             if (_copy != null) _copy.Release();
             if (_slice != null) Destroy(_slice);
@@ -169,8 +186,14 @@ namespace Companion.Apps.Compass
             _nextRead = Time.unscaledTime + ReadEvery;
             if (_manager == null || _manager.subsystem == null || !_manager.subsystem.running)
             {
+                StopListening();
                 _why = "no environment depth on this device or build";
                 return;
+            }
+            if (!_listening)
+            {
+                _manager.frameReceived += OnFrame;
+                _listening = true;
             }
             if (_hasGpuFrame && SystemInfo.supportsAsyncGPUReadback) StartCoroutine(ReadGpuFrame());
             else ReadCpuImage();
@@ -180,6 +203,7 @@ namespace Companion.Apps.Compass
 
         private IEnumerator ReadGpuFrame()
         {
+            uint generation = _generation;
             _reading = true;
             try
             {
@@ -196,6 +220,7 @@ namespace Companion.Apps.Compass
                 {
                     request = AsyncGPUReadback.Request(texture, 0, 0, width, 0, height, 0, 1);
                     while (!request.done) yield return null;
+                    if (generation != _generation) yield break;
                     read = !request.hasError;
                 }
                 if (!read)
@@ -207,6 +232,7 @@ namespace Companion.Apps.Compass
                     }
                     request = AsyncGPUReadback.Request(_copy, 0);
                     while (!request.done) yield return null;
+                    if (generation != _generation) yield break;
                     if (request.hasError)
                     {
                         _why = "reading the depth back failed";

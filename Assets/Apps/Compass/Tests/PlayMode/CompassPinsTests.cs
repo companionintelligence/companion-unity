@@ -19,6 +19,27 @@ using UnityEngine.UI;
 
 namespace Companion.Apps.Compass.Tests.PlayMode
 {
+    public class DepthLifecycleTests
+    {
+        [UnityTest]
+        public IEnumerator NearPinsCanLeaveAndReturnWithoutAnOcclusionProvider()
+        {
+            var rig = new GameObject("Camera without environment depth");
+            try
+            {
+                var depth = EnvironmentDepthSource.Create(rig.AddComponent<Camera>(), rig.transform);
+                for (int i = 0; i < 2; i++)
+                {
+                    depth.Active = true;
+                    yield return new WaitForSecondsRealtime(EnvironmentDepthSource.ReadEvery + .05f);
+                    depth.Active = false;
+                    Assert.IsNull(depth.Latest);
+                }
+            }
+            finally { UnityEngine.Object.DestroyImmediate(rig); }
+        }
+    }
+
     /// <summary>
     /// Compass's pins on a Quest rig facing north: a near place is a 3D pin (a ring on the ground, a stem, the card at the
     /// place), a mid one a card pulled in with a stem, a far one a compact label on the horizon; a near pin behind a real

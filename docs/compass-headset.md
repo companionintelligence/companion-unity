@@ -15,7 +15,7 @@ Point a controller at an action and press the trigger. The highlighted button on
 | PICO 4 Pro | The global store accepted the signed build 14 with PICO Integration 3.4.0 and shows it under review. | Check approval and validate the controller and runtime on hardware. |
 | Android XR | The existing [Play listing](https://play.google.com/store/apps/details?id=com.companionintelligence.compass) has immersive code 15 for the internal Beta group. | Check an eligible tester’s install before expanding distribution. |
 | XREAL Aura | Signed standalone code 15 uses the Unity ID. The Play test uses the mobile ID. | Confirm the Play variant on the Puck with glasses attached. |
-| Steam Frame | Private ARM64 package and draft depot for code 14. Steamworks requires sign-in. | Complete onboarding and verify the Lepton launch on a headset. |
+| Steam Frame | Private ARM64 package and draft depot for code 14. Steamworks requires organization verification. | Complete onboarding and verify the Lepton launch on a headset. |
 
 See [Android packaging checks](../Assets/Build/README.md) and the [public device guide](https://docs.ci.computer/docs/companion-compass/devices). Store acceptance does not establish that a build ran on hardware. No new physical tests were performed for this release pass.
 

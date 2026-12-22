@@ -300,6 +300,108 @@ namespace Companion.Build
     }
 
     /// <summary>
+    /// Applies Meta's current store manifest requirements to Compass Quest 3 release builds only. Unity's OpenXR
+    /// manifest generator currently emits legacy device identifiers, so the generated Gradle manifests are normalized
+    /// after generation without changing other Quest products or development builds.
+    /// </summary>
+    public sealed class CompassQuestStoreManifestPatcher : IPostGenerateGradleAndroidProject
+    {
+        const string Android = "http://schemas.android.com/apk/res/android";
+        const string PlayerActivity = "com.unity3d.player.UnityPlayerGameActivity";
+        const string MainAction = "android.intent.action.MAIN";
+        const string VrCategory = "com.oculus.intent.category.VR";
+        const string SupportedDevicesName = "com.oculus.supportedDevices";
+        const string SupportedDevicesValue = "quest3|quest3s";
+
+        public int callbackOrder => QuestHandTrackingManifestPatcher.AfterMetaSdk + 1;
+
+        public void OnPostGenerateGradleAndroidProject(string path)
+        {
+            var profile = BuildContext.Current;
+            if (profile == null || profile.Product != CompanionProduct.Compass ||
+                profile.Device != CompanionDevice.Quest3 || BuildContext.Development) return;
+
+            var root = Directory.GetParent(path)?.FullName ?? path;
+            PatchRequired(Path.Combine(root, "launcher", "src", "main", "AndroidManifest.xml"), "launcher install location", PatchInstallLocation);
+            PatchRequired(Path.Combine(path, "src", "main", "AndroidManifest.xml"), "Quest launch activity", PatchExcludeFromRecents);
+            PatchRequired(Path.Combine(path, "xrmanifest.androidlib", "AndroidManifest.xml"), "supported Quest devices", PatchSupportedDevices);
+        }
+
+        static void PatchRequired(string manifestPath, string purpose, Func<string, bool> patch)
+        {
+            try
+            {
+                if (!File.Exists(manifestPath)) throw new FileNotFoundException("Generated manifest was not found.", manifestPath);
+                if (patch(manifestPath)) Debug.Log("[Companion.Build] Patched " + purpose + " in " + manifestPath);
+            }
+            catch (Exception e)
+            {
+                var problem = "Could not patch " + purpose + " (" + CLI.FirstLine(e.Message) + ").";
+                BuildContext.PostBuildProblems.Add(problem);
+                Debug.LogError("[Companion.Build] " + problem);
+            }
+        }
+
+        static bool PatchInstallLocation(string manifestPath)
+        {
+            XNamespace android = Android;
+            var doc = XDocument.Load(manifestPath);
+            var manifest = doc.Root ?? throw new InvalidDataException("Manifest has no root element.");
+            var attribute = manifest.Attribute(android + "installLocation");
+            if ((string)attribute == "auto") return false;
+            manifest.SetAttributeValue(android + "installLocation", "auto");
+            doc.Save(manifestPath);
+            return true;
+        }
+
+        static bool PatchExcludeFromRecents(string manifestPath)
+        {
+            XNamespace android = Android;
+            var doc = XDocument.Load(manifestPath);
+            var activity = doc.Descendants("activity").FirstOrDefault(a =>
+                (string)a.Attribute(android + "name") == PlayerActivity &&
+                a.Elements("intent-filter").Any(f =>
+                    f.Elements("action").Any(e => (string)e.Attribute(android + "name") == MainAction) &&
+                    f.Elements("category").Any(e => (string)e.Attribute(android + "name") == VrCategory)));
+            if (activity == null) throw new InvalidDataException("OpenXR MAIN/VR activity was not found.");
+            if ((string)activity.Attribute(android + "excludeFromRecents") == "true") return false;
+            activity.SetAttributeValue(android + "excludeFromRecents", "true");
+            doc.Save(manifestPath);
+            return true;
+        }
+
+        static bool PatchSupportedDevices(string manifestPath)
+        {
+            XNamespace android = Android;
+            var doc = XDocument.Load(manifestPath);
+            var application = doc.Root?.Element("application") ?? throw new InvalidDataException("Manifest has no application element.");
+            var matching = application.Elements("meta-data").Where(e =>
+                (string)e.Attribute(android + "name") == SupportedDevicesName).ToArray();
+            var metadata = matching.FirstOrDefault();
+            bool changed = false;
+            if (metadata == null)
+            {
+                metadata = new XElement("meta-data", new XAttribute(android + "name", SupportedDevicesName));
+                application.Add(metadata);
+                changed = true;
+            }
+            else if ((string)metadata.Attribute(android + "value") != SupportedDevicesValue)
+            {
+                changed = true;
+            }
+            metadata.SetAttributeValue(android + "value", SupportedDevicesValue);
+            foreach (var duplicate in matching.Skip(1))
+            {
+                duplicate.Remove();
+                changed = true;
+            }
+            if (!changed) return false;
+            doc.Save(manifestPath);
+            return true;
+        }
+    }
+
+    /// <summary>
     /// Quest development builds carry Meta XR Operator. On Horizon OS v205 and later its full tool set needs the
     /// experimental-features flag declared in the manifest (Meta's "Using Meta XR Operator with Meta Quest" page);
     /// the headset's own <c>debug.oculus.experimentalEnabled</c> property still has to be on.

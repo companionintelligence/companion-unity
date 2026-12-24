@@ -8,7 +8,7 @@ namespace Companion.Core.XR
     /// <list type="bullet">
     /// <item>Head: an OpenXR headset (<c>&lt;XRHMD&gt;</c>) or a phone's AR camera (<c>&lt;HandheldARInputDevice&gt;</c>).</item>
     /// <item>Aim: the OpenXR pointer pose of a controller (Oculus Touch, Meta Quest Touch Plus, Khronos Simple) or of a
-    /// hand (Hand Interaction profile). All of them are <c>XRController</c> layouts with <c>pointerPosition</c>.</item>
+    /// hand (Hand Interaction profile). The PICO Integration SDK exposes only its controller device pose.</item>
     /// <item>Select: a controller's trigger, the Khronos Simple <c>select</c>, or a hand's aim-activate gesture.</item>
     /// <item>Grip pose, grip and menu buttons, vibration: what the hand panel (<see cref="HandPanelAnchor"/>) and
     /// <see cref="RigHaptics"/> use. A hand's palm-up pinch arrives through <see cref="MenuGesture"/>.</item>
@@ -43,17 +43,29 @@ namespace Companion.Core.XR
 
         public static string HandUsage(bool left) => left ? "{LeftHand}" : "{RightHand}";
 
+        // PXR_Loader registers PXR_Controller without OpenXR's pointer controls. Bind its
+        // device pose by layout so other controllers never compete with their own aim pose.
+        private static string[] AimBindings(bool left, string component)
+        {
+            string hand = HandUsage(left);
+            return new[]
+            {
+                "<XRController>" + hand + "/pointer" + component,
+                "<PXR_Controller>" + hand + "/device" + component
+            };
+        }
+
         public static InputAction AimPosition(bool left)
         {
             var action = new InputAction((left ? "Left" : "Right") + " Aim Position", InputActionType.Value, expectedControlType: "Vector3");
-            action.AddBinding("<XRController>" + HandUsage(left) + "/pointerPosition");
+            foreach (string path in AimBindings(left, "Position")) action.AddBinding(path);
             return action;
         }
 
         public static InputAction AimRotation(bool left)
         {
             var action = new InputAction((left ? "Left" : "Right") + " Aim Rotation", InputActionType.Value, expectedControlType: "Quaternion");
-            action.AddBinding("<XRController>" + HandUsage(left) + "/pointerRotation");
+            foreach (string path in AimBindings(left, "Rotation")) action.AddBinding(path);
             return action;
         }
 
@@ -126,8 +138,8 @@ namespace Companion.Core.XR
         {
             string hand = HandUsage(left);
             var map = new InputActionMap((left ? "Left" : "Right") + " Hand");
-            Add(map, HandAction.AimPosition, InputActionType.Value, "Vector3", "<XRController>" + hand + "/pointerPosition");
-            Add(map, HandAction.AimRotation, InputActionType.Value, "Quaternion", "<XRController>" + hand + "/pointerRotation");
+            Add(map, HandAction.AimPosition, InputActionType.Value, "Vector3", AimBindings(left, "Position"));
+            Add(map, HandAction.AimRotation, InputActionType.Value, "Quaternion", AimBindings(left, "Rotation"));
             Add(map, HandAction.AimTrackingState, InputActionType.Value, "Integer", "<XRController>" + hand + "/trackingState");
             foreach (string name in new[] { HandAction.Select, HandAction.UiPress })
             {

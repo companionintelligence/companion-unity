@@ -1,3 +1,4 @@
+using Inputs = UnityEngine.InputSystem.InputSystem;
 using Companion.Core.Devices;
 using Companion.Core.UI;
 using Companion.Core.XR;
@@ -280,6 +281,59 @@ namespace Companion.Core.Tests
             Assert.IsNull(rig.Haptics);
             Assert.IsNotNull(rig.Sounds);
             Assert.IsFalse(rig.IsHandTracked(true));
+        }
+
+        [TestCase(true, "{LeftHand}")]
+        [TestCase(false, "{RightHand}")]
+        public void Aim_BindsDevicePoseOnlyForPicoIntegration(bool left, string hand)
+        {
+            using var map = RigInput.HandMap(left);
+            using var position = RigInput.AimPosition(left);
+            using var rotation = RigInput.AimRotation(left);
+            void Check(UnityEngine.InputSystem.InputAction action, string part)
+            {
+                Assert.AreEqual(2, action.bindings.Count);
+                Assert.AreEqual("<XRController>" + hand + "/pointer" + part, action.bindings[0].path);
+                Assert.AreEqual("<PXR_Controller>" + hand + "/device" + part, action.bindings[1].path);
+            }
+            Check(map.FindAction(RigInput.HandAction.AimPosition), "Position");
+            Check(map.FindAction(RigInput.HandAction.AimRotation), "Rotation");
+            Check(position, "Position");
+            Check(rotation, "Rotation");
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public void PicoIntegration_ResolvesPoseOnDerivedControllerLayout(bool left)
+        {
+            // Unity creates a layout derived from the SDK layout for each tracked device.
+            // Exercise actual control resolution even in a project without the vendor package.
+            const string profile = "PXR_Controller";
+            const string testLayout = "CompanionPicoRayTest";
+            bool stub = !System.Linq.Enumerable.Contains(Inputs.ListLayouts(), profile);
+            UnityEngine.InputSystem.InputDevice device = null;
+            if (stub) Inputs.RegisterLayout(@"{""name"":""PXR_Controller"",""extend"":""XRController""}");
+            try
+            {
+                Inputs.RegisterLayout(@"{""name"":""CompanionPicoRayTest"",""extend"":""PXR_Controller""}");
+                device = Inputs.AddDevice(testLayout);
+                Inputs.SetDeviceUsage(device, left ? "LeftHand" : "RightHand");
+                using var map = RigInput.HandMap(left);
+                map.devices = new[] { device };
+                map.Enable();
+                var positions = map.FindAction(RigInput.HandAction.AimPosition).controls;
+                var rotations = map.FindAction(RigInput.HandAction.AimRotation).controls;
+                Assert.AreEqual(1, positions.Count);
+                Assert.AreEqual(1, rotations.Count);
+                Assert.AreSame(device["devicePosition"], positions[0]);
+                Assert.AreSame(device["deviceRotation"], rotations[0]);
+            }
+            finally
+            {
+                if (device != null) Inputs.RemoveDevice(device);
+                Inputs.RemoveLayout(testLayout);
+                if (stub) Inputs.RemoveLayout(profile);
+            }
         }
 
         [Test]

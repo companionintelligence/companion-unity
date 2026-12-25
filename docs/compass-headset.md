@@ -7,6 +7,18 @@ Point a controller at an action and press the trigger. The highlighted button on
 | ![Previous Home with small controls and diagnostics](compass-headset/previous.jpg) | ![Home with a bearing dial, heading and Show places](compass-headset/02-home.jpg) |
 | Eight actions competed for attention alongside sensor readings. | A single action changes as position, alignment and destination change. Position → Details holds the sensor and feed information. |
 
+## Store builds checked on December 22 UTC
+
+| Target | Store status | Next check |
+| --- | --- | --- |
+| Quest 3 and 3S | [Free release](https://www.meta.com/experiences/companion-compass/1510806912112263/) with code 2. Meta lists code 15 as submitted. | Schedule the update after approval. |
+| PICO 4 Pro | The global store accepted the signed build 14 with PICO Integration 3.4.0 and shows it under review. | Check approval and validate the controller and runtime on hardware. |
+| Android XR | The existing [Play listing](https://play.google.com/store/apps/details?id=com.companionintelligence.compass) has immersive code 15 for the internal Beta group. | Check an eligible tester’s install before expanding distribution. |
+| XREAL Aura | Signed standalone code 15 uses the Unity ID. The Play test uses the mobile ID. | Confirm the Play variant on the Puck with glasses attached. |
+| Steam Frame | Private ARM64 package and draft depot for code 14. Steamworks requires organization verification. | Complete onboarding and verify the Lepton launch on a headset. |
+
+See [Android packaging checks](../Assets/Build/README.md) and the [public device guide](https://docs.ci.computer/docs/companion-compass/devices). Store acceptance does not establish that a build ran on hardware. No new physical tests were performed for this release pass.
+
 ## Get oriented
 
 1. **Enter coordinates** appears when Compass needs a fix. Enter latitude, select **Next**, then enter longitude and select **Set**. Choose **+/−** for south or west. For this example, use 37.8029 and −122.4484. Cancel leaves the previous position unchanged.

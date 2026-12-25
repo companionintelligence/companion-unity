@@ -1,5 +1,6 @@
 using Companion.Apps.Compass.Editor;
 using Companion.Geo;
+using Companion.Core.Devices;
 using Companion.Geo.Unity;
 using NUnit.Framework;
 
@@ -13,6 +14,22 @@ namespace Companion.Apps.Compass.Tests
             "  <uses-permission android:name=\"android.permission.CAMERA\" />\n" +
             "  <application android:label=\"x\" />\n" +
             "</manifest>\n";
+
+        [Test]
+        public void ScannerPermissionIsScopedToTheTwoSupportedHeadsets()
+        {
+            const string empty = "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\"><application /></manifest>";
+            string quest = CompassBuildHooks.AddScannerPermissions(empty, CompanionDevice.Quest3);
+            string aura = CompassBuildHooks.AddScannerPermissions(empty, CompanionDevice.XrealAura);
+            StringAssert.Contains("horizonos.permission.HEADSET_CAMERA", quest);
+            StringAssert.DoesNotContain("android.permission.CAMERA", quest);
+            StringAssert.Contains("android.permission.CAMERA", aura);
+            StringAssert.DoesNotContain("HEADSET_CAMERA", aura);
+            StringAssert.Contains("android.hardware.camera\" android:required=\"false\"", aura);
+            Assert.AreEqual(quest, CompassBuildHooks.AddScannerPermissions(quest, CompanionDevice.Quest3));
+            foreach (var target in new[] { CompanionDevice.SteamFrame, CompanionDevice.Pico4Pro, CompanionDevice.AndroidPhone })
+                Assert.AreEqual(empty, CompassBuildHooks.AddScannerPermissions(empty, target));
+        }
 
         [Test]
         public void LauncherDisablesBackupWithoutChangingOtherAttributes()

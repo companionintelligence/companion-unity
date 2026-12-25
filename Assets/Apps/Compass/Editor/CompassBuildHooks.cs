@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Xml;
+using Companion.Core.Devices;
 using UnityEditor;
 using UnityEditor.Android;
 using UnityEditor.Build;
@@ -72,7 +73,10 @@ namespace Companion.Apps.Compass.Editor
                 Debug.LogWarning("[Compass] No AndroidManifest.xml at " + manifest + "; location permissions not added.");
                 return;
             }
-            File.WriteAllText(manifest, AddLocationToManifest(File.ReadAllText(manifest)));
+            var device = Companion.Build.BuildContext.Current?.Device ?? CompanionDevice.Unknown;
+            string xml = AddLocationToManifest(File.ReadAllText(manifest));
+            File.WriteAllText(manifest, AddScannerPermissions(xml, device));
+            InstallScanner(path, device);
         }
 
         public void OnPostprocessBuild(BuildReport report)
@@ -130,6 +134,39 @@ namespace Companion.Apps.Compass.Editor
             }
 
             return WriteManifest(doc);
+        }
+
+        public static string AddScannerPermissions(string xml, CompanionDevice device)
+        {
+            if (device != CompanionDevice.Quest3 && device != CompanionDevice.XrealAura) return xml;
+            var doc = new XmlDocument { PreserveWhitespace = true };
+            doc.LoadXml(xml);
+            var root = doc.DocumentElement;
+            string permission = device == CompanionDevice.Quest3
+                ? "horizonos.permission.HEADSET_CAMERA" : "android.permission.CAMERA";
+            if (!Has(root, "uses-permission", permission)) Append(doc, root, "uses-permission", permission, null);
+            foreach (string feature in new[] { "android.hardware.camera", "android.hardware.camera.autofocus" })
+                if (!Has(root, "uses-feature", feature)) Append(doc, root, "uses-feature", feature, "false");
+            return WriteManifest(doc);
+        }
+
+        private static void InstallScanner(string path, CompanionDevice device)
+        {
+            string dest = Path.Combine(path, "src/main/java/com/companionintelligence/compass/CompassQrCamera.java");
+            string gradle = Path.Combine(path, "build.gradle");
+            const string dependency = "\ndependencies { implementation 'com.google.zxing:core:3.5.3' } // Compass QR\n";
+            string script = File.ReadAllText(gradle).Replace(dependency, "");
+            if (device == CompanionDevice.Quest3 || device == CompanionDevice.XrealAura)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(dest));
+                File.Copy("tools/android/compass/CompassQrCamera.java", dest, true);
+                script += dependency;
+                string rules = Path.Combine(path, "proguard-unity.txt");
+                const string keep = "-keep class com.companionintelligence.compass.CompassQrCamera { public static *; }";
+                if (File.Exists(rules) && !File.ReadAllText(rules).Contains(keep)) File.AppendAllText(rules, "\n" + keep + "\n");
+            }
+            else if (File.Exists(dest)) File.Delete(dest);
+            File.WriteAllText(gradle, script);
         }
 
         private static string WriteManifest(XmlDocument doc)

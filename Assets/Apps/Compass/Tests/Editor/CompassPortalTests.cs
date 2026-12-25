@@ -28,6 +28,20 @@ namespace Companion.Apps.Compass.Tests
     /// </summary>
     public class CompassPortalTests
     {
+        [Test]
+        public void BrowserQrOnlyBindsThePublicCodeToOurPortal()
+        {
+            const string ticket = "2b372590-17b4-41ff-a713-6f53fec8828b";
+            Assert.IsTrue(BrowserPair.IsPortal("https://hub.ci.computer/"));
+            Assert.IsFalse(BrowserPair.IsPortal("https://hub.ci.computer.example.org"));
+            Assert.IsFalse(BrowserPair.IsPortal("http://hub.ci.computer"));
+            Assert.IsNull(BrowserPair.LinkBody("https://example.org/" + ticket, "WDJB-MJHT"));
+            Assert.IsNull(BrowserPair.LinkBody(Guid.Empty.ToString(), "WDJBMJHT"));
+            Assert.IsNull(BrowserPair.LinkBody(ticket, "invalid!"));
+            Assert.AreEqual("{\"ticket\":\"" + ticket + "\",\"user_code\":\"WDJBMJHT\"}",
+                BrowserPair.LinkBody(ticket, "WDJB-MJHT"));
+        }
+
         private const string PortalAddress = "https://portal.example.org";
         private const string MemoryAddress = "https://memory.example.org";
         private const string ReadKey = "synthetic-read-key";

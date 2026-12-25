@@ -81,6 +81,29 @@ apps that take typing (Scan, Avatar's server addresses in Settings, Compass's ty
   - Camera 0's frames come through WebCamTexture (Companion.Capture).
 - `tools/android/README.md` has the Aura and phone builds, what they capture, and their first-run checklists.
 
+**Compass on the Android XR internal track.** The standalone Aura APK uses the Unity
+package ID. The [dedicated Play track](https://developer.android.com/develop/xr/package-and-distribute)
+for the existing Compass listing uses `com.companionintelligence.compass` and the mobile
+Play upload certificate. Stage it from a copy of the Aura release Gradle output. Keep the
+Unity namespace, change the launcher application ID and label, select the upload signer,
+and build `:launcher:bundleRelease` and `:launcher:assembleRelease`. Never install this APK
+over a regular Compass installation for a side-by-side test.
+
+Check the release manifests for the required OpenXR feature and full-space launch mode.
+Use Companion Compass's `scripts/check-android-release.sh` with `--expect-native` to check
+the package, SDK, signatures and 16 KB alignment. Then compare the assets and native code
+with the signed Aura reference using the NDK's `llvm-objcopy` on PATH.
+
+```sh
+python3 tools/compare_compass_xr_payload.py aura.apk Compass-XR.apk Compass-XR.aab
+python3 tools/test_compare_compass_xr_payload.py
+```
+
+The comparison maps the bundle's baseline profiles to their APK paths. It ignores only
+the linker build ID in the rebuilt GameActivity library. It does not compare Java code,
+signatures or manifest entries. Confirm **Android XR only** in Internal testing before
+upload. A saved draft does not give testers access.
+
 **Steam Frame** follows [Valve's Unity guide](https://partner.steamgames.com/doc/steamhardware/steamframe/engines/unity).
 The Android player uses the Khronos OpenXR loader with Meta and Android XR feature groups off.
 `tools/build.sh compass steamframe ./out/frame` resolves
@@ -117,6 +140,17 @@ enterprise activation checks from the merged manifest. The builder rejects the A
 Use a fresh generated Gradle project when switching from a cached GameActivity build to the classic
 Activity. Unity may otherwise retain the previous entry point's Java source.
 See `BuildMatrixTests.PicoStore_RequiresAnSdkVersionFromTheIntegrationBuild`.
+
+Before uploading, put the Android build tools on PATH and run this check against the signed APK.
+Keep its matching `.build.json` with the signed SHA-256 beside it. Supply the expected certificate
+fingerprint from the publisher's signing record. A successful local Khronos test build lacks the
+PICO SDK version required by the store, even when it carries a valid release signature.
+
+```sh
+python3 tools/check_compass_pico.py path/to/companion-compass-pico4pro.apk \
+  --certificate-sha256 "$PUBLISHER_CERTIFICATE_SHA256"
+python3 tools/test_check_compass_pico.py
+```
 
 Check the [SDK licence](https://github.com/Pico-Developer/PICO-Unity-Integration-SDK/blob/e0740bf309b26a0b9adae33c506514569bfe5d38/LICENSE.md)
 and distribution rights before sharing the APK. Confirm the publisher signature, app ID if present,

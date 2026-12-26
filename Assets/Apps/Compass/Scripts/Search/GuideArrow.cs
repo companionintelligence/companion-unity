@@ -95,6 +95,20 @@ namespace Companion.Apps.Compass
             return Mathf.Sign(turn) * (Mathf.Abs(turn) < 60f ? 45f : Mathf.Abs(turn) < 120f ? 90f : 135f);
         }
 
+        // A head turn changes where the path is in view, never the upcoming manoeuvre.
+        internal static string WalkingLabel(WalkingRoute route, string name, bool oriented, float turn)
+        {
+            string status;
+            if (route.State == WalkingRoute.Status.Arrived) status = SearchPages.Short(name, 22) + " · Menu to finish";
+            else if (route.State != WalkingRoute.Status.Walking) status = "Menu for steps";
+            else if (!oriented) status = "Check north · Menu for steps";
+            else if (Mathf.Abs(turn) > 40)
+                status = (Mathf.Abs(turn) > 165 ? "Path behind you" : turn > 0 ? "Path on your right" : "Path on your left")
+                    + " · " + Geodesy.FormatDistance(route.Total - route.Progress) + " left";
+            else status = route.Summary + " left";
+            return SearchPages.Short(route.Cue, 58) + "\n" + status;
+        }
+
         private void LateUpdate()
         {
             bool show = !HiddenByPanel && Target != null && _viewer != null && _session != null && _session.Estimate.IsPlaced;
@@ -104,9 +118,14 @@ namespace Companion.Apps.Compass
                 ((RectTransform)_canvas.transform).sizeDelta = _wide ? new Vector2(414, 94) : new Vector2(334, 80);
                 _nextText = 0;
             }
-            if (show && Route != null && Time.unscaledTime >= _nextText && _session.DevicePosition is GeoPoint position)
-                Route.Locate(position, _session.Estimate.PositionSigmaM);
-            bool directional = show && (Route == null || Route.State == WalkingRoute.Status.Walking);
+            double? yaw = _session?.ViewerBearingDeg;
+            if (show && Route != null && Time.unscaledTime >= _nextText)
+            {
+                if (_session.DevicePosition is GeoPoint position)
+                    Route.Locate(position, _session.Estimate.PositionSigmaM);
+                else Route.Pause();
+            }
+            bool directional = show && (Route == null || (yaw.HasValue && Route.State == WalkingRoute.Status.Walking));
             if (_arrow.gameObject.activeSelf != directional) _arrow.gameObject.SetActive(directional);
             if (_canvas.gameObject.activeSelf != show) _canvas.gameObject.SetActive(show);
             if (!show)
@@ -126,8 +145,8 @@ namespace Companion.Apps.Compass
             toPlace.y = 0f;
             if (toPlace.sqrMagnitude < 1e-6f) toPlace = forward;
             TurnDeg = Vector3.SignedAngle(forward, toPlace, Vector3.up);
-            if (Route != null && _session.ViewerBearingDeg is double yaw)
-                TurnDeg = Mathf.DeltaAngle((float)yaw, (float)Route.Bearing);
+            if (Route != null && yaw.HasValue)
+                TurnDeg = Mathf.DeltaAngle((float)yaw.Value, (float)Route.Bearing);
             // Only the turn cue follows the viewer. Do not counter-rotate for each degree of head motion.
             _arrow.rotation = Quaternion.AngleAxis(Cue(TurnDeg), Vector3.up) * Quaternion.LookRotation(forward, Vector3.up);
 
@@ -140,13 +159,7 @@ namespace Companion.Apps.Compass
                 _nextText = Time.unscaledTime + 0.15f;
                 if (Route != null)
                 {
-                    bool arrived = Route.State == WalkingRoute.Status.Arrived;
-                    string status = arrived ? SearchPages.Short(Target.Name, 22) + " · Menu to finish" :
-                        directional ? Route.Summary + " left" : "Menu for steps";
-                    string text = Route.Cue;
-                    if (directional && Mathf.Abs(TurnDeg) > 40)
-                        text = Mathf.Abs(TurnDeg) > 150 ? "Turn around" : TurnDeg > 0 ? "Turn right now" : "Turn left now";
-                    _label.text = SearchPages.Short(text, 58) + "\n" + status;
+                    _label.text = WalkingLabel(Route, Target.Name, yaw.HasValue, TurnDeg);
                     return;
                 }
                 GeoPoint? here = _session.DevicePosition;

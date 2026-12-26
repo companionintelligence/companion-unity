@@ -97,9 +97,19 @@ namespace Companion.Apps.Compass
 
         private static double Wrap(double angle) => (angle + 540) % 360 - 180;
 
+        internal void Pause()
+        {
+            if (State != Status.Arrived) State = Status.Weak;
+        }
+
         internal void Locate(GeoPoint fix, double accuracy)
         {
-            if (!(accuracy >= 0 && accuracy <= 25)) { State = Status.Weak; return; }
+            if (State == Status.Arrived) return;
+            if (!(accuracy >= 0 && accuracy <= 25) || !(Math.Abs(fix.LatitudeDeg) <= 90 && Math.Abs(fix.LongitudeDeg) <= 180))
+            {
+                Pause();
+                return;
+            }
             double best = double.PositiveInfinity, progress = 0;
             double cos = Math.Cos(fix.LatitudeDeg * Math.PI / 180);
             for (int i = 1; i < _points.Count && _distance[i - 1] <= Progress + 100; i++)

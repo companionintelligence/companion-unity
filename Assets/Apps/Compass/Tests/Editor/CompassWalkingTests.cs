@@ -38,6 +38,38 @@ namespace Companion.Apps.Compass.Tests
             Assert.AreEqual(WalkingRoute.Status.Arrived, walk.State);
         }
 
+        [TestCase(90, "Path on your right")]
+        [TestCase(-90, "Path on your left")]
+        [TestCase(170, "Path behind you")]
+        [TestCase(0, "min left")]
+        public void HeadTurnsDoNotReplaceTheNextWalkingInstruction(int turn, string look)
+        {
+            var walk = WalkingRoute.Parse(Fixture, Start, End);
+            walk.Locate(Start, 5);
+            string label = GuideArrow.WalkingLabel(walk, "Park", true, turn);
+            StringAssert.StartsWith(walk.Cue + "\n", label);
+            StringAssert.Contains(look, label);
+            StringAssert.DoesNotContain("right now", label);
+            StringAssert.Contains("Check north", GuideArrow.WalkingLabel(walk, "Park", false, turn));
+        }
+
+        [Test]
+        public void MissingFixPausesDirectionsAndArrivalSurvivesGpsDrift()
+        {
+            var walk = WalkingRoute.Parse(Fixture, Start, End);
+            walk.Locate(new GeoPoint(37.80326, -122.4484), 4);
+            double before = walk.Progress;
+            walk.Pause();
+            StringAssert.Contains("Waiting", GuideArrow.WalkingLabel(walk, "Park", true, 90));
+            Assert.AreEqual(before, walk.Progress);
+            walk.Locate(new GeoPoint(37.80326, -122.448898), 4);
+            walk.Locate(End, 4);
+            walk.Pause();
+            walk.Locate(Start, 5);
+            Assert.AreEqual(WalkingRoute.Status.Arrived, walk.State);
+            StringAssert.Contains("Menu to finish", GuideArrow.WalkingLabel(walk, "Park", false, 90));
+        }
+
         [Test]
         public void RejectsBadSnapsIncompleteTripsAndDriving()
         {

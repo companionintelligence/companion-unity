@@ -121,13 +121,14 @@ namespace Companion.Apps.Compass
             {
                 arrived ? "Arrived near destination" :
                     live && route.State == WalkingRoute.Status.OffPath ? "Off route · Return to the path or reroute" :
+                    live && route.State == WalkingRoute.Status.Weak ? "Waiting for better location · Progress paused" :
                     route.Summary + (live ? " left" : " on foot")
             };
             for (int i = page * 4; i < Math.Min(route.Steps.Count, page * 4 + 4); i++)
             {
                 var step = route.Steps[i];
                 string length = i + 1 < route.Steps.Count ? "  ·  " + Geodesy.FormatDistance(route.Steps[i + 1].Start - step.Start) : "";
-                lines.Add((live && route.Step == i ? "Now  " : "") + (i + 1) + ". " + SearchPages.Short(step.Text, 44) + length);
+                lines.Add((live && route.State == WalkingRoute.Status.Walking && route.Step == i ? "Now  " : "") + (i + 1) + ". " + SearchPages.Short(step.Text, 44) + length);
             }
             if (_session.Estimate.PositionKind == FixKind.Manual) lines.Add("Manual origin · Check alignment as you move.");
             lines.Add("Valhalla · © OpenStreetMap contributors");
@@ -142,6 +143,8 @@ namespace Companion.Apps.Compass
                 _itinerary = _ui.ScreenVersion;
                 _ui.Minimised = true;
             }));
+            if (live && !arrived && page != route.Step / 4)
+                screen.Actions.Add(("Current step", () => Steps(place, route, back)));
             if (page > 0) screen.Actions.Add(("Previous", () => Steps(place, route, back, page - 1)));
             if ((page + 1) * 4 < route.Steps.Count) screen.Actions.Add(("More steps", () => Steps(place, route, back, page + 1)));
             if (live && !arrived)

@@ -471,6 +471,51 @@ namespace Companion.Apps.Scan.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator SystemBack_FollowsTheAndroidPageAndNeverGrantsConsent()
+        {
+            yield return LoadPhone(null, scanServer: ScanTestScene.TestServer);
+            var app = ScanTestScene.App();
+            var keyboard = InputSystem.AddDevice<Keyboard>();
+            bool android = _device == CompanionDevice.AndroidPhone;
+
+            yield return Tap("Settings");
+            yield return Tap("Help");
+            yield return SystemBack();
+            Assert.AreEqual(android ? "Settings" : "Help", app.Page);
+            if (!android) yield return Tap("Back");
+            yield return Tap("Account");
+            yield return Until(() => app.Account.SignIn.State == DeviceSignInState.ShowingCode, 5f, "the code");
+            yield return SystemBack();
+            Assert.AreEqual(android ? "Settings" : "Account", app.Page);
+            Assert.AreEqual(android ? DeviceSignInState.Idle : DeviceSignInState.ShowingCode, app.Account.SignIn.State);
+            if (!android) yield return Tap(AccountPage.CancelName);
+            yield return SystemBack();
+            Assert.AreEqual(android ? "Main" : "Settings", app.Page);
+            if (!android) yield return Tap("Back");
+
+            yield return Tap("Start");
+            Assert.AreEqual("Consent", app.Page);
+            yield return SystemBack();
+            Assert.AreEqual(android ? "Main" : "Consent", app.Page);
+            Assert.IsNull(ScanTestScene.Settings.GetString("Companion.Scan.Consent"));
+            if (android)
+            {
+                yield return SystemBack();
+                Assert.IsTrue(app.Dock.Visible);
+                yield return Tap("Start");
+                Assert.AreEqual("Consent", app.Page, "Back left the question unanswered");
+            }
+
+            IEnumerator SystemBack()
+            {
+                Press(keyboard.escapeKey, queueEventOnly: true);
+                yield return null;
+                Release(keyboard.escapeKey, queueEventOnly: true);
+                yield return null;
+            }
+        }
+
+        [UnityTest]
         public IEnumerator Tap_OpensSettings_AndComesBack()
         {
             yield return LoadPhone(null);

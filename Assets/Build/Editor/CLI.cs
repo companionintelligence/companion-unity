@@ -811,7 +811,7 @@ namespace Companion.Build
                     yield return "Camera permission prompt comes from AR Foundation; no in-app explanation screen.";
                     if (profile.Product == CompanionProduct.Scan)
                     {
-                        yield return "Scan: Android's back button does not close an open page.";
+                        yield return "Scan: verify the Android back button on a device during consent, sign-in and keyboard input.";
                         yield return "Scan: keyframes carry no depth; ARCore's depth image is read on the device only, to place tags.";
                     }
                     break;

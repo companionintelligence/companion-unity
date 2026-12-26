@@ -1620,7 +1620,7 @@ namespace Companion.Capture.Tests.PlayMode
             _capture.StartScan();
             yield return Until(() => _capture.CurrentPhase == ScanCapture.Phase.Recording, 10f, "the session to open");
             var picture = new PinholeIntrinsics(500, 500, 320, 240, 640, 480);
-            _capture.FrameForTests(new CapturedFrame(new byte[] { 0xFF, 0xD8, 0xFF, 0xD9 },
+            _capture.FrameForTests(new CapturedFrame(FrameEncoderTests.BlankJpeg(),
                                                      FrameIntrinsics.FromPinhole(picture, 640, 480, IntrinsicsSource.Runtime), picture,
                                                      new PoseF(0.2f, 1.4f, -0.5f, 0f, 0f, 0f, 1f), PoseSource.Camera, 1000.0, 1764324000000L));
             yield return Until(() => _server.Keyframes.Length >= 1, 10f, "the keyframe at the server");

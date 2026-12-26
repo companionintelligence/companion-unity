@@ -38,6 +38,9 @@ namespace Companion.Capture
             }
         }
 
+        /// Upright RGB and depth captures require the optical centre inside the image.
+        public bool IsInFrame => IsValid && Cx > 0 && Cx < Width && Cy > 0 && Cy < Height;
+
         /// The vertical field of view in degrees, the `fovYDeg` the web client sends.
         public double FovYDegrees => 2 * Math.Atan(Height / (2 * Fy)) * 180 / Math.PI;
 

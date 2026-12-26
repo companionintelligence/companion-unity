@@ -73,7 +73,7 @@ namespace Companion.Capture.Tests.PlayMode
         private static CapturedFrame Frame(double seconds, FrameDepth depth)
         {
             var pose = new PoseF(0.2f, 1.4f, -0.5f, 0f, 0.1305262f, 0f, 0.9914449f);
-            return new CapturedFrame(new byte[] { 0xFF, 0xD8, 0xFF, 0xD9 }, FrameIntrinsics.FromPinhole(Picture, 640, 480, IntrinsicsSource.Runtime),
+            return new CapturedFrame(FrameEncoderTests.BlankJpeg(), FrameIntrinsics.FromPinhole(Picture, 640, 480, IntrinsicsSource.Runtime),
                                      Picture, pose, PoseSource.Camera, seconds * 1000.0, 1764324000000L)
             {
                 ImageTimestamp = seconds,
@@ -107,6 +107,34 @@ namespace Companion.Capture.Tests.PlayMode
             object at = json;
             foreach (string key in path) at = ((Dictionary<string, object>)at)[key];
             return (double)at;
+        }
+
+        [UnityTest]
+        public IEnumerator InvalidOrRepeatedImages_DoNotReachTheServerOrDetector_OrConsumeAnIndex()
+        {
+            _capture.StartScan();
+            yield return Until(() => _capture.CurrentPhase == ScanCapture.Phase.Recording, 10f, "the session to open");
+            int delivered = 0;
+            _capture.KeyframeCaptured += (frame, index, session) => delivered++;
+            var damaged = Frame(10, null);
+            damaged.Jpeg[0] = 0;
+            _capture.FrameForTests(damaged);
+            var valid = Frame(11, null);
+            var rotated = Picture.Rotated(90);
+            _capture.FrameForTests(new CapturedFrame(valid.Jpeg, FrameIntrinsics.FromPinhole(rotated, 480, 640, IntrinsicsSource.Runtime),
+                rotated, valid.CameraPose, PoseSource.Camera, valid.TimestampMs, valid.CapturedAtMs));
+            Assert.AreEqual(0, delivered);
+            Assert.AreEqual(0, _capture.Gate.NextIndex);
+            yield return Send(valid, (k, m) => Assert.AreEqual(0, Number(m, "index")));
+            var repeated = Frame(12, null);
+            repeated.ImageTimestamp = valid.ImageTimestamp;
+            _capture.FrameForTests(repeated);
+            Assert.AreEqual(1, delivered);
+            Assert.AreEqual(1, _capture.Gate.NextIndex);
+            Assert.AreEqual(3, _capture.Gate.Unavailable);
+            Assert.AreEqual(1, _server.Keyframes.Length);
+            _capture.StopScan();
+            yield return Until(() => _capture.CurrentPhase == ScanCapture.Phase.Idle, 10f, "the scan to finish");
         }
 
         [UnityTest]

@@ -75,6 +75,22 @@ Camera frames with poses on each device, keyframe selection, and Scan server ses
 - **No address handling here.** Addresses come from Companion Core's `ServiceEndpoints`, whose cleartext policy keeps a
   release build on HTTPS.
 
+## Choosing frames for reconstruction
+
+The camera schedule still requires the minimum interval and a move or turn. It skips a quick
+return to the view from two frames ago if the camera is within a tenth of both thresholds
+(3 cm and 2° by default) and less than three intervals have passed since that view (3.6 s).
+A later revisit can help close a loop. A configured maximum interval takes precedence.
+Pose-only recorders keep the original schedule. A tracking reset clears both remembered views.
+
+Only a delivered image establishes the next baseline. A stale callback, repeated sensor time,
+invalid pose or lens, or a JPEG whose header disagrees with the upright image consumes no index
+and reaches neither upload nor detection. The app clock must advance throughout a session.
+The camera clock may restart after a tracking reset. JPEG checks cover the frame and scan headers,
+dimensions and end marker. They do not decode the image. A field of view without a calibrated
+pinhole stays an estimate. Invalid depth or a depth readback across a reset leaves the RGB frame
+usable on its own.
+
 ## The capture path on each device
 
 `CaptureProfile.ForDeviceId` is the table, keyed by Companion Core's device ids:

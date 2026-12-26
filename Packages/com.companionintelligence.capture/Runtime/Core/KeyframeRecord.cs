@@ -1,3 +1,4 @@
+using System;
 using System.Globalization;
 using System.Text;
 
@@ -107,9 +108,20 @@ namespace Companion.Capture
             return Write(index, timestampMs, capturedAtMs, epoch, pose, default, false, context);
         }
 
+        /// Reject corrupt geometry before JsonText.Number can substitute a plausible-looking zero.
+        public static bool ValidSample(double timestampMs, double capturedAtMs, PoseF pose)
+        {
+            return timestampMs >= 0 && IsFinite(timestampMs) && capturedAtMs >= 0 && IsFinite(capturedAtMs) &&
+                   PoseMath.IsRigid(pose);
+        }
+
         private static string Write(int index, double timestampMs, double capturedAtMs, int epoch, PoseF pose,
                                     FrameIntrinsics intrinsics, bool hasImage, KeyframeContext context)
         {
+            if (index < 0 || epoch < 0 || !ValidSample(timestampMs, capturedAtMs, pose))
+                throw new ArgumentException("Invalid keyframe identity, time or pose");
+            if (hasImage && !intrinsics.IsValid) throw new ArgumentException("Invalid frame intrinsics", nameof(intrinsics));
+            if (context.Depth != null && !context.Depth.IsValid) throw new ArgumentException("Invalid depth view", nameof(context));
             var sb = new StringBuilder(448);
             sb.Append('{');
             sb.Append("\"index\":").Append(Int(index));
@@ -183,15 +195,15 @@ namespace Companion.Capture
                 sb.Append(",\"camera\":");
                 JsonText.AppendString(sb, context.Camera);
             }
-            if (context.ImageTimestamp.HasValue && IsFinite(context.ImageTimestamp.Value))
+            if (context.ImageTimestamp >= 0 && IsFinite(context.ImageTimestamp.Value))
             {
                 sb.Append(",\"imageTimestamp\":").Append(Num(context.ImageTimestamp.Value));
             }
-            if (context.FrameTimestampNs.HasValue)
+            if (context.FrameTimestampNs >= 0)
             {
                 sb.Append(",\"frameTimestampNs\":").Append(context.FrameTimestampNs.Value.ToString(CultureInfo.InvariantCulture));
             }
-            if (context.HeadPose.HasValue)
+            if (context.HeadPose.HasValue && PoseMath.IsRigid(context.HeadPose.Value))
             {
                 PoseF head = context.HeadPose.Value;
                 sb.Append(",\"headPose\":{\"position\":{\"x\":").Append(Num(head.X))
@@ -304,6 +316,7 @@ namespace Companion.Capture
         private static void AppendFloats(StringBuilder sb, string name, float[] values, ref bool first)
         {
             if (values == null || values.Length == 0) return;
+            foreach (float value in values) if (!IsFinite(value)) return;
             if (!first) sb.Append(',');
             first = false;
             sb.Append('"').Append(name).Append("\":[");

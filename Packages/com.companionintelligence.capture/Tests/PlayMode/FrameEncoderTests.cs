@@ -14,6 +14,13 @@ namespace Companion.Capture.Tests.PlayMode
     [Category("iPhone")]
     public class FrameEncoderTests
     {
+        // Mock camera sources use the same JPEG encoder as a real keyframe.
+        internal static byte[] BlankJpeg()
+        {
+            return ImageConversion.EncodeArrayToJPG(new byte[640 * 480 * 4],
+                UnityEngine.Experimental.Rendering.GraphicsFormat.R8G8B8A8_SRGB, 640, 480, 0, FrameSize.JpegQuality);
+        }
+
         // A camera image in four quarters, rows from the top: red top left, green top right, blue bottom left, white
         // bottom right.
         private static void FillQuarters(byte[] pixels, int width, int height)
@@ -80,6 +87,8 @@ namespace Companion.Capture.Tests.PlayMode
             Assert.IsNull(error);
             Assert.AreEqual(32, width);
             Assert.AreEqual(64, height);
+            Assert.IsTrue(FrameSize.MatchesJpeg(jpeg, width, height));
+            Assert.IsFalse(FrameSize.MatchesJpeg(jpeg, height, width));
             var texture = new Texture2D(2, 2);
             try
             {

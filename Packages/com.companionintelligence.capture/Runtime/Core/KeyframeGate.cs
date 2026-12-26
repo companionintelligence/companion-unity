@@ -32,6 +32,11 @@ namespace Companion.Capture
         private readonly int _maxKeyframes;
         private readonly float _failurePause;
         private bool _recording;
+        private PoseF? _pending;
+        private float _pendingTime;
+        private int _imageEpoch;
+        private double _lastTimestampMs;
+        private double? _lastImageSeconds;
         private float _pausedUntil = float.NegativeInfinity;
 
         public KeyframeGate(KeyframeSchedule schedule, int maxKeyframes = ScanServer.MaxKeyframesPerSession,
@@ -70,6 +75,10 @@ namespace Companion.Capture
             _pausedUntil = float.NegativeInfinity;
             _schedule.Reset();
             _epochs.Reset();
+            _pending = null;
+            _imageEpoch = -1;
+            _lastTimestampMs = -1;
+            _lastImageSeconds = null;
         }
 
         /// Stops recording; Check answers NotRecording until the next Begin.
@@ -82,11 +91,13 @@ namespace Companion.Capture
         /// is offered to the epoch tracker whatever the decision, so a loss is seen even while uploads are busy.
         public GateDecision Check(float now, bool uploadInFlight, bool tracked, PoseF pose)
         {
-            TrackingVerdict verdict = _epochs.Offer(tracked, pose, now);
+            if (!(now >= 0) || float.IsInfinity(now)) return _recording ? GateDecision.NoPose : GateDecision.NotRecording;
+            TrackingVerdict verdict = _epochs.Offer(tracked && PoseMath.IsRigid(pose), pose, now);
             if (verdict == TrackingVerdict.AcceptedAfterLoss || verdict == TrackingVerdict.AcceptedAfterJump)
             {
                 // The new stretch may sit in a new coordinate frame, so distances from the last keyframe mean nothing.
                 _schedule.Reset();
+                _pending = null;
             }
 
             if (!_recording) return GateDecision.NotRecording;
@@ -94,7 +105,10 @@ namespace Companion.Capture
             if (now < _pausedUntil) return GateDecision.Paused;
             if (NextIndex >= _maxKeyframes) return GateDecision.LimitReached;
             if (verdict == TrackingVerdict.Rejected) return GateDecision.NoPose;
-            return _schedule.ShouldCapture(now, pose) ? GateDecision.Capture : GateDecision.NotDue;
+            if (!_schedule.IsDue(now, pose)) return GateDecision.NotDue;
+            _pending = pose;
+            _pendingTime = now;
+            return GateDecision.Capture;
         }
 
         /// The tracking origin moved (a recentre): the epoch moves on and distances from the last keyframe no longer count,
@@ -103,6 +117,7 @@ namespace Companion.Capture
         {
             _epochs.OriginChanged(now);
             _schedule.Reset();
+            _pending = null;
         }
 
         /// A phone's screen turned (ArCpuImageFrameSource.DisplayTurned): the AR camera's pose turns with it, which is no
@@ -113,17 +128,37 @@ namespace Companion.Capture
             _epochs.DisplayTurned(now);
         }
 
+        /// The app's clock must advance throughout a session. The image clock can restart within
+        /// a new tracking epoch. Neither a dropped callback nor a duplicate uses an index.
+        public bool TryTakeImageIndex(int epoch, double timestampMs, double? imageSeconds, out int index)
+        {
+            index = -1;
+            if (!_recording || NextIndex >= _maxKeyframes || epoch != Epoch ||
+                !(timestampMs >= 0 && timestampMs > _lastTimestampMs) || double.IsInfinity(timestampMs) ||
+                (imageSeconds.HasValue && (!(imageSeconds.Value >= 0) || double.IsInfinity(imageSeconds.Value) ||
+                 (epoch == _imageEpoch && imageSeconds <= _lastImageSeconds)))) return false;
+
+            if (epoch != _imageEpoch) _lastImageSeconds = null;
+            _imageEpoch = epoch;
+            if (imageSeconds.HasValue) _lastImageSeconds = imageSeconds;
+            _lastTimestampMs = timestampMs;
+            index = TakeIndex();
+            return true;
+        }
+
         /// Hands out the index for the frame Check let through. Call once per Capture decision, after the frame was taken.
         public int TakeIndex()
         {
+            if (_pending.HasValue) _schedule.Record(_pendingTime, _pending.Value);
+            _pending = null;
             return NextIndex++;
         }
 
-        /// The source had no frame for a Capture decision: the next tracked frame is tried instead.
+        /// Leave the last delivered view in place and retry when the next tracked sample is due.
         public void FrameUnavailable()
         {
             Unavailable++;
-            _schedule.Reset();
+            _pending = null;
         }
 
         public void UploadSucceeded()

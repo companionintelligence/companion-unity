@@ -9,6 +9,12 @@ namespace Companion.Capture
     /// environment depth frame, at its own pose and time. The server lines the two up later.
     public sealed class KeyframeDepthRecord
     {
+        /// Depth is optional. Drop an unusable depth view together with its PNG and keep the RGB frame.
+        public bool IsValid => Intrinsics.IsInFrame && PoseMath.IsRigid(Pose) &&
+            (!TimestampNs.HasValue || TimestampNs.Value >= 0) &&
+            (!NearM.HasValue || (NearM.Value > 0 && !double.IsInfinity(NearM.Value))) &&
+            (!FarM.HasValue || FarM.Value > (NearM ?? 0)); // an infinite far plane is omitted on the wire
+
         /// What measured the depth on a Quest: Meta's environment depth, through AR Foundation's occlusion.
         public const string MetaEnvironmentDepth = "meta-environment-depth";
 

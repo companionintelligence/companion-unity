@@ -198,6 +198,48 @@ namespace Companion.Capture.Tests
         }
 
         [Test]
+        public void AFailedImage_DoesNotEraseTheLastDeliveredView()
+        {
+            var gate = Recording();
+            Assert.AreEqual(GateDecision.Capture, gate.Check(0, false, true, Still()));
+            gate.TakeIndex();
+            Assert.AreEqual(GateDecision.Capture, gate.Check(1.3f, false, true, At(0.4f, 0, 0)));
+            gate.FrameUnavailable();
+            Assert.AreEqual(GateDecision.NotDue, gate.Check(1.6f, false, true, Still()), "a repeat of the first camera");
+            Assert.AreEqual(GateDecision.Capture, gate.Check(1.9f, false, true, At(0.4f, 0, 0)));
+            Assert.AreEqual(1, gate.TakeIndex());
+        }
+
+        [Test]
+        public void OnlyFiniteRigidPosesAndForwardClocks_EnterTheSchedule()
+        {
+            var gate = Recording();
+            var distorted = Still();
+            distorted.Qw = 1.1f;
+            Assert.AreEqual(GateDecision.NoPose, gate.Check(0, false, true, distorted));
+            Assert.AreEqual(GateDecision.NoPose, gate.Check(float.NaN, false, true, Still()));
+            Assert.AreEqual(GateDecision.Capture, gate.Check(1, false, true, Still()));
+            Assert.IsTrue(gate.TryTakeImageIndex(0, 1000, 5, out int first));
+            Assert.AreEqual(0, first);
+            Assert.IsFalse(gate.TryTakeImageIndex(0, 999, 6, out _));
+            Assert.IsFalse(gate.TryTakeImageIndex(0, 1100, 5, out _));
+            Assert.IsFalse(gate.TryTakeImageIndex(0, 1200, 4, out _));
+            Assert.IsFalse(gate.TryTakeImageIndex(0, 1300, double.NaN, out _));
+            Assert.IsFalse(gate.TryTakeImageIndex(0, double.PositiveInfinity, 6, out _));
+            Assert.IsTrue(gate.TryTakeImageIndex(0, 1400, null, out _), "webcam without image timestamp");
+            Assert.IsFalse(gate.TryTakeImageIndex(0, 1500, 5, out _), "missing source time cannot mask a repeat");
+            gate.OriginChanged(2);
+            Assert.IsFalse(gate.TryTakeImageIndex(0, 2100, 7, out _), "late callback from the previous origin");
+            Assert.IsTrue(gate.TryTakeImageIndex(1, 2200, 1, out int next), "source clock restarted");
+            Assert.AreEqual(2, next);
+            gate.End();
+            Assert.IsFalse(gate.TryTakeImageIndex(1, 2300, 2, out _));
+            gate.Begin();
+            Assert.IsTrue(gate.TryTakeImageIndex(0, 10, 1, out int fresh));
+            Assert.AreEqual(0, fresh);
+        }
+
+        [Test]
         public void AFrameTheSourceCouldNotDeliver_IsTriedAgainNextFrame()
         {
             KeyframeGate gate = Recording();

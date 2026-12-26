@@ -10,6 +10,29 @@ namespace Companion.Capture.Tests
 {
     public class CpuImageFrameTests
     {
+        [Test]
+        public void TheJpegHeader_MustMatchTheUprightGridAndContainAScan()
+        {
+            // An APP segment containing a false SOF, followed by a 640 x 480 single-channel
+            // frame header, scan header, one payload byte and EOI. This tests framing only.
+            byte[] bytes = {
+                0xff, 0xd8, 0xff, 0xe1, 0, 4, 0xff, 0xc0,
+                0xff, 0xc0, 0, 11, 8, 1, 224, 2, 128, 1, 1, 0x11, 0,
+                0xff, 0xda, 0, 8, 1, 1, 0, 0, 63, 0, 1, 0xff, 0xd9,
+            };
+            Assert.IsTrue(FrameSize.MatchesJpeg(bytes, 640, 480));
+            Assert.IsFalse(FrameSize.MatchesJpeg(bytes, 480, 640));
+            Assert.IsFalse(FrameSize.MatchesJpeg(new byte[] { 0xff, 0xd8, 0xff, 0xd9 }, 640, 480));
+            for (int length = 0; length < bytes.Length; length++)
+            {
+                var prefix = new byte[length];
+                Array.Copy(bytes, prefix, length);
+                Assert.IsFalse(FrameSize.MatchesJpeg(prefix, 640, 480));
+            }
+            bytes[4] = 0xff;
+            Assert.IsFalse(FrameSize.MatchesJpeg(bytes, 640, 480), "segment extends past the image");
+        }
+
         private static void AssertSize(int width, int height, FrameDimensions actual, string what)
         {
             Assert.AreEqual(width + "x" + height, actual.ToString(), what);

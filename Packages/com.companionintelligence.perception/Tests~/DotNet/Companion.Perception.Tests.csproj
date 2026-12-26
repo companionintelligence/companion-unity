@@ -15,7 +15,9 @@
   <ItemGroup>
     <ProjectReference Include="Core/Companion.Perception.csproj" />
     <PackageReference Include="Newtonsoft.Json" Version="13.0.1" />
-    <Reference Include="nunit.framework">
+    <!-- Clean CI runners can use upstream NUnit without installing the licensed editor. -->
+    <PackageReference Include="NUnit" Version="[3.14.0]" Condition="'$(UseNuGetNUnit)' == 'true'" />
+    <Reference Include="nunit.framework" Condition="'$(UseNuGetNUnit)' != 'true'">
       <HintPath>$(UnityNUnit)</HintPath>
     </Reference>
   </ItemGroup>

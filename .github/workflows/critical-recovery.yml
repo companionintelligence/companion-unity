@@ -1,0 +1,72 @@
+name: Critical Unity contracts
+
+on:
+  pull_request:
+  schedule:
+    - cron: '09 7 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: critical-unity-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  contracts:
+    name: Scan capture, Compass geography and device sign-in
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      DOTNET_NOLOGO: '1'
+      UseNuGetNUnit: 'true'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@c2fa09f4bde5ebb9d1777cf28262a3eb3db3ced7 # v5.2.0
+        with:
+          dotnet-version: '8.0.x'
+      - name: Run Scan capture and upload recovery tests
+        id: capture
+        working-directory: Packages/com.companionintelligence.capture/Tests~/DotNet
+        run: bash ./run.sh
+      - name: Run Scan perception and withdrawal contract tests
+        id: perception
+        working-directory: Packages/com.companionintelligence.perception/Tests~/DotNet
+        run: bash ./run.sh
+      - name: Run Compass geography and place tests
+        id: geo
+        working-directory: Packages/com.companionintelligence.geo/Tests~/DotNet
+        run: dotnet run -c Release
+      - name: Run Portal and device sign-in contracts
+        id: sign_in
+        working-directory: Packages/com.companionintelligence.core/Tests~/DotNet
+        run: dotnet run -c Release
+      - name: Test platform and product isolation tooling
+        id: tooling
+        run: |
+          python3 -E -s -B tools/test_check_isolation.py
+          python3 -E -s -B tools/test_check_compass_pico.py
+          python3 -E -s -B tools/test_compare_compass_xr_payload.py
+      - name: Record evidence
+        if: always()
+        env:
+          CAPTURE: ${{ steps.capture.outcome }}
+          PERCEPTION: ${{ steps.perception.outcome }}
+          GEO: ${{ steps.geo.outcome }}
+          SIGN_IN: ${{ steps.sign_in.outcome }}
+          TOOLING: ${{ steps.tooling.outcome }}
+        run: |
+          {
+            printf '### Critical Unity contracts\n\n'
+            printf 'Commit %s\n' "$GITHUB_SHA"
+            printf 'Scan capture %s\n' "${CAPTURE:-skipped}"
+            printf 'Scan perception %s\n' "${PERCEPTION:-skipped}"
+            printf 'Compass geography %s\n' "${GEO:-skipped}"
+            printf 'Portal and device sign-in %s\n' "${SIGN_IN:-skipped}"
+            printf 'Product isolation tooling %s\n' "${TOOLING:-skipped}"
+            printf 'Unity Editor, XR input, native packages and physical devices skipped in this license-free lane\n'
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -26,7 +26,7 @@ namespace Companion.Capture
         {
             return new ApiResult
             {
-                Ok = request.result == UnityWebRequest.Result.Success,
+                Ok = request.result == UnityWebRequest.Result.Success && request.responseCode >= 200 && request.responseCode < 300,
                 Status = request.responseCode,
                 Error = request.error ?? "",
                 Body = request.downloadHandler != null ? request.downloadHandler.text : null,
@@ -164,16 +164,28 @@ namespace Companion.Capture
         public IEnumerator UploadKeyframe(string sessionId, int index, byte[] jpeg, string metaJson, Action<ApiResult> done,
                                           byte[] depthPng = null)
         {
+            // Bind synchronously, before a coroutine can be delayed by the frame scheduler.
+            return UploadBound(sessionId, index, jpeg, metaJson, done, depthPng, _bearerToken() ?? "", _cancelGeneration);
+        }
+
+        private IEnumerator UploadBound(string sessionId, int index, byte[] jpeg, string metaJson,
+                                        Action<ApiResult> done, byte[] depthPng, string token, int generation)
+        {
             if (!TryUrl(ScanServer.KeyframesPath(sessionId), out string url, out ApiResult refused))
             {
                 done(refused);
                 yield break;
             }
-            int generation = _cancelGeneration;
             ApiResult result = default;
             int noResponses = 0;
             for (int attempt = 0; attempt < UploadPolicy.Attempts; attempt++)
             {
+                // Compare the exact transient value. Never persist it with a pending frame.
+                if (generation != _cancelGeneration || token != (_bearerToken() ?? ""))
+                {
+                    done(ApiResult.Refused("The capture session changed. Keep this frame on the device."));
+                    yield break;
+                }
                 var form = new List<IMultipartFormSection>
                 {
                     new MultipartFormFileSection(ScanServer.ImagePart, jpeg, ScanServer.UploadFileName(index), ScanServer.JpegType),
@@ -183,10 +195,16 @@ namespace Companion.Capture
                 using (UnityWebRequest request = UnityWebRequest.Post(url, form))
                 {
                     request.timeout = UploadPolicy.UploadTimeoutSeconds;
-                    int stamp = Authorize(request);
+                    if (token.Length > 0) request.SetRequestHeader("Authorization", "Bearer " + token);
+                    int stamp = StampOf(token);
                     _inflight = request;
                     yield return Send(request);
                     _inflight = null;
+                    if (token != (_bearerToken() ?? ""))
+                    {
+                        done(new ApiResult { Error = "Sign-in changed during upload.", TokenStamp = stamp });
+                        yield break;
+                    }
                     result = Seen(ApiResult.From(request), stamp);
                 }
 
@@ -334,6 +352,12 @@ namespace Companion.Capture
         public IEnumerator UploadScan(byte[] glb, string fileName, string metadataJson, Action<ApiResult, string> done,
                                       string sessionId = null)
         {
+            return UploadBoundScan(glb, fileName, metadataJson, done, sessionId, _bearerToken() ?? "", _cancelGeneration);
+        }
+
+        private IEnumerator UploadBoundScan(byte[] glb, string fileName, string metadataJson, Action<ApiResult, string> done,
+                                             string sessionId, string token, int generation)
+        {
             if (glb == null || glb.Length == 0)
             {
                 done(ApiResult.Refused("no GLB to upload"), null);
@@ -350,11 +374,15 @@ namespace Companion.Capture
                 yield break;
             }
             string key = ScanServer.UploadKey(sessionId, glb);
-            int generation = _cancelGeneration;
             ApiResult result = default;
             int noResponses = 0;
             for (int attempt = 0; attempt < UploadPolicy.Attempts; attempt++)
             {
+                if (generation != _cancelGeneration || token != (_bearerToken() ?? ""))
+                {
+                    done(ApiResult.Refused("The capture session changed. Keep this scan on the device."), null);
+                    yield break;
+                }
                 var form = new List<IMultipartFormSection>
                 {
                     new MultipartFormFileSection(ScanServer.ScanFilePart, glb, fileName, ScanServer.GlbType),
@@ -364,7 +392,8 @@ namespace Companion.Capture
                 {
                     request.timeout = ScanUploadTimeoutSeconds;
                     request.SetRequestHeader(ScanServer.UploadKeyHeader, key);
-                    int stamp = Authorize(request);
+                    if (token.Length > 0) request.SetRequestHeader("Authorization", "Bearer " + token);
+                    int stamp = StampOf(token);
                     _scanUpload = request;
                     UnityWebRequestAsyncOperation sending = Send(request);
                     // Let go when the request ends, as RequestsInFlight is, whatever becomes of this coroutine.
@@ -374,6 +403,11 @@ namespace Companion.Capture
                     };
                     yield return sending;
                     if (_scanUpload == request) _scanUpload = null; // before the request is disposed, whichever comes first
+                    if (token != (_bearerToken() ?? ""))
+                    {
+                        done(new ApiResult { Error = "Sign-in changed during upload.", TokenStamp = stamp }, null);
+                        yield break;
+                    }
                     result = Seen(ApiResult.From(request), stamp);
                 }
                 if (result.Ok || generation != _cancelGeneration || !UploadPolicy.IsRetryable(result.Status)) break;
@@ -648,6 +682,7 @@ namespace Companion.Capture
         /// _inflight names as it is sent) is listed in _uploads until it ends, the same way.
         private UnityWebRequestAsyncOperation Send(UnityWebRequest request)
         {
+            request.redirectLimit = 0;
             UnityWebRequestAsyncOperation sending = request.SendWebRequest();
             _requestsInFlight++;
             bool upload = request == _inflight;

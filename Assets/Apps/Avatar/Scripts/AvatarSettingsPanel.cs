@@ -526,8 +526,9 @@ namespace Companion.Avatar
             {
                 float from = (button.From - WorldButtonsFrom) / (1f - WorldButtonsFrom);
                 float to = (button.To - WorldButtonsFrom) / (1f - WorldButtonsFrom);
-                float y = button.Lower ? least * 0.52f : 0f;
-                float tall = button.Lower ? least * 0.48f : least * 0.5f;
+                // The insets already separate the two rows. A smaller lower half clips the URL label on Aura.
+                float tall = least * 0.5f;
+                float y = button.Lower ? tall : 0f;
                 PlaceFromTop(button.Rect, width - buttons + from * buttons + 2f, y + 2f, (to - from) * buttons - 4f, tall - 4f);
             }
             return height;

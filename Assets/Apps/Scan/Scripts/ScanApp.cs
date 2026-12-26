@@ -2236,8 +2236,42 @@ namespace Companion.Apps.Scan
 
         // ── Each frame ───────────────────────────────────────────────────────────────────────────────────────────────
 
+        // Android reports Back as Escape. Let the keyboard take it first. Use the page's own return action so
+        // cancelling sign-in stops polling and nested pages go back to the place they were opened from.
+        private void HandlePhoneBack()
+        {
+            if (_mode == Mode.Main || _dock == null || _traits.Device != CompanionDevice.AndroidPhone ||
+                _keyboard != null || TouchScreenKeyboard.visible ||
+                UnityEngine.InputSystem.Keyboard.current?.escapeKey.wasPressedThisFrame != true) return;
+
+            if (_mode == Mode.Tag)
+            {
+                // Done can resend a finished scan. Leave that decision with the person making the changes.
+                if (!Recording && _pinner.HasUnsavedEdits)
+                {
+                    _confirmDelete = false;
+                    _notice = "Tap Done to save your changes.";
+                    Refresh();
+                }
+                else Show(Mode.Main);
+                return;
+            }
+
+            if (!_buttons.TryGetValue(_mode, out List<Button> buttons)) return;
+            string action = _mode == Mode.Account ? AccountPage.CancelName :
+                            _mode == Mode.Consent ? "Decline" :
+                            _mode == Mode.Placing ? "Cancel" : "Back";
+            foreach (Button button in buttons)
+            {
+                if (button == null || button.name != action || !button.isActiveAndEnabled || !button.IsInteractable()) continue;
+                button.onClick.Invoke();
+                return;
+            }
+        }
+
         private void Update()
         {
+            HandlePhoneBack();
             UpdateKeyboard();
             // Withdraw's time for a second press ran out: it is put back.
             if (_withdrawArmedUntil >= 0f && !WithdrawArmed && DisarmWithdraw()) Refresh();

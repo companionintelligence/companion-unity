@@ -114,13 +114,15 @@ jobs:
           # iPhone build without a number stops (Assets/Build/README.md).
           customParameters: -product ${{ inputs.product }} -device ${{ inputs.device }} -out build/companion -buildNumber ${{ steps.commits.outputs.count }}
           allowDirtyBuild: true
+      - name: Verify the selected build and product permissions
+        run: python3 -B tools/check-isolation.py build/companion "companion-${{ inputs.product }}-${{ inputs.device }}"
       - uses: actions/upload-artifact@v4
         if: always()
         id: build_artifact
         with:
           name: companion-${{ inputs.product }}-${{ inputs.device }}
           path: build/companion
-          if-no-files-found: warn
+          if-no-files-found: error
       - name: Summarize Unity build evidence
         if: always()
         env:

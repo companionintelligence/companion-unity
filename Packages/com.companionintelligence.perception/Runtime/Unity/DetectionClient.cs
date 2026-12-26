@@ -48,9 +48,10 @@ namespace Companion.Perception
             using (UnityWebRequest request = HttpsRequests.PostJson(_endpoint, DetectService.DetectPath, body, TimeoutSeconds))
             {
                 if (_bearerToken.Length > 0) request.SetRequestHeader("Authorization", "Bearer " + _bearerToken);
+                request.redirectLimit = 0;
                 yield return request.SendWebRequest();
                 string text = request.downloadHandler != null ? request.downloadHandler.text : null;
-                if (request.result != UnityWebRequest.Result.Success)
+                if (request.result != UnityWebRequest.Result.Success || request.responseCode < 200 || request.responseCode >= 300)
                 {
                     done(null, DetectService.DescribeError(request.responseCode, text), DetectService.IsRetryable(request.responseCode));
                     yield break;

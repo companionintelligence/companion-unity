@@ -154,7 +154,10 @@ namespace Companion.Avatar.Tests.PlayMode
             // Far enough: a drag starts only past the event system's threshold, about 0.1 m with the test camera's pixels.
             Vector3 up = _panel.Panel.transform.up * 0.4f;
 
-            Vector3 words = Centre(RowText("SpeechProvider", "Detail").rectTransform);
+            // Long addresses can push SpeechProvider below the viewport before the first drag.
+            RectTransform label = RowText("ReplyCheck", "Label").rectTransform;
+            Assert.IsTrue(Within(InContent(label), InContent(Part("Rows"))), "the starting words are in view");
+            Vector3 words = Centre(label);
             string notice = _panel.NoticeShown;
             yield return PinchAndMove(hand, words, words + up);
             Assert.AreEqual(end, scroll.content.anchoredPosition.y, 1f, "a pinch on a row's words moved the list to its end");

@@ -113,15 +113,30 @@ In Avatar open **Settings → Computer museum → Visit**. This closes the curre
 | Pixels and sound, 1980s | Start and stop an Amiga graphics demo. |
 | Going online, 1990s | Connect and disconnect a simulated iMac web page locally. |
 
+**Walk with June.** Select **Walk** in any of the four rooms. June follows the open aisle, introduces the decade, stops and tells its story. **Stop** or **Room** returns her to the regular pose. The headset keeps control of the view throughout. The flat screen camera follows the guide. The walk uses the recorded tour and story without a Hub connection. It is a prepared route inside each museum, with no real-world navigation or spatial mapping. Turning motion off disables the walk.
+
+The runtime samples Rocketbox start, stroll, stop and speaking poses at 30 Hz with interpolation. In the 1990s room June approaches along a shallow diagonal. Her feet hold their final stance as the upper body changes to speech. The soft boot shadows follow the toe and heel heights. [tools/museum-walk.mjs](../../../tools/museum-walk.mjs) rebuilds the packed clip from the matching female animation GLB and Three.js Meshopt decoder. It writes a fresh file so a comparison can be made before updating `Museum/JuneTour.bytes`. See [the notice](Museum/NOTICE.txt) for the source.
+
 **June’s hair.** Tap **Hair** to cycle through Velvet bob, High ponytail, Long waves and the original bun. The choice carries over between rooms for this visit. **Breeze** toggles a gentle crosswind while a moving style is active. On a flat screen, use **Portrait** to see the hairline and **Wide** to return to the room. A headset keeps its tracked view.
 
-The three new cuts use textured strips anchored to June’s head. The tips respond to turns and tilt, with approximate skull, collar and shoulder collisions. Reduced motion removes swing and wind. The original face and eyelash meshes stay intact on disk. The runtime removes only the connected bun and rear hair islands from local copies. Test the fit again if you replace the June model.
+The three new cuts use curved strips with highlights aligned along the hair. The tips respond to acceleration, turns and tilt. Approximate collision surfaces follow the skull and moving shoulder line. Reduced motion removes swing and wind. The original face and eyelash meshes stay intact on disk. The runtime removes only the connected bun and rear hair islands from local copies. Test the fit again if you replace the June model.
 
 The sixteen exhibits, stories, quizzes and 36 narration clips work offline. The room assets and teaching notes come from the [web museum](https://github.com/companionintelligence/open-companion-avatar/blob/f482378cfc383b52c79b402df80794ef6650ec5a/docs/MUSEUM.md). See [Museum/NOTICE.txt](Museum/NOTICE.txt) for credits.
 
 **Live questions in the private simulator.** Start the companion museum bridge locally with its authorized Qwen4 session. Set `COMPANION_MUSEUM_BRIDGE=http://127.0.0.1:53967/museum` in the Unity Editor launch environment. Only the Editor and development players read it. The process must share the bridge's loopback interface. Do not include a token or account in the URL. The new field sends the typed question (up to 500 characters), the room ID and a random visit ID as JSON. The scene never requests microphone access. The bridge manages model credentials and speech synthesis. June accepts live replies only with a Qwen4 model, `served=beta-max`, `live=true` and a nonempty answer that passes the local reply rules. Audio is a base64 mono PCM WAV. An urgent support reply appears immediately as a local safety message without echoing the question or waiting for speech. Failures leave recorded controls available.
 
 **Rebuilding and testing.** Use **Companion → Avatar → Build Computer Museum** after updating the four room GLBs, `museum.json` or clips together. Add `-museum` to a normal `-product avatar` build instead of `-nightShift`. The normal build starts in Avatar with the museum as its second scene. The museum build starts in the galleries with Avatar as its second scene. Run `Companion.Avatar.Tests.MuseumTests` in the Edit Mode test runner to validate the imported parts, spoken lines, morph ranges and bridge restrictions.
+
+**Walking film.** The Editor command below records all four gallery walks and stories in order. Keep graphics and uLipSync enabled. Use a new folder outside the project. Set `UNITY` to the Editor executable. The room order is Velvet bob, High ponytail, Long waves and Original.
+
+```sh
+COMPANION_WALK_CAPTURE="$PWD/../june-walk" "$UNITY" -batchmode -force-metal \
+  -projectPath "$PWD" -buildTarget StandaloneOSX \
+  -executeMethod Companion.Avatar.EditorTools.MuseumWalkCapture.Run \
+  -logFile "$PWD/../june-walk.log"
+```
+
+The camera follows the actual tour pose, then cuts to a closer angle for each story. For each zero-based room index, combine `0-%04d.jpg` at 24 fps with `0.wav`, starting together. The uncompressed soundtrack feeds the offline uLipSync analysis and the film. `0.tsv` records root position and speech activity. `captions.tsv` lists each room, frame count, intro and story start frames, and both lines. Set `COMPANION_WALK_STILLS=1` to save only every twelfth frame for inspection. This capture never accesses a microphone or a live model.
 
 **Hair comparison.** Run `Companion.Avatar.Tests.MuseumHairTests` in Edit Mode for mesh preservation, collisions, wind and head turns at 24, 60 and 90 simulation steps per second. The Play Mode test `ComputerMuseum_VisitAndReturnFromPhoneSettings` exercises the hair controls, an exhibit and the return to chat.
 

@@ -269,6 +269,15 @@ namespace Companion.Avatar.Tests.PlayMode
             Assert.AreEqual("museum-1960s",guide.Current.id);
             var panel = guide.GetComponent<MuseumControls>().Display.transform.Find("Selection");
             Assert.AreEqual("Velvet bob", guide.Hair.Label);
+            panel.Find("Walk").GetComponent<Button>().onClick.Invoke();
+            yield return null;
+            Assert.IsTrue(guide.Walking);
+            Assert.Less(guide.june.transform.position.z,-2);
+            Assert.AreSame(guide.tour[0],guide.speech.clip);
+            panel.Find("Stop").GetComponent<Button>().onClick.Invoke();
+            Assert.IsFalse(guide.Walking);
+            Assert.IsNull(guide.speech.clip);
+            Assert.Less(guide.june.transform.position.magnitude,.005f);
             var cards = guide.june.Head.Find("June hair").GetComponent<MeshRenderer>();
             Assert.IsTrue(cards.enabled);
             var cycle = panel.Find("Hair").GetComponent<Button>();

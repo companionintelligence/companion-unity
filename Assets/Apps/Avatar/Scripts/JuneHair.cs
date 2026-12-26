@@ -29,14 +29,22 @@ namespace Companion.Avatar
         Transform frame;
         AvatarRig rig;
         HairMotion solver;
+        HairRibbon ribbon;
+        Transform spine;
+        Pose bodyFromSpine;
         bool atRest;
+        float gust;
         int left, right, lashLeft, lashRight;
 
-        public void Configure(AvatarRig avatar, TextAsset[] options, Texture2D atlas)
+        public void Configure(AvatarRig avatar, TextAsset[] options, Texture2D atlas, Shader finish = null)
         {
             assets = options;
             rig = avatar;
             face = rig.Face;
+            spine = AvatarRig.FindBone(avatar.AvatarRoot,"Spine2");
+            if (!spine) spine = rig.transform;
+            bodyFromSpine = new Pose(spine.InverseTransformPoint(rig.transform.position),
+                Quaternion.Inverse(spine.rotation)*rig.transform.rotation);
             lashes = Array.Find(rig.GetComponentsInChildren<SkinnedMeshRenderer>(),
                 m => m.sharedMaterial.name == "f007_opacity");
             if (!lashes || !face || !atlas) throw new InvalidOperationException("Missing June model or hair finish.");
@@ -55,7 +63,8 @@ namespace Companion.Avatar
             eyes = RemoveRear(lashes,frame,0);
             filter = root.AddComponent<MeshFilter>();
             display = root.AddComponent<MeshRenderer>();
-            paint = new Material(lashes.sharedMaterial) { name="June silk" };
+            paint = finish ? new Material(finish) : new Material(lashes.sharedMaterial);
+            paint.name="June silk";
             paint.SetTexture("_BaseMap",atlas);
             paint.SetFloat("_Cutoff",.29f);
             display.sharedMaterial = paint;
@@ -104,6 +113,8 @@ namespace Companion.Avatar
             Release(cards);
             cards = null;
             solver = null;
+            gust = 0;
+            ribbon = null;
             atRest = false;
             Index = index;
             Label = "Original";
@@ -129,10 +140,7 @@ namespace Companion.Avatar
                 (indices[i],indices[i+2]) = (indices[i+2],indices[i]);
             cards = new Mesh {name = Label};
             cards.MarkDynamic();
-            cards.vertices=positions;
-            cards.normals=normals;
-            cards.uv=uv;
-            cards.triangles=indices;
+            ribbon = new HairRibbon(cards,positions,normals,uv,indices);
             cards.bounds=new Bounds(Vector3.zero,Vector3.one*.85f);
             filter.sharedMesh=cards;
             solver = new HairMotion(positions,data.weights);
@@ -155,12 +163,14 @@ namespace Companion.Avatar
                 return;
             }
             atRest = false;
-            var t = Time.time;
-            var wind = motion && Breeze ? new Vector3(3.15f + Mathf.Sin(4*t),.36f, .7f*Mathf.Sin(2*t)) : Vector3.zero;
+            float t = gust += Mathf.Clamp(dt,0,.12f);
+            var wind = motion && Breeze ? new Vector3(1.1f + 1.9f*Mathf.Sin(2.7f*t)+.63f*Mathf.Sin(7.3f*t),
+                .14f+.3f*Mathf.Sin(3.1f*t), .69f*Mathf.Sin(1.4f*t)) : Vector3.zero;
             // Reduced motion still needs a static collision fit at the current head angle.
             solver.Step(new Pose(frame.position,frame.rotation),
-                new Pose(rig.transform.position,rig.transform.rotation),wind,motion ? dt : 0);
-            cards.SetVertices(solver.Output);
+                new Pose(spine.TransformPoint(bodyFromSpine.position),spine.rotation*bodyFromSpine.rotation),
+                wind,motion ? dt : 0);
+            ribbon.Update(cards,solver.Output);
         }
 
         static void Release(UnityEngine.Object item)

@@ -484,6 +484,8 @@ MonoBehaviour:
   - {fileID: 8300000, guid: 254250b6a236c49b5b482c2255a694d1, type: 3}
   finishes: {fileID: 4800000, guid: e7c0c8e00c79449a8b801ea126c31066, type: 3}
   june: {fileID: 1716549043}
+  strandFinish: {fileID: 4800000, guid: 5c9a84a37fb14378be4c61142a172a10, type: 3}
+  tourMotion: {fileID: 4900000, guid: ccac33ac2ba94d10a9df4025f8ad755c, type: 3}
   hairStyles:
   - {fileID: 4900000, guid: 47df2a584fb56489583682a9a7497342, type: 3}
   - {fileID: 4900000, guid: e1b2b68d1c71e4ef0863f2e40e3200cf, type: 3}

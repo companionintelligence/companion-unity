@@ -75,6 +75,8 @@ namespace Companion.Avatar
         public AudioClip[] tour;
         public Shader finishes;
         public AvatarRig june;
+        public Shader strandFinish;
+        public TextAsset tourMotion;
         public TextAsset[] hairStyles;
         public Texture2D hairAtlas;
         public JuneHair Hair { get; private set; }
@@ -99,6 +101,12 @@ namespace Companion.Avatar
         readonly List<Transform> drives = new List<Transform>();
         Vector3 eye, aim;
         AvatarBodyMotion body;
+        MuseumWalk walk;
+        MuseumFootContact contact;
+        float nextLine;
+        bool tellingStory;
+        float walkTime;
+        public bool Walking => walk != null && walk.Active;
         string endpoint, session;
         CancellationTokenSource cancellation;
         AudioClip generated;
@@ -162,8 +170,13 @@ namespace Companion.Avatar
             if (hairStyles != null && hairStyles.Length > 0)
             {
                 Hair = gameObject.AddComponent<JuneHair>();
-                Hair.Configure(june, hairStyles, hairAtlas);
+                Hair.Configure(june, hairStyles, hairAtlas, strandFinish);
                 Hair.Select(1);
+            }
+            if (tourMotion)
+            {
+                walk = new MuseumWalk(june,tourMotion);
+                contact = new MuseumFootContact(june,finishes);
             }
             body = june.GetComponent<AvatarBodyMotion>();
             body.enabled = false; // Drive the same mixer from the museum's voice rather than the normal chat runner.
@@ -237,6 +250,7 @@ namespace Companion.Avatar
         public void View(int index)
         {
             if (index < -1 || index >= Current.things.Length) return;
+            walk?.End();
             Portrait = false;
             Selected = index;
             if (InHeadset) return; // A headset always owns its pose.
@@ -265,12 +279,38 @@ namespace Companion.Avatar
         public void Play(int part)
         {
             Stop();
+            Narrate(part);
+        }
+
+        void Narrate(int part)
+        {
             LastLive = LastSafety = false;
             LastQuestion = "";
             Caption = Current.Line(part);
             speech.clip = tour[Era * ClipsPerRoom + part];
             if (speech.clip) speech.Play();
         }
+
+        public void WalkTour()
+        {
+            View(-1);
+            Play(0);
+            if (!motion || walk == null) return;
+            walkTime=0;
+            nextLine=speech.clip.length+.38f;
+            tellingStory=false;
+            walk.Begin(Era);
+        }
+
+        public void SampleWalk(float time, Vector3 attention)
+        {
+            if (!Walking) return;
+            float settle=tellingStory ? Mathf.SmoothStep(0,1,(time-nextLine)/.55f) : 0;
+            walk.Sample(time,attention,settle);
+            contact.Update(true);
+        }
+
+        public Vector3 WalkPosition(float time) => walk?.Position(time) ?? june.transform.position;
 
         public void Demonstrate()
         {
@@ -306,7 +346,33 @@ namespace Companion.Avatar
         {
             if (!InHeadset) PlaceCamera(motion ? 1f - Mathf.Exp(-Time.deltaTime * 9f) : 1f);
             ApplyMotion(Time.deltaTime);
-            body.Tick(Time.deltaTime, Waiting ? AvatarMotionState.Thinking :
+            if (Walking)
+            {
+                walkTime += Time.deltaTime;
+                if (!motion || (tellingStory && walkTime>nextLine+.55f))
+                {
+                    walk.End();
+                    View(-1);
+                }
+                else
+                {
+                    if (!tellingStory && walkTime>=nextLine)
+                    {
+                        Narrate(8);
+                        tellingStory=true;
+                        nextLine=walkTime+speech.clip.length;
+                    }
+                    SampleWalk(walkTime, Viewer.transform.position);
+                    if (!InHeadset)
+                    {
+                        float close=Mathf.SmoothStep(0,1,Mathf.InverseLerp(1.9f,5.3f,walkTime));
+                        eye=new Vector3(0,1.28f+.27f*close,june.transform.position.z+3.6f-2.24f*close);
+                        aim=new Vector3(0,1.10f+.38f*close,june.transform.position.z);
+                    }
+                }
+            }
+            if (!Walking) contact?.Update(Selected < 0 || InHeadset);
+            if (!Walking) body.Tick(Time.deltaTime, Waiting ? AvatarMotionState.Thinking :
                 speech.isPlaying ? AvatarMotionState.Speaking : AvatarMotionState.Idle);
             if (Hair && Hair.enabled) Hair.Tick(Time.deltaTime, motion, Selected < 0 || InHeadset);
         }
@@ -382,6 +448,8 @@ namespace Companion.Avatar
 
         public void Stop()
         {
+            if (Walking && june && Viewer) View(-1);
+            else walk?.End();
             if (request != null) StopCoroutine(request);
             request = null;
             cancellation?.Cancel();
@@ -397,6 +465,7 @@ namespace Companion.Avatar
         void OnDestroy()
         {
             Stop();
+            contact?.Release();
             foreach (var material in paints) Destroy(material);
         }
     }

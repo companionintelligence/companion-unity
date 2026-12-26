@@ -11,3 +11,5 @@ https://polyformproject.org/licenses/noncommercial/1.0.0/
 The June character is reused from Night Shift. See ../Bay07/NOTICE.txt for Microsoft's Rocketbox attribution and license.
 
 The three styles and strand texture in Hair/ were procedurally authored for June. They are independent of the original Rocketbox mesh. No third-party groom models or tools are bundled.
+
+JuneTour.bytes uses the walk_start, stroll, walk_stop and talk clips from rocketbox-anims-female.glb, Microsoft Rocketbox (c) 2020 Microsoft. MIT license and terms in ../Bay07/NOTICE.txt. The glTF conversion is from https://github.com/ch-bas/rocketbox-threejs/releases/tag/v0.1.3. The clips are trimmed, mirrored, blended at the joins and packed for the museum.

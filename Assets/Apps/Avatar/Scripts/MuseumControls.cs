@@ -108,16 +108,18 @@ namespace Companion.Avatar
 
             if (app.Hair)
             {
-                var hair = ActionAt(header,"Hair",12,185,app.InHeadset ? 296 : 194,()=>{
+                var hair = ActionAt(header,"Hair",12,185,app.InHeadset ? 216 : 166,()=>{
                     app.Hair.Select((app.Hair.Index+1) % app.Hair.Count);
                     if (app.Selected >= 0 && !app.InHeadset) app.ShowPortrait();
                 });
                 styleText = hair.GetComponentInChildren<Text>();
-                breeze = ActionAt(header,"Breeze",app.InHeadset?312:210,185,app.InHeadset?124:108,
+                breeze = ActionAt(header,"Breeze",app.InHeadset?232:182,185,app.InHeadset?100:79,
                     ()=>app.Hair.Breeze = !app.Hair.Breeze);
+                ActionAt(header,"Walk",app.InHeadset ? 336 : 265,185,app.InHeadset ? 100 : 75,
+                    app.WalkTour).interactable = app.motion && app.tourMotion;
                 if (!app.InHeadset)
                 {
-                    var portrait = ActionAt(header,"Portrait",322,185,114,()=>{
+                    var portrait = ActionAt(header,"Portrait",344,185,92,()=>{
                         if (app.Portrait) app.View(-1); else app.ShowPortrait();
                     });
                     portraitText = portrait.GetComponentInChildren<Text>();
@@ -199,7 +201,7 @@ namespace Companion.Avatar
                 if (style != app.Hair.Index)
                 {
                     style = app.Hair.Index;
-                    styleText.text = "Hair · " + app.Hair.Label + " ›";
+                    styleText.text = "Hair · " + app.Hair.Label;
                 }
                 breeze.interactable = style > 0 && app.motion;
                 var on = breeze.interactable && app.Hair.Breeze;

@@ -7,8 +7,8 @@ namespace Companion.Avatar
     internal sealed class HairMotion
     {
         const int Stations = 16;
-        readonly Vector3[] rest, mids, offset, speed;
-        readonly float[] weight, lengths;
+        readonly Vector3[] rest, mids, offset, speed, flow;
+        readonly float[] weight, lengths, flex;
         public readonly Vector3[] Output;
         Pose previous;
         bool ready;
@@ -23,6 +23,8 @@ namespace Companion.Avatar
             mids = new Vector3[count];
             offset = new Vector3[count];
             speed = new Vector3[count];
+            flow = new Vector3[count];
+            flex = new float[count];
             weight = new float[count];
             lengths = new float[count];
             for (int i=0; i<count; i++)
@@ -30,6 +32,8 @@ namespace Companion.Avatar
                 mids[i] = (rest[2*i] + rest[2*i+1]) * .5f;
                 if (i % Stations == 0) continue;
                 weight[i] = Mathf.Clamp01(weights[2*i]);
+                // Keep neighbouring locks slightly out of phase while sharing the same gust.
+                flex[i] = .93f+.14f*Mathf.Repeat((i/Stations+1)*.618034f,1f);
                 lengths[i] = (mids[i] - mids[i-1]).magnitude;
             }
         }
@@ -39,6 +43,7 @@ namespace Companion.Avatar
             ready = false;
             Array.Clear(offset,0,offset.Length);
             Array.Clear(speed,0,speed.Length);
+            Array.Clear(flow,0,flow.Length);
             Array.Copy(rest,Output,rest.Length);
         }
 
@@ -60,19 +65,33 @@ namespace Companion.Avatar
             var force = inv * wind + (inv * Vector3.down - Vector3.down) * 4f;
             var dt = Mathf.Clamp(elapsed, 0, .12f);
             int steps = Mathf.Max(1,Mathf.CeilToInt(dt * 90));
-            float h = dt / steps, drag = Mathf.Exp(-13*h);
+            float h = dt / steps;
+            float rootDrag = Mathf.Exp(-23*h), tipDrag = Mathf.Exp(-10*h);
             previous = head;
             for (int i=0; i<mids.Length; i++)
             {
                 float w = weight[i];
                 if (w <= .001f) continue;
                 var restPoint = mids[i];
-                var d = turn * offset[i] + (turn * restPoint + move - restPoint) * w;
-                var v = turn * speed[i];
-                var stiffness = Mathf.Lerp(370, 96, w);
+                var d = turn * offset[i];
+                // Acceleration drives the swing, so a sustained walk doesn't pull the
+                // tips farther and farther back. Keep some air drag at cruising speed.
+                var headFlow = (turn*restPoint + move - restPoint) / Mathf.Max(.001f,dt);
+                var kick = Vector3.ClampMagnitude(headFlow - turn*flow[i],.88f);
+                flow[i] = headFlow;
+                var v = turn*speed[i] + kick*(.84f*w);
+                float drag = Mathf.Lerp(rootDrag,tipDrag,w);
+                float stiffness = Mathf.Lerp(337, 102, w) * flex[i];
+                var load = w * (force*flex[i] + 2.4f*headFlow);
+                if (w>.08f)
+                {
+                    // Carry a little of the upstream motion down the strip.
+                    var upstream = offset[i-1] * (w / Mathf.Max(weight[i-1],.06f));
+                    load += (upstream-d) * 26f;
+                }
                 for (int j=0; j<steps; j++)
                 {
-                    v = (v + h * (force*w - stiffness*d)) * drag;
+                    v = (v + h * (load - stiffness*d)) * drag;
                     d += h * v;
                 }
                 var point = restPoint + Vector3.ClampMagnitude(d, .072f * w);
@@ -86,6 +105,9 @@ namespace Companion.Avatar
                     if (point.y < .055f)
                         point = fromBody * (OutsideCollar(neck + toBody * point) - neck);
                 }
+                // Remove the velocity pushing into a contact rather than storing it for release.
+                var normal = (point - (restPoint+d)).normalized;
+                v -= normal * Mathf.Min(0,Vector3.Dot(normal,v)) * .72f;
                 offset[i] = point - restPoint;
                 speed[i] = v;
                 Output[2*i] = rest[2*i] + offset[i];

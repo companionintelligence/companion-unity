@@ -66,6 +66,8 @@ namespace Companion.Avatar.EditorTools
             if (!avatar.HasBodyBones || !avatar.Head || !avatar.Face || avatar.Face.sharedMesh.blendShapeCount < 67)
                 throw new System.InvalidOperationException("Museum requires Night Shift June with her complete face rig.");
             guide.june = avatar;
+            guide.strandFinish = Load<Shader>(Gallery+"Hair/JuneStrands.shader");
+            guide.tourMotion = Load<TextAsset>(Gallery+"JuneTour.bytes");
             guide.hairStyles = new[] {
                 Load<TextAsset>(Gallery+"Hair/bob.json"), Load<TextAsset>(Gallery+"Hair/pony.json"),
                 Load<TextAsset>(Gallery+"Hair/waves.json")

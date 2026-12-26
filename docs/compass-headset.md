@@ -7,21 +7,25 @@ Point a controller at an action and press the trigger. The highlighted button on
 | ![Previous Home with small controls and diagnostics](compass-headset/previous.jpg) | ![Home with a bearing dial, heading and Show places](compass-headset/02-home.jpg) |
 | Eight actions competed for attention alongside sensor readings. | A single action changes as position, alignment and destination change. Position → Details holds the sensor and feed information. |
 
-## Walking cues in development
+## Walking cues in the release candidate
 
 The [guide](../Assets/Apps/Compass/Scripts/Search/GuideArrow.cs) keeps the next manoeuvre on the first line when you glance sideways. The second line says where the path lies relative to your head. For example, a left turn can still be ahead even while the current path is on your right. A missing heading hides the route arrow. A weak fix pauses the route. On a long itinerary, choose **Current step** to return from another page.
 
-The [walking tests](../Assets/Apps/Compass/Tests/Editor/CompassWalkingTests.cs) cover left, right and rear glances, missing orientation, loss of position, arrival drift and the boundary between public walking routes and private Memory bearings. These changes are newer than the submitted store builds.
+The [walking tests](../Assets/Apps/Compass/Tests/Editor/CompassWalkingTests.cs) cover left, right and rear glances, missing orientation, loss of position, arrival drift and the boundary between public walking routes and private Memory bearings.
 
 ## Store builds checked on December 26 UTC
 
-| Target | Store status | Next check |
+[Unity #114](https://github.com/companionintelligence/companion-unity/pull/114) merged at `1dfc1e0`. Unity 6000.6.10f1 passed 105 Compass EditMode and 102 PlayMode cases, with 27 optional captures skipped. Seven package-checker tests passed. The specification tool reported missing Quint files for Scan and Compass. No physical headset was used in this run. The first non-PICO exports contained a stale 4 KB PICO library. The replacement Quest, XREAL and Steam Frame packages passed the 16 KB check after a clean export. Play XR matched 72 Unity assets and libraries and all four native symbol tables.
+
+The XR emulator reported an unavailable Play Asset Delivery class and hand frequency hint. OpenXR retried without texture arrays. A test helper clicked the enabled Proceed button in the system dialog and was removed. A simulated right hand then selected a landmark at 17 m. The cue changed from 24° right to Straight ahead on the return turn. The crash buffer was empty.
+
+| Target | Publishing status | Evidence and next check |
 | --- | --- | --- |
-| Quest 3 and 3S | [Free release](https://www.meta.com/experiences/companion-compass/1510806912112263/) with code 15 as of December 24. Meta lists v3 with updated copy, trailer and cover as submitted. | Check scheduling after approval. Replace the five screenshots only with fresh device captures. |
-| PICO 4 Pro | PICO rejected build 14 for a stuck ray. The global console verified the signer and confirmed submission of build 15, seven screenshots and two videos. | Verify the [controller fix](https://github.com/companionintelligence/companion-unity/pull/112) on hardware. The new bridge video is emulator footage. |
-| Android XR | The existing [Play listing](https://play.google.com/store/apps/details?id=com.companionintelligence.compass) shows the dedicated production rollout of code 15 in review alongside the new listing. | Check approval, then verify availability on eligible hardware. |
-| XREAL Aura | Signed standalone code 15 uses the Unity ID. The Play test uses the mobile ID. | Confirm the Play variant on the Puck with glasses attached. |
-| Steam Frame | Private ARM64 package and draft depot for code 14. Steamworks requires organization verification. | Complete onboarding and verify the Lepton launch on a headset. |
+| Quest 3 and 3S · [Meta Horizon Store](https://www.meta.com/experiences/companion-compass/1510806912112263/) | Published v3 with build 15, the new cover, copy and trailer. Meta confirmed [v4](https://developers.meta.com/vr/manage/applications/1510806912112263/submissions/1576798515513102/) **submitted for review** with code 16, SHA-256 prefix `93d40d15941b`. | The dashboard showed live metadata v2. The CLI reported missing text fields even though the submission was accepted. Check approval and publish when available. |
+| PICO 4 Pro · [Global Consumer Store](https://developer.picoxr.com/newconsole/organization/7718953187985866805/overview/7718980726000402485) | Global Consumer Store build 16 replaced 15 and is **under review**. PICO verified the signature and the upload matched the tested APK. Release on approval, subject to the store’s batch schedule. | The PICO emulator showed 80 places. The right controller aligned north, selected Waterloo Bridge and opened Follow guide at 323 m and 26° right. Short taps initially missed under load. Retest on hardware. |
+| Immersive Android XR · [Google Play](https://play.google.com/store/apps/details?id=com.companionintelligence.compass) | Build 17 **submitted for full rollout** on the dedicated XR production track. Play Console listed it under Changes in review with automated checks running and managed publishing off. Mobile production stayed on 16. | The API 34 emulator reached OpenXR focus. Simulated hands aligned north, selected a pin and followed it through a 22° turn and return. Confirm short taps and the guidance display on hardware. |
+| XREAL Aura with Puck | Standalone build 16 signed with the XR release key. ARM64, target SDK 36. SHA-256 starts with `a47f6fe29e2d`. Uses the Unity package ID. | Clean export passed 16 KB checks. The standalone APK remains separate from Play delivery. Confirm upgrades on a Puck with glasses attached. |
+| Steam Frame · [Steamworks](https://partner.steamgames.com/newpartner/) | Private build 16 preview packaged. SHA-256 starts with `444fb948e241`. Steamworks requires sign-in. Organization verification was last outstanding. | Checked ARM64 signing, 16 KB compatibility, zip integrity and the included checksum. Verify publisher access, Steam app ID and Lepton on hardware. No public depot or tester distribution. |
 
 See [Android packaging checks](../Assets/Build/README.md) and the [public device guide](https://docs.ci.computer/docs/companion-compass/devices). Store acceptance does not establish that a build ran on hardware. No new physical tests were performed for this release pass.
 

@@ -36,6 +36,18 @@ namespace Companion.AI.Avatar
         private int _mouthOpen = -1;
         private int _aa = -1;
         private float _current;
+        private float _openScale, _aaScale;
+
+        // glTFast imports a full morph at weight 1. Conventional Unity/FBX rigs reach it at 100.
+        // Keep the animation drivers in percent and convert each blend shape at its output.
+        public static float PercentScale(Mesh mesh, int index)
+        {
+            if (mesh == null || index < 0 || index >= mesh.blendShapeCount) return 1f;
+            var last = mesh.GetBlendShapeFrameCount(index) - 1;
+            if (last < 0) return 1f;
+            var full = mesh.GetBlendShapeFrameWeight(index, last);
+            return full > 0f && full <= 1f ? full / 100f : 1f;
+        }
 
         /// <summary>True when the phoneme lip sync (uLipSync) drives the mouth.</summary>
         public bool UsesPhonemes { get; private set; }
@@ -66,6 +78,8 @@ namespace Companion.AI.Avatar
             if (_mouthOpen < 0 && _aa < 0 && mesh.blendShapeCount == 0)
                 Debug.LogWarning("[AvatarLipSync] This avatar has no facial blend shapes; mouth movement is unavailable.");
 
+            _openScale = PercentScale(mesh, _mouthOpen);
+            _aaScale = PercentScale(mesh, _aa);
 #if COMPANION_ULIPSYNC
             if (audioSource != null) UsesPhonemes = BindPhonemes(mesh);
 #endif
@@ -122,7 +136,7 @@ namespace Companion.AI.Avatar
             {
                 int index = FindShapeIndex(mesh, pair.Value);
                 if (index < 0 || !activeProfile.mfccs.Exists(data => data.name == pair.Key)) continue;
-                mappedShapes.Add(new uLipSync.uLipSyncBlendShape.BlendShapeInfo { phoneme = pair.Key, index = index, maxWeight = maxWeight });
+                mappedShapes.Add(new uLipSync.uLipSyncBlendShape.BlendShapeInfo { phoneme = pair.Key, index = index, maxWeight = maxWeight * PercentScale(mesh, index) });
             }
             if (mappedShapes.Count == 0)
             {
@@ -167,8 +181,8 @@ namespace Companion.AI.Avatar
                 target = Mathf.Clamp(Mathf.Sqrt(sum / _samples.Length) * gain, 0f, 100f);
             }
             _current = Mathf.Lerp(_current, target, Time.deltaTime * response);
-            if (_mouthOpen >= 0) faceRenderer.SetBlendShapeWeight(_mouthOpen, _current * maxWeight);
-            if (_aa >= 0 && _aa != _mouthOpen) faceRenderer.SetBlendShapeWeight(_aa, _current * 0.4f * maxWeight);
+            if (_mouthOpen >= 0) faceRenderer.SetBlendShapeWeight(_mouthOpen, _current * maxWeight * _openScale);
+            if (_aa >= 0 && _aa != _mouthOpen) faceRenderer.SetBlendShapeWeight(_aa, _current * 0.4f * maxWeight * _aaScale);
         }
     }
 }

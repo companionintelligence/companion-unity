@@ -311,7 +311,7 @@ namespace Companion.Avatar.EditorTools
             }
             if (!EditorSceneManager.SaveScene(scene, path)) throw new System.Exception("Could not save " + path);
             if (tour) { Debug.Log("Night Shift saved " + path); return; }
-            File.WriteAllText(SceneListPath, ScenePath + "\n");
+            File.WriteAllLines(SceneListPath, new[] { ScenePath, MuseumSceneBuilder.Path });
             AssetDatabase.Refresh();
             Debug.Log("[AvatarSceneBuilder] Wrote " + ScenePath + ", " + SceneListPath + " and the config assets in " + ConfigFolder + ".");
         }

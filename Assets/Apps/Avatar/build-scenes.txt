@@ -1,1 +1,2 @@
 Assets/Apps/Avatar/Scenes/Avatar.unity
+Assets/Apps/Avatar/Scenes/ComputerMuseum.unity

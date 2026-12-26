@@ -1,0 +1,839 @@
+{
+  "rooms": [
+    {
+      "id": "museum-1960s",
+      "title": "Payroll room",
+      "label": "1960s · The payroll room",
+      "about": "Follow a time card from the reader to a printed pay slip.",
+      "guide": {
+        "hello": "It’s payday in the sixties. I’m {name}. Can you find where the hours go in and where the pay slips come out?",
+        "setting": "The visitor can see an IBM 1401 processor, a 2401 tape drive from the later System/360 family, a 1402 card reader and a 1403 printer in a comparative display.",
+        "topics": [
+          {
+            "id": "story",
+            "words": [
+              "story",
+              "tell me a story",
+              "what was it like",
+              "take me back"
+            ],
+            "line": "Imagine it’s Friday. You spot a missing shift on a pay slip. Would you check the hours on the original card first?"
+          },
+          {
+            "id": "quiz",
+            "words": [
+              "quiz",
+              "quiz me",
+              "ask me a question",
+              "challenge",
+              "riddle"
+            ],
+            "line": "A stack of eight hundred cards is waiting. At top speed, how many minutes would the reader need?"
+          },
+          {
+            "id": "answer",
+            "words": [
+              "answer",
+              "tell me the answer",
+              "give up",
+              "no idea",
+              "tell me why",
+              "one minute",
+              "a minute",
+              "sixty seconds"
+            ],
+            "line": "One minute. The reader could take in eight hundred cards in that time."
+          }
+        ],
+        "otherwise": "This tour is scripted. Ask about the card reader, wind the reels, or say quiz me.",
+        "asks": [
+          {
+            "label": "Card reader",
+            "ask": "Show me the card reader",
+            "icon": "book"
+          },
+          {
+            "label": "Tape drive",
+            "ask": "What did the tape drive store?",
+            "icon": "disc"
+          }
+        ]
+      },
+      "things": [
+        {
+          "id": "cpu",
+          "label": "Processor",
+          "words": [
+            "cpu",
+            "processor",
+            "mainframe",
+            "1401",
+            "ibm 1401",
+            "ibm 1401 cpu",
+            "fourteen oh one",
+            "payroll"
+          ],
+          "line": "I B M introduced the fourteen oh one in nineteen fifty nine. A payroll program could turn hours worked into wages.",
+          "at": [
+            -1.43,
+            1.2,
+            -3.1799999999999997
+          ],
+          "stand": {
+            "x": -0.96,
+            "z": -2.3499999999999996
+          },
+          "size": [
+            1.28,
+            1.36,
+            0.78
+          ],
+          "name": "IBM 1401"
+        },
+        {
+          "id": "tape",
+          "label": "Tape drive",
+          "words": [
+            "tape",
+            "tape drive",
+            "reels",
+            "tapes",
+            "2401",
+            "ibm 2401",
+            "ibm 2401 tape drive",
+            "twenty four oh one"
+          ],
+          "line": "This later drive stored records on magnetic tape. It belongs to the System three sixty era, which began in nineteen sixty four.",
+          "at": [
+            1.43,
+            1.2,
+            -3.1799999999999997
+          ],
+          "stand": {
+            "x": 0.96,
+            "z": -2.3499999999999996
+          },
+          "size": [
+            1.28,
+            1.36,
+            0.78
+          ],
+          "use": {
+            "on": "Wind the reels",
+            "off": "Stop the reels",
+            "onWords": [
+              "wind the tape",
+              "spin the reels",
+              "run the tape drive"
+            ],
+            "offWords": [
+              "stop the tape",
+              "halt the reels"
+            ],
+            "line": "Watch the reels. To reach a record near the end, the tape has to pass all the earlier ones.",
+            "hand": [
+              1.25,
+              1.2,
+              -2.87
+            ]
+          },
+          "name": "IBM 2401"
+        },
+        {
+          "id": "reader",
+          "label": "Card reader",
+          "words": [
+            "reader",
+            "card reader",
+            "cards",
+            "punched cards",
+            "punch cards",
+            "1402",
+            "ibm 1402",
+            "ibm 1402 card reader",
+            "fourteen oh two"
+          ],
+          "line": "The fourteen oh two read holes punched in cards. It could read eight hundred cards a minute, or punch two hundred and fifty.",
+          "at": [
+            -2.6786281759069337,
+            1.12,
+            -0.7170756594286741
+          ],
+          "stand": {
+            "x": -1.7718889866526668,
+            "z": -0.4210620741483443
+          },
+          "size": [
+            0.93,
+            0.79,
+            0.76
+          ],
+          "name": "IBM 1402"
+        },
+        {
+          "id": "printer",
+          "label": "Printer",
+          "words": [
+            "printer",
+            "printout",
+            "paper",
+            "pay slip",
+            "pay slips",
+            "1403",
+            "ibm 1403",
+            "ibm 1403 printer",
+            "fourteen oh three"
+          ],
+          "line": "The fourteen oh three could print six hundred lines a minute. That’s ten lines in the time it takes to say one.",
+          "at": [
+            2.6786281759069337,
+            1.12,
+            -0.7170756594286741
+          ],
+          "stand": {
+            "x": 1.7718889866526668,
+            "z": -0.4210620741483443
+          },
+          "size": [
+            0.93,
+            0.79,
+            0.76
+          ],
+          "name": "IBM 1403"
+        }
+      ],
+      "triangles": 27170,
+      "meshes": 35,
+      "parts": [
+        "drive_tape_on_0",
+        "drive_tape_off_1",
+        "drive_tape_spin_2",
+        "drive_tape_spin_3"
+      ]
+    },
+    {
+      "id": "museum-1970s",
+      "title": "Big and small",
+      "label": "1970s · Who gets a computer?",
+      "about": "Compare a scientist’s supercomputer with a kit you could build at home.",
+      "guide": {
+        "hello": "Welcome to the seventies. I’m {name}. Would you rather build a computer at home or share one with a whole laboratory?",
+        "setting": "The visitor can see a curved Cray-1, an Altair 8800 with an optional disk drive, an Apple II beside an IBM 5110 portable computer and a DEC VAX-11/780.",
+        "topics": [
+          {
+            "id": "portable",
+            "words": [
+              "5110",
+              "ibm 5110",
+              "fifty one ten",
+              "ibm portable",
+              "portable",
+              "portable computer"
+            ],
+            "line": "Beside the Apple is an I B M fifty one ten from nineteen seventy eight. Its tiny screen and keyboard traveled together."
+          },
+          {
+            "id": "story",
+            "words": [
+              "story",
+              "tell me a story",
+              "what was it like",
+              "take me back"
+            ],
+            "line": "Imagine you run a shop. The rent goes up. With a spreadsheet, you can change one number and see how much profit is left."
+          },
+          {
+            "id": "quiz",
+            "words": [
+              "quiz",
+              "quiz me",
+              "ask me a question",
+              "challenge",
+              "riddle"
+            ],
+            "line": "One of these computers curves around an empty space. How could that help a signal get somewhere faster?"
+          },
+          {
+            "id": "answer",
+            "words": [
+              "answer",
+              "tell me the answer",
+              "give up",
+              "no idea",
+              "tell me why",
+              "shorter wires",
+              "shorter cables",
+              "shorter distance"
+            ],
+            "line": "The curve brings parts closer together. A signal takes less time to travel along a shorter wire."
+          }
+        ],
+        "otherwise": "This is a scripted tour. Ask about the Cray, run the program, or ask me for a story.",
+        "asks": [
+          {
+            "label": "Cray",
+            "ask": "Show me the Cray",
+            "icon": "screen"
+          },
+          {
+            "label": "Altair",
+            "ask": "How did you use the Altair?",
+            "icon": "wrench"
+          }
+        ]
+      },
+      "things": [
+        {
+          "id": "cray",
+          "label": "Cray",
+          "words": [
+            "cray",
+            "cray one",
+            "cray 1",
+            "supercomputer",
+            "curve",
+            "curved machine"
+          ],
+          "line": "The Cray One arrived in nineteen seventy six. Its horseshoe shape kept wires short so signals could travel quickly.",
+          "at": [
+            -1.43,
+            1.2,
+            -2.76
+          ],
+          "stand": {
+            "x": -0.57,
+            "z": -1.9999999999999998
+          },
+          "size": [
+            1.28,
+            1.36,
+            0.78
+          ],
+          "name": "Cray-1"
+        },
+        {
+          "id": "altair",
+          "label": "Altair",
+          "words": [
+            "altair",
+            "8800",
+            "altair 8800",
+            "kit",
+            "switches",
+            "disk drive",
+            "floppy disk"
+          ],
+          "line": "The Altair kit made headlines in nineteen seventy five. You could enter instructions with switches. The disk drive was an extra.",
+          "at": [
+            1.43,
+            1.12,
+            -3.1799999999999997
+          ],
+          "stand": {
+            "x": 0.96,
+            "z": -2.3499999999999996
+          },
+          "size": [
+            0.93,
+            0.79,
+            0.76
+          ],
+          "use": {
+            "on": "Run the program",
+            "off": "Stop the program",
+            "onWords": [
+              "run a program",
+              "start the program",
+              "try the switches"
+            ],
+            "offWords": [
+              "halt the program",
+              "end the program"
+            ],
+            "line": "Look at the lights. On the basic Altair, a row of lamps could show you a number in binary.",
+            "hand": [
+              1.25,
+              1.12,
+              -2.87
+            ]
+          },
+          "name": "Altair 8800"
+        },
+        {
+          "id": "apple",
+          "label": "Apple Two",
+          "words": [
+            "apple",
+            "apple ii",
+            "apple two",
+            "apple 2",
+            "spreadsheet",
+            "visicalc"
+          ],
+          "line": "The Apple Two appeared in nineteen seventy seven. Two years later, VisiCalc turned its screen into a worksheet that could recalculate totals.",
+          "at": [
+            -2.6786281759069337,
+            1.12,
+            -0.7170756594286741
+          ],
+          "stand": {
+            "x": -1.7718889866526668,
+            "z": -0.4210620741483443
+          },
+          "size": [
+            0.93,
+            0.79,
+            0.76
+          ],
+          "name": "Apple II & IBM 5110"
+        },
+        {
+          "id": "vax",
+          "label": "Vax",
+          "words": [
+            "dec",
+            "vax",
+            "vax 11",
+            "vax 11 780",
+            "dec vax 11 780",
+            "virtual memory",
+            "minicomputer"
+          ],
+          "line": "In nineteen seventy seven, Digital announced this Vax. Virtual memory let programs use more space than the machine had in physical memory.",
+          "at": [
+            2.6786281759069337,
+            1.2,
+            -0.7170756594286741
+          ],
+          "stand": {
+            "x": 1.7718889866526668,
+            "z": -0.4210620741483443
+          },
+          "size": [
+            1.28,
+            1.36,
+            0.78
+          ],
+          "name": "VAX-11/780"
+        }
+      ],
+      "triangles": 60566,
+      "meshes": 40,
+      "parts": [
+        "drive_altair_on_0",
+        "drive_altair_blink_1",
+        "drive_altair_off_2"
+      ]
+    },
+    {
+      "id": "museum-1980s",
+      "title": "Pixels and sound",
+      "label": "1980s · Pixels and sound",
+      "about": "Explore home graphics and music, a smaller VAX and a mouse on a desktop.",
+      "guide": {
+        "hello": "It’s the eighties. I’m {name}. Would you like to make a tune, draw a picture or try a mouse?",
+        "setting": "The visitor can see a Commodore 64, a Commodore Amiga 500, a DEC MicroVAX II and the original Apple Macintosh.",
+        "topics": [
+          {
+            "id": "story",
+            "words": [
+              "story",
+              "tell me a story",
+              "what was it like",
+              "take me back"
+            ],
+            "line": "Imagine making a game after school. A friend draws a tiny spaceship. You have to make it move and give it a sound."
+          },
+          {
+            "id": "quiz",
+            "words": [
+              "quiz",
+              "quiz me",
+              "ask me a question",
+              "challenge",
+              "riddle"
+            ],
+            "line": "One computer here has a number in its name that tells you how much memory it came with. Which one?"
+          },
+          {
+            "id": "answer",
+            "words": [
+              "answer",
+              "tell me the answer",
+              "give up",
+              "no idea",
+              "tell me why",
+              "sixty four kilobytes",
+              "64 kilobytes"
+            ],
+            "line": "The Commodore sixty four came with sixty four kilobytes of memory. Part of that had to hold the picture on the screen."
+          }
+        ],
+        "otherwise": "This tour is scripted. Ask about the Macintosh, start the demo, or ask me for a story.",
+        "asks": [
+          {
+            "label": "Amiga",
+            "ask": "Show me the Amiga",
+            "icon": "screen"
+          },
+          {
+            "label": "Music",
+            "ask": "How did people make music?",
+            "icon": "music"
+          }
+        ]
+      },
+      "things": [
+        {
+          "id": "c64",
+          "label": "Commodore",
+          "words": [
+            "commodore",
+            "commodore 64",
+            "c64",
+            "c 64",
+            "sixty four",
+            "sound chip",
+            "music",
+            "sid"
+          ],
+          "line": "The Commodore sixty four brought sixty four kilobytes home in nineteen eighty two. Its sound chip could play three voices at once.",
+          "at": [
+            -1.43,
+            1.12,
+            -3.1799999999999997
+          ],
+          "stand": {
+            "x": -0.96,
+            "z": -2.3499999999999996
+          },
+          "size": [
+            0.93,
+            0.79,
+            0.76
+          ],
+          "name": "Commodore 64"
+        },
+        {
+          "id": "amiga",
+          "label": "Amiga",
+          "words": [
+            "amiga",
+            "amiga 500",
+            "commodore amiga 500",
+            "amiga five hundred",
+            "graphics",
+            "animation",
+            "demo"
+          ],
+          "line": "Commodore brought out the Amiga five hundred in nineteen eighty seven. Its graphics and sound made it a favorite for games.",
+          "at": [
+            1.43,
+            1.12,
+            -3.1799999999999997
+          ],
+          "stand": {
+            "x": 1.0299999999999998,
+            "z": -2.4699999999999998
+          },
+          "size": [
+            0.93,
+            0.79,
+            0.76
+          ],
+          "use": {
+            "hand": [
+              1.27,
+              0.84,
+              -3.06
+            ],
+            "on": "Start the demo",
+            "off": "Stop the demo",
+            "onWords": [
+              "play the demo",
+              "run the demo",
+              "show the animation"
+            ],
+            "offWords": [
+              "end the demo",
+              "stop the animation"
+            ],
+            "line": "Watch the screen change. If you were drawing each frame by hand, which parts could you reuse?"
+          },
+          "name": "Amiga 500"
+        },
+        {
+          "id": "microvax",
+          "label": "Micro Vax",
+          "words": [
+            "microvax",
+            "micro vax",
+            "vax",
+            "microvax ii",
+            "dec microvax ii",
+            "microvax two",
+            "processor board"
+          ],
+          "line": "The Micro Vax Two arrived in nineteen eighty five. Digital put its processor on a single board. Think of the space that saved.",
+          "at": [
+            -2.6786281759069337,
+            1.12,
+            -0.7170756594286741
+          ],
+          "stand": {
+            "x": -1.7718889866526668,
+            "z": -0.4210620741483443
+          },
+          "size": [
+            0.93,
+            0.79,
+            0.76
+          ],
+          "name": "MicroVAX II"
+        },
+        {
+          "id": "mac",
+          "label": "Macintosh",
+          "words": [
+            "macintosh",
+            "original macintosh",
+            "apple macintosh",
+            "mac",
+            "mouse",
+            "icons",
+            "desktop"
+          ],
+          "line": "This is the Macintosh of nineteen eighty four. Instead of typing a file name, you could point at its picture and click.",
+          "at": [
+            2.6786281759069337,
+            1.12,
+            -0.7170756594286741
+          ],
+          "stand": {
+            "x": 1.7718889866526668,
+            "z": -0.4210620741483443
+          },
+          "size": [
+            0.93,
+            0.79,
+            0.76
+          ],
+          "name": "Macintosh"
+        }
+      ],
+      "triangles": 27872,
+      "meshes": 54,
+      "parts": [
+        "drive_amiga_off_0",
+        "drive_amiga_on_1",
+        "drive_amiga_spin_2"
+      ]
+    },
+    {
+      "id": "museum-1990s",
+      "title": "Going online",
+      "label": "1990s · Going online",
+      "about": "Trace a web page from a server at CERN to the family phone line.",
+      "guide": {
+        "hello": "Welcome to the nineties. I’m {name}. A web page needs a place to live and a way to reach you. Shall we find both?",
+        "setting": "The visitor can see a NeXT workstation like the first web server at CERN, a Pentium PC with a modem and browser, an iMac G3 and an IBM ThinkPad with a CD-ROM drive.",
+        "topics": [
+          {
+            "id": "story",
+            "words": [
+              "story",
+              "tell me a story",
+              "what was it like",
+              "take me back"
+            ],
+            "line": "Imagine waiting for a picture to load. Someone needs to make a call. With one phone line, do you stay online or hang up?"
+          },
+          {
+            "id": "quiz",
+            "words": [
+              "quiz",
+              "quiz me",
+              "ask me a question",
+              "challenge",
+              "riddle"
+            ],
+            "line": "Your train is leaving and there’s no phone line. How could you take an entire encyclopedia along on your laptop?"
+          },
+          {
+            "id": "answer",
+            "words": [
+              "answer",
+              "tell me the answer",
+              "give up",
+              "no idea",
+              "tell me why",
+              "on a disc",
+              "compact disc"
+            ],
+            "line": "Bring it on a compact disc. You can read it anywhere, but the information stays as it was when the disc was made."
+          }
+        ],
+        "otherwise": "This is a scripted tour. Ask about the first website, the modem or the laptop.",
+        "asks": [
+          {
+            "label": "First website",
+            "ask": "Show me the first website",
+            "icon": "book"
+          },
+          {
+            "label": "Dial up",
+            "ask": "What did a modem do?",
+            "icon": "screen"
+          }
+        ]
+      },
+      "things": [
+        {
+          "id": "next",
+          "label": "NeXT workstation",
+          "words": [
+            "next workstation",
+            "next computer",
+            "workstation",
+            "server",
+            "first website",
+            "first web page",
+            "cern",
+            "tim berners lee"
+          ],
+          "line": "By the end of nineteen ninety, Tim Berners-Lee had a browser and server running at Cern on a machine like this. The first website explained the web itself.",
+          "at": [
+            -1.43,
+            1.12,
+            -3.1799999999999997
+          ],
+          "stand": {
+            "x": -0.96,
+            "z": -2.3499999999999996
+          },
+          "size": [
+            0.93,
+            0.79,
+            0.76
+          ],
+          "name": "NeXT workstation"
+        },
+        {
+          "id": "pentium",
+          "label": "Pentium PC",
+          "words": [
+            "pentium",
+            "pentium pc",
+            "pc",
+            "modem",
+            "dial up",
+            "phone line",
+            "browser"
+          ],
+          "line": "Intel introduced the Pentium in nineteen ninety three. On a setup like this, a modem dialed over the phone line and a browser displayed the page.",
+          "at": [
+            1.43,
+            1.12,
+            -3.1799999999999997
+          ],
+          "stand": {
+            "x": 0.96,
+            "z": -2.3499999999999996
+          },
+          "size": [
+            0.93,
+            0.79,
+            0.76
+          ],
+          "name": "Pentium PC"
+        },
+        {
+          "id": "imac",
+          "label": "iMac",
+          "words": [
+            "imac",
+            "i mac",
+            "imac g3",
+            "g3",
+            "g three",
+            "imac g three"
+          ],
+          "line": "The first iMac arrived in nineteen ninety eight. The screen, computer and modem shared one case.",
+          "at": [
+            -2.6786281759069337,
+            1.12,
+            -0.7170756594286741
+          ],
+          "stand": {
+            "x": -1.9044963351591155,
+            "z": -0.4624781473819247
+          },
+          "size": [
+            0.93,
+            0.79,
+            0.76
+          ],
+          "use": {
+            "hand": [
+              -2.448706167085374,
+              0.82,
+              -0.8701405798365149
+            ],
+            "on": "Go online",
+            "off": "Disconnect",
+            "onWords": [
+              "connect to web",
+              "connect to the web",
+              "connect to the internet",
+              "get online"
+            ],
+            "offWords": [
+              "go offline",
+              "disconnect from the web",
+              "hang up"
+            ],
+            "line": "This is a simulation. A real browser would ask a server for the page and draw what came back."
+          },
+          "name": "iMac G3"
+        },
+        {
+          "id": "thinkpad",
+          "label": "ThinkPad",
+          "words": [
+            "thinkpad",
+            "think pad",
+            "ibm thinkpad",
+            "laptop",
+            "notebook",
+            "cd",
+            "cd rom",
+            "disc",
+            "cd drive"
+          ],
+          "line": "In nineteen ninety four, I B M offered a ThinkPad with a built-in CD drive. A traveler could carry a library on a disc.",
+          "at": [
+            2.6786281759069337,
+            1.12,
+            -0.7170756594286741
+          ],
+          "stand": {
+            "x": 1.7718889866526668,
+            "z": -0.4210620741483443
+          },
+          "size": [
+            0.93,
+            0.79,
+            0.76
+          ],
+          "name": "ThinkPad"
+        }
+      ],
+      "triangles": 53108,
+      "meshes": 62,
+      "parts": [
+        "drive_imac_off_0",
+        "drive_imac_on_1"
+      ]
+    }
+  ]
+}

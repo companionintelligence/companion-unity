@@ -101,3 +101,30 @@ Open `Scenes/NightShift.unity` or use **Companion → Avatar → Build Night Shi
 Settings offers three recorded lines with captions and a separate machine-room sound switch. Alt+M also toggles that sound on desktop. The recordings use the speech audio source for lip motion. A conversation takes priority over a recording. Disable motion on TapeRoom in the Inspector to stop the reels.
 
 For live replies, configure the Ollama endpoint and speech service under Settings. Use a trusted service reachable from the device. A desktop loopback address on a headset points back to that headset. The model endpoint must serve both the selected chat model and the configured guardian. The default pair here is `gemma3:4b` and `granite3-guardian:2b`. Check both before testing. Choose a speech service that supports `bf_emma` or select another voice it offers. No service address or account secret is stored in the scene.
+
+## Computer Museum
+
+In Avatar open **Settings → Computer museum → Visit**. This closes the current chat. Press **Avatar** in the museum to start a fresh chat. In the Editor, you can also open [ComputerMuseum.unity](Scenes/ComputerMuseum.unity) and press Play. Use the decade buttons to switch rooms. Each visit starts a fresh session. The arrows select an exhibit and play its explanation. **Room** returns to June, **Tour** introduces the room, and **Quiz** changes to **Answer** after the question. **Stop** interrupts speech or cancels a pending question. In a headset the visitor controls the camera. The desktop view moves to the selected machine.
+
+| Gallery | Hands-on demonstration |
+| --- | --- |
+| The payroll room, 1960s | Wind and stop the IBM 2401 tape reels. |
+| Who gets a computer?, 1970s | Run and stop a program on the Altair 8800. |
+| Pixels and sound, 1980s | Start and stop an Amiga graphics demo. |
+| Going online, 1990s | Connect and disconnect a simulated iMac web page locally. |
+
+The sixteen exhibits, stories, quizzes and 36 narration clips work offline. The room assets and teaching notes come from the [web museum](https://github.com/companionintelligence/open-companion-avatar/blob/f482378cfc383b52c79b402df80794ef6650ec5a/docs/MUSEUM.md). See [Museum/NOTICE.txt](Museum/NOTICE.txt) for credits.
+
+**Live questions in the private simulator.** Start the companion museum bridge locally with its authorized Qwen4 session. Set `COMPANION_MUSEUM_BRIDGE=http://127.0.0.1:53967/museum` in the Unity Editor launch environment. Only the Editor and development players read it. The process must share the bridge's loopback interface. Do not include a token or account in the URL. The new field sends the typed question (up to 500 characters), the room ID and a random visit ID as JSON. The scene never requests microphone access. The bridge manages model credentials and speech synthesis. June accepts live replies only with a Qwen4 model, `served=beta-max`, `live=true` and a nonempty answer that passes the local reply rules. Audio is a base64 mono PCM WAV. An urgent support reply appears immediately as a local safety message without echoing the question or waiting for speech. Failures leave recorded controls available.
+
+**Rebuilding and testing.** Use **Companion → Avatar → Build Computer Museum** after updating the four room GLBs, `museum.json` or clips together. Add `-museum` to a normal `-product avatar` build instead of `-nightShift`. The normal build starts in Avatar with the museum as its second scene. The museum build starts in the galleries with Avatar as its second scene. Run `Companion.Avatar.Tests.MuseumTests` in the Edit Mode test runner to validate the imported parts, spoken lines, morph ranges and bridge restrictions.
+
+**Simulator walkthrough.** Launch Unity with `-batchmode -force-metal -projectPath "$PWD" -executeMethod Companion.Avatar.EditorTools.MuseumCapture.Run` and the environment variables below. Omit `-quit` and keep graphics enabled. The capture exits after Play Mode. Save the output outside the project.
+
+| Environment variable | Purpose |
+| --- | --- |
+| `COMPANION_MUSEUM_CAPTURE` | A new or empty directory for frames, clip audio and a tab-separated transcript. |
+| `COMPANION_MUSEUM_STILLS=1` | Save one overview and four detail shots per room. |
+| `COMPANION_MUSEUM_LIVE=1` | Ask two scripted questions per room through the private bridge. A missing live answer or audio fails the run. Omit for a narrated offline tour. |
+
+The offline capture invokes the app’s button callbacks. The live capture drives its tour and question methods directly. It renders 20 frames per second of simulated time, skips inference waits and animates the jaw from the exported speech samples. Each WAV is named for its first frame. Delay it by that number times 50 milliseconds when assembling the video. Use bridge traces for latency measurements.

@@ -93,11 +93,53 @@ namespace Companion.Capture.Tests
         }
 
         [Test]
-        public void NaN_IsWrittenAsZero_KeepingTheDocumentValid()
+        public void InvalidSamples_CannotBecomePlausibleZeros()
         {
-            var root = Parse(KeyframeRecord.ToJson(0, double.NaN, 1, 0, new PoseF(float.NaN, 0, 0, 0, 0, 0, 1), Intrinsics));
-            Assert.AreEqual(0.0, Num(root, "timestamp"), "a NaN timestamp is written as 0");
-            Assert.AreEqual(0.0, Num(Obj(Obj(root, "pose"), "position"), "x"), "a NaN position component is written as 0");
+            Assert.Throws<ArgumentException>(() => KeyframeRecord.ToJson(0, double.NaN, 1, 0, Pose, Intrinsics));
+            Assert.Throws<ArgumentException>(() => KeyframeRecord.ToJson(0, 1, double.PositiveInfinity, 0, Pose, Intrinsics));
+            Assert.Throws<ArgumentException>(() => KeyframeRecord.ToJson(-1, 1, 1, 0, Pose, Intrinsics));
+            Assert.Throws<ArgumentException>(() => KeyframeRecord.ToJson(1, 1, 1, -1, Pose, Intrinsics));
+            var broken = Pose;
+            broken.X = float.NaN;
+            Assert.Throws<ArgumentException>(() => KeyframeRecord.ToJson(0, 1, 1, 0, broken, Intrinsics));
+            broken = Pose;
+            broken.Qw = 0.8f;
+            Assert.Throws<ArgumentException>(() => KeyframeRecord.ToPoseJson(0, 1, 1, 0, broken, default));
+        }
+
+        [Test]
+        public void RigidDepthView_IsRequiredToSendDepth()
+        {
+            var depth = new KeyframeDepthRecord { Intrinsics = PinholeIntrinsics.FromFovY(60, 32, 24) };
+            var context = new KeyframeContext { Depth = depth };
+            Assert.IsFalse(depth.IsValid);
+            Assert.Throws<ArgumentException>(() => KeyframeRecord.ToJson(0, 1, 1, 0, Pose, Intrinsics, context));
+            depth.Pose = Pose;
+            depth.NearM = 0.1;
+            depth.FarM = 0.05;
+            Assert.IsFalse(depth.IsValid);
+            depth.FarM = double.PositiveInfinity;
+            Assert.IsTrue(depth.IsValid, "an unbounded far plane is supported");
+        }
+
+        [Test]
+        public void Intrinsics_MustDescribeTheSameUprightImageAsTheRays()
+        {
+            var lens = new PinholeIntrinsics(501, 502, 319.2, 242.5, 640, 480).Rotated(90);
+            var frame = FrameIntrinsics.FromPinhole(lens, 960, 1280, IntrinsicsSource.Runtime);
+            Assert.IsTrue(frame.Matches(lens));
+            Assert.IsFalse(frame.Matches(lens.Rotated(90)));
+            Assert.IsFalse(frame.Matches(lens.ScaledTo(240, 320)));
+            Assert.IsFalse(frame.Matches(null));
+            frame.Cx = frame.Width + 1;
+            Assert.IsFalse(frame.IsValid);
+            Assert.Throws<ArgumentException>(() => KeyframeRecord.ToJson(1, 2, 3, 0, Pose, frame));
+            frame.Cx = lens.Cx;
+            frame.Fx = double.PositiveInfinity;
+            Assert.IsFalse(frame.IsValid);
+            Assert.IsTrue(Intrinsics.Matches(null), "a field of view is allowed on its own");
+            Assert.IsFalse(FrameIntrinsics.FromFieldOfView(float.NaN, 640, 480, 640, 480).IsValid);
+            Assert.IsFalse(FrameIntrinsics.FromFieldOfView(60, 480, 640, 640, 480).IsValid);
         }
 
         [Test]

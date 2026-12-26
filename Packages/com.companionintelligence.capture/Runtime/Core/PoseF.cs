@@ -111,6 +111,12 @@ namespace Companion.Capture
             return Finite(p.X) && Finite(p.Y) && Finite(p.Z) && Finite(p.Qx) && Finite(p.Qy) && Finite(p.Qz) && Finite(p.Qw);
         }
 
+        /// Camera transforms need a unit quaternion. Match the Scan replay tolerance for float rounding.
+        public static bool IsRigid(PoseF pose)
+        {
+            return IsFinite(pose) && Math.Abs(RotationNorm(pose) - 1.0) <= 0.001;
+        }
+
         /// A pose that can stand for a tracked device: finite, with a quaternion of plausible length.
         public static bool IsUsable(PoseF p)
         {

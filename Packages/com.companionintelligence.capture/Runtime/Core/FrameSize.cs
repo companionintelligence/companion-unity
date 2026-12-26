@@ -46,6 +46,37 @@ namespace Companion.Capture
         /// (ConversionSize).
         public const int MaxFilterRatio = 2;
 
+        /// Check the encoder's JPEG envelope and upright dimensions without decoding the pixels.
+        /// Skip length-delimited segments (including embedded thumbnails) up to the first scan.
+        public static bool MatchesJpeg(byte[] bytes, int width, int height)
+        {
+            if (bytes == null || bytes.Length < 4 || bytes[0] != 0xff || bytes[1] != 0xd8 ||
+                bytes[bytes.Length - 2] != 0xff || bytes[bytes.Length - 1] != 0xd9 ||
+                width <= 0 || height <= 0) return false;
+            int end = bytes.Length - 2;
+            int at = 2;
+            bool found = false;
+            while (at < end)
+            {
+                if (bytes[at++] != 0xff) return false;
+                while (at < end && bytes[at] == 0xff) at++;
+                if (end - at < 3) return false;
+                int marker = bytes[at++];
+                int length = bytes[at] * 256 + bytes[at + 1];
+                if (length < 2 || length > end - at) return false;
+                if (marker == 0xda) return found && length >= 8 && at + length < end;
+                if (marker == 0xc0 || marker == 0xc1 || marker == 0xc2)
+                {
+                    if (found || length < 11 || length != 8 + 3 * bytes[at + 7] ||
+                        bytes[at + 3] * 256 + bytes[at + 4] != height ||
+                        bytes[at + 5] * 256 + bytes[at + 6] != width) return false;
+                    found = true;
+                }
+                at += length;
+            }
+            return false;
+        }
+
         /// The size a frame is encoded at: scaled down, never up, so its long edge is at most `maxLongEdgePx`, rounded
         /// like the web client's fitLongEdge (Math.round).
         public static FrameDimensions FitLongEdge(int width, int height, int maxLongEdgePx = MaxLongEdgePx)

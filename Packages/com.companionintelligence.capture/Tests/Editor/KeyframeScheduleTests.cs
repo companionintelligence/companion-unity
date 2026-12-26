@@ -54,6 +54,33 @@ namespace Companion.Capture.Tests
         }
 
         [Test]
+        public void ImageCapture_SkipsAQuickSwayButKeepsDistinctViewsAndLaterRevisits()
+        {
+            var images = new KeyframeSchedule(skipImmediateReturns: true);
+            Assert.IsTrue(images.ShouldCapture(0, Still()));
+            Assert.IsTrue(images.ShouldCapture(1.3f, At(0.4f, 0, 0)));
+            Assert.IsFalse(images.ShouldCapture(2.6f, At(0.01f, 0, 0)));
+            Assert.IsTrue(images.ShouldCapture(2.7f, Yaw(10)), "looking elsewhere from A is useful");
+
+            images.Reset();
+            Assert.IsTrue(images.ShouldCapture(0, Still()));
+            Assert.IsTrue(images.ShouldCapture(1.3f, Yaw(25)));
+            Assert.IsFalse(images.ShouldCapture(2.6f, Still()));
+            Assert.IsTrue(images.ShouldCapture(3.7f, Still()), "a later return can close a loop");
+        }
+
+        [Test]
+        public void AMaximumIntervalAndPoseOnlyRecording_KeepTheirSchedule()
+        {
+            foreach (var schedule in new[] { new KeyframeSchedule(), new KeyframeSchedule(1.2f, 1.3f, skipImmediateReturns: true) })
+            {
+                Assert.IsTrue(schedule.ShouldCapture(0, Still()));
+                Assert.IsTrue(schedule.ShouldCapture(1.3f, Yaw(25)));
+                Assert.IsTrue(schedule.ShouldCapture(2.7f, Still()));
+            }
+        }
+
+        [Test]
         public void TheDefaults_HaveNoMaximumInterval()
         {
             var noMaximum = new KeyframeSchedule();

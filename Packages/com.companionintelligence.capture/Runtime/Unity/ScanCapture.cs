@@ -453,7 +453,8 @@ namespace Companion.Capture
             };
             // The keyframes' and the device details' temperature, only where the profile says the device reads it.
             DeviceStatus.ReadsThermalState = profile.ThermalState;
-            _gate = new KeyframeGate(new KeyframeSchedule(minIntervalSeconds, float.PositiveInfinity, minMoveMetres, minTurnDegrees),
+            _gate = new KeyframeGate(new KeyframeSchedule(minIntervalSeconds, float.PositiveInfinity, minMoveMetres, minTurnDegrees,
+                                                           skipImmediateReturns: profile.Frames != FrameSourceKind.None),
                                      ScanServer.MaxKeyframesPerSession, FailurePauseSecondsForTests ?? UploadPolicy.FailurePauseSeconds);
             _depth?.Dispose();
             _depth = profile.EnvironmentDepth && cameraTransform != null
@@ -995,21 +996,28 @@ namespace Companion.Capture
 
         private void AddPathSample(PoseF pose)
         {
-            if (_path.Count >= MaxPathSamples || !PoseMath.IsUsable(pose)) return;
+            if (_path.Count >= MaxPathSamples || !PoseMath.IsRigid(pose)) return;
             _path.Add(pose);
         }
 
         private void OnFrame(string sessionId, CapturedFrame frame, string error)
         {
+            if (sessionId != _sessionId) return; // a late callback cannot clear another session's encoder slot
             _captureInFlight = false;
-            if (sessionId != _sessionId || _phase != Phase.Recording) return; // stopped or withdrawn meanwhile
+            if (_phase != Phase.Recording || _local != null) return;
             if (frame == null)
             {
                 _gate.FrameUnavailable();
                 if (!string.IsNullOrEmpty(error)) Debug.LogWarning("[scan] frame: " + error);
                 return;
             }
-            int index = _gate.TakeIndex();
+            if (!KeyframeRecord.ValidSample(frame.TimestampMs, frame.CapturedAtMs, frame.CameraPose) ||
+                !frame.Intrinsics.Matches(frame.Pinhole) || !FrameSize.MatchesJpeg(frame.Jpeg, frame.Width, frame.Height) ||
+                !_gate.TryTakeImageIndex(_pendingEpoch, frame.TimestampMs, frame.ImageTimestamp, out int index))
+            {
+                _gate.FrameUnavailable();
+                return; // keep invalid or stale frames out of uploads, retries and detection
+            }
             AddPathSample(frame.CameraPose);
             KeyframeContext context = FrameContext(frame);
             int epoch = _pendingEpoch;
@@ -1043,10 +1051,11 @@ namespace Companion.Capture
                 png = p;
                 record = r;
             });
-            if (record != null && png != null) context.Depth = record;
+            if (record != null && record.IsValid && png != null && png.Length > 0 && epoch == _gate.Epoch && !_originChanged)
+                context.Depth = record;
             else
             {
-                context.DepthMissing = _depth.Problem ?? "the depth capture gave nothing";
+                context.DepthMissing = _depth.Problem ?? "no valid depth view for this tracking epoch";
                 Debug.LogWarning("[scan] keyframe " + index + " goes without depth: " + context.DepthMissing);
             }
             yield return Upload(sessionId, index, frame.Jpeg, Meta(index, frame, epoch, context), context.Depth != null ? png : null);
@@ -1067,9 +1076,9 @@ namespace Companion.Capture
             }
             KeyframeDepthRecord record = frame.Depth.RegisteredRecord(PoseConvention.ToRightHanded(frame.CameraPose), frame.Pinhole,
                                                                       frame.ImageTimestamp, out string why);
-            if (record == null)
+            if (record == null || !record.IsValid)
             {
-                context.DepthMissing = why;
+                context.DepthMissing = why ?? "invalid scene depth view";
                 return null;
             }
             byte[] png;

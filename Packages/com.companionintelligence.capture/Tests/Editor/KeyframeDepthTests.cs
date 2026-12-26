@@ -221,7 +221,7 @@ namespace Companion.Capture.Tests
             Assert.AreEqual("no occlusion frame received (occlusion subsystem not running)", root["depthMissing"]);
             Assert.IsFalse(root.ContainsKey("depth"));
 
-            context.Depth = new KeyframeDepthRecord { Intrinsics = DepthMath.FromFov(4, 4, -0.5, 0.5, 0.5, -0.5) };
+            context.Depth = new KeyframeDepthRecord { Intrinsics = DepthMath.FromFov(4, 4, -0.5, 0.5, 0.5, -0.5), Pose = PoseF.Identity };
             root = Parse(KeyframeRecord.ToJson(4, 10.0, 1700000000000, 0, new PoseF(0, 1.6f, 0, 0, 0, 0, 1), Frame, context));
             Assert.IsTrue(root.ContainsKey("depth"));
             Assert.IsFalse(root.ContainsKey("depthMissing"), "a frame with its depth map gives no reason for missing one");

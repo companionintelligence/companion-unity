@@ -13,7 +13,24 @@ The [guide](../Assets/Apps/Compass/Scripts/Search/GuideArrow.cs) keeps the next 
 
 The [walking tests](../Assets/Apps/Compass/Tests/Editor/CompassWalkingTests.cs) cover left, right and rear glances, missing orientation, loss of position, arrival drift and the boundary between public walking routes and private Memory bearings.
 
-## Store builds checked on December 26 UTC
+## Compass 0.2.2 release
+
+Checked December 26, 2026 at 18:42 UTC. [Compass #170](https://github.com/companionintelligence/companion-compass/pull/170) merged as `83f4160` with Axios 1.23.0. [Unity #118](https://github.com/companionintelligence/companion-unity/pull/118) merged as `4edfacb` with redirects disabled for Unity HTTP requests. This round uses simulators. The prior physical run covered mobile 13 and headset 16.
+
+| Target | Publishing status | Evidence and next check |
+| --- | --- | --- |
+| Quest 3 and 3S · [Meta Horizon Store](https://www.meta.com/experiences/companion-compass/1510806912112263/) | Live build 15. Build 16 submitted for review. | Building standalone 18. |
+| PICO 4 Pro · [Global Consumer Store](https://developer.picoxr.com/newconsole/organization/7718953187985866805/overview/7718980726000402485) | Global consumer store build 16 under review. | Building standalone 18. |
+| Immersive Android XR · [Google Play](https://play.google.com/store/apps/details?id=com.companionintelligence.compass) | Production code 17 on the dedicated track. | Preparing Play code 19. |
+| XREAL Aura with Puck | Standalone distribution with the Unity package ID. | Preparing signed build 18. |
+| Steam Frame · [Steamworks](https://partner.steamgames.com/newpartner/) | Valve identity verification pending. No public depot. | Preparing a private build for compatibility testing. |
+
+**Version numbers.** Use the same customer version across stores. Reserve an even build for Apple, Play mobile and standalone headsets, followed by the next odd code for Play XR on the shared Play listing. This release uses 18 and 19. The next available pair is 20 and 21 unless another upload claims either number first. See the [release procedure](https://github.com/companionintelligence/companion-compass/blob/codex/compass-022-release/mobile/README.md#version).
+
+- The release helper passed its allocation and Unity staging tests, including a rebuild and an out-of-band upload.
+- Unity 6000.6.10f1 passed 105 EditMode checks and all 102 active PlayMode cases across runs. The last full PlayMode run passed 101, skipped 27 optional captures and logged a Burst timeout on Aura search. The isolated rerun passed. The moving-marker test now waits for the selected ID to move. Bus resume passed after the timeout on the prior run.
+
+## Earlier headset builds · December 26 UTC
 
 [Unity #114](https://github.com/companionintelligence/companion-unity/pull/114) merged at `1dfc1e0`. Unity 6000.6.10f1 passed 105 Compass EditMode and 102 PlayMode cases, with 27 optional captures skipped. Seven package-checker tests passed. The specification tool reported missing Quint files for Scan and Compass. Physical checks followed the simulator run. The first non-PICO exports contained a stale 4 KB PICO library. The replacement Quest, XREAL and Steam Frame packages passed the 16 KB check after a clean export. Play XR matched 72 Unity assets and libraries and all four native symbol tables.
 

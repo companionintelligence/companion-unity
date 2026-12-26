@@ -46,6 +46,31 @@ namespace Companion.Capture.Tests.PlayMode
             return client;
         }
 
+        [Test]
+        public void ADelayedKeyframeNeverUsesTheNextAccountsToken()
+        {
+            _token = "first";
+            ApiResult result = default;
+            var pending = Client().UploadKeyframe("session-a", 1, new byte[] { 1 }, "{}", r => result = r);
+            _token = "second";
+            Assert.IsFalse(pending.MoveNext());
+            Assert.IsTrue(result.Unsent);
+            Assert.IsFalse(result.Ok);
+            Assert.AreEqual(0, _unauthorized);
+        }
+
+        [Test]
+        public void ASignedOutScanIsNeverSentWithANewLogin()
+        {
+            ApiResult result = default;
+            var pending = Client().UploadScan(new byte[] { 1 }, "room.glb", "{}", (r, name) => result = r);
+            _token = "new-account";
+            Assert.IsFalse(pending.MoveNext());
+            Assert.IsTrue(result.Unsent);
+            Assert.IsFalse(result.Ok);
+            Assert.AreEqual(0, _unauthorized);
+        }
+
         [UnityTest]
         public IEnumerator ThePlaces_AreListed_WithTheToken()
         {

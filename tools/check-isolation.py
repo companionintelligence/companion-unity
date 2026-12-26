@@ -20,10 +20,10 @@ Reads what a matrix or gate run left in <out-dir> (only the named stems, such as
 - Android, the permissions in companion-<product>-<device>.build.json (aapt2, written by the builder): only Compass
   asks for location, and Compass asks for fine and coarse location. Only the avatar may ask for RECORD_AUDIO.
 
-Prints one line per artifact, then a summary. Exits 1 when any artifact breaks a rule, and 0 otherwise, including when
-there was nothing to check (the summary says so).
+Every requested build must have matching evidence. Missing or incomplete records fail the check.
 """
 import glob
+import hashlib
 import json
 import os
 import plistlib
@@ -202,7 +202,7 @@ def check_ios(project_dir, product, development=False):
 def check_android(record):
     """Problems with one Android build's permissions, and what was seen; None when the record has none to check."""
     permissions = record.get("permissions") or []
-    if not permissions:
+    if not isinstance(permissions, list) or not permissions or not all(isinstance(p, str) and p.strip() for p in permissions):
         return None, "no permissions in the record (aapt2 not found?)"
     product = record.get("product")
     problems = []
@@ -220,47 +220,70 @@ def check_android(record):
     return problems, seen
 
 
+def check_record(out, stem, record):
+    if not isinstance(record, dict) or record.get("result") != "Succeeded":
+        return ["no successful build record"], ""
+    product, device = record.get("product"), record.get("device")
+    if product not in ("scan", "avatar", "compass") or stem != "companion-%s-%s" % (product, device):
+        return ["build identity does not match file name"], ""
+    target = record.get("buildTarget")
+    path = os.path.join(out, stem)
+    if device == "ios" and target == "iOS":
+        return check_ios(path, product, bool(record.get("development")))
+    if device == "macos" and target == "StandaloneOSX":
+        with open(path + ".app/Contents/Info.plist", "rb") as source:
+            info = plistlib.load(source)
+        problems = []
+        if product != "compass" and any(key.startswith("NSLocation") for key in info):
+            problems.append("unexpected location purpose")
+        if product != "avatar" and "NSMicrophoneUsageDescription" in info:
+            problems.append("unexpected microphone purpose")
+        return problems, "macOS Info.plist purpose strings"
+    if device not in ("quest3", "pico4pro", "aura", "steamframe", "android") or target != "Android":
+        return ["unexpected build target"], ""
+    problems, seen = check_android(record)
+    if problems is None:
+        return [seen], ""
+    # Bind the builder's aapt2 report to the APK that will actually be reviewed.
+    apk = path + ".apk"
+    if os.path.getsize(apk) != record.get("sizeBytes") or not record.get("sizeBytes"):
+        problems.append("APK size mismatch")
+    digest = hashlib.sha256()
+    with open(apk, "rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(block)
+    if digest.hexdigest() != record.get("sha256"):
+        problems.append("APK digest mismatch")
+    return problems, seen
+
+
 def main(argv):
     if len(argv) < 2:
         print("usage: tools/check-isolation.py <out-dir> [stem ...]", file=sys.stderr)
         return 2
     out = argv[1]
-    stems = set(argv[2:])
-    checked = failed = 0
-    skipped = []
-
-    for record_path in sorted(glob.glob(os.path.join(out, "companion-*-*.build.json"))):
-        stem = os.path.basename(record_path)[:-len(".build.json")]
-        if stems and stem not in stems:
-            continue
-        with open(record_path) as f:
-            record = json.load(f)
-        if record.get("result") != "Succeeded":
-            skipped.append("%s (%s)" % (stem, record.get("result")))
-            continue
-        product, device = record.get("product"), record.get("device")
-        if device == "ios":
-            problems, seen = check_ios(os.path.join(out, stem), product, bool(record.get("development")))
-        elif record.get("buildTarget") == "Android":
-            problems, seen = check_android(record)
-            if problems is None:
-                skipped.append("%s (%s)" % (stem, seen))
-                continue
+    records = {os.path.basename(path)[:-len(".build.json")]: path
+               for path in glob.glob(os.path.join(out, "companion-*-*.build.json"))}
+    stems = set(argv[2:]) or set(records)
+    if not stems:
+        print("FAIL no build records in %s" % out)
+        return 1
+    failed = 0
+    for stem in sorted(stems):
+        if stem not in records:
+            problems = ["missing build record"]
         else:
-            continue
-        checked += 1
+            try:
+                with open(records[stem]) as f:
+                    problems, seen = check_record(out, stem, json.load(f))
+            except (OSError, TypeError, ValueError, plistlib.InvalidFileException) as exc:
+                problems = ["unreadable build evidence (%s)" % exc]
         if problems:
             failed += 1
             print("FAIL %s: %s" % (stem, "; ".join(problems)))
         else:
             print("ok   %s: %s" % (stem, seen))
-
-    for line in skipped:
-        print("skip %s" % line)
-    if checked == 0:
-        print("isolation: nothing to check in %s" % out)
-        return 0
-    print("isolation: %d checked, %d failed" % (checked, failed))
+    print("isolation: %d checked, %d failed" % (len(stems), failed))
     return 1 if failed else 0
 
 

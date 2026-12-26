@@ -15,6 +15,7 @@ everywhere: the iPhone builds of 2026-12-02 said iOS 16.0, build 0, no arkit, an
 """
 import contextlib
 import importlib.util
+import hashlib
 import io
 import json
 import os
@@ -58,6 +59,50 @@ BUILDER_LINES = [ARKIT_PLUGIN_LINE, "IPHONEOS_DEPLOYMENT_TARGET = 17.0;", "IPHON
 # ARKit plug-in.
 OLD_LINES = ["IPHONEOS_DEPLOYMENT_TARGET = 16.0;", "IPHONEOS_DEPLOYMENT_TARGET = 15.0;", IL2CPP_STEP_UNPATCHED]
 CAMERA_TEXT = "Companion Scan uses the camera to capture the room you scan and send it to your Scan server."
+
+
+
+class IsolationEvidenceTests(unittest.TestCase):
+    stem = "companion-scan-quest3"
+
+    def check(self, changes=None, *, write=True, extra=None, package=b"candidate"):
+        with tempfile.TemporaryDirectory() as out:
+            if write:
+                record = dict(product="scan", device="quest3", buildTarget="Android", result="Succeeded",
+                              sizeBytes=9, sha256=hashlib.sha256(b"candidate").hexdigest(),
+                              permissions=["android.permission.INTERNET"])
+                record.update(changes or {})
+                with open(os.path.join(out, self.stem + ".build.json"), "w") as f:
+                    json.dump(record, f)
+                if package is not None:
+                    with open(os.path.join(out, self.stem + ".apk"), "wb") as f:
+                        f.write(package)
+            with contextlib.redirect_stdout(io.StringIO()):
+                return check_isolation.main(["check", out, self.stem] + ([extra] if extra else []))
+
+    def test_missing_or_skipped_build_fails(self):
+        self.assertEqual(1, self.check(write=False))
+        self.assertEqual(1, self.check({"result": "Failed"}))
+        self.assertEqual(1, self.check(extra="companion-scan-android"))
+
+    def test_detached_or_substituted_artifact_fails(self):
+        self.assertEqual(1, self.check(package=None))
+        self.assertEqual(1, self.check(package=b"wrong apk"))
+        self.assertEqual(1, self.check({"sha256": ""}))
+
+    def test_wrong_product_or_target_fails(self):
+        for changes in ({"product": "avatar"}, {"device": "pico4pro"}, {"buildTarget": "iOS"}):
+            with self.subTest(changes=changes):
+                self.assertEqual(1, self.check(changes))
+
+    def test_absent_malformed_or_inappropriate_permissions_fail(self):
+        for permissions in (None, [], "not a list", [42], ["android.permission.RECORD_AUDIO"],
+                            ["android.permission.ACCESS_FINE_LOCATION"]):
+            with self.subTest(permissions=permissions):
+                self.assertEqual(1, self.check({"permissions": permissions}))
+
+    def test_matched_record_passes(self):
+        self.assertEqual(0, self.check())
 
 
 class IosIsolationTests(unittest.TestCase):

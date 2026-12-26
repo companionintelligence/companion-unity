@@ -24,6 +24,7 @@ namespace Companion.Core.Net
             {
                 downloadHandler = new DownloadHandlerBuffer(),
                 timeout = call.TimeoutSeconds,
+                redirectLimit = 0, // Only the checked endpoint may receive credentials or request bodies.
             };
             if (call.Body != null) request.uploadHandler = new UploadHandlerRaw(call.Body);
             foreach (var header in call.Headers) request.SetRequestHeader(header.Key, header.Value);

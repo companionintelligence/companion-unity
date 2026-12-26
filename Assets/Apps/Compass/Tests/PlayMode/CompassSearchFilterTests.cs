@@ -327,14 +327,18 @@ namespace Companion.Apps.Compass.Tests.PlayMode
                 Assert.IsNull(_app.Selected);
                 time = time.AddSeconds(31);
                 moved = true;
-                yield return null;
-                yield return null;
-                yield return Until(() => layers.Targets.Count == 1, 5, "updated feed");
-                for (int step = 0; step < 60 && layers.Tracked.Value.Azimuth == first.Azimuth; step++)
+                // The old target remains visible while the new feed is parsed on a worker.
+                // A frame count can race that task and advance the clock past another poll.
+                // Wait for the same marker to move within a single refresh interval.
+                var refresh = time;
+                double started = Time.realtimeSinceStartupAsDouble;
+                yield return Until(() =>
                 {
-                    time = time.AddSeconds(1);
-                    yield return null;
-                }
+                    time = refresh.AddSeconds(Time.realtimeSinceStartupAsDouble - started);
+                    Assert.IsTrue(layers.Tracked.HasValue, mode + " lost selection during refresh");
+                    Assert.AreEqual(first.Id, layers.Tracked.Value.Id);
+                    return layers.Targets.Count == 1 && layers.Tracked.Value.Azimuth != first.Azimuth;
+                }, 8f, mode + " to move on the next report");
                 Assert.AreEqual(first.Id, layers.Tracked.Value.Id);
                 Assert.AreNotEqual(first.Azimuth, layers.Tracked.Value.Azimuth);
                 layers.Toggle(mode);

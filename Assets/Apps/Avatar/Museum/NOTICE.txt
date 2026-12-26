@@ -9,3 +9,5 @@ The web project's content and bundled speech are distributed under PolyForm Nonc
 https://polyformproject.org/licenses/noncommercial/1.0.0/
 
 The June character is reused from Night Shift. See ../Bay07/NOTICE.txt for Microsoft's Rocketbox attribution and license.
+
+The three styles and strand texture in Hair/ were procedurally authored for June. They are independent of the original Rocketbox mesh. No third-party groom models or tools are bundled.

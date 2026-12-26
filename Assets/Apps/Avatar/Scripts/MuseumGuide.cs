@@ -75,6 +75,9 @@ namespace Companion.Avatar
         public AudioClip[] tour;
         public Shader finishes;
         public AvatarRig june;
+        public TextAsset[] hairStyles;
+        public Texture2D hairAtlas;
+        public JuneHair Hair { get; private set; }
         public AudioSource speech;
         public bool motion = true;
         public const int ClipsPerRoom = 9;
@@ -156,6 +159,12 @@ namespace Companion.Avatar
             }
             WorldUi.EnsureEventSystem();
             june.GetComponent<GazeController>().SetViewer(Viewer.transform);
+            if (hairStyles != null && hairStyles.Length > 0)
+            {
+                Hair = gameObject.AddComponent<JuneHair>();
+                Hair.Configure(june, hairStyles, hairAtlas);
+                Hair.Select(1);
+            }
             body = june.GetComponent<AvatarBodyMotion>();
             body.enabled = false; // Drive the same mixer from the museum's voice rather than the normal chat runner.
             foreach (var room in rooms) PrepareRoom(room);
@@ -214,9 +223,21 @@ namespace Companion.Avatar
             View(-1);
         }
 
+        public bool Portrait { get; private set; }
+
+        public void ShowPortrait()
+        {
+            if (InHeadset) return;
+            View(-1);
+            Portrait = true;
+            eye = new Vector3(0, 1.53f, Mathf.Max(.93f, .43f / Mathf.Max(.2f, Viewer.aspect)));
+            aim = new Vector3(0, 1.607f, 0);
+        }
+
         public void View(int index)
         {
             if (index < -1 || index >= Current.things.Length) return;
+            Portrait = false;
             Selected = index;
             if (InHeadset) return; // A headset always owns its pose.
             foreach (var mesh in june.GetComponentsInChildren<SkinnedMeshRenderer>()) mesh.enabled = index < 0;
@@ -287,6 +308,7 @@ namespace Companion.Avatar
             ApplyMotion(Time.deltaTime);
             body.Tick(Time.deltaTime, Waiting ? AvatarMotionState.Thinking :
                 speech.isPlaying ? AvatarMotionState.Speaking : AvatarMotionState.Idle);
+            if (Hair && Hair.enabled) Hair.Tick(Time.deltaTime, motion, Selected < 0 || InHeadset);
         }
 
         public void Ask(string question)

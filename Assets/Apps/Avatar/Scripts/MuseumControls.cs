@@ -13,7 +13,8 @@ namespace Companion.Avatar
         readonly Button[] years = new Button[4];
         MuseumGuide app;
         Button show, quiz, next, prev, ask;
-        Text title, status, caption;
+        Text title, status, caption, styleText, portraitText;
+        Button breeze;
         InputField input;
         bool reveal;
         RectTransform header, footer;
@@ -55,7 +56,7 @@ namespace Companion.Avatar
             app = guide;
             if (app.InHeadset)
             {
-                Display = WorldUi.CreateCanvas("Museum controls", new Vector2(448, 395), app.Viewer);
+                Display = WorldUi.CreateCanvas("Museum controls", new Vector2(448, app.Hair ? 441 : 395), app.Viewer);
                 var head = app.Viewer.transform;
                 Display.transform.position = head.TransformPoint(new Vector3(-.39f,-.25f,.87f));
                 Display.transform.rotation = Quaternion.LookRotation(Display.transform.position - head.position);
@@ -75,7 +76,7 @@ namespace Companion.Avatar
             header = WorldUi.AddImage(Display.transform,"Selection",Base).rectTransform;
             WorldUi.MakeRounded(header.GetComponent<Image>(), 10);
             float inset = app.InHeadset ? 0 : 16;
-            Box(header,inset,inset,448,192);
+            Box(header,inset,inset,448,app.Hair ? 238 : 192);
             for (int i = 0; i < years.Length; i++)
             {
                 int j = i;
@@ -104,6 +105,24 @@ namespace Companion.Avatar
             quiz = ActionAt(header,"Quiz",176,139,88,()=>{app.Play(reveal?7:6);reveal=!reveal;});
             ActionAt(header,"Explain",268,139,95,()=>app.Play(app.Selected + 1));
             ActionAt(header,"Stop",367,139,69,()=>app.Stop());
+
+            if (app.Hair)
+            {
+                var hair = ActionAt(header,"Hair",12,185,app.InHeadset ? 296 : 194,()=>{
+                    app.Hair.Select((app.Hair.Index+1) % app.Hair.Count);
+                    if (app.Selected >= 0 && !app.InHeadset) app.ShowPortrait();
+                });
+                styleText = hair.GetComponentInChildren<Text>();
+                breeze = ActionAt(header,"Breeze",app.InHeadset?312:210,185,app.InHeadset?124:108,
+                    ()=>app.Hair.Breeze = !app.Hair.Breeze);
+                if (!app.InHeadset)
+                {
+                    var portrait = ActionAt(header,"Portrait",322,185,114,()=>{
+                        if (app.Portrait) app.View(-1); else app.ShowPortrait();
+                    });
+                    portraitText = portrait.GetComponentInChildren<Text>();
+                }
+            }
 
             footer = WorldUi.AddImage(Display.transform,"Guide",Base).rectTransform;
             WorldUi.MakeRounded(footer.GetComponent<Image>(), 10);
@@ -148,7 +167,7 @@ namespace Companion.Avatar
             }
         }
 
-        int era = -1, selected = -2;
+        int era = -1, selected = -2, style = -1;
         bool active;
         void Update()
         {
@@ -174,6 +193,19 @@ namespace Companion.Avatar
                     (selected+1) + " / 4    " + app.Current.things[selected].name;
                 var demo = app.Current.things[app.Current.Demo].use;
                 show.GetComponentInChildren<Text>().text = active ? demo.off : demo.on;
+            }
+            if (app.Hair)
+            {
+                if (style != app.Hair.Index)
+                {
+                    style = app.Hair.Index;
+                    styleText.text = "Hair · " + app.Hair.Label + " ›";
+                }
+                breeze.interactable = style > 0 && app.motion;
+                var on = breeze.interactable && app.Hair.Breeze;
+                breeze.image.color = on ? Mint : Tile;
+                breeze.GetComponentInChildren<Text>().color = on ? Base : Color.white;
+                if (portraitText) portraitText.text = app.Portrait ? "Wide" : "Portrait";
             }
             quiz.GetComponentInChildren<Text>().text = reveal ? "Answer" : "Quiz";
             status.text = app.LastSafety ? "LOCAL SAFETY MESSAGE" :

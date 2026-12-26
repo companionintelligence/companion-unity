@@ -12,7 +12,9 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="Core/Companion.Capture.csproj" />
-    <Reference Include="nunit.framework">
+    <!-- Clean CI runners can use upstream NUnit without installing the licensed editor. -->
+    <PackageReference Include="NUnit" Version="[3.14.0]" Condition="'$(UseNuGetNUnit)' == 'true'" />
+    <Reference Include="nunit.framework" Condition="'$(UseNuGetNUnit)' != 'true'">
       <HintPath>$(UnityNUnit)</HintPath>
     </Reference>
   </ItemGroup>

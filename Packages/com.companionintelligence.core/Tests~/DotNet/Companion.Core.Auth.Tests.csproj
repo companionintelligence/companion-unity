@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Run the shared sign-in code and its existing EditMode fixtures without the Unity Editor. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="NUnit" Version="[3.14.0]" />
+    <Compile Include="../../Runtime/Shared/**/*.cs" />
+    <Compile Include="../../Tests/Editor/DeviceSignInTests.cs" />
+    <Compile Include="../../Tests/Editor/PortalSignInTests.cs" />
+    <Compile Include="../../Tests/Editor/SignInTests.cs" />
+    <Compile Include="../../Tests/Editor/SignInTokensTests.cs" />
+    <Compile Include="../../Tests/Editor/SignInStoreTests.cs" />
+    <Compile Include="../../Tests/Editor/EndpointPolicyTests.cs" />
+    <Compile Include="../../Tests/Editor/OverrideSandbox.cs" />
+    <Compile Include="../../Tests/PlayMode/FakePortal.cs" />
+    <Compile Include="../../Tests/PlayMode/FakeSignInServer.cs" />
+    <Compile Include="../../../com.companionintelligence.capture/Tests~/DotNet/TestRunner.cs" Link="TestRunner.cs" />
+  </ItemGroup>
+</Project>

@@ -167,9 +167,14 @@ namespace Companion.Build
                 AssetDatabase.SaveAssets();
 
                 bool nightShift = args.Contains("-nightShift");
+                bool museum = args.Contains("-museum");
+                if (museum && (nightShift || product != CompanionProduct.Avatar))
+                    throw new InvalidOperationException("Use -museum with -product avatar, without -nightShift.");
                 if (nightShift && product != CompanionProduct.Avatar)
                     throw new InvalidOperationException("-nightShift is an Avatar scene.");
-                var scenes = nightShift
+                var scenes = museum
+                    ? new[] { "Assets/Apps/Avatar/Scenes/ComputerMuseum.unity", "Assets/Apps/Avatar/Scenes/Avatar.unity" }
+                    : nightShift
                     ? new[] { "Assets/Apps/Avatar/Scenes/NightShift.unity" }
                     : profile.Scenes(ProjectRoot);
                 record.scenes = scenes;

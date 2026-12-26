@@ -435,6 +435,12 @@ namespace Companion.Avatar
             if (room) AddTourRows(room);
             AddAvatarRow();
             AddAccountRow();
+            if (MuseumRoute.Available(MuseumRoute.Museum))
+            {
+                var gallery = AddLine("ComputerMuseum", "Computer museum",
+                    "Visit four decades with June. Leaving closes this chat.", false);
+                AddButton(gallery, "Visit", WorldButtonsFrom, 1f, () => MuseumRoute.Open(MuseumRoute.Museum));
+            }
             AddPersonalityRow();
             AddVoiceRow();
             foreach (SettingRow row in Model.BuildRows()) AddRow(row);

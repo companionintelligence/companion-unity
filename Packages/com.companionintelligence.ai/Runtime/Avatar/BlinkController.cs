@@ -15,6 +15,7 @@ namespace Companion.AI.Avatar
         private int _left = -1, _right = -1;
         private IAvatarBlinkDriver _expressionDriver;
         private float _next;
+        private float _leftScale, _rightScale;
         private float _blinkStart = -1f;
 
         public void Configure(SkinnedMeshRenderer face)
@@ -31,6 +32,8 @@ namespace Companion.AI.Avatar
             if (faceRenderer == null || faceRenderer.sharedMesh == null) return;
             _left = FindShapeIndex(faceRenderer.sharedMesh, Visemes.BlinkLeft);
             _right = FindShapeIndex(faceRenderer.sharedMesh, Visemes.BlinkRight);
+            _leftScale = AvatarLipSync.PercentScale(faceRenderer.sharedMesh, _left);
+            _rightScale = AvatarLipSync.PercentScale(faceRenderer.sharedMesh, _right);
             _expressionDriver = FindExpressionDriver(faceRenderer.transform);
             _next = Time.time + Random.Range(intervalSeconds.x, intervalSeconds.y);
         }
@@ -68,8 +71,8 @@ namespace Companion.AI.Avatar
             if (_expressionDriver != null) _expressionDriver.SetBlink(weight / 100f);
             else
             {
-                if (_left >= 0) faceRenderer.SetBlendShapeWeight(_left, weight);
-                if (_right >= 0) faceRenderer.SetBlendShapeWeight(_right, weight);
+                if (_left >= 0) faceRenderer.SetBlendShapeWeight(_left, weight * _leftScale);
+                if (_right >= 0) faceRenderer.SetBlendShapeWeight(_right, weight * _rightScale);
             }
             if (t >= 1f)
             {

@@ -1,0 +1,11 @@
+Companion Intelligence, Computer Museum
+
+The four galleries are exports of Companion Avatar's original Three.js exhibits and cover sixteen stops. The guide text and offline voice clips come from Companion Avatar's museum and recorded June dialogue. The recordings use the bf_emma synthetic voice from https://huggingface.co/hexgrad/Kokoro-82M. No model weights are included.
+
+Source and historical references
+https://github.com/companionintelligence/open-companion-avatar/blob/f482378cfc383b52c79b402df80794ef6650ec5a/docs/MUSEUM.md
+
+The web project's content and bundled speech are distributed under PolyForm Noncommercial License 1.0.0.
+https://polyformproject.org/licenses/noncommercial/1.0.0/
+
+The June character is reused from Night Shift. See ../Bay07/NOTICE.txt for Microsoft's Rocketbox attribution and license.

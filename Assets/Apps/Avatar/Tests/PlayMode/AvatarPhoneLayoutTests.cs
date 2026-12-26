@@ -253,6 +253,36 @@ namespace Companion.Avatar.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator ComputerMuseum_VisitAndReturnFromPhoneSettings()
+        {
+            yield return Load(ScreenTestSurface.Phone(true));
+            yield return Tap(_app.Dock.Settings, "Settings");
+            var row = (RectTransform)_app.SettingsPanel.Scroll.content.Find("ComputerMuseum");
+            Assert.IsNotNull(row);
+            yield return ScrollTo(row);
+            yield return Tap(row.Find("Visit").GetComponent<Button>(), "Visit");
+            for (int i = 0; i < 600 && SceneManager.GetActiveScene().path != MuseumRoute.Museum; i++) yield return null;
+            Assert.AreEqual(MuseumRoute.Museum,SceneManager.GetActiveScene().path);
+            yield return null;
+            var guide = Object.FindAnyObjectByType<MuseumGuide>();
+            Assert.IsNotNull(guide);
+            Assert.AreEqual("museum-1960s",guide.Current.id);
+            var panel = guide.GetComponent<MuseumControls>().Display.transform.Find("Selection");
+            panel.Find("1980s").GetComponent<Button>().onClick.Invoke();
+            panel.Find("Demonstrate").GetComponent<Button>().onClick.Invoke();
+            Assert.IsTrue(guide.Running);
+            Assert.AreEqual("museum-1980s",guide.Current.id);
+            Assert.AreEqual("amiga",guide.Current.things[guide.Selected].id);
+            CompanionRig.TraitsOverrideForTests = DeviceCatalog.Traits(CompanionDevice.IPhone);
+            panel.Find("Avatar").GetComponent<Button>().onClick.Invoke();
+            for (int i = 0; i < 600 && SceneManager.GetActiveScene().path != ScenePath; i++) yield return null;
+            Assert.AreEqual(ScenePath,SceneManager.GetActiveScene().path);
+            if (CompanionRig.Instance.Fallback != null) Object.Destroy(CompanionRig.Instance.Fallback);
+            yield return null;
+            Assert.IsNotNull(Object.FindAnyObjectByType<AvatarApp>().Dock);
+        }
+
+        [UnityTest]
         public IEnumerator TalkIsOff_WhileSettingsIsOpen()
         {
             var keyboard = InputSystem.AddDevice<Keyboard>();

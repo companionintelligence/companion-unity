@@ -8,6 +8,11 @@ BACK = 'I/OpenXR_SessionImpl: PostSessionStateChange:[pid: 1] XR_SESSION_STATE_V
 ERROR = 'E/Unity: [OpenXR Meta] xrEndFrame failed with error code XR_ERROR_LAYER_INVALID'
 
 
+IDLE = LOST.replace('FOCUSED', 'STOPPING').replace('VISIBLE', 'IDLE')
+READY = IDLE.replace('IDLE', 'READY').replace('STOPPING', 'IDLE')
+LAYER = 'I/OpenXR_Passthrough: xrCreatePassthroughLayerFB: Created Insight MR layer'
+
+
 class ResumeTests(unittest.TestCase):
     def test_full_cycle(self):
         self.assertIsNone(check([LOST, BACK, LOST, BACK]))
@@ -23,6 +28,19 @@ class ResumeTests(unittest.TestCase):
     def test_history_and_input_do_not_prove_resume(self):
         history = 'XrEventDataSessionStateChanged: XR_SESSION_STATE_VISIBLE->XR_SESSION_STATE_FOCUSED'
         self.assertIn('Missing', check([LOST, history, '[xr-input] state: focused=yes']))
+
+    def test_sleep_requires_a_new_layer_and_a_full_session_cycle(self):
+        cycle = [LOST, IDLE, READY, LAYER, BACK]
+        self.assertIsNone(check(cycle * 2, sleep_cycles=2))
+        for partial in ([LOST, BACK], [LOST, IDLE, READY, BACK], [LAYER, LOST, IDLE, READY, BACK]):
+            self.assertIn('Only 1 of 2', check(cycle + partial, sleep_cycles=2))
+
+    def test_runtime_rejection_before_focus(self):
+        failure = 'W/RuntimeTelemetryThread: [OpenXR] xrEndFrame: Layer type is unsupported; -1154001440'
+        self.assertIn('XR_ERROR_LAYER_INVALID', check([LOST, IDLE, READY, LAYER, failure, BACK]))
+
+    def test_relaunch_cannot_count_as_resume(self):
+        self.assertIn('Process changed', check([LOST, BACK.replace('pid: 1', 'pid: 2')]))
 
     def test_crash_after_return(self):
         self.assertIn('failed', check([LOST, BACK, 'FATAL EXCEPTION: main']))

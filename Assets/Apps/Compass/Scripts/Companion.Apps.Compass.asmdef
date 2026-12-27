@@ -12,6 +12,8 @@
         "Unity.XR.CoreUtils",
         "Unity.XR.ARFoundation",
         "Unity.XR.ARSubsystems",
+        "Unity.XR.CompositionLayers",
+        "Unity.XR.OpenXR",
         "Unity.InputSystem",
         "UnityEngine.UI"
     ],

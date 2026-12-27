@@ -11,7 +11,8 @@ TRANSITION = re.compile(
 )
 
 
-def check(lines, sleep_cycles=0):
+def check(lines, sleep_cycles=0, require_dequeue=False):
+    dequeued = False
     lost = False
     returns = sleeps = 0
     pid = None
@@ -23,6 +24,8 @@ def check(lines, sleep_cycles=0):
             return 'Compass process failed'
         # A headset menu can interrupt focus without ending the session.
         # For a sleep test also require a rebuilt passthrough layer after idle.
+        if lost and phase in (None, 'idle') and '[CompassResume] Dequeued passthrough order ' in line:
+            dequeued = True
         if phase == 'ready' and 'xrCreatePassthroughLayerFB: Created' in line:
             phase = 'passthrough'
         event = TRANSITION.search(line)
@@ -33,10 +36,12 @@ def check(lines, sleep_cycles=0):
             return 'Process changed during capture'
         pid = current
         if (before, after) == ('FOCUSED', 'VISIBLE'):
-            lost, phase = True, None
+            lost, phase, dequeued = True, None, False
         elif lost and (before, after) == ('STOPPING', 'IDLE'):
             phase = 'idle'
         elif phase == 'idle' and (before, after) == ('IDLE', 'READY'):
+            if require_dequeue and not dequeued:
+                return 'Missing passthrough dequeue before session restart'
             phase = 'ready'
         elif lost and (before, after) == ('VISIBLE', 'FOCUSED'):
             returns += 1
@@ -56,10 +61,14 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--sleep-cycles', type=int, default=0,
                         help='Minimum full Quest sleep cycles with restored passthrough')
+    parser.add_argument('--require-dequeue', action='store_true',
+                        help='Check that each sleep removed the old passthrough order before restart')
     args = parser.parse_args()
     if args.sleep_cycles < 0:
         parser.error('--sleep-cycles must be nonnegative')
-    error = check(sys.stdin, args.sleep_cycles)
+    if args.require_dequeue and not args.sleep_cycles:
+        parser.error('--require-dequeue requires a positive --sleep-cycles count')
+    error = check(sys.stdin, args.sleep_cycles, args.require_dequeue)
     if error:
         sys.exit(error)
     print('Observed OpenXR focus loss and return without a reported invalid layer or crash.')

@@ -35,6 +35,20 @@ class ResumeTests(unittest.TestCase):
         for partial in ([LOST, BACK], [LOST, IDLE, READY, BACK], [LAYER, LOST, IDLE, READY, BACK]):
             self.assertIn('Only 1 of 2', check(cycle + partial, sleep_cycles=2))
 
+    def test_dequeue_must_belong_to_this_stop(self):
+        removed = 'I/Unity: [CompassResume] Dequeued passthrough order -1'
+        cycle = [LOST, removed, IDLE, READY, LAYER, BACK]
+        self.assertIsNone(check(cycle * 2, sleep_cycles=2, require_dequeue=True))
+        for late in ([removed, LOST, IDLE, READY], [LOST, IDLE, READY, removed], [LOST, IDLE, READY]):
+            with self.subTest(late=late):
+                result = check(cycle + late + [LAYER, BACK], sleep_cycles=2, require_dequeue=True)
+                self.assertIn('Missing passthrough dequeue', result)
+
+    def test_clean_second_wake_does_not_erase_first_rejection(self):
+        cycle = [LOST, IDLE, READY, LAYER, BACK]
+        failed = [LOST, IDLE, READY, LAYER, ERROR, BACK]
+        self.assertIn('XR_ERROR_LAYER_INVALID', check(failed + cycle, sleep_cycles=2))
+
     def test_runtime_rejection_before_focus(self):
         failure = 'W/RuntimeTelemetryThread: [OpenXR] xrEndFrame: Layer type is unsupported; -1154001440'
         self.assertIn('XR_ERROR_LAYER_INVALID', check([LOST, IDLE, READY, LAYER, failure, BACK]))

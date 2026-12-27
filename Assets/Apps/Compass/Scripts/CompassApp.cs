@@ -140,6 +140,9 @@ namespace Companion.Apps.Compass
         {
             _rig = CompanionRig.Instance != null ? CompanionRig.Instance : GetComponent<CompanionRig>();
             DeviceTraits traits = _rig.Traits;
+#if UNITY_ANDROID && !UNITY_EDITOR && COMPANION_DEVICE_QUEST3
+            gameObject.AddComponent<QuestPassthroughPause>();
+#endif
             _isHeadset = traits.IsHeadset;
             _isDesktop = traits.Stack == XrStack.None;
             _theme = UiTheme.For(traits.Display);

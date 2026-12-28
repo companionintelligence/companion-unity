@@ -13,6 +13,7 @@ TRANSITION = re.compile(
 
 def check(lines, sleep_cycles=0, require_dequeue=False):
     dequeued = False
+    seen_passthrough = False
     lost = False
     returns = sleeps = 0
     pid = None
@@ -26,8 +27,12 @@ def check(lines, sleep_cycles=0, require_dequeue=False):
         # For a sleep test also require a rebuilt passthrough layer after idle.
         if lost and phase in (None, 'idle') and '[CompassResume] Dequeued passthrough order ' in line:
             dequeued = True
-        if phase == 'ready' and 'xrCreatePassthroughLayerFB: Created' in line:
-            phase = 'passthrough'
+        if 'xrCreatePassthroughLayerFB: Created' in line:
+            seen_passthrough = True
+            if phase == 'ready':
+                phase = 'passthrough'
+        elif 'xrDestroyPassthroughLayerFB: Destroyed' in line:
+            seen_passthrough = True
         event = TRANSITION.search(line)
         if not event:
             continue
@@ -40,10 +45,13 @@ def check(lines, sleep_cycles=0, require_dequeue=False):
         elif lost and (before, after) == ('STOPPING', 'IDLE'):
             phase = 'idle'
         elif phase == 'idle' and (before, after) == ('IDLE', 'READY'):
-            if require_dequeue and not dequeued:
-                return 'Missing passthrough dequeue before session restart'
             phase = 'ready'
         elif lost and (before, after) == ('VISIBLE', 'FOCUSED'):
+            # A startup session can restart before a passthrough layer exists.
+            # Check at focus return so a newly created layer also requires a
+            # dequeue from before READY, even if logging began mid-session.
+            if require_dequeue and phase in ('ready', 'passthrough') and seen_passthrough and not dequeued:
+                return 'Missing passthrough dequeue before session restart'
             returns += 1
             if phase == 'passthrough':
                 sleeps += 1

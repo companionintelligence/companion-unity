@@ -166,6 +166,22 @@ namespace Companion.Apps.Compass.Tests
             Assert.Greater(results[0].DistanceM, 0);
         }
 
+        [TestCase("drinking_water", "refill")]
+        [TestCase("toilets", "bathroom")]
+        [TestCase("pharmacy", "chemist")]
+        public void NamedServices_MatchByUseAndStreetWithoutOutrankingAnExactName(string amenity, string term)
+        {
+            var here = new GeoPoint(37.8047, -122.443);
+            var service = new Place("osm_1", "Buena Vista", PlaceSource.OpenStreetMap, PlaceCategories.Buildings, 37.805, -122.443)
+                { Amenity = amenity, Address = "8 Alameda" };
+            var exact = new Place("wiki_1", term, PlaceSource.Wikipedia, PlaceCategories.Wikipedia, 37.80, -122.44);
+            var places = new[] { service, exact };
+            Assert.AreSame(service, SearchPages.MatchPlaces(places, term + " alam", here).Single().Place);
+            CollectionAssert.AreEqual(new[] { exact, service }, SearchPages.MatchPlaces(places, term, here).Select(r => r.Place));
+            Assert.IsEmpty(SearchPages.MatchPlaces(places, term + " missing", here));
+            Assert.AreNotEqual(PlaceStyle.Icon(PlaceCategories.Buildings), PlaceStyle.Icon(PlaceStyle.Marker(service)));
+        }
+
         [Test]
         public void ABearing_IsNamedByTheSixteenPointsOfTheCompass()
         {

@@ -41,8 +41,8 @@ namespace Companion.Geo.Places
     /// <summary>
     /// Which places get a label, without piling more than <see cref="SelectionOptions.MaxStack"/> onto one bearing: the
     /// preferred (selected) place first, then the user's own memories, then Wikipedia's articles, then OpenStreetMap,
-    /// each nearest first. Duplicates across sources (the same name within 150 m) are merged first, keeping the richer
-    /// source.
+    /// each nearest first. Duplicates across sources (the same name and service within 150 m) are merged first,
+    /// keeping the richer source.
     /// </summary>
     public static class PlaceSelection
     {
@@ -77,7 +77,8 @@ namespace Companion.Geo.Places
         {
             foreach (Place other in matches)
             {
-                if (other.Source != place.Source &&
+                // A namesake article or memory does not carry the service's access information or search terms.
+                if (other.Source != place.Source && other.Amenity == place.Amenity &&
                     Geodesy.HaversineDistanceM(other.LatitudeDeg, other.LongitudeDeg, place.LatitudeDeg, place.LongitudeDeg) < DuplicateDistanceM)
                     return true;
             }

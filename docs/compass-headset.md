@@ -13,6 +13,21 @@ The [guide](../Assets/Apps/Compass/Scripts/Search/GuideArrow.cs) keeps the next 
 
 The [walking tests](../Assets/Apps/Compass/Tests/Editor/CompassWalkingTests.cs) cover left, right and rear glances, missing orientation, loss of position, arrival drift and the boundary between public walking routes and private Memory bearings.
 
+## Finding water, restrooms and pharmacies · December 28 local build
+
+Open **Search** and choose **Water**, **Restroom** or **Pharmacy**. The shortcuts use the OpenStreetMap buildings feed. The list shows the closest four mapped matches first, within the smaller of the selected radius and 1.5 km. Choose **Next** for more. **Back** restores any unfinished typing. The shortcut does not send that draft to Memory. See [controller and draft tests](../Assets/Apps/Compass/Tests/PlayMode/CompassSearchFilterTests.cs).
+
+Choose a place to compare the bearing and distance with any mapped level, fee, opening hours and access notes. **Follow guide** points toward it. **Walk** asks before requesting a route. A missing access tag leaves access unknown. A mapped service may be unavailable in person. The [place tests](../Packages/com.companionintelligence.geo/Tests/Editor/PlacesTests.cs) cover access restrictions, broken fixtures, different kinds of water point and distance limits.
+
+| Target | Evidence in the local build | Physical check still needed |
+| --- | --- | --- |
+| Quest 3 | A simulated ray selected a service, paged through more than four matches and started a guide. | Try both controllers and two real sleep cycles with a service selected. |
+| XREAL Aura with Puck | The same journey passed with the optical panel checked inside a 30° vertical field. | Confirm text size, aim and edge visibility through the glasses. |
+| PICO 4 Pro | The simulated ray selected a restroom and a water point and opened their details. | Check controller aim and return from system overlays. |
+| Steam Frame | The simulated ray followed the same flow. | Confirm input and panel scale on hardware. |
+
+[NearbyServices tests](../Assets/Apps/Compass/Tests/PlayMode/CompassScreenshotTests.cs) rendered four screens per profile with synthetic places. The Unity 6000.6.10f1 Compass rerun passed 108 PlayMode and 108 EditMode tests, with 27 optional PlayMode captures skipped. The four profile journeys are included in PlayMode. The separate .NET geography suite passed 189 checks. These changes have no physical install or store submission in this run.
+
 ## Compass 0.2.3 release
 
 Store checks ran December 27, 2026 from 23:55 to 23:59 UTC. Hardware retries continued through December 28 at 00:05 UTC. No submissions or release settings changed.

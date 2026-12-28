@@ -470,7 +470,31 @@ namespace Companion.Apps.Compass
         private void RefreshPlaceViews()
         {
             _shownResultsVersion = _feed.ResultsVersion;
+            bool serviceLost = false;
+            if (_selected?.Source == PlaceSource.OpenStreetMap)
+            {
+                var latest = _feed.Places().FirstOrDefault(p => p.Id == _selected.Id && p.Source == _selected.Source);
+                // Failed map requests keep their last good answer. A service that has actually
+                // left the loaded map must not survive as a tappable pin or an active route.
+                if (_selected.AmenityLabel != null && latest?.Amenity != _selected.Amenity)
+                {
+                    ResetDestination();
+                    serviceLost = !_search.EditingOrBrowsing;
+                    if (serviceLost) _search.ForgetResults();
+                }
+                else if (latest != null && latest != _selected)
+                {
+                    _selected = latest;
+                    _arrow.Point(latest);
+                    _search?.RefreshSelection(latest);
+                }
+            }
             LayOutLabels();
+            if (serviceLost && (_mode == Mode.Search || _mode == Mode.Home))
+            {
+                _message = "The selected service is no longer on this map.";
+                ShowHome();
+            }
             if (_mode == Mode.PickPlace) ShowPickPlace();
             if (_mode == Mode.Search) _search?.RefreshLocalResults();
         }
@@ -614,13 +638,7 @@ namespace Companion.Apps.Compass
                 keep.Add(l.Place.Id);
                 if (_labels.TryGetValue(l.Place.Id, out PlaceLabel existing))
                 {
-                    if (existing.Place.LatitudeDeg == l.Place.LatitudeDeg &&
-                        existing.Place.LongitudeDeg == l.Place.LongitudeDeg && existing.Place.Name == l.Place.Name &&
-                        existing.Place.Category == l.Place.Category && existing.Place.Description == l.Place.Description)
-                    {
-                        existing.SetStack(l.Stack);
-                        continue;
-                    }
+                    if (existing.TryRefresh(l.Place, l.Stack)) continue;
                     RemoveLabel(l.Place.Id);
                 }
                 PlaceLabel label = PlaceLabel.Create(_session, l.Place, l.Stack, _theme, _rig.Camera, RenderDistance, GroundY, _depth);
@@ -691,11 +709,17 @@ namespace Companion.Apps.Compass
             _ui.Chip.Guiding = _isHeadset;
         }
 
-        private void ClearSelection()
+        private void ResetDestination()
         {
             _selected = null;
             _arrow.Clear();
+            Walks?.Cancel();
             _ui.Chip.Guiding = false;
+        }
+
+        private void ClearSelection()
+        {
+            ResetDestination();
             _feed.Put(SelectedFeedSource, new List<Place>());
             HighlightSelected();
         }

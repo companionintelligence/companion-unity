@@ -81,6 +81,10 @@ namespace Companion.Apps.Compass
         private readonly Action<Place> _aim;
 
         private string _query;
+        private uint? _resultsVersion;
+        private string _service, _draftBeforeService;
+        private int _selectionVersion = -1;
+        private Action<Place> _refreshSelection;
         private readonly List<Result> _results = new List<Result>();
         private bool _memoryLoading;
         private int _request;
@@ -111,6 +115,9 @@ namespace Companion.Apps.Compass
             _aim = aim;
         }
 
+        internal bool EditingOrBrowsing => _typingVersion == _ui.ScreenVersion || _keyboard.Field == "search" ||
+            (_onResults && _shownVersion == _ui.ScreenVersion);
+
         public string Query => _query;
         public IReadOnlyList<Result> Results => _results;
 
@@ -123,7 +130,9 @@ namespace Companion.Apps.Compass
         {
             EndTyping();
             _request++;
-            _query = null;
+            _query = _service = _draftBeforeService = null;
+            _resultsVersion = null;
+            _refreshSelection = null;
             _results.Clear();
             _memoryNote = null;
             _memoryLoading = false;
@@ -173,7 +182,7 @@ namespace Companion.Apps.Compass
                 return;
             }
             GeoPoint? here = _session.DevicePosition;
-            if (here.HasValue) _results.AddRange(LocalResults(here.Value));
+            if (here.HasValue) UpdateMatches(here.Value);
             if (_memory.IsConfigured && here.HasValue)
             {
                 _memoryLoading = true;
@@ -198,19 +207,23 @@ namespace Companion.Apps.Compass
         internal void RefreshLocalResults()
         {
             if (_typingVersion == _ui.ScreenVersion) { _redraw?.Invoke(); return; }
-            if (_keyboard.Field == "search" || !_onResults || _ui.ScreenVersion != _shownVersion || string.IsNullOrEmpty(_query)) return;
-            GeoPoint? here = _session.DevicePosition;
-            if (!here.HasValue) return;
-            var local = LocalResults(here.Value).ToList();
+            if (_keyboard.Field == "search" || !_onResults || _ui.ScreenVersion != _shownVersion) return;
+            if (!string.IsNullOrEmpty(_query)) ShowResults();
+        }
+
+        private void UpdateMatches(GeoPoint here)
+        {
+            _resultsVersion = _feed.ResultsVersion;
+            var local = LocalResults(here).ToList();
             var ids = new HashSet<string>(local.Select(r => r.Place.Id), StringComparer.Ordinal);
             local.AddRange(_results.Where(r => r.FromMemory && ids.Add(r.Place.Id)));
             _results.Clear();
             _results.AddRange(local);
-            ShowResults();
         }
 
         public void ShowResults()
         {
+            if (_service != null) { ShowServices(); return; }
             _onResults = true;
             var screen = new CompassUi.Screen { Title = string.IsNullOrEmpty(_query) ? "Search" : "Search: " + Short(_query, 28) };
             var lines = new List<string>();
@@ -226,6 +239,9 @@ namespace Companion.Apps.Compass
             }
             else
             {
+                // A card or a keyboard can hide the list across a source refresh. Recheck the
+                // public map before Back or Cancel can expose a withdrawn service again.
+                if (_resultsVersion != _feed.ResultsVersion) UpdateMatches(here.Value);
                 lines.Add(_results.Count == 0
                     ? (_memoryLoading ? "Searching…" : "Nothing called that within " + CompassFilters.RadiusName(_filters.RadiusKm) + ".")
                     : Count(_results.Count) + (_memoryLoading ? " so far" : string.Empty) + (_ui.Headset ? " nearby" : ", nearest and best matches first. Pick one to see it."));
@@ -238,7 +254,7 @@ namespace Companion.Apps.Compass
             {
                 Result result = r;
                 if (_ui.Headset && screen.ListColumns == 1)
-                    screen.ListCategories[screen.List.Count] = result.Place.Category;
+                    screen.ListCategories[screen.List.Count] = PlaceStyle.Marker(result.Place);
                 screen.List.Add((Short(result.Place.Name, 16) + " · " + Where(result), () =>
                 {
                     _select(result.Place);
@@ -269,13 +285,87 @@ namespace Companion.Apps.Compass
             _shownVersion = _ui.ScreenVersion;
         }
 
+        // A shortcut uses only mapped services already in the local feed. It never submits a name
+        // or draft to Memory. A business with "water" in its name is not a drinking-water point.
+        private void AddServices(CompassUi.Screen screen, Func<string> draft)
+        {
+            void Add(string label, string amenity) => screen.Actions.Add((label, () =>
+            {
+                string saved = draft();
+                ForgetResults();
+                _draftBeforeService = saved;
+                _service = amenity;
+                _query = label;
+                ShowServices();
+            }));
+            Add("Water", "drinking_water");
+            Add("Restroom", "toilets");
+            Add("Pharmacy", "pharmacy");
+        }
+
+        private void ShowServices()
+        {
+            _onResults = true;
+            var here = _session.DevicePosition;
+            double limit = Math.Min(Overpass.AmenityRadiusM, _filters.RadiusM);
+            bool enabled = _filters.Has(CompassFilters.Source.OsmBuildings);
+            _results.Clear();
+            if (enabled && here.HasValue)
+            {
+                _results.AddRange(_feed.Places()
+                    .Where(p => p.Source == PlaceSource.OpenStreetMap && p.Amenity == _service)
+                    .Select(p => Located(p, here.Value, 1))
+                    .Where(r => r.DistanceM <= limit)
+                    .OrderBy(r => r.DistanceM).ThenBy(r => r.Place.Id, StringComparer.Ordinal));
+            }
+            const int pageSize = 4;
+            int pages = Math.Max(1, (_results.Count + pageSize - 1) / pageSize);
+            _page = Math.Min(_page, pages - 1);
+            string range = Geodesy.FormatDistance(limit);
+            var screen = new CompassUi.Screen
+            {
+                Title = _service == "drinking_water" ? "Drinking water" : _service == "toilets" ? "Restrooms" : "Pharmacies",
+                TitleIcon = PlaceStyle.Icon(_service), TitleIconColour = PlaceStyle.Colour(_service), ListColumns = 1, Primary = _query,
+                Body = !here.HasValue ? "Set your position on Home to find nearby places."
+                    : !enabled ? "Turn on OSM buildings in Filters › Sources."
+                    : _results.Count > 0 ? $"{Count(_results.Count)} within {range} · nearest first"
+                    : _feed.IsRefreshing ? "Looking for nearby places on OpenStreetMap…"
+                    : $"No matches in the loaded map within {range}."
+            };
+            if (pages > 1) screen.Body += $" · {_page + 1}/{pages}";
+            foreach (var item in _results.Skip(_page * pageSize).Take(pageSize))
+            {
+                Place place = item.Place;
+                string name = place.Name == place.AmenityLabel && !string.IsNullOrWhiteSpace(place.Address) ? place.Address : place.Name;
+                string fee = EntryFee(place, compact: true);
+                screen.ListCategories[screen.List.Count] = PlaceStyle.Marker(place);
+                screen.List.Add((Short(name, fee.Length > 10 ? 17 : 21) + " · " + Where(item) + fee, () =>
+                {
+                    _select(place);
+                    ShowCard(place, ShowServices);
+                }));
+            }
+            AddServices(screen, () => _draftBeforeService);
+            if (_page > 0) screen.Actions.Add(("Previous", () => { _page--; ShowServices(); }));
+            if (_page + 1 < pages) screen.Actions.Add(("Next", () => { _page++; ShowServices(); }));
+            screen.Actions.Add(("Back", () =>
+            {
+                string draft = _draftBeforeService;
+                ForgetResults();
+                ShowLetters(draft);
+            }));
+            if (screen.Actions.Count > 4) screen.ActionColumns = 3;
+            _ui.Show(screen);
+            _shownVersion = _ui.ScreenVersion;
+        }
+
         // A headset can advertise a keyboard but never display its overlay. Keep a ray-operated
         // alternative available even when the platform reported success. Nothing is sent until Find.
         // Preview only already-loaded places. Memory receives a query only on explicit submission.
         private void Preview(string draft)
         {
             var here = _session.DevicePosition;
-            string line = "Type a name or place · Find to search";
+            string line = _ui.Headset ? "Pick a service below or type a name and choose Find." : "Type a name or place · Find to search";
             if (here.HasValue && !string.IsNullOrWhiteSpace(draft))
             {
                 var matches = LocalResults(here.Value, draft).Take(2).ToList();
@@ -318,6 +408,12 @@ namespace Companion.Apps.Compass
             }
             foreach (char key in "1234567890QWERTYUIOPASDFGHJKL'ZXCVBNM-.,")
                 screen.List.Add((key.ToString(), () => Add(char.ToLowerInvariant(key).ToString())));
+            if (_ui.Headset)
+            {
+                AddServices(screen, () => draft);
+                // Keep four key rows and two action rows even with a system keyboard.
+                screen.ActionColumns = SystemKeyboard.IsSupported ? 5 : 4;
+            }
             screen.Actions.Add(("Space", () => Add(" ")));
             screen.Actions.Add(("Delete", Delete));
             screen.Actions.Add(("Clear", () => { draft = string.Empty; Draw(); }));
@@ -387,17 +483,19 @@ namespace Companion.Apps.Compass
             {
                 if (!seen.Add(p.Id)) continue;
                 int match = Match(p.Name, words);
-                if (match == 0) continue;
-                results.Add(new Result
-                {
-                    Place = p,
-                    Match = match,
-                    DistanceM = Geodesy.HaversineDistanceM(here.LatitudeDeg, here.LongitudeDeg, p.LatitudeDeg, p.LongitudeDeg),
-                    BearingDeg = Geodesy.BearingDeg(here.LatitudeDeg, here.LongitudeDeg, p.LatitudeDeg, p.LongitudeDeg),
-                });
+                if (match == 0 && p.AmenitySearchTerms != null)
+                    match = Match(p.Name + " " + p.AmenitySearchTerms + " " + p.Address, words) > 0 ? 1 : 0;
+                if (match != 0) results.Add(Located(p, here, match));
             }
             return results.OrderByDescending(r => r.Match).ThenBy(r => r.DistanceM).ToList();
         }
+
+        private static Result Located(Place p, GeoPoint here, int match) => new Result
+        {
+            Place = p, Match = match,
+            DistanceM = Geodesy.HaversineDistanceM(here.LatitudeDeg, here.LongitudeDeg, p.LatitudeDeg, p.LongitudeDeg),
+            BearingDeg = Geodesy.BearingDeg(here.LatitudeDeg, here.LongitudeDeg, p.LatitudeDeg, p.LongitudeDeg),
+        };
 
         private static int Match(string name, string[] words)
         {
@@ -434,6 +532,7 @@ namespace Companion.Apps.Compass
         public void ShowCard(Place place, Action back)
         {
             _onResults = false;
+            place = Latest(place);
             GeoPoint? here = _session.DevicePosition;
             var lines = new List<string> { SourceName(place) };
             if (here.HasValue)
@@ -442,16 +541,30 @@ namespace Companion.Apps.Compass
                 double b = Geodesy.BearingDeg(here.Value.LatitudeDeg, here.Value.LongitudeDeg, place.LatitudeDeg, place.LongitudeDeg);
                 lines.Add(string.Format(CultureInfo.InvariantCulture, "{0} to the {1} ({2:0}°)", Geodesy.FormatDistance(d), CompassPoint(b), b));
             }
-            if (!string.IsNullOrEmpty(place.Description) && place.Description != SourceName(place)) lines.Add(place.Description);
-            if (_ui.Headset && place.AltitudeM.HasValue)
+            if (place.AmenityLabel != null)
+            {
+                if (!string.IsNullOrWhiteSpace(place.Address)) lines.Add(Short(place.Address, 38));
+                if (!string.IsNullOrWhiteSpace(place.FacilityLocation)) lines.Add(Short(place.FacilityLocation, 36));
+                string access = place.Access switch
+                {
+                    "public" or "yes" => "Public access",
+                    "permissive" => "Permissive access",
+                    _ => "Access unlisted"
+                };
+                lines.Add(access + EntryFee(place, compact: false));
+                lines.Add(string.IsNullOrWhiteSpace(place.OpeningHours) ? "Hours unlisted" : "Hours  " + Short(place.OpeningHours, 32));
+                if (!string.IsNullOrWhiteSpace(place.Wheelchair)) lines.Add("Wheelchair access  " + Short(place.Wheelchair, 18));
+            }
+            else if (!string.IsNullOrEmpty(place.Description) && place.Description != SourceName(place)) lines.Add(place.Description);
+            if (_ui.Headset && place.AltitudeM.HasValue && place.AmenityLabel == null)
                 lines.Add($"Elevation {place.AltitudeM.Value:0} m");
             _cardDetails = string.Join("\n", lines);
             _cardPlaced = _session.Estimate.IsPlaced;
             // The category's icon in its colour before the name, as on the place's card in the world.
             var screen = new CompassUi.Screen
             {
-                Title = Short(place.Name, 40), Body = CardBody(), TitleIcon = PlaceStyle.Icon(place.Category),
-                TitleIconColour = PlaceStyle.Colour(place.Category),
+                Title = Short(place.Name, 40), Body = CardBody(), TitleIcon = PlaceStyle.Icon(PlaceStyle.Marker(place)),
+                TitleIconColour = PlaceStyle.Colour(PlaceStyle.Marker(place)),
             };
             bool picture = place.Source == PlaceSource.Wikipedia || (place.Source == PlaceSource.Memory && CompassFilters.IsEvent(place) && _memory.IsConfigured);
             if (picture) screen.PictureExpected = true;
@@ -480,22 +593,45 @@ namespace Companion.Apps.Compass
             }));
             screen.Actions.Add(("Back", back));
             _ui.Show(screen);
-            _cardVersion = _ui.ScreenVersion;
+            _cardVersion = _selectionVersion = _ui.ScreenVersion;
+            _refreshSelection = latest => ShowCard(latest, back);
             if (picture) LoadCardPictureAsync(place, _ui.ScreenVersion).Forget();
+        }
+
+        // Keep currency and amount together. Show the complete mapped charge in Details if the row is narrow.
+        private static string EntryFee(Place place, bool compact)
+        {
+            if (place.Fee == "no") return compact ? " · No fee" : " · No entry fee";
+            if (place.Fee != "yes") return string.Empty;
+            if (!string.IsNullOrWhiteSpace(place.Charge) && place.Charge.Length <= (compact ? 10 : 17))
+                return (compact ? " · " : " · Entry ") + place.Charge;
+            return compact ? " · Fee" : " · Entry fee applies";
+        }
+
+        // Back from walking consent or Nearby can hold a reference from before a map update.
+        private Place Latest(Place place) => place.Source == PlaceSource.OpenStreetMap
+            ? _feed.Places().FirstOrDefault(p => p.Source == place.Source && p.Id == place.Id) ?? place : place;
+
+        internal void RefreshSelection(Place latest)
+        {
+            if (_selectionVersion == _ui.ScreenVersion) _refreshSelection?.Invoke(latest);
         }
 
         private void ShowDetails(Place place, Action back, int offset = 0)
         {
+            place = Latest(place);
             var details = new List<string> { SourceName(place) };
-            if (!string.IsNullOrWhiteSpace(place.Description)) details.Add(Short(place.Description, 54));
+            if (!string.IsNullOrWhiteSpace(place.Description) && place.Description != place.AmenityLabel) details.Add(Short(place.Description, 54));
             void Detail(string key, string value)
             {
                 if (!string.IsNullOrWhiteSpace(value)) details.Add(key + "  " + Short(value.Replace('<', '‹').Replace('>', '›'), 44));
             }
             Detail("Address", place.Address);
+            Detail("Location", place.FacilityLocation);
             Detail("Hours", place.OpeningHours);
+            Detail("Access", place.Access);
             Detail("Wheelchair", place.Wheelchair);
-            Detail("Entry fee", place.Fee);
+            Detail("Entry fee", place.Fee == "yes" && !string.IsNullOrWhiteSpace(place.Charge) ? place.Charge : place.Fee);
             Detail("Operator", place.Operator);
             var here = _session.DevicePosition;
             if (here.HasValue)
@@ -513,6 +649,7 @@ namespace Companion.Apps.Compass
             if (place.LowConfidence) details.Add("Original date unknown");
             else if (place.WhenUtc.HasValue) details.Add(place.WhenUtc.Value.ToLocalTime().ToString("d MMM yyyy HH:mm"));
             details.Add(string.Format(CultureInfo.InvariantCulture, "{0:F5}°,  {1:F5}°", place.LatitudeDeg, place.LongitudeDeg));
+            offset = Math.Min(offset, (details.Count - 1) / 6 * 6);
             var screen = new CompassUi.Screen { Title = Short(place.Name, 34), Body = string.Join("\n", details.Skip(offset).Take(6)) };
             if (offset > 0) screen.Actions.Add(("Previous", () => ShowDetails(place, back, offset - 6)));
             if (details.Count > offset + 6) screen.Actions.Add(("More", () => ShowDetails(place, back, offset + 6)));
@@ -520,6 +657,8 @@ namespace Companion.Apps.Compass
                 screen.Actions.Add(("Walk", () => Walks.Open(place, () => ShowDetails(place, back, offset))));
             screen.Actions.Add(("Back", () => ShowCard(place, back)));
             _ui.Show(screen);
+            _selectionVersion = _ui.ScreenVersion;
+            _refreshSelection = latest => ShowDetails(latest, back, offset);
         }
 
         // Compare locally visible places from the card, without disclosing a private pin to a routing service.
@@ -534,7 +673,7 @@ namespace Companion.Apps.Compass
             foreach (var other in close)
             {
                 var target = other.Place;
-                screen.ListCategories[screen.List.Count] = target.Category;
+                screen.ListCategories[screen.List.Count] = PlaceStyle.Marker(target);
                 screen.List.Add((Short(target.Name, 23) + " · " + Geodesy.FormatDistance(other.Metres), () =>
                 {
                     _select(target);
@@ -551,7 +690,7 @@ namespace Companion.Apps.Compass
 
         private string CardBody() => _ui.Headset && _cardPlaced ? _cardDetails : _cardDetails + (_cardPlaced
             ? "\nThe arrow below your view points to it."
-            : "\nSet your position and find north on Home to see the guide arrow.");
+            : "\nSet position and north on Home for guidance.");
 
         // A recenter or a new fix can change placement while the card stays open. Keep the photo and actions intact.
         internal void UpdateGuideHint()
@@ -632,7 +771,7 @@ namespace Companion.Apps.Compass
             {
                 case PlaceSource.Memory: return CompassFilters.IsEvent(place) ? "A memory" : "A place you know";
                 case PlaceSource.Wikipedia: return "Wikipedia";
-                case PlaceSource.OpenStreetMap: return "OpenStreetMap · " + CompassFilters.CategoryName(place.Category);
+                case PlaceSource.OpenStreetMap: return "OpenStreetMap · " + (place.AmenityLabel ?? CompassFilters.CategoryName(place.Category));
                 default: return "Your list";
             }
         }

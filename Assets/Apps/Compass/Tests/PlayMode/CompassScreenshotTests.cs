@@ -92,6 +92,98 @@ namespace Companion.Apps.Compass.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator NearbyServices_Quest() => NearbyServices(CompanionDevice.Quest3, "quest");
+
+        [UnityTest]
+        public IEnumerator NearbyServices_Aura() => NearbyServices(CompanionDevice.XrealAura, "aura");
+
+        [UnityTest]
+        public IEnumerator NearbyServices_Pico() => NearbyServices(CompanionDevice.Pico4Pro, "pico");
+
+        [UnityTest]
+        public IEnumerator NearbyServices_Frame() => NearbyServices(CompanionDevice.SteamFrame, "steamframe");
+
+        // Synthetic OpenXR controller input and mapped fixtures only. Never request a route or a real location.
+        private IEnumerator NearbyServices(CompanionDevice device, string folder)
+        {
+            var driver = new QuestInputDriver(this);
+            driver.RegisterOpenXrLayouts();
+            yield return StartCompass(device, memoryAddress: false);
+            var controller = driver.AddTouchPlusController(right: true);
+            IEnumerator Trigger(Button button)
+            {
+                Assert.IsNotNull(button, Title());
+                yield return driver.AimAt(controller, button.transform.position);
+                yield return driver.Click(controller);
+                yield return null;
+                yield return null;
+            }
+            IEnumerator Panel(string name)
+            {
+                Canvas.ForceUpdateCanvases();
+                if (device == CompanionDevice.XrealAura)
+                {
+                    var corners = new Vector3[4];
+                    _app.Ui.Panel.Card.GetWorldCorners(corners);
+                    foreach (var corner in corners)
+                    {
+                        Vector3 point = _app.Session.viewer.InverseTransformPoint(corner);
+                        float half = point.z * Mathf.Tan(15f * Mathf.Deg2Rad);
+                        Assert.Less(Mathf.Abs(point.y), half, name + " vertical fit in a level optical display");
+                        Assert.Less(Mathf.Abs(point.x), half * 1.6f, name + " horizontal fit");
+                    }
+                }
+                if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable(DirectoryVariable)))
+                    yield return CaptureQuest(folder, name);
+            }
+
+            var frame = new EnuFrame(Palace.LatitudeDeg, Palace.LongitudeDeg);
+            Place Tap(int id, string name, int east, int north)
+            {
+                GeoPoint point = frame.ToGeodetic(east, north, 0);
+                return new Place("osm_node_" + id, name, PlaceSource.OpenStreetMap, PlaceCategories.Buildings,
+                    point.LatitudeDeg, point.LongitudeDeg) { Amenity = "drinking_water", Access = "yes", Fee = "no" };
+            }
+            var fountain = Tap(1, "Lagoon refill station", 130, 85);
+            fountain.Address = "Marina Green path";
+            fountain.OpeningHours = "Mo-Su 07:00-20:00";
+            fountain.Wheelchair = "yes";
+            var facility = Tap(6, "Ferry terminal", 220, 320);
+            facility.Amenity = "toilets";
+            facility.Address = "West promenade";
+            facility.FacilityLocation = "Indoors · Level 1";
+            facility.Wheelchair = "yes";
+            facility.Fee = "yes";
+            facility.Charge = "0.50 USD";
+            facility.OpeningHours = "Mo-Su 07:00-20:00";
+            _app.Feed.Put("fixtures", new[] { fountain, facility, Tap(2, "Garden gate", -320, 40), Tap(3, "East pavilion", 380, 190),
+                Tap(4, "Marina steps", -25, -695), Tap(5, "Picnic lawn", 970, -140) });
+            yield return Trigger(Find("I face north"));
+            yield return Trigger(Find("Search"));
+            yield return Panel("services-search");
+            yield return Trigger(Find("Restroom"));
+            StringAssert.Contains(facility.Charge, ListButtons().Single().name);
+            yield return Trigger(ListButtons().Single());
+            StringAssert.Contains(facility.FacilityLocation, Body());
+            StringAssert.Contains(facility.Charge, Body());
+            yield return Panel("services-restroom");
+            yield return Trigger(Find("Back"));
+            yield return Trigger(Find("Water"));
+            Assert.AreEqual(4, ListButtons().Count);
+            yield return Panel("services-water");
+            yield return Trigger(Find("Next"));
+            Assert.AreEqual(1, ListButtons().Count);
+            yield return Trigger(Find("Previous"));
+            yield return Trigger(ListButtons().First());
+            Assert.AreSame(fountain, _app.Selected);
+            StringAssert.Contains(fountain.Address, Body());
+            yield return Panel("services-place");
+            yield return Trigger(Find("Follow guide"));
+            Assert.IsTrue(_app.Ui.Minimised);
+            Assert.AreSame(fountain, _app.Arrow.Target);
+        }
+
+        [UnityTest]
         public IEnumerator SkyAndTransport_OnAQuest()
         {
             yield return StartCompass(CompanionDevice.Quest3);

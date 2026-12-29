@@ -47,8 +47,9 @@ namespace Companion.Avatar
     {
         [Serializable] public class Topic { public string id, line; }
         [Serializable] public class Guide { public string hello; public Topic[] topics; }
-        [Serializable] public class Switch { public string on, off, line; }
-        [Serializable] public class Exhibit { public string id, name, label, line; public float[] at; public Switch use; }
+        [Serializable] public class Switch { public string on, off, line; public float[] hand; }
+        [Serializable] public class Stand { public float x, z; }
+        [Serializable] public class Exhibit { public string id, name, label, line; public float[] at; public Stand stand; public Switch use; }
         [Serializable] public class Room
         {
             public string id, title, label, about;
@@ -68,7 +69,7 @@ namespace Companion.Avatar
         public Room[] rooms;
     }
 
-    public sealed class MuseumGuide : MonoBehaviour
+    public sealed partial class MuseumGuide : MonoBehaviour
     {
         public TextAsset catalogue;
         public GameObject[] rooms;
@@ -160,6 +161,7 @@ namespace Companion.Avatar
             body.enabled = false; // Drive the same mixer from the museum's voice rather than the normal chat runner.
             foreach (var room in rooms) PrepareRoom(room);
             controls = gameObject.AddComponent<MuseumControls>();
+            SetupVisitors();
             OpenRoom(0);
             if (!InHeadset) PlaceCamera(1f);
             controls.Build(this);
@@ -210,6 +212,7 @@ namespace Companion.Avatar
             ApplyMotion(0);
             LastLive = LastSafety = false;
             LastQuestion = "";
+            ResetVisit();
             Caption = Current.about;
             View(-1);
         }
@@ -217,9 +220,18 @@ namespace Companion.Avatar
         public void View(int index)
         {
             if (index < -1 || index >= Current.things.Length) return;
+            CancelWalk();
             Selected = index;
             if (InHeadset) return; // A headset always owns its pose.
             foreach (var mesh in june.GetComponentsInChildren<SkinnedMeshRenderer>()) mesh.enabled = index < 0;
+            if (partner) partner.SetActive(Invited && index < 0);
+            if (index < 0 && Invited)
+            {
+                // Frame both people. The iMac sits in the right-hand bay, the others in the back row.
+                aim = Era == 3 ? new Vector3(1.5f, 1, -.35f) : new Vector3(-1.05f, 1, -1.5f);
+                eye = aim + new Vector3(0, .52f, Mathf.Clamp(3.9f / Viewer.aspect, 4.6f, 8.2f));
+                return;
+            }
             if (index < 0)
             {
                 eye = new Vector3(0, 1.45f, 3.45f);
@@ -244,6 +256,7 @@ namespace Companion.Avatar
         public void Play(int part)
         {
             Stop();
+            GuestAnswer = false;
             LastLive = LastSafety = false;
             LastQuestion = "";
             Caption = Current.Line(part);
@@ -253,6 +266,8 @@ namespace Companion.Avatar
 
         public void Demonstrate()
         {
+            if (Invited && !Running) { ShowGuest(); return; }
+            visit.MachineChanged();
             View(Current.Demo);
             Running = !Running;
             ApplyMotion(0);
@@ -264,6 +279,7 @@ namespace Companion.Avatar
         {
             foreach (var drive in drives)
             {
+                if (!drive) continue;
                 string key = drive.name;
                 if (key.Contains("_spin_"))
                 {
@@ -287,12 +303,16 @@ namespace Companion.Avatar
             ApplyMotion(Time.deltaTime);
             body.Tick(Time.deltaTime, Waiting ? AvatarMotionState.Thinking :
                 speech.isPlaying ? AvatarMotionState.Speaking : AvatarMotionState.Idle);
+            TickVisit(Time.deltaTime);
         }
 
         public void Ask(string question)
         {
-            if (!CanAsk || string.IsNullOrWhiteSpace(question) || question.Length > 500) return;
+            if (string.IsNullOrWhiteSpace(question) || question.Length > 500) return;
+            if (visit != null && LocalCommand(question)) return;
+            if (!CanAsk) return;
             Stop();
+            GuestAnswer = false;
             LastLive = LastSafety = false;
             LastQuestion = question.Trim();
             Waiting = true;
@@ -360,6 +380,7 @@ namespace Companion.Avatar
 
         public void Stop()
         {
+            CancelWalk();
             if (request != null) StopCoroutine(request);
             request = null;
             cancellation?.Cancel();
@@ -372,9 +393,12 @@ namespace Companion.Avatar
             generated = null;
         }
 
+        void OnDisable() => Stop();
+
         void OnDestroy()
         {
             Stop();
+            if (partner) Destroy(partner);
             foreach (var material in paints) Destroy(material);
         }
     }

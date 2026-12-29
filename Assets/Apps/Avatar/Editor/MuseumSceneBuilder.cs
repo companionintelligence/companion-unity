@@ -32,10 +32,13 @@ namespace Companion.Avatar.EditorTools
             var data = JsonUtility.FromJson<MuseumCatalogue>(guide.catalogue.text);
             if (data.rooms.Length != 4) throw new System.InvalidOperationException("Four galleries required.");
             guide.rooms = new GameObject[4];
+            guide.walkCycle = Load<TextAsset>(Gallery + "Guests/Stride.json");
+            guide.guests = new GameObject[4];
             guide.tour = new AudioClip[4 * MuseumGuide.ClipsPerRoom];
             for (int i=0; i<4; i++)
             {
                 var info = data.rooms[i];
+                guide.guests[i] = Load<GameObject>(Gallery + "Guests/" + MuseumGuide.GuestNames[i] + ".glb");
                 var display = (GameObject)PrefabUtility.InstantiatePrefab(Load<GameObject>(Gallery + info.id + ".glb"));
                 guide.rooms[i] = display;
                 var nodes = display.GetComponentsInChildren<Transform>(true);

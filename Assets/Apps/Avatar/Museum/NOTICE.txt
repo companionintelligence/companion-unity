@@ -9,3 +9,9 @@ The web project's content and bundled speech are distributed under PolyForm Nonc
 https://polyformproject.org/licenses/noncommercial/1.0.0/
 
 The June character is reused from Night Shift. See ../Bay07/NOTICE.txt for Microsoft's Rocketbox attribution and license.
+
+Museum guests and motion
+
+The four guest meshes and walk are from Microsoft Rocketbox, copyright (c) 2020 Microsoft. The MIT license and full copyright notice are in ../Bay07/NOTICE.txt. Source https://github.com/microsoft/Microsoft-Rocketbox and glTF conversion https://github.com/ch-bas/rocketbox-threejs
+
+Companion Avatar supplies the converted characters and animation sets in assets/avatars/rocketbox and assets/animations/rocketbox. Alma uses Business_Female_01, Vern uses Business_Male_07, Des uses Male_Adult_12 and Pia uses Construction_Female_01. We expanded the low resolution glTF files, converted the textures to PNG, separated skinned primitives, renamed joints and used the corresponding idle_breathe arm pose. Stride.json contains the 37 samples of the female walk cycle for June's legs, torso and arms. The joint rotations reflect the Unity X axis and forward travel is controlled by the guide.

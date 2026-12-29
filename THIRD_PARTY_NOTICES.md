@@ -46,3 +46,7 @@ subject to the following conditions:
   out of or in connection with the Software or the use or other dealings in the
   Software.
 ```
+
+## Computer Museum
+
+The Unity museum includes Microsoft Rocketbox guests and a walk cycle. See [source and modifications](Assets/Apps/Avatar/Museum/NOTICE.txt) and the [MIT license](Assets/Apps/Avatar/Bay07/NOTICE.txt).

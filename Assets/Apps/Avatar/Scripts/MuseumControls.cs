@@ -12,7 +12,7 @@ namespace Companion.Avatar
         static readonly Color Mint = new Color32(152, 235, 218, 255);
         readonly Button[] years = new Button[4];
         MuseumGuide app;
-        Button show, quiz, next, prev, ask;
+        Button show, quiz, next, prev, ask, invite, demonstrate, recall;
         Text title, status, caption;
         InputField input;
         bool reveal;
@@ -55,7 +55,7 @@ namespace Companion.Avatar
             app = guide;
             if (app.InHeadset)
             {
-                Display = WorldUi.CreateCanvas("Museum controls", new Vector2(448, 395), app.Viewer);
+                Display = WorldUi.CreateCanvas("Museum controls", new Vector2(448, 440), app.Viewer);
                 var head = app.Viewer.transform;
                 Display.transform.position = head.TransformPoint(new Vector3(-.39f,-.25f,.87f));
                 Display.transform.rotation = Quaternion.LookRotation(Display.transform.position - head.position);
@@ -75,7 +75,7 @@ namespace Companion.Avatar
             header = WorldUi.AddImage(Display.transform,"Selection",Base).rectTransform;
             WorldUi.MakeRounded(header.GetComponent<Image>(), 10);
             float inset = app.InHeadset ? 0 : 16;
-            Box(header,inset,inset,448,192);
+            Box(header,inset,inset,448,238);
             for (int i = 0; i < years.Length; i++)
             {
                 int j = i;
@@ -104,6 +104,10 @@ namespace Companion.Avatar
             quiz = ActionAt(header,"Quiz",176,139,88,()=>{app.Play(reveal?7:6);reveal=!reveal;});
             ActionAt(header,"Explain",268,139,95,()=>app.Play(app.Selected + 1));
             ActionAt(header,"Stop",367,139,69,()=>app.Stop());
+
+            invite = ActionAt(header,"Invite guest",12,185,154,app.ToggleGuest);
+            demonstrate = ActionAt(header,"Show guest",170,185,145,app.ShowGuest);
+            recall = ActionAt(header,"Ask guest",319,185,117,app.AskGuest);
 
             footer = WorldUi.AddImage(Display.transform,"Guide",Base).rectTransform;
             WorldUi.MakeRounded(footer.GetComponent<Image>(), 10);
@@ -175,8 +179,15 @@ namespace Companion.Avatar
                 var demo = app.Current.things[app.Current.Demo].use;
                 show.GetComponentInChildren<Text>().text = active ? demo.off : demo.on;
             }
+            invite.GetComponentInChildren<Text>().text = (app.Invited ? "Dismiss " : "Invite ") + app.GuestName;
+            demonstrate.GetComponentInChildren<Text>().text = app.Walking ? "Walking…" : "Show " + app.GuestName;
+            recall.GetComponentInChildren<Text>().text = "Ask " + app.GuestName;
+            demonstrate.interactable = app.Invited && !app.Walking && !app.Running;
+            recall.interactable = app.Invited && !app.Walking;
+            show.interactable = !app.Walking;
             quiz.GetComponentInChildren<Text>().text = reveal ? "Answer" : "Quiz";
-            status.text = app.LastSafety ? "LOCAL SAFETY MESSAGE" :
+            status.text = app.GuestAnswer ? app.GuestName.ToUpperInvariant() + "    /    GUEST RECALL" :
+                app.LastSafety ? "LOCAL SAFETY MESSAGE" :
                 app.LastLive ? "JUNE   /   QWEN4   ·   BETA-MAX" +
                 (app.LastQuestion.Length <= 68 && !app.InHeadset ? "      " + app.LastQuestion : "") :
                 app.Waiting ? "JUNE    /    CONNECTING TO BETA-MAX" : "JUNE    /    GUIDED TOUR";

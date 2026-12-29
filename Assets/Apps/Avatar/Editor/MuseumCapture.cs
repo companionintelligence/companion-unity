@@ -14,6 +14,7 @@ namespace Companion.Avatar.EditorTools
     public static class MuseumCapture
     {
         static string Folder => Environment.GetEnvironmentVariable("COMPANION_MUSEUM_CAPTURE");
+        static bool GuestTour => Environment.GetEnvironmentVariable("COMPANION_MUSEUM_GUESTS") == "1";
         static bool Live => Environment.GetEnvironmentVariable("COMPANION_MUSEUM_LIVE") == "1";
         static bool Stills => Environment.GetEnvironmentVariable("COMPANION_MUSEUM_STILLS") == "1";
         const int Rate = 20;
@@ -62,6 +63,8 @@ namespace Companion.Avatar.EditorTools
         {
             yield return null;
             yield return null;
+            if (GuestTour && Live)
+                throw new InvalidOperationException("The guest check is offline. Run the live bridge separately.");
             if (Live && !app.CanAsk)
             {
                 Debug.LogError("Qwen4 requested but no private bridge was configured.");
@@ -80,6 +83,11 @@ namespace Companion.Avatar.EditorTools
                 yield return null;
                 if (app.Era != n) throw new InvalidOperationException("Room selection failed.");
                 Debug.Log("Museum Play Mode " + app.Current.id + " / " + app.Current.parts.Length + " drives");
+                if (GuestTour)
+                {
+                    yield return VisitGuest();
+                    continue;
+                }
                 if (Stills)
                 {
                     yield return Shoot(1.4f);
@@ -121,6 +129,39 @@ namespace Companion.Avatar.EditorTools
             Time.captureFramerate=0;
             Debug.Log("Museum walkthrough complete. Frames " + frame + " at " + Rate + " fps.");
             EditorApplication.Exit(0);
+        }
+
+        static IEnumerator VisitGuest()
+        {
+            Click("Stop");
+            if (app.Invited || app.Running || app.Walking) throw new InvalidOperationException("Stale visit.");
+            Click("Invite guest");
+            yield return Shoot(.8f);
+            Click("Show guest");
+            yield return Shoot(.55f);
+            if (!app.Walking || app.Running) throw new InvalidOperationException("No cancellable approach.");
+            Click("Stop");
+            yield return null;
+            Click("Ask guest");
+            yield return Shoot(.8f);
+            if (!app.GuestAnswer || app.Running || app.Caption != "I didn’t see a demonstration here.")
+                throw new InvalidOperationException("Stopped action was remembered.");
+            Click("Show guest");
+            for (int step = 0; step < 18 && app.Walking; step++) yield return Shoot(.25f);
+            if (!app.Running || app.Walking || app.Caption != app.Current.Line(5) || !app.speech.clip)
+                throw new InvalidOperationException("The machine did not start and narrate.");
+            yield return Voice();
+            Click("Ask guest");
+            yield return Shoot(1.8f);
+            string expected = "I saw it. June started the " + app.MachineLabel + ".";
+            if (!app.GuestAnswer || app.Caption != expected || !app.Running)
+                throw new InvalidOperationException("Witness recall does not match the active machine.");
+            Debug.Log("Museum verified " + app.Current.id + " / " + app.GuestName + " / " + app.Caption);
+            Click("Invite guest");
+            Click("Invite guest");
+            yield return null;
+            Click("Ask guest");
+            if (app.Caption != expected) throw new InvalidOperationException("A rejoining guest forgot this visit.");
         }
 
         static void Click(string name)

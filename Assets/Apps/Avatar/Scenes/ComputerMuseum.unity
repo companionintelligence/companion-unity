@@ -439,6 +439,12 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 646a8874877d74933b9664477deb0157, type: 3}
   m_Name:
   m_EditorClassIdentifier: Companion.Avatar.App::Companion.Avatar.MuseumGuide
+  guests:
+  - {fileID: -2421897732936121439, guid: 693377f4e35d45c6b066efcaa8043116, type: 3}
+  - {fileID: -2421897732936121439, guid: 50d4621a8f844fa4927ab234949b1311, type: 3}
+  - {fileID: -2421897732936121439, guid: 4e3bb4f171da450eb4caa0ca317f63b2, type: 3}
+  - {fileID: -2421897732936121439, guid: 70eae7d6cbd94283a570a9d003440116, type: 3}
+  walkCycle: {fileID: 4900000, guid: d19d4ee5669cc477aa61402da5928038, type: 3}
   catalogue: {fileID: 4900000, guid: 54538663715ee4443960078f4348d9e1, type: 3}
   rooms:
   - {fileID: 1156034817}

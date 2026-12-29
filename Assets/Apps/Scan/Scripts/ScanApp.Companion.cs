@@ -10,7 +10,7 @@ namespace Companion.Apps.Scan
     {
         private ScanStepView _steps;
         private Button _modelNext, _modelApply, _modelBack, _questionNext, _askNow, _chooseModel, _askBack, _quickAsk;
-        private Button _typeQuestion, _quickModel, _askStop, _askConnect;
+        private Button _typeQuestion, _quickModel, _askStop;
         private readonly Button[] _modelRows = new Button[3];
         private Mode _askReturn = Mode.Settings;
         private bool _askOnTop;
@@ -96,8 +96,15 @@ namespace Companion.Apps.Scan
 
             _askBack = Key(Mode.Ask, "Back", "Back", UiIcon.Back, ButtonTone.Normal, 0, 0, () => Show(_askReturn));
             _chooseModel = Key(Mode.Ask, "Models", "AI model", UiIcon.Swap, ButtonTone.Normal, 0, 1, OpenModels);
-            _askConnect = Key(Mode.Ask, "AskConnect", "Sign in", UiIcon.Account, ButtonTone.Primary, 0, 2, OpenAccount);
-            _askNow = Key(Mode.Ask, "Ask", "Ask Hub", UiIcon.Tagging, ButtonTone.Primary, 0, 2, AskOrClear);
+            _askNow = Key(Mode.Ask, "Ask", "Ask Hub", UiIcon.Tagging, ButtonTone.Primary, 0, 2, () =>
+            {
+                if (_offeringLogin)
+                {
+                    if (CanOfferAskLogin) OpenAccount();
+                    return;
+                }
+                AskOrClear();
+            });
             _typeQuestion = Key(Mode.Ask, "TypeQuestion", "Type", UiIcon.Keyboard, ButtonTone.Normal, 1, 1, ComposeQuestion);
             _askStop = Add(Mode.Ask, "AskStop", "Stop & save", UiIcon.Stop, ButtonTone.Danger, theme, 1, 2, 3, () =>
             {
@@ -128,7 +135,7 @@ namespace Companion.Apps.Scan
             for (int i = 0; i < _modelRows.Length; i++)
             {
                 int row = i;
-                var option = Key(Mode.Models, "ModelOption" + i, "", UiIcon.Server, ButtonTone.Normal, 3 - i, 0, () =>
+                var option = Key(Mode.Models, "ModelOption" + i, "Model " + (i + 1), UiIcon.Server, ButtonTone.Normal, 3 - i, 0, () =>
                 {
                     int index = _modelOffset + row;
                     if (_loadingModels || index >= AskModels.Count) return;
@@ -297,6 +304,9 @@ namespace Companion.Apps.Scan
                 problem ?? "No models returned. Try again.";
         }
 
+        private bool _offeringLogin;
+        private bool CanOfferAskLogin => AskServer == null && !SignedInToPortal && !Recording && _account != null;
+
         private void RefreshCompanion()
         {
             if (_steps == null) return;
@@ -311,14 +321,13 @@ namespace Companion.Apps.Scan
             if (!typing) _typingQuestion = false;
             bool canType = available && !answer && !_asking;
             bool next = available && !_asking && (!answer || _response.Count > 1);
-            bool login = server == null && !SignedInToPortal && !Recording && _account != null;
-            _askConnect.gameObject.SetActive(login);
+            bool login = _offeringLogin = CanOfferAskLogin;
             _askStop.gameObject.SetActive(Recording);
             _typeQuestion.gameObject.SetActive(canType);
             _typeQuestion.interactable = !typing;
             _questionNext.interactable = !typing;
             _questionNext.gameObject.SetActive(next);
-            _askNow.gameObject.SetActive(available);
+            _askNow.gameObject.SetActive(available || login);
             _panel.Body.gameObject.SetActive(false);
             PlaceInGrid((RectTransform)_askBack.transform, Mode.Ask, 0, 0, available || login ? 3 : 2, 1);
             PlaceInGrid((RectTransform)_chooseModel.transform, Mode.Ask, 0, 1, available || login ? 3 : 2, 1);
@@ -326,8 +335,9 @@ namespace Companion.Apps.Scan
             if (canType) PlaceInGrid((RectTransform)_typeQuestion.transform, Mode.Ask, 1, 1, Recording ? 3 : 2, 1);
             Tone(_chooseModel, available || login ? ButtonTone.Normal : ButtonTone.Primary);
             _chooseModel.interactable = server != null && !_asking && !typing;
-            _askNow.interactable = available && !typing && (_questionError == null || _questionError == KeyboardFallback);
-            SetLabel(_askNow, _asking ? "Cancel" : answer ? "Done" : "Ask Hub");
+            _askNow.interactable = login || (available && !typing && (_questionError == null || _questionError == KeyboardFallback));
+            _askNow.GetComponent<IconButton>().SetIcon(login ? UiIcon.Account : _asking ? UiIcon.Close : answer ? UiIcon.Check : UiIcon.Tagging);
+            SetLabel(_askNow, login ? "Sign in" : _asking ? "Cancel" : answer ? "Done" : "Ask Hub");
             SetLabel(_questionNext, answer ? $"Next page   {_responsePage + 1} / {_response.Count}" : "Next question");
             float bottom = ButtonsTop(Recording || next ? Mode.Ask : Mode.Account);
             if (answer)

@@ -2721,6 +2721,18 @@ namespace Companion.Apps.Scan
 
         private void RefreshBadge(ScanCapture.Phase phase, bool posesOnly)
         {
+            // Account state can change between Update and LateUpdate. The periodic
+            // capture refresh must not replace a sign-in prompt with READY.
+            if (_mode == Mode.Account && _portalPair != null && CanReadPortalQr)
+            {
+                switch (_account.SignIn.State)
+                {
+                    case DeviceSignInState.Checking: _status.SetBadge("CHECKING", StatusTone.Busy); return;
+                    case DeviceSignInState.Failed: _status.SetBadge("RETRY", StatusTone.Bad); return;
+                    case DeviceSignInState.Expired:
+                    case DeviceSignInState.Denied: _status.SetBadge("RETRY", StatusTone.Busy); return;
+                }
+            }
             if (_mode == Mode.Account && _portalPair != null && _account.SignIn?.State == DeviceSignInState.ShowingCode &&
                 CanReadPortalQr && !_portalPair.Reading)
             {

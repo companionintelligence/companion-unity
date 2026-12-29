@@ -266,11 +266,9 @@ namespace Companion.Apps.Scan
                 else if (grant != null && CanReadPortalQr)
                 {
                     _panel.Title.text = "Sign in";
-                    if (grant.State == DeviceSignInState.Checking) _status.SetBadge("CHECKING", StatusTone.Busy);
-                    else if (grant.State == DeviceSignInState.Failed) _status.SetBadge("RETRY", StatusTone.Bad);
-                    else if (grant.State == DeviceSignInState.Expired || grant.State == DeviceSignInState.Denied)
+                    RefreshBadge(Phase, PosesOnly);
+                    if (grant.State == DeviceSignInState.Expired || grant.State == DeviceSignInState.Denied)
                     {
-                        _status.SetBadge("RETRY", StatusTone.Busy);
                         _accountPage.StatusText.text = "Choose New code here and open a fresh QR on your computer.";
                     }
                 }

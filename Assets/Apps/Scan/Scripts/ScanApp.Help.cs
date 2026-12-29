@@ -230,7 +230,8 @@ namespace Companion.Apps.Scan
                         : "Choose Allow to send photos and room data as you scan, or Not now to cancel.");
                     HelpRow(2, UiIcon.Room, "Cover the room", local
                         ? "Follow a slow path. Add and edit tags before you stop."
-                        : "Look down at the floor, sweep along the walls, then look up at the ceiling.");
+                        : aura ? "Scan floor, walls and ceiling. For repeat visits, use Sync on two floor marks at least 60 cm apart."
+                               : "Look down at the floor, sweep along the walls, then look up at the ceiling.");
                     HelpRow(3, UiIcon.Stop, aura ? "Stop & save" : "Stop scan", local
                         ? "This saves your path and tags on the headset. Nothing is sent."
                         : aura ? "Check Details for uploads. Keep Scan open while photos are queued."

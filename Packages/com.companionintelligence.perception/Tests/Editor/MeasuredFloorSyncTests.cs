@@ -195,6 +195,21 @@ namespace Companion.Perception.Tests
         }
 
         [Test]
+        public void ARFoundationExtent_IsNotAMeasuredContourEvenWithFourCornersAndAFloorLabel()
+        {
+            var scene = Room();
+            scene.SetPlane(ScenePlaneRecord.FromUnity("p", PlaneClasses.Floor, "horizontal-up", PoseF.Identity,
+                Square, hasBoundaryVertices: false));
+            Assert.IsFalse(scene.FloorSync.TryMark(From(0), Down, out _));
+            JToken graph = Exported(scene);
+            Absent(graph);
+            Assert.AreEqual("extent", (string)graph["planes"][0]["boundary"]);
+            scene.SetPlane(Floor());
+            Pair(scene);
+            Assert.IsNotNull(Exported(scene)["syncAnchor"]);
+        }
+
+        [Test]
         public void NoAnchorForAPartialOrSynthesizedContourOrMixedRoom()
         {
             var scene = Room();

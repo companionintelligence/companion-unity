@@ -29,6 +29,7 @@ namespace Companion.Perception.Scene
         public double AreaM2 { get; set; }
         /// Only a complete runtime boundary in a valid pose can back a user sync mark.
         public bool HasMeasuredBoundary { get; private set; }
+        public bool ExtentBoundary { get; private set; }
         public int? Epoch { get; set; }
 
         /// <summary>
@@ -37,7 +38,8 @@ namespace Companion.Perception.Scene
         /// <paramref name="alignment"/> "horizontal-up", "horizontal-down", "vertical" or null (then the normal decides).
         /// A point (x, z) of the outline is (x, -z) in the mirrored plane: the mirror turns the plane's local z over.
         /// </summary>
-        public static ScenePlaneRecord FromUnity(string id, uint classifications, string alignment, PoseF unityPose, IEnumerable<Vec2> boundary)
+        public static ScenePlaneRecord FromUnity(string id, uint classifications, string alignment, PoseF unityPose,
+                                                 IEnumerable<Vec2> boundary, bool hasBoundaryVertices = true)
         {
             string raw = SceneLabels.MetaPlaneLabel(classifications);
             var plane = new ScenePlaneRecord
@@ -46,7 +48,8 @@ namespace Companion.Perception.Scene
                 RawSemanticLabel = raw,
                 SemanticLabel = SceneLabels.Normalize(raw),
                 Pose = ScanCoordinates.Pose(PoseMath.Normalized(unityPose)),
-                HasMeasuredBoundary = PoseMath.IsRigid(unityPose),
+                ExtentBoundary = !hasBoundaryVertices,
+                HasMeasuredBoundary = hasBoundaryVertices && PoseMath.IsRigid(unityPose),
             };
             Vec3 position = SceneMath.PositionOf(unityPose);
             Quat rotation = SceneMath.Normalized(SceneMath.RotationOf(unityPose));
@@ -102,6 +105,7 @@ namespace Companion.Perception.Scene
                 ["areaM2"] = SceneJson.Round(AreaM2, 4),
                 ["source"] = source,
             };
+            if (ExtentBoundary) json["boundary"] = "extent";
             if (Epoch.HasValue) json["epoch"] = Epoch.Value;
             return json;
         }

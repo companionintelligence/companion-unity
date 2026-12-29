@@ -13,19 +13,25 @@ The [guide](../Assets/Apps/Compass/Scripts/Search/GuideArrow.cs) keeps the next 
 
 The [walking tests](../Assets/Apps/Compass/Tests/Editor/CompassWalkingTests.cs) cover left, right and rear glances, missing orientation, loss of position, arrival drift and the boundary between public walking routes and private Memory bearings.
 
-## Mobile build 30 and headset store status · December 29, 2026 UTC
+## Compass distribution and device status · December 29, 2026 UTC
 
-[Compass #191](https://github.com/companionintelligence/companion-compass/pull/191) · [Unity #131](https://github.com/companionintelligence/companion-unity/pull/131)
+Merged [Compass #192](https://github.com/companionintelligence/companion-compass/pull/192) · [Unity #132](https://github.com/companionintelligence/companion-unity/pull/132) · [Marketplace #2090](https://github.com/companionintelligence/CI-Marketplace/pull/2090)
 
-December 29, 2026 UTC. Apple lists iOS build 30 as waiting for review. Google is reviewing Android mobile 30 alongside XR 27. Both stores are set to release the mobile update after approval. Build 30 keeps a selected landmark open when Memory refreshes and closes its details when the landmark disappears. No physical devices were tested in this run.
+The new Compass container passed validation. The Hub listing still needs the Compass-only sync. Google Play published mobile 30 and Android XR 27. Apple build 30 is waiting for review. Valve is still verifying the publisher’s identity. This check covered the stores, web app and container. Device results below come from earlier tests. No physical device or installed Hub was upgraded in this run.
 
 | Target | Publishing status | Device evidence and remaining checks |
 | --- | --- | --- |
-| Quest 3 and 3S · [Meta Horizon Store](https://www.meta.com/experiences/companion-compass/1510806912112263/) | **Submitted.** [Meta v4](https://developers.meta.com/vr/manage/applications/1510806912112263/submissions/1576798515513102/build/) contains [build 25](https://developers.meta.com/vr/manage/applications/1510806912112263/builds/1581827188343568/test-results/). Latest validation found 43 passes, 27 inapplicable checks and zero warnings or blockers. Release scheduling follows approval. Live remains 0.1.0 (15). | Quest 3 passed simulated Nearby search and all 15 walking milestones. The earlier physical Quest 3 run passed 41/41. No 3S hardware test. |
+| Quest 3 and 3S · [Meta Horizon Store](https://www.meta.com/experiences/companion-compass/1510806912112263/) | **Submitted.** [Meta v4](https://developers.meta.com/vr/manage/applications/1510806912112263/submissions/1576798515513102/build/) contains 0.2.3 [build 25](https://developers.meta.com/vr/manage/applications/1510806912112263/builds/1581827188343568/test-results/). Latest validation found 43 passes, 27 inapplicable checks and zero warnings or blockers. Release scheduling follows approval. Live remains 0.1.0 (15). | Quest 3 passed simulated Nearby search and all 15 walking milestones. The earlier physical Quest 3 run passed 41/41. No 3S hardware test. |
 | PICO 4 Pro · [Global Consumer Store](https://developer.picoxr.com/newconsole/organization/7718953187985866805/overview/7718980726000402485) | **Under review.** The [Global Consumer Store release](https://developer.picoxr.com/newconsole/organization/7718953187985866805/overview/7718980726000402485/7719302654094376965) now contains 0.2.3 (25) for PICO 4 Pro with release upon approval. PICO verified the signature and the uploaded checksum matched. | Signed build 25 on emulator 6.3.1 returned 22 drinking water results within 1.5 km of the London sample. The nearest free refill was 284 m away. No physical PICO run. |
-| Immersive Android XR · [Google Play](https://play.google.com/store/apps/details?id=com.companionintelligence.compass) | **In review.** [Google Play submission 12](https://play.google.com/console/u/1/developers/6572821238491971082/app/4972625800646979815/publishing/submission-activity/12/details) retains immersive 0.2.3 (27) for full rollout. Last published XR build was 21. | Google accepted mobile 30 alongside the existing Android XR bundle. No new immersive bundle was uploaded. |
+| Immersive Android XR · [Google Play](https://play.google.com/store/apps/details?id=com.companionintelligence.compass) | **Published.** [Google Play submission 12](https://play.google.com/console/u/1/developers/6572821238491971082/app/4972625800646979815/publishing/submission-activity/12/details) completed the full production rollout of immersive 0.2.3 (27). | The Publisher API confirms the existing XR bundle completed rollout alongside mobile 30. No new immersive binary or device run. |
 | XREAL Aura with Puck | **Standalone 0.2.3 (25) installed previously.** Verified against the signed APK on XREAL Puck. | The Aura profile passed simulated Nearby search and all 15 walking milestones. The earlier physical run passed 41/41. Optical fit remains unverified. |
 | Steam Frame · [Steamworks](https://partner.steamgames.com/newpartner/) | **Identity verification pending.** Steamworks lists December 23 as the most recent document date. Valve verification still blocks submission. | Steam Frame passed Nearby, coordinate entry and alignment in Unity. No physical Frame run or Steam upload. |
+
+[Image build](https://github.com/companionintelligence/companion-compass/actions/runs/52611492816) · [Published web app](https://xr.ci.computer/) · [Hub listing](https://hub.ci.computer/api/store/ci-compass)
+
+Google retained the immersive bundle from the earlier release. The popup fix ships in the mobile and web app. The Hub container uses the web app. No full catalog deployment was run.
+
+### Earlier simulator evidence
 
 [Search and route regressions](../Assets/Apps/Compass/Tests/PlayMode/CompassSearchFilterTests.cs) · [Profile journeys](../Assets/Apps/Compass/Tests/PlayMode/CompassScreenshotTests.cs)
 

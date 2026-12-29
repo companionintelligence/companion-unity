@@ -59,6 +59,38 @@ namespace Companion.Capture
         /// from then on.
         private bool _readCopy;
         private RenderTexture _copy;
+        private bool _readbackPending;
+
+        // A timed-out GPU operation cannot be cancelled. Keep only one outstanding and let its
+        // completion free the slot without ever attaching a late depth map to another picture.
+        private void ReadbackFinished(AsyncGPUReadbackRequest request) => _readbackPending = false;
+
+        // Capture only yields null while polling the two GPU paths. Both share a single budget
+        // on Aura. If the result arrived on the last tick, use it before checking the deadline.
+        internal static IEnumerator BoundedReadback(IEnumerator read, Func<double> now, Action<string> unavailable)
+        {
+            double deadline = now() + 0.100;
+            using (read as IDisposable)
+            {
+                while (true)
+                {
+                    bool waiting;
+                    try { waiting = read.MoveNext(); }
+                    catch (Exception)
+                    {
+                        unavailable("environment depth readback failed");
+                        yield break;
+                    }
+                    if (!waiting) yield break;
+                    if (now() >= deadline)
+                    {
+                        unavailable("environment depth readback exceeded 100 ms");
+                        yield break;
+                    }
+                    yield return null;
+                }
+            }
+        }
 
         private EnvironmentDepthCapture(AROcclusionManager manager, bool ownsManager, Transform trackingSpace)
         {
@@ -193,6 +225,12 @@ namespace Companion.Capture
         public IEnumerator Capture(Action<byte[], KeyframeDepthRecord> done)
         {
             _problem = null;
+            if (_readbackPending)
+            {
+                _problem = "previous environment depth readback still pending";
+                done(null, null);
+                yield break;
+            }
             if (!HasFrame)
             {
                 _problem = "no depth frame yet";
@@ -224,7 +262,8 @@ namespace Companion.Capture
             bool read = false;
             if (format != GraphicsFormat.None && !_readCopy)
             {
-                request = AsyncGPUReadback.Request(texture, 0, 0, width, 0, height, 0, 1);
+                request = AsyncGPUReadback.Request(texture, 0, 0, width, 0, height, 0, 1, ReadbackFinished);
+                _readbackPending = !request.done;
                 while (!request.done) yield return null;
                 read = !request.hasError;
                 if (!read) Debug.LogWarning("[depth] reading the depth texture directly failed (" + format + "); copying it with a shader instead");
@@ -239,7 +278,8 @@ namespace Companion.Capture
                     done(null, null);
                     yield break;
                 }
-                request = AsyncGPUReadback.Request(_copy, 0);
+                request = AsyncGPUReadback.Request(_copy, 0, ReadbackFinished);
+                _readbackPending = !request.done;
                 while (!request.done) yield return null;
                 if (request.hasError)
                 {

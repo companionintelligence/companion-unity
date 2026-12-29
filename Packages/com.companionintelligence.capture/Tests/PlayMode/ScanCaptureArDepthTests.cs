@@ -24,6 +24,7 @@ namespace Companion.Capture.Tests.PlayMode
         private MockScanServer _server;
         private GameObject _camera;
         private ScanCapture _capture;
+        private ScanServerClient _client;
 
         [SetUp]
         public void SetUp()
@@ -42,8 +43,9 @@ namespace Companion.Capture.Tests.PlayMode
             endpoints.devCleartextHosts.Add("127.0.0.1");
             _capture = new GameObject("Scan depth test").AddComponent<ScanCapture>();
             _capture.placeholderFrames = true;
+            _client = new ScanServerClient(endpoints.Resolve(CompanionService.ScanServer), "");
             _capture.Configure(CaptureProfile.ForDeviceId("ios", new DeviceSensing(true, true)),
-                               new ScanServerClient(endpoints.Resolve(CompanionService.ScanServer), ""), _camera.transform, null);
+                               _client, _camera.transform, null);
         }
 
         [TearDown]
@@ -107,6 +109,73 @@ namespace Companion.Capture.Tests.PlayMode
             object at = json;
             foreach (string key in path) at = ((Dictionary<string, object>)at)[key];
             return (double)at;
+        }
+
+        [TestCase(1, false)]
+        [TestCase(20, false)]
+        [TestCase(1, true)]
+        [Category("Aura")]
+        public void AuraDepthReadbackBudget(int ticks, bool throws)
+        {
+            bool finished = false;
+            bool disposed = false;
+            IEnumerator Read()
+            {
+                try
+                {
+                    for (int i = 0; i < ticks; ++i) yield return null;
+                    if (throws) throw new InvalidOperationException("provider failure");
+                    finished = true;
+                }
+                finally { disposed = true; }
+            }
+            double now = 0;
+            string why = null;
+            IEnumerator read = EnvironmentDepthCapture.BoundedReadback(Read(), () => now, reason => why = reason);
+            while (read.MoveNext())
+            {
+                now += 0.025;
+                Assert.LessOrEqual(now, 0.100, "optional depth must not block a tracked photograph");
+            }
+            Assert.IsTrue(disposed);
+            Assert.AreEqual(ticks == 1 && !throws, finished, "prompt depth is retained");
+            if (throws) StringAssert.Contains("failed", why);
+            else if (ticks == 20) StringAssert.Contains("100 ms", why);
+            else Assert.IsNull(why);
+        }
+
+        [UnityTest, Category("Aura")]
+        public IEnumerator AuraDispatchesFirstValidImageBeforeDetection_AndDoesNotDetectAgainOnRetry()
+        {
+            _capture.Configure(CaptureProfile.ForDeviceId("aura"), _client, _camera.transform, null);
+            _server.FailNextKeyframes(1);
+            _capture.StartScan();
+            yield return Until(() => _capture.CurrentPhase == ScanCapture.Phase.Recording, 10f, "the Aura session to open");
+            int delivered = 0;
+            int inflightAtDetection = 0;
+            int detectedIndex = -1;
+            _capture.KeyframeCaptured += (frame, index, session) =>
+            {
+                delivered++;
+                detectedIndex = index;
+                inflightAtDetection = _client.RequestsInFlight;
+            };
+            var damaged = Frame(10, null);
+            damaged.Jpeg[0] = 0;
+            _capture.FrameForTests(damaged);
+            Assert.AreEqual(0, delivered);
+            Assert.AreEqual(0, _capture.Gate.NextIndex);
+            yield return Send(Frame(11, null), (k, m) =>
+            {
+                Assert.AreEqual(0, Number(m, "index"));
+                Assert.IsTrue(m.ContainsKey("depthMissing"));
+            });
+            Assert.AreEqual(0, detectedIndex);
+            Assert.AreEqual(1, delivered);
+            Assert.Greater(inflightAtDetection, 0, "detection must wait for dispatch, not a response");
+            Assert.AreEqual(1, _server.Keyframes.Length);
+            _capture.StopScan();
+            yield return Until(() => _capture.CurrentPhase == ScanCapture.Phase.Idle, 10f, "the scan to finish");
         }
 
         [UnityTest]

@@ -15,9 +15,9 @@ The [walking tests](../Assets/Apps/Compass/Tests/Editor/CompassWalkingTests.cs) 
 
 ## Compass distribution and device status · December 29, 2026 UTC
 
-Merged [Compass #194](https://github.com/companionintelligence/companion-compass/pull/194) · [Unity #135](https://github.com/companionintelligence/companion-unity/pull/135) · [Marketplace #2090](https://github.com/companionintelligence/CI-Marketplace/pull/2090)
+Merged [Compass #195](https://github.com/companionintelligence/companion-compass/pull/195) · [Unity #136](https://github.com/companionintelligence/companion-unity/pull/136) · [Marketplace #2090](https://github.com/companionintelligence/CI-Marketplace/pull/2090)
 
-Hub Marketplace update 7 is live with the popup fix. Google Play has completed both production rollouts. Apple 30 is waiting for review. Valve is still verifying the publisher’s identity. Store checks ran December 29, 2026 at 21:35–21:36 UTC. Device results are from earlier tests. No physical device or installed Hub was upgraded.
+One test Hub now runs Compass update 7. Google Play has published mobile 30 and Android XR 27. Apple 30 is waiting for review. Steamworks identity verification is pending. Store checks ran December 29, 2026 from 22:53 to 23:07 UTC. Physical device and simulator results below come from earlier runs. No store submissions changed.
 
 | Target | Publishing status | Device evidence and remaining checks |
 | --- | --- | --- |
@@ -26,10 +26,17 @@ Hub Marketplace update 7 is live with the popup fix. Google Play has completed b
 | Immersive Android XR · [Google Play](https://play.google.com/store/apps/details?id=com.companionintelligence.compass) | **Published.** [Google Play submission 12](https://play.google.com/console/u/1/developers/6572821238491971082/app/4972625800646979815/publishing/submission-activity/12/details) completed the full production rollout of immersive 0.2.3 (27). | The production track completed alongside mobile 30. The separate XR internal test track still lists build 15. |
 | XREAL Aura with Puck | **Standalone 0.2.3 (25) installed previously.** Verified against the signed APK on XREAL Puck. | The Aura profile passed simulated Nearby search and all 15 walking milestones. The earlier physical run passed 41/41. Optical fit remains unverified. |
 | Steam Frame · [Steamworks](https://partner.steamgames.com/newpartner/) | **Identity verification pending.** Valve lists December 23 as the latest document date. Verification still blocks a Steam submission. | Steam Frame passed Nearby, coordinate entry and alignment in Unity. No physical Frame run or Steam upload. |
+| [Hub Marketplace](https://hub.ci.computer/api/store/ci-compass) · [film](https://hub.ci.computer/api/store/ci-compass/demo-video/ci-compass-ac7a507d473714-portrait.mp4) | **Live.** Hub update 7 serves the [published image](https://github.com/companionintelligence/companion-compass/actions/runs/52611492816) sha-ce49a8a for AMD64 and ARM64. [Marketplace #2090](https://github.com/companionintelligence/CI-Marketplace/pull/2090) pins its digest. | **Test Hub upgraded from 2 to 7.** The selected landmark stayed open after a Memory refresh and closed on removal. Imported points and preferences persisted through a browser relaunch. Hub reports version 7 running. |
 
 [Image build](https://github.com/companionintelligence/companion-compass/actions/runs/52611492816) · [Published web app](https://xr.ci.computer/) · [Hub listing](https://hub.ci.computer/api/store/ci-compass)
 
-The [Compass listing](https://hub.ci.computer/api/store/ci-compass) now serves update 7 (sha-ce49a8a). Only Compass changed. The 560 other listings matched the prepublication snapshot. This publication changed the Hub web app. It did not replace an immersive binary.
+### Test Hub upgrade from 2 to 7
+
+We selected a public landmark on the test Hub and let a delayed response clear eight synthetic Memory pins. Update 2 lost the selection. Update 7 kept exactly one popup open until we removed the landmark. The same [landmark regression](https://github.com/companionintelligence/companion-compass/blob/43d051d7fc2b0b97159cc91162aaa6620cd3a747/tests-e2e/map-layers.spec.ts#L408-L445) passed after relaunch with all eight pins restored at the end.
+
+We reopened the same Chromium profile at the same address in three separate processes. Both imported GPX waypoints retained their coordinates and hidden layer. The 7 km range, 23° heading offset, Lakes off, Mountains on and test Memory connection also persisted. The test used sample data and simulated Memory replies. It did not access a live account.
+
+The Hub restarted during the update. Reapplying Compass alone brought the Hub record and the installed image back into agreement. This check covered the Hub web app. The headset binaries are unchanged.
 
 ### Earlier simulator evidence
 

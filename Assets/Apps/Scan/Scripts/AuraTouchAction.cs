@@ -16,7 +16,7 @@ namespace Companion.Apps.Scan
     {
         public void OnPointerDown(PointerEventData data)
         {
-            if (data.button != PointerEventData.InputButton.Left ||
+            if (!data.eligibleForClick || data.button != PointerEventData.InputButton.Left ||
                 !(data is TrackedDeviceEventData tracked) || !(tracked.interactor is XRPokeInteractor poke))
                 return;
 

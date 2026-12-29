@@ -84,7 +84,7 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             yield return null;
         }
 
-        private static IEnumerator Picture(ScanApp app, string name)
+        internal static IEnumerator Picture(ScanApp app, string name)
         {
             const string folder = "SCAN_SCREENSHOT_DIR";
             if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable(folder))) yield break;
@@ -114,8 +114,11 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             yield return Press(hand, "Models");
             Assert.AreEqual("Models", app.Page);
             Assert.AreEqual(1, catalog.Calls);
-            yield return Press(hand, "NextModel");
-            Assert.IsNull(app.AskSelectedModel, "Next previews the model");
+            for (int option = 0; option < 3; option++)
+                Assert.IsNotNull(ScanTestScene.FindButton("ModelOption" + option));
+            Assert.IsNull(ScanTestScene.FindButton("NextModel"));
+            yield return Press(hand, "ModelOption1");
+            Assert.IsNull(app.AskSelectedModel, "A named row previews the model");
             yield return Picture(app, "models");
             yield return Press(hand, "SelectModel");
             Assert.AreEqual("Ask", app.Page);
@@ -125,6 +128,14 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             Assert.AreEqual("Settings", app.Page);
             Assert.AreEqual("qwen3.5:9b", app.AskSelectedModel);
             Assert.AreEqual(1, catalog.Calls, "Selecting a model alone never sends scan facts");
+            yield return Press(hand, "Back");
+            yield return Press(hand, "QuickModel");
+            yield return Press(hand, "ModelOption2");
+            yield return Press(hand, "Back");
+            Assert.AreEqual("qwen3.5:9b", app.AskSelectedModel, "Back discards the preview");
+            yield return Press(hand, "Back");
+            yield return Press(hand, "AskQuick");
+            Assert.AreEqual("Ask", app.Page);
         }
 
         private MockScanServer _server;
@@ -182,14 +193,22 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             }
 
             var hand = _driver.AddHand(right: true);
-            yield return Press(hand, "Settings");
-            yield return Press(hand, "AskCompanion");
-            yield return Press(hand, "Models");
-            yield return Press(hand, "NextModel");
-            yield return Press(hand, "SelectModel");
-            yield return Press(hand, "NextPrompt");
-            yield return Press(hand, "NextPrompt");
+            yield return Press(hand, "AskQuick");
             yield return Picture(app, "ask-walk");
+            yield return Press(hand, "NextPrompt");
+            yield return Press(hand, "NextPrompt");
+            app.KeyboardStandInForTests = true;
+            yield return Press(hand, "TypeQuestion");
+            Assert.IsFalse(ScanTestScene.FindButton("Ask").IsInteractable());
+            app.TypeForTests(new string('x', 86));
+            Assert.IsFalse(ScanTestScene.FindButton("Ask").IsInteractable());
+            yield return Press(hand, "TypeQuestion");
+            app.TypeForTests("What can I use the chair for?");
+            Assert.AreEqual(0, catalog.Calls, "Typing alone must not send");
+            yield return Press(hand, "Models");
+            yield return Press(hand, "ModelOption1");
+            yield return Press(hand, "SelectModel");
+            yield return Picture(app, "ask-typed");
             yield return Press(hand, "Ask");
             end = Time.realtimeSinceStartup + 5f;
             while (app.Panel.Body.text != Catalog.Answer && Time.realtimeSinceStartup < end) yield return null;
@@ -198,6 +217,7 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             Assert.AreEqual("Bearer " + ScanTestScene.Portal.LastAccessToken, catalog.Request.Headers["Authorization"]);
             Assert.AreNotEqual(catalog.FirstPostAuthorization, catalog.Request.Headers["Authorization"]);
             string body = Encoding.UTF8.GetString(catalog.Request.Body);
+            StringAssert.Contains("What can I use the chair for?", body);
             StringAssert.Contains("\"modelId\":\"qwen3.5:9b\"", body);
             StringAssert.Contains("\"kind\":\"chair\",\"count\":1", body);
             StringAssert.DoesNotContain("private-id", body);

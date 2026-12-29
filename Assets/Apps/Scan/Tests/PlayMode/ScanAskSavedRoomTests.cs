@@ -127,6 +127,44 @@ namespace Companion.Apps.Scan.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator Wrist_StopPickModelAndAsk_AfterSaving()
+        {
+            var driver = new QuestInputDriver(this);
+            driver.RegisterOpenXrLayouts();
+            yield return Open();
+            var hand = driver.AddHand(right: true);
+            IEnumerator Tap(string key)
+            {
+                yield return ScanTestScene.WaitForButton(key);
+                var button = ScanTestScene.FindButton(key);
+                Assert.IsTrue(button.IsInteractable(), key);
+                yield return driver.AimAt(hand, button.transform.position);
+                yield return driver.Click(hand);
+                yield return null;
+            }
+            yield return Tap("Stop");
+            yield return Until(() => _app.Capture.CurrentPhase == ScanCapture.Phase.Idle, "saved");
+            Assert.IsFalse(_app.Capture.LastFinalizeFailed);
+            yield return ScanAskAccountTests.Picture(_app, "wrist-saved");
+            yield return Tap("QuickModel");
+            yield return Tap("ModelOption1");
+            yield return Tap("SelectModel");
+            Assert.AreEqual(Choice, _app.AskSelectedModel);
+            Assert.AreEqual("LAST SAVED SCAN", _app.Panel.Content.Find("Scan guidance/Step").GetComponent<UnityEngine.UI.Text>().text);
+            yield return ScanAskAccountTests.Picture(_app, "ask-saved");
+            Assert.Zero(_agent.Posts);
+            yield return Tap("Ask");
+            yield return Until(() => _app.Panel.Body.text == "A tagged chair.", "answer");
+            Assert.AreEqual(1, _agent.Posts);
+            string body = Encoding.UTF8.GetString(_agent.LastPost.Body);
+            StringAssert.Contains(Choice, body);
+            StringAssert.Contains("chair", body);
+            StringAssert.DoesNotContain("private-tag", body);
+            yield return Tap("Back");
+            Assert.AreEqual("Main", _app.Page);
+        }
+
+        [UnityTest]
         public IEnumerator StopThenChooseModel_RenewAndAsk_UsesOnlyThatRoom()
         {
             yield return Open();

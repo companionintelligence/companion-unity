@@ -72,6 +72,7 @@ namespace Companion.Apps.Scan
             var phase = _capture.CurrentPhase;
             if (_askPhase == phase) return;
             _askPhase = phase;
+            _questionDraft = null;
             if (_askSession != null && !_loadingModels) CloseCompanion();
             switch (phase)
             {

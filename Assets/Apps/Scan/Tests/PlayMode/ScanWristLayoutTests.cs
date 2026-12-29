@@ -189,6 +189,8 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             Assert.IsNull(ScanTestScene.FindButton("PortalQr"));
             Assert.IsNull(ScanTestScene.FindButton("AddTag"));
             Assert.AreEqual("Ask", ButtonRect("AskQuick").GetComponent<IconButton>().Label.text);
+            var askPosition = Box(ButtonRect("AskQuick"));
+            Assert.IsNotNull(ScanTestScene.FindButton("QuickModel"));
             yield return Picture("wrist-ready");
             AssertLayout();
 
@@ -201,7 +203,8 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             // Exercise the recording layout only. Do not start a camera session or upload any frames.
             _app.SetPhaseForTests("Recording");
             yield return ScanTestScene.WaitForButton("Stop");
-            Assert.IsNull(ScanTestScene.FindButton("AskQuick"));
+            Assert.AreEqual(askPosition, Box(ButtonRect("AskQuick")), "Ask stays put across the transition");
+            Assert.IsNull(ScanTestScene.FindButton("QuickModel"));
             Assert.IsNotNull(ScanTestScene.FindButton("AddTag"));
             Assert.IsNotNull(GameObject.Find("Walk path"), "leaving Ready restores the live map");
             Assert.Greater(ButtonRect("Stop").GetComponent<IconButton>().Icon.rectTransform.rect.width, 25f);

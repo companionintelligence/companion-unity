@@ -171,7 +171,7 @@ namespace Companion.Apps.Scan
         }
 
         public void Refresh(ScanCapture scan, ScanCapture.Phase phase, ScanStatusView status, int planes,
-                            int tags, bool detect, string notice, bool configured, bool reachable)
+                            int tags, bool detect, string notice, bool configured, bool reachable, bool savedForAsk)
         {
             var gate = scan.Gate;
             int waiting = Mathf.Max(gate?.Waiting ?? 0, scan.WaitingKeyframes);
@@ -204,6 +204,7 @@ namespace Companion.Apps.Scan
                 : recording && planes == 0 ? "Look down at the floor, then up."
                 : recording ? "Move slowly. Keep each view connected."
                 : phase != ScanCapture.Phase.Idle ? "Hold still while Scan connects."
+                : savedForAsk ? "Walk saved. Tap Ask about this room."
                 : !string.IsNullOrEmpty(notice) ? (notice.Length <= 46 ? notice : "Check Details for the latest update.")
                 : status.Badge == "SAVED" ? "Walk saved. Review tags before starting."
                 : reachable ? "Ready to scan. Point and pinch Start."

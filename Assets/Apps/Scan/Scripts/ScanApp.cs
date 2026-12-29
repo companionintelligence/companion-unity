@@ -168,6 +168,8 @@ namespace Companion.Apps.Scan
                     return new[] { _layout.Primary, _layout.Button };
                 case Mode.Consent:
                     return new[] { _layout.Primary };
+                case Mode.Models:
+                    return new[] { _layout.Primary, _layout.Button, _layout.Button, _layout.Button };
                 case Mode.Settings:
                     return new[] { _layout.Button, _layout.Button, _layout.Button };
                 case Mode.Place:
@@ -731,6 +733,8 @@ namespace Companion.Apps.Scan
                 _withdraw = Add(Mode.Status, "Withdraw", "Withdraw", UiIcon.Withdraw, ButtonTone.Caution, theme, 0, 2, 3, OnWithdraw);
                 _status = ScanStatusView.Create(_panel, ButtonsTop(Mode.Status), spacious: true, rightInset: PanelAnchorInset);
                 _wrist = new AuraWrist(_panel, ButtonsTop(Mode.Main), _layout.Gap, _start, _stop, settings, details, _addTag, _detect);
+                settings.gameObject.AddComponent<AuraTouchAction>();
+                details.gameObject.AddComponent<AuraTouchAction>();
             }
             else
             {
@@ -1005,6 +1009,9 @@ namespace Companion.Apps.Scan
         {
             if (!_buttons.TryGetValue(mode, out List<Button> list)) _buttons[mode] = list = new List<Button>();
             list.Add(button);
+            // Navigation is reversible. Save, sign-out and consent still require release.
+            if (_wrist != null && (button.name == "Help" || (mode == Mode.Settings && button.name == "Account")))
+                button.gameObject.AddComponent<AuraTouchAction>();
         }
 
         /// A button in row <paramref name="row"/> (0 at the bottom) of its page's grid, in column <paramref name="column"/> of
@@ -1063,7 +1070,11 @@ namespace Companion.Apps.Scan
             if (IsTagPage(mode) && !IsTagPage(_mode)) _editsBeforeTagPage = _pinner.EditCount;
             Mode was = _mode;
             _steps?.Hide();
-            if (was == Mode.Ask || was == Mode.Models) CloseCompanion();
+            if (was == Mode.Ask || was == Mode.Models)
+            {
+                bool switching = (was == Mode.Ask && mode == Mode.Models) || (was == Mode.Models && mode == Mode.Ask);
+                CloseCompanion(keepDraft: switching && MayAskAboutWalk(AskServer));
+            }
             if (was == Mode.Account && mode != Mode.Account)
             {
                 StopPortalReader();
@@ -1119,6 +1130,7 @@ namespace Companion.Apps.Scan
             _panel.Body.resizeTextMinSize = _dock != null ? Mathf.Min(_panel.Body.fontSize, MinBodySizeOnScreen)
                                                           : Mathf.Max(1, _panel.Body.fontSize - 3);
             _panel.SetTitleIcon(TitleIcon(mode));
+            if (mode == Mode.Ask && _panel.TitleIcon != null) SetOrb(_panel.TitleIcon);
             // Give the product name one line beside the wrist controls. Other pages keep their larger headings.
             if (_wrist != null) _panel.Title.resizeTextMaxSize = mode == Mode.Main ? 9 : _panel.Style.TitleSize;
             // The title stops short of the Help button where the page has one in the title band.
@@ -2307,9 +2319,16 @@ namespace Companion.Apps.Scan
                 Refresh();
                 return;
             }
+            try { _keyboard = TouchScreenKeyboard.Open(text ?? "", type, false, false, false, false, placeholder); }
+            catch (Exception) { _keyboard = null; }
+            if (_keyboard == null)
+            {
+                _notice = "Keyboard unavailable. Use the buttons instead.";
+                Refresh();
+                return;
+            }
             _keyboardDone = done;
             _keyboardAllowsEmpty = allowEmpty;
-            _keyboard = TouchScreenKeyboard.Open(text ?? "", type, false, false, false, false, placeholder);
         }
 
         /// Tests only: the keyboard is not opened; it waits for <see cref="TypeForTests"/>, and its prompt is kept.
@@ -2408,6 +2427,11 @@ namespace Companion.Apps.Scan
         private void OnDestroy()
         {
             InvalidateAskRequests();
+            if (_agentOrb != null)
+            {
+                Destroy(_agentOrb.texture);
+                Destroy(_agentOrb);
+            }
             // A look-up of the account's Scan server still out is for nobody now.
             _lookup?.Cancel();
         }
@@ -2484,8 +2508,10 @@ namespace Companion.Apps.Scan
                         break;
                     }
                     _panel.Title.text = "Add a tag";
-                    _panel.Body.text = "Point a ray at the object and pull the trigger (or pinch).\n" +
-                                       "The tag goes where the ray meets the room; then choose what it is.";
+                    _panel.Body.text = _wrist != null
+                        ? "Point at the object and pinch.\n\nCheck where the ray meets the surface, then choose a label."
+                        : "Point a ray at the object and pull the trigger (or pinch).\n" +
+                          "The tag goes where the ray meets the room; then choose what it is.";
                     break;
                 case Mode.Status:
                     RefreshMain();
@@ -2566,7 +2592,8 @@ namespace Companion.Apps.Scan
             bool recording = phase == ScanCapture.Phase.Recording;
             bool details = _wrist != null && _mode == Mode.Status;
             // Start and Stop share one place: Stop while recording; otherwise Start, which says what is going on.
-            _start.gameObject.SetActive(!recording && !details);
+            bool signInFirst = _wrist != null && CanReadPortalQr && (_signInRequired || !_clientServer.IsUsable);
+            _start.gameObject.SetActive(!recording && !details && !signInFirst);
             _stop.gameObject.SetActive(recording && !details);
             // Changes sent to the scan after Stop finish first: a new scan starts when they have.
             bool resaving = _capture.IsResaving && phase == ScanCapture.Phase.Idle;
@@ -2582,7 +2609,7 @@ namespace Companion.Apps.Scan
             {
                 bool offer = CanReadPortalQr && _mode == Mode.Main;
                 _portalEntry.gameObject.SetActive(offer);
-                _addTag.gameObject.SetActive(!offer && _mode == Mode.Main);
+                if (_quickAsk == null) _addTag.gameObject.SetActive(!offer && _mode == Mode.Main);
             }
             if (_spaceSetup != null)
             {
@@ -2614,7 +2641,7 @@ namespace Companion.Apps.Scan
             {
                 _status.SetNotice(LatestMessage());
                 _wrist.Refresh(_capture, phase, _status, _scene?.PlaneCount ?? 0, _pinner.Book.Listed().Count(),
-                    _pinner.detect, _notice, _clientServer.IsUsable, _health.IsReachable);
+                    _pinner.detect, _notice, _clientServer.IsUsable, _health.IsReachable, !recording && MayAskAboutWalk(AskServer));
                 RefreshWristEntry();
                 LayoutQuickAsk(recording);
             }
@@ -3005,9 +3032,13 @@ namespace Companion.Apps.Scan
             ScanConsent.Words words = ScanConsent.For(_profile, !posesOnly, detect);
             var sb = new StringBuilder();
             _panel.Title.text = _wrist != null && !posesOnly ? "Share this scan?" : words.Title;
-            if (_wrist != null)
+            if (_wrist != null && _consentToggle != null)
             {
+                _consentToggle.gameObject.SetActive(!posesOnly);
                 SetLabel(_consentToggle, _consentExpanded ? "Summary" : "Details");
+            }
+            if (_wrist != null && !posesOnly)
+            {
                 _panel.Body.gameObject.SetActive(_consentExpanded);
                 if (!_consentExpanded)
                 {
@@ -3091,7 +3122,8 @@ namespace Companion.Apps.Scan
             _withdraw.interactable = _capture.CanWithdraw;
             _panel.Body.text = sb.ToString();
             if (_wrist != null && _steps != null && withdrawal == null && string.IsNullOrEmpty(givenUp) &&
-                !OnDetect && string.IsNullOrEmpty(_buildProblem) && (string.IsNullOrEmpty(_notice) || _signInRequired))
+                !OnDetect && string.IsNullOrEmpty(_buildProblem) && string.IsNullOrEmpty(_notice) &&
+                !_serverChangeWaits && (!SignedInToPortal || ClientFromAccount || _findingServer))
             {
                 string heading = SignedInToPortal ? "Signed in" : "Sign in to connect";
                 string location = _findingServer ? "Checking server…" : ServerShown(check, "Choose a server");

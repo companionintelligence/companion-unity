@@ -53,7 +53,7 @@ namespace Companion.Apps.Scan
             if (_switchHand != null)
             {
                 right += SwitchHandWidth + _layout.Gap;
-                button.GetComponent<IconButton>().SetStacked(true);
+                button.GetComponent<IconButton>().SetIcon(UiIcon.None);
             }
             rect.anchoredPosition = new Vector2(-right, style.TitleBand * 0.5f);
             button.GetComponent<IconButton>().Layout();
@@ -199,7 +199,9 @@ namespace Companion.Apps.Scan
                     }
                     else
                     {
-                        HelpRow(0, UiIcon.Account, "Companion Account", _chooseModel != null
+                        HelpRow(0, UiIcon.Account, "Companion Account", _settingsRows != null
+                            ? (SignedInToPortal ? "Open Settings, then Manage to check your account." : "Open Settings, then Sign in to connect your account.")
+                            : _chooseModel != null
                             ? "Open Settings, then Account to check your sign-in."
                             : "Open Settings, then Companion Account to check your sign-in.");
                         if (SignedInToPortal)

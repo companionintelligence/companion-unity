@@ -193,7 +193,7 @@ namespace Companion.Apps.Scan
         /// the app on this device (ScanApp.Help.cs). Moving is a headset's ray moving a tag, from the sheet's Move
         /// (ScanApp.TagSheet.cs). Place is where the scans go on the Scan server and where the last one is on Earth
         /// (ScanApp.Place.cs).
-        private enum Mode { Main, Consent, Settings, Tag, Placing, Status, Account, TagType, TagField, TagAdd, TagNewType, Help, Moving, Place, Ask, Models, FloorSync }
+        private enum Mode { Main, Consent, Settings, Tag, Placing, Status, Account, TagType, TagField, TagAdd, TagNewType, Help, Moving, Place, Ask, Models, FloorSync, Connection }
 
         private CompanionRig _rig;
         private DeviceTraits _traits;
@@ -782,6 +782,7 @@ namespace Companion.Apps.Scan
             BuildCompanion(theme);
             // Settings' top row: Companion Account over two columns, and Place, where the scans go (G20).
             AddPlaceEntry(Mode.Settings, 2, 2);
+            if (_wrist != null && _chooseModel != null) BuildWristSettings(theme);
             AddTagPage(theme);
             AddHelpPage(theme);
             AddPlacePage(theme);
@@ -876,6 +877,7 @@ namespace Companion.Apps.Scan
             bool phone = _dock != null;
             _editDetection.gameObject.SetActive(detect);
             _clearDetection.gameObject.SetActive(detect);
+            if (_settingsRows != null) { LayoutWristSettings(detect); return; }
             PlaceInGrid((RectTransform)_backend.transform, Mode.Settings, 1, 0, 3, detect ? 1 : phone ? 2 : 3);
             if (!phone) return;
             PlaceInGrid((RectTransform)_withdraw.transform, Mode.Settings, detect ? 2 : 1, 2, 3, 1);
@@ -1145,6 +1147,7 @@ namespace Companion.Apps.Scan
             // The sign-in page shows its own buttons for its state (after the loop above showed them all).
             if (_accountPage != null) _accountPage.SetVisible(mode == Mode.Account);
             // Settings shows the detection address's buttons only on /detect (likewise after the loop).
+            if (_settingsRows != null) _settingsRows.gameObject.SetActive(mode == Mode.Settings);
             if (mode == Mode.Settings) LayoutSettings();
             // The phone's main page has no card: its buttons are in the dock.
             if (_dock == null || mode != Mode.Main)
@@ -1809,7 +1812,7 @@ namespace Companion.Apps.Scan
             if (_accountServer == null)
             {
                 UseClient(NewScanClient());
-                _notice = string.IsNullOrWhiteSpace(url) ? "using the build's address" : "the Scan server is set";
+                _notice = _settingsRows != null ? "" : string.IsNullOrWhiteSpace(url) ? "using the build's address" : "the Scan server is set";
             }
             else
             {
@@ -1856,7 +1859,7 @@ namespace Companion.Apps.Scan
             }
             ConfigOverrides.SetOverride(ServiceEndpoints.PrefsKey(CompanionService.Detection), url);
             _pinner.SetDetectionClient(NewDetectionClient());
-            _notice = string.IsNullOrWhiteSpace(url) ? "the typed detection address is cleared" : "the detection address is set";
+            _notice = _settingsRows != null ? "" : string.IsNullOrWhiteSpace(url) ? "the typed detection address is cleared" : "the detection address is set";
             Refresh();
         }
 
@@ -2558,6 +2561,7 @@ namespace Companion.Apps.Scan
                     RefreshCompanion();
                     break;
                 case Mode.Settings:
+                case Mode.Connection:
                     RefreshSettings();
                     break;
                 case Mode.Tag:
@@ -3166,7 +3170,7 @@ namespace Companion.Apps.Scan
         private void RefreshSettings()
         {
             var sb = new StringBuilder();
-            _panel.Title.text = "Settings";
+            _panel.Title.text = _mode == Mode.Connection ? "Connection info" : "Settings";
             // The server the scans go to now (NewScanClient): the Companion Account's, else the typed or built-in one.
             EndpointCheck check = _clientServer;
             string source = ClientFromAccount ? FromAccount + (_accountServer != null && _accountServer.Name != null ? " (" + _accountServer.Name + ")" : "")
@@ -3190,7 +3194,7 @@ namespace Companion.Apps.Scan
             string problem = DetectionProblem();
             if (problem != null)
             {
-                sb.AppendLine("Tagging: " + problem + ". Set it with Detection address.");
+                sb.AppendLine("Tagging: " + problem + (_settingsRows != null ? ". Use Edit beside Object tags." : ". Set it with Detection address."));
                 EndpointCheck detection = _endpoints.Resolve(CompanionService.Detection);
                 if (detection.Status != EndpointStatus.NotConfigured) sb.AppendLine(detection.ToString());
             }
@@ -3205,21 +3209,12 @@ namespace Companion.Apps.Scan
             // never pushes off the answer to what was just done here, such as why an address is refused.
             string givenUp = _capture.GivenUp;
             if (givenUp.Length > 0) sb.AppendLine(givenUp);
-            SetLabel(_backend, _wrist != null ? (OnDetect ? "External" : "Tags from Scan server") :
-                "Tagging: " + (_pinner.backend == DetectionPinner.Backend.Infer ? "/infer (vision model)" : "/detect"));
-            // The phone's Withdraw is on this page.
+            if (_settingsRows == null)
+                SetLabel(_backend, "Tagging: " + (_pinner.backend == DetectionPinner.Backend.Infer ? "/infer (vision model)" : "/detect"));
             _withdraw.interactable = _capture.CanWithdraw;
             _panel.Body.text = sb.ToString();
-            if (_wrist != null && _steps != null && withdrawal == null && string.IsNullOrEmpty(givenUp) &&
-                !OnDetect && string.IsNullOrEmpty(_buildProblem) && string.IsNullOrEmpty(_notice) &&
-                !_serverChangeWaits && (!SignedInToPortal || ClientFromAccount || _findingServer))
-            {
-                string heading = SignedInToPortal ? "Signed in" : "Sign in to connect";
-                string location = _findingServer ? "Checking server…" : ServerShown(check, "Choose a server");
-                string ai = AskServer == null ? "Ask AI needs a connected account." : "AI model   " + (AskSelectedModel ?? "Server default");
-                _panel.Body.gameObject.SetActive(false);
-                _steps.Present(ButtonsTop(Mode.Settings), 0, UiIcon.Account, heading, "Scan server", location, ai);
-            }
+            if (_settingsRows != null && _mode == Mode.Settings)
+                RefreshWristSettings(withdrawal, givenUp, problem);
             else
             {
                 _steps?.Hide();

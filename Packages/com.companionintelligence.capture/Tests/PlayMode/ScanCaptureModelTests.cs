@@ -84,7 +84,7 @@ namespace Companion.Capture.Tests.PlayMode
             ServiceEndpoints endpoints = ServiceEndpoints.CreateEmpty();
             endpoints.SetAssetValue(CompanionService.ScanServer, server.BaseUrl);
             endpoints.devCleartextHosts.Add("127.0.0.1");
-            return new ScanServerClient(endpoints.Resolve(CompanionService.ScanServer), token ?? (() => ""));
+            return new ScanServerClient(endpoints.Resolve(CompanionService.ScanServer), token ?? (() => ""), () => ScanQueueOwner.Public);
         }
 
         private static IEnumerator Until(Func<bool> condition, float seconds, string what)
@@ -144,7 +144,7 @@ namespace Companion.Capture.Tests.PlayMode
         {
             ScanCapture.Pending.Put(new PendingFinalize
             {
-                SessionId = session, Server = ClientFor(_server).Address, Stage = PendingStage.Recording, ModelFile = file,
+                Owner = ScanQueueOwner.Public, SessionId = session, Server = ClientFor(_server).Address, Stage = PendingStage.Recording, ModelFile = file,
                 SavedAtUtc = DateTime.UtcNow, QueuedFrames = queued,
             });
         }
@@ -154,7 +154,7 @@ namespace Companion.Capture.Tests.PlayMode
         {
             ScanCapture.Pending.Put(new PendingFinalize
             {
-                SessionId = session, Server = ClientFor(_server).Address, Stage = PendingStage.Finalizing, SavedAtUtc = DateTime.UtcNow,
+                Owner = ScanQueueOwner.Public, SessionId = session, Server = ClientFor(_server).Address, Stage = PendingStage.Finalizing, SavedAtUtc = DateTime.UtcNow,
                 Attempts = attempts,
             });
         }
@@ -230,7 +230,7 @@ namespace Companion.Capture.Tests.PlayMode
             string refused = _server.PlantSession(); // one with nothing but its finalize, which fails
             ScanCapture.Pending.Put(new PendingFinalize
             {
-                SessionId = refused, Server = ClientFor(_server).Address, Stage = PendingStage.Finalizing, SavedAtUtc = DateTime.UtcNow,
+                Owner = ScanQueueOwner.Public, SessionId = refused, Server = ClientFor(_server).Address, Stage = PendingStage.Finalizing, SavedAtUtc = DateTime.UtcNow,
             });
             string owing = _server.PlantSession();
             PutOwed(owing, _models.Keep(owing));
@@ -1153,7 +1153,7 @@ namespace Companion.Capture.Tests.PlayMode
             // A scan for a server the app no longer points at, past the longest wait.
             ScanCapture.Pending.Put(new PendingFinalize
             {
-                SessionId = "sess-left", Server = "http://127.0.0.1:9/", Stage = PendingStage.Finalizing,
+                Owner = ScanQueueOwner.Public, SessionId = "sess-left", Server = "http://127.0.0.1:9/", Stage = PendingStage.Finalizing,
                 SavedAtUtc = DateTime.UtcNow.AddDays(-PendingFinalizeStore.MaxUnansweredDays - 1),
             });
             _capture.RetryPendingNow();
@@ -1287,7 +1287,7 @@ namespace Companion.Capture.Tests.PlayMode
                 string other = _server.PlantSession();
                 ScanCapture.Pending.Put(new PendingFinalize
                 {
-                    SessionId = other, Server = owed.Server, Stage = PendingStage.Finalizing, Named = i + ".glb", GlbFilename = i + ".glb",
+                    Owner = ScanQueueOwner.Public, SessionId = other, Server = owed.Server, Stage = PendingStage.Finalizing, Named = i + ".glb", GlbFilename = i + ".glb",
                     ModelFile = _models.Keep(other), SavedAtUtc = owed.SavedAtUtc,
                 });
             }
@@ -2529,7 +2529,7 @@ namespace Companion.Capture.Tests.PlayMode
             string unfinished = _server.PlantSession();
             ScanCapture.Pending.Put(new PendingFinalize
             {
-                SessionId = unfinished, Server = address, Stage = PendingStage.Finalizing, SavedAtUtc = DateTime.UtcNow,
+                Owner = ScanQueueOwner.Public, SessionId = unfinished, Server = address, Stage = PendingStage.Finalizing, SavedAtUtc = DateTime.UtcNow,
             });
             int requests = _server.Authorizations.Length;
             _capture.RetryPendingNow();

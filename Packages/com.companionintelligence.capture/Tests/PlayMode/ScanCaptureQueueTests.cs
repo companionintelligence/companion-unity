@@ -90,12 +90,12 @@ namespace Companion.Capture.Tests.PlayMode
 
         /// A client of `server` that sends no token, or the one `token` gives at each request, as the Scan app's reads the
         /// Companion Account's.
-        private static ScanServerClient ClientFor(MockScanServer server, Func<string> token = null)
+        private static ScanServerClient ClientFor(MockScanServer server, Func<string> token = null, Func<string> owner = null)
         {
             ServiceEndpoints endpoints = ServiceEndpoints.CreateEmpty();
             endpoints.SetAssetValue(CompanionService.ScanServer, server.BaseUrl);
             endpoints.devCleartextHosts.Add("127.0.0.1");
-            return new ScanServerClient(endpoints.Resolve(CompanionService.ScanServer), token ?? (() => ""));
+            return new ScanServerClient(endpoints.Resolve(CompanionService.ScanServer), token ?? (() => ""), owner ?? (() => ScanQueueOwner.Public));
         }
 
         private static IEnumerator Until(Func<bool> condition, float seconds, string what)
@@ -358,12 +358,12 @@ namespace Companion.Capture.Tests.PlayMode
                 }
                 ScanCapture.Withdrawals.Put(new PendingDelete
                 {
-                    Kind = WithdrawnKind.Session, Name = session, Server = server, SessionId = session, SavedAtUtc = DateTime.UtcNow,
+                    Owner = ScanQueueOwner.Public, Kind = WithdrawnKind.Session, Name = session, Server = server, SessionId = session, SavedAtUtc = DateTime.UtcNow,
                 });
             }
             ScanCapture.Pending.Put(new PendingFinalize
             {
-                SessionId = withRecord, Server = server, Stage = PendingStage.Finalizing, SavedAtUtc = DateTime.UtcNow, QueuedFrames = 2,
+                Owner = ScanQueueOwner.Public, SessionId = withRecord, Server = server, Stage = PendingStage.Finalizing, SavedAtUtc = DateTime.UtcNow, QueuedFrames = 2,
             });
 
             ScanCapture next = NewCapture(ClientFor(_server));
@@ -386,7 +386,7 @@ namespace Companion.Capture.Tests.PlayMode
 
         /// A session an earlier run opened and left, last written `days` days ago: `waiting` keyframes on this device, and
         /// its finalize to send, with `attempts` of its tries used up. On `server`, the mock's unless given.
-        private string LeftWaiting(int waiting, double days, int attempts = 0, string server = null)
+        private string LeftWaiting(int waiting, double days, int attempts = 0, string server = null, string owner = ScanQueueOwner.Public)
         {
             string session = _server.PlantSession();
             if (server == null) server = ClientFor(_server).Address;
@@ -398,10 +398,100 @@ namespace Companion.Capture.Tests.PlayMode
             }
             ScanCapture.Pending.Put(new PendingFinalize
             {
-                SessionId = session, Server = server, Stage = PendingStage.Finalizing, QueuedFrames = waiting,
+                Owner = owner, SessionId = session, Server = server, Stage = PendingStage.Finalizing, QueuedFrames = waiting,
                 SavedAtUtc = DateTime.UtcNow.AddDays(-days), Attempts = attempts,
             });
             return session;
+        }
+
+        [UnityTest]
+        public IEnumerator LegacyQueue_StaysOnDevice_AfterSignInOnTheSameServer()
+        {
+            UnityEngine.Object.DestroyImmediate(_capture.gameObject);
+            string withFrame = LeftWaiting(1, 1, owner: null);
+            string finalizeOnly = LeftWaiting(0, 1, owner: null);
+            _server.RequiredToken = "second-account";
+            ScanCapture next = NewCapture(ClientFor(_server, () => "second-account", () => "second-subject"));
+            yield return Until(() => !next.IsSendingKept, 30f, "the launch retry to finish");
+            next.RetryPendingNow();
+            yield return Until(() => !next.IsSendingKept, 30f, "the sign-in retry to finish");
+            Assert.AreEqual(ScanQueueOwner.Legacy, next.HeldUploads);
+            Assert.IsEmpty(_server.Finalized, "neither the JPEG session nor the independent finalize may be sent");
+            Assert.IsEmpty(Held(withFrame), "the server received an unowned JPEG");
+            Assert.AreEqual(1, next.QueueForTests.Count());
+            Assert.IsNotNull(ScanCapture.Pending.Find(withFrame));
+            Assert.IsNotNull(ScanCapture.Pending.Find(finalizeOnly));
+        }
+
+        [UnityTest]
+        public IEnumerator SameServer_OnlyTheOriginalSubjectResumesJpegsAndFinalize_AfterRelaunch()
+        {
+            UnityEngine.Object.DestroyImmediate(_capture.gameObject);
+            string Owner(string id) => ScanQueueOwner.Portal("https://portal.example", id, "urn:ci:device:test");
+            string frames = LeftWaiting(2, 1, owner: Owner("a"));
+            string onlyFinalize = LeftWaiting(0, 1, owner: Owner("a"));
+
+            string subject = "b";
+            string token = "signed-in-as-b";
+            _server.RequiredToken = token;
+            ScanCapture next = NewCapture(ClientFor(_server, () => token, () => Owner(subject)));
+            yield return Until(() => !next.IsSendingKept, 30f, "the launch retry to finish");
+            next.RetryPendingNow();
+            yield return Until(() => !next.IsSendingKept, 30f, "the sign-in retry to finish");
+            Assert.AreEqual(ScanQueueOwner.Held, next.HeldUploads);
+            Assert.IsEmpty(Held(frames));
+            Assert.IsEmpty(_server.Finalized);
+            Assert.AreEqual(2, next.QueueForTests.Count());
+            Assert.AreEqual(0, ScanCapture.Pending.Find(frames).Attempts);
+            Assert.AreEqual(0, ScanCapture.Pending.Find(onlyFinalize).Attempts);
+
+            subject = "a";
+            token = "renewed-for-a";
+            _server.RequiredToken = token;
+            Assert.IsTrue(next.SetClient(ClientFor(_server, () => token, () => Owner(subject))));
+            yield return Until(() => _server.Finalized.Contains(frames) && _server.Finalized.Contains(onlyFinalize),
+                30f, "the returning owner's keyframes and both finalizes");
+            CollectionAssert.AreEqual(new[] { 0, 1 }, Held(frames));
+            Assert.IsNull(next.HeldUploads);
+            Assert.AreEqual(0, next.QueueForTests.Count());
+        }
+
+        [UnityTest]
+        public IEnumerator AWithdrawal_RetriesOnlyForItsOriginalSubject()
+        {
+            UnityEngine.Object.DestroyImmediate(_capture.gameObject);
+            string session = _server.PlantSession();
+            ScanCapture.Withdrawals.Put(new PendingDelete
+            {
+                Kind = WithdrawnKind.Session, Name = session, SessionId = session, Server = ClientFor(_server).Address,
+                SavedAtUtc = DateTime.UtcNow, Owner = "original",
+            });
+            ScanCapture next = NewCapture(ClientFor(_server, () => "second-token", () => "second"));
+            next.RetryPendingNow();
+            yield return null;
+            Assert.IsEmpty(_server.Deleted);
+            Assert.IsTrue(ScanCapture.Withdrawals.HasSession(session, next.Client.Address));
+            Assert.IsTrue(next.SetClient(ClientFor(_server, () => "renewed-token", () => "original")));
+            yield return Until(() => _server.Deleted.Contains(session), 10f, "the original subject to complete the withdrawal");
+        }
+
+        [UnityTest]
+        public IEnumerator SignInChanges_BetweenCreatingTheUploadAndSendingIt()
+        {
+            string owner = "a";
+            string session = _server.PlantSession();
+            ScanServerClient client = ClientFor(_server, () => owner, () => owner);
+            ApiResult frame = default, finish = default;
+            IEnumerator send = client.UploadKeyframe(session, 0, new byte[] { 1 }, "{\"index\":0}", r => frame = r);
+            IEnumerator finalize = client.FinalizeSession(session, r => finish = r);
+            owner = "b";
+            _server.RequiredToken = owner;
+            yield return send;
+            yield return finalize;
+            Assert.IsTrue(frame.Unsent);
+            Assert.IsTrue(finish.Unsent);
+            Assert.IsEmpty(Held(session));
+            Assert.IsEmpty(_server.Finalized);
         }
 
         /// What the status of a launch begins with when the keyframes of `session` wait on.
@@ -656,7 +746,7 @@ namespace Companion.Capture.Tests.PlayMode
             // A finished scan's changes, kept first: the scan never finalized is still said first.
             ScanCapture.Pending.Put(new PendingFinalize
             {
-                SessionId = _server.PlantSession(), Server = LeftBehind, Stage = PendingStage.Finalizing, Named = "first.glb",
+                Owner = ScanQueueOwner.Public, SessionId = _server.PlantSession(), Server = LeftBehind, Stage = PendingStage.Finalizing, Named = "first.glb",
                 GlbFilename = "changed.glb", SavedAtUtc = DateTime.UtcNow.AddDays(-PendingFinalizeStore.MaxUnansweredDays - 1),
             });
             string session = LeftWaiting(2, PendingFinalizeStore.MaxUnansweredDays + 1, server: LeftBehind);
@@ -678,7 +768,7 @@ namespace Companion.Capture.Tests.PlayMode
                 stays.Add(_server.PlantSession());
                 ScanCapture.Pending.Put(new PendingFinalize
                 {
-                    SessionId = stays[i], Server = LeftBehind, Stage = PendingStage.Finalizing, ModelFile = "scan.glb",
+                    Owner = ScanQueueOwner.Public, SessionId = stays[i], Server = LeftBehind, Stage = PendingStage.Finalizing, ModelFile = "scan.glb",
                     SavedAtUtc = DateTime.UtcNow.AddDays(-PendingFinalizeStore.MaxUnansweredDays - 1),
                 });
             }
@@ -789,7 +879,7 @@ namespace Companion.Capture.Tests.PlayMode
             {
                 ScanCapture.Pending.Put(new PendingFinalize
                 {
-                    SessionId = session, Server = ClientFor(_server).Address, Stage = PendingStage.Finalizing, SavedAtUtc = DateTime.UtcNow,
+                    Owner = ScanQueueOwner.Public, SessionId = session, Server = ClientFor(_server).Address, Stage = PendingStage.Finalizing, SavedAtUtc = DateTime.UtcNow,
                 });
             }
             else if (why == "refused")
@@ -819,7 +909,7 @@ namespace Companion.Capture.Tests.PlayMode
             {
                 ScanCapture.Pending.Put(new PendingFinalize
                 {
-                    SessionId = given, Server = ClientFor(_server).Address, Stage = PendingStage.Finalizing, SavedAtUtc = DateTime.UtcNow,
+                    Owner = ScanQueueOwner.Public, SessionId = given, Server = ClientFor(_server).Address, Stage = PendingStage.Finalizing, SavedAtUtc = DateTime.UtcNow,
                 });
             }
             else
@@ -1345,7 +1435,7 @@ namespace Companion.Capture.Tests.PlayMode
             // Pointed at the server again, the capture asks for the earlier scan's delete: refused for want of a sign-in.
             ScanCapture.Withdrawals.Put(new PendingDelete
             {
-                Kind = WithdrawnKind.Session, Name = withdrawn, Server = client.Address, SessionId = withdrawn, SavedAtUtc = DateTime.UtcNow,
+                Owner = ScanQueueOwner.Public, Kind = WithdrawnKind.Session, Name = withdrawn, Server = client.Address, SessionId = withdrawn, SavedAtUtc = DateTime.UtcNow,
             });
             Assert.IsTrue(_capture.SetClient(client));
             yield return Until(() => PendingWithdrawalStore.WaitsForSignIn(ScanCapture.Withdrawals.All().FirstOrDefault()), 10f,

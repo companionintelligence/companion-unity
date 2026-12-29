@@ -75,7 +75,7 @@ namespace Companion.Capture.Tests.PlayMode
             ServiceEndpoints endpoints = ServiceEndpoints.CreateEmpty();
             endpoints.SetAssetValue(CompanionService.ScanServer, server.BaseUrl);
             endpoints.devCleartextHosts.Add("127.0.0.1");
-            return new ScanServerClient(endpoints.Resolve(CompanionService.ScanServer), token);
+            return new ScanServerClient(endpoints.Resolve(CompanionService.ScanServer), token, () => ScanQueueOwner.Public);
         }
 
         private static IEnumerator Until(Func<bool> condition, float seconds, string what)
@@ -525,7 +525,7 @@ namespace Companion.Capture.Tests.PlayMode
         {
             ScanCapture.Pending.Put(new PendingFinalize
             {
-                SessionId = "sess-gone", Server = ClientFor(_server).Address, SavedAtUtc = DateTime.UtcNow,
+                Owner = ScanQueueOwner.Public, SessionId = "sess-gone", Server = ClientFor(_server).Address, SavedAtUtc = DateTime.UtcNow,
                 Named = changes ? "first.glb" : null, GlbFilename = changes ? "changed.glb" : null,
             });
             ScanCapture next = NewCapture(ClientFor(_server));
@@ -542,7 +542,7 @@ namespace Companion.Capture.Tests.PlayMode
             var other = new MockScanServer();
             try
             {
-                ScanCapture.Pending.Put(new PendingFinalize { SessionId = "sess-elsewhere", Server = ClientFor(other).Address, SavedAtUtc = DateTime.UtcNow });
+                ScanCapture.Pending.Put(new PendingFinalize { Owner = ScanQueueOwner.Public, SessionId = "sess-elsewhere", Server = ClientFor(other).Address, SavedAtUtc = DateTime.UtcNow });
                 ScanCapture next = NewCapture(ClientFor(_server));
                 yield return new WaitForSecondsRealtime(0.5f);
                 Assert.IsNotNull(ScanCapture.Pending.Find("sess-elsewhere"), "kept while the settings name another server");
@@ -576,7 +576,7 @@ namespace Companion.Capture.Tests.PlayMode
             string earlier = null;
             yield return ClientFor(_server, "token-1").CreateSession((r, id) => earlier = id);
             Assert.IsNotNull(earlier, "a session an earlier run left");
-            ScanCapture.Pending.Put(new PendingFinalize { SessionId = earlier, Server = ClientFor(_server).Address, SavedAtUtc = DateTime.UtcNow });
+            ScanCapture.Pending.Put(new PendingFinalize { Owner = ScanQueueOwner.Public, SessionId = earlier, Server = ClientFor(_server).Address, SavedAtUtc = DateTime.UtcNow });
             Assert.IsTrue(_capture.SetClient(ClientFor(_server, "token-1")), "the settings point the capture at the server again, now with a token");
             yield return Until(() => ScanCapture.Pending.Find(earlier) == null, 10f, "the earlier scan's finalize");
             CollectionAssert.AreEqual(new[] { earlier }, _server.Finalized);
@@ -595,7 +595,7 @@ namespace Companion.Capture.Tests.PlayMode
             string earlier = null;
             yield return ClientFor(_server, "token-1").CreateSession((r, id) => earlier = id);
             Assert.IsNotNull(earlier, "a session an earlier run left");
-            ScanCapture.Pending.Put(new PendingFinalize { SessionId = earlier, Server = ClientFor(_server).Address, SavedAtUtc = DateTime.UtcNow });
+            ScanCapture.Pending.Put(new PendingFinalize { Owner = ScanQueueOwner.Public, SessionId = earlier, Server = ClientFor(_server).Address, SavedAtUtc = DateTime.UtcNow });
 
             string token = "";
             ScanCapture next = NewCapture(ClientFor(_server, () => token));
@@ -620,7 +620,7 @@ namespace Companion.Capture.Tests.PlayMode
             string earlier = null;
             yield return ClientFor(_server, "token-1").CreateSession((r, id) => earlier = id);
             Assert.IsNotNull(earlier, "a session an earlier run left");
-            ScanCapture.Pending.Put(new PendingFinalize { SessionId = earlier, Server = ClientFor(_server).Address, SavedAtUtc = DateTime.UtcNow });
+            ScanCapture.Pending.Put(new PendingFinalize { Owner = ScanQueueOwner.Public, SessionId = earlier, Server = ClientFor(_server).Address, SavedAtUtc = DateTime.UtcNow });
 
             // The first request goes before the sign-in; every later one carries its token.
             int requests = 0;
@@ -1228,7 +1228,7 @@ namespace Companion.Capture.Tests.PlayMode
                 Assert.IsNotNull(session);
                 ScanCapture.Withdrawals.Put(new PendingDelete
                 {
-                    Kind = WithdrawnKind.Session, Name = session, Server = ClientFor(other).Address, SessionId = session, SavedAtUtc = DateTime.UtcNow,
+                    Owner = ScanQueueOwner.Public, Kind = WithdrawnKind.Session, Name = session, Server = ClientFor(other).Address, SessionId = session, SavedAtUtc = DateTime.UtcNow,
                 });
                 ScanCapture next = NewCapture(ClientFor(_server));
                 yield return new WaitForSecondsRealtime(0.5f);
@@ -1255,10 +1255,10 @@ namespace Companion.Capture.Tests.PlayMode
             string session = null;
             yield return ClientFor(_server).CreateSession((r, id) => session = id);
             string server = ClientFor(_server).Address;
-            ScanCapture.Pending.Put(new PendingFinalize { SessionId = session, Server = server, SavedAtUtc = DateTime.UtcNow });
+            ScanCapture.Pending.Put(new PendingFinalize { Owner = ScanQueueOwner.Public, SessionId = session, Server = server, SavedAtUtc = DateTime.UtcNow });
             ScanCapture.Withdrawals.Put(new PendingDelete
             {
-                Kind = WithdrawnKind.Session, Name = session, Server = server, SessionId = session, SavedAtUtc = DateTime.UtcNow,
+                Owner = ScanQueueOwner.Public, Kind = WithdrawnKind.Session, Name = session, Server = server, SessionId = session, SavedAtUtc = DateTime.UtcNow,
             });
 
             NewCapture(ClientFor(_server));

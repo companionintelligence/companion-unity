@@ -47,7 +47,7 @@ namespace Companion.Capture.Tests.PlayMode
         /// A client that reads the token at each request, as the Scan app's does (from the Companion Account).
         private ScanServerClient Client()
         {
-            var client = new ScanServerClient(_endpoints.Resolve(CompanionService.ScanServer), () => _token);
+            var client = new ScanServerClient(_endpoints.Resolve(CompanionService.ScanServer), () => _token, () => "same-test-account");
             Assert.IsTrue(client.IsUsable, client.Problem);
             client.Unauthorized += _ => _unauthorized++;
             return client;

@@ -885,7 +885,7 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             // For a server the app has left, so that no try of it can be made: given up as soon as the app starts.
             yield return ScanTestScene.Load(CompanionDevice.AndroidPhone, ScanTestScene.TestServer, _ => ScanCapture.Pending.Put(new PendingFinalize
             {
-                SessionId = session, Server = "https://elsewhere.example.org:5173", Named = "first.glb", GlbFilename = "first.glb",
+                Owner = ScanQueueOwner.Public, SessionId = session, Server = "https://elsewhere.example.org:5173", Named = "first.glb", GlbFilename = "first.glb",
                 ModelFile = "changed.glb", SavedAtUtc = DateTime.UtcNow.AddDays(-PendingFinalizeStore.MaxUnansweredDays - 1),
             }));
             yield return ScanTestScene.WaitForButton("Start");
@@ -912,7 +912,7 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             // For the server the person is about to leave, and past the longest wait by then.
             ScanCapture.Pending.Put(new PendingFinalize
             {
-                SessionId = session, Server = app.Capture.ServerAddress, Stage = PendingStage.Finalizing,
+                Owner = ScanQueueOwner.Public, SessionId = session, Server = app.Capture.ServerAddress, Stage = PendingStage.Finalizing,
                 SavedAtUtc = DateTime.UtcNow.AddDays(-PendingFinalizeStore.MaxUnansweredDays - 1),
             });
             app.ShowForTests("Settings");
@@ -952,7 +952,7 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             // For a server the app does not point at, and past the longest wait.
             ScanCapture.Pending.Put(new PendingFinalize
             {
-                SessionId = session, Server = left, Stage = PendingStage.Finalizing, QueuedFrames = 12,
+                Owner = ScanQueueOwner.Public, SessionId = session, Server = left, Stage = PendingStage.Finalizing, QueuedFrames = 12,
                 SavedAtUtc = DateTime.UtcNow.AddDays(-PendingFinalizeStore.MaxUnansweredDays - 1),
             });
             app.Capture.RetryPendingNow();
@@ -977,7 +977,7 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             _server.FailNextFinalizes(10);
             yield return LoadWithTheServerTyped(_ => ScanCapture.Pending.Put(new PendingFinalize
             {
-                SessionId = session, Server = ClientFor(_server).Address, Stage = PendingStage.Finalizing, SavedAtUtc = DateTime.UtcNow,
+                Owner = ScanQueueOwner.Public, SessionId = session, Server = ClientFor(_server).Address, Stage = PendingStage.Finalizing, SavedAtUtc = DateTime.UtcNow,
             }));
 
             yield return Until(() => ScanCapture.Pending.Find(session)?.Attempts > 0, "the launch's finalize");

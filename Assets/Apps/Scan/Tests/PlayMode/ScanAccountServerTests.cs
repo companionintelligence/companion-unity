@@ -170,6 +170,26 @@ namespace Companion.Apps.Scan.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator AnotherSubjectOnTheSameDevice_RetiresThePreviousUploadClient()
+        {
+            yield return Load(PortalWithScanServers.App(PortalWithScanServers.Server));
+            ScanApp app = ScanTestScene.App();
+            yield return SignIn(app);
+            yield return Until(() => app.ScanServerFromAccountForTests, 2f, "the first subject's server");
+            var first = app.Capture.Client;
+            Assert.IsTrue(first.OwnerCurrent);
+
+            // A different subject must invalidate the old client even when server, email and display name are unchanged.
+            ScanTestScene.Portal.Subject = "user-2";
+            app.UnauthorizedForTests();
+            yield return Until(() => app.ScanServerFromAccountForTests && app.Capture.Client != first,
+                5f, "a fresh client after a change of subject");
+            Assert.IsFalse(first.OwnerCurrent);
+            Assert.IsTrue(app.Capture.Client.OwnerCurrent);
+            Assert.AreEqual(first.Address, app.Capture.Client.Address);
+        }
+
+        [UnityTest]
         public IEnumerator ARefusalByTheAccountsServer_RenewsTheSignInOnce_ThenSaysTheServerDoesNotTakeIt()
         {
             yield return Load(PortalWithScanServers.App(PortalWithScanServers.Server));

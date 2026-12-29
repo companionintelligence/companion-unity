@@ -237,11 +237,15 @@ a device that sends none is told that nothing is sent.
     the keyframe is dropped. The queue holds at most 300 keyframes or 128 MB across scans; past that a failed keyframe is
     lost, as before.
     A server held back (`SendingAllowed`, below) counts only against itself.
+    A pending session stores an opaque owner key alongside its server. For Portal sign-ins the key binds the
+    Portal origin, subject and selected device. A manually configured token must match, and a public walk stays
+    public. A later sign-in cannot claim a session missing its owner key. These older records still occupy space on
+    the device and appear as held uploads. See `ScanCaptureQueueTests` for the relaunch and account-switch cases.
     Kept keyframes go up oldest first: between later keyframes, in the upload's slot; at Stop, before the scan's model;
     while the capture is idle, 30 s after the last try ended (a server that does not answer holds each keyframe of a
     try for about a minute), and at once when the app is back; and at the next launch (`Configure`). Kept for a sign-in
     (401, 403), they are not tried again on that server while the capture is idle until the token changes or the app is
-    back, as each refusal opens the app's sign-in page; a sign-in made in the app sends them at once
+    back. A sign-in made in the app retries uploads for the same owner and server
     (`RetryPendingNow`: the last scan's first, which is then finalized, then earlier scans'). While an earlier scan's
     kept keyframes go up, a resave waits, and so does Start while they land on the server it would use (one within
     `UploadPolicy.DrainSeconds`): it says how many are left ("an earlier scan is still being sent to the server (N

@@ -230,6 +230,7 @@ namespace Companion.Apps.Scan
         /// The sign-in the account's Scan server was last looked up for (its audience, or NoAudience), the look-up under way,
         /// and whether one is.
         private string _lookedUpFor;
+        private string _lookedUpOwner;
         private CancellationTokenSource _lookup;
         private bool _findingServer;
         /// After a look-up that found no Scan server to use, the same sign-in's is looked up again (FindAccountServerAgain):
@@ -466,7 +467,19 @@ namespace Companion.Apps.Scan
             CompanionAccount account = _account;
             string configured = Token(ScanTokenKey, ScanTokenEnv);
             Func<string> token = resource != null ? () => AccountToken(account, resource) ?? "" : (Func<string>)(() => configured);
-            var client = new ScanServerClient(server, token);
+            string Owner()
+            {
+                PortalSignIn portal = account != null ? account.Portal : null;
+                if (resource == null)
+                {
+                    string direct = ScanQueueOwner.Configured(configured);
+                    return portal != null && portal.HasSession
+                        ? ScanQueueOwner.Portal(portal.Origin, portal.Subject, "direct." + direct) : direct;
+                }
+                return portal != null && portal.MemoryAudience == resource
+                    ? ScanQueueOwner.Portal(portal.Origin, portal.Subject, resource) : null;
+            }
+            var client = new ScanServerClient(server, token, Owner);
             // Each refusal names its client: one from a client replaced since says nothing of the server in use now.
             client.Unauthorized += refusal => OnScanServerUnauthorized(client, refusal);
             _client = client;
@@ -1964,7 +1977,8 @@ namespace Companion.Apps.Scan
             bool signedIn = portal != null && portal.HasSession;
             string audience = signedIn ? portal.MemoryAudience : null;
             string key = !signedIn ? null : audience ?? NoAudience;
-            if (key == _lookedUpFor)
+            string owner = signedIn ? ScanQueueOwner.Portal(portal.Origin, portal.Subject, key) : null;
+            if (key == _lookedUpFor && owner == _lookedUpOwner)
             {
                 // The same sign-in, after a look-up that found none: its token changed since (a renewal once the network is
                 // back, when the look-up had no token to ask with; or a code approved again for the same server), so the
@@ -1974,6 +1988,7 @@ namespace Companion.Apps.Scan
             }
             ForgetAccountServer();
             _lookedUpFor = key;
+            _lookedUpOwner = owner;
             if (audience != null)
             {
                 _ = FindAccountServerAsync(portal, audience);
@@ -2074,6 +2089,7 @@ namespace Companion.Apps.Scan
             _lookup = null;
             _findingServer = false;
             _lookedUpFor = null;
+            _lookedUpOwner = null;
             _accountServer = null;
             _accountServerProblem = null;
             _memory = null;
@@ -2142,7 +2158,7 @@ namespace Companion.Apps.Scan
             if (_capture == null || _pinner == null) return;
             EndpointCheck server = CurrentServer();
             string resource = _accountServer != null ? _accountServer.Resource : null;
-            bool same = resource == _clientResource && server.Status == _clientServer.Status && server.Url.ToString() == _clientServer.Url.ToString();
+            bool same = _client != null && _client.OwnerCurrent && resource == _clientResource && server.Status == _clientServer.Status && server.Url.ToString() == _clientServer.Url.ToString();
             _serverChangeWaits = !same && Phase != ScanCapture.Phase.Idle;
             if (!same && !_serverChangeWaits)
             {
@@ -2791,6 +2807,7 @@ namespace Companion.Apps.Scan
                 string givenUp = _capture.GivenUp;
                 return givenUp.Length == 0 ? _notice : givenUp + "; " + _notice;
             }
+            if (Phase == ScanCapture.Phase.Idle && !string.IsNullOrEmpty(_capture.HeldUploads)) return _capture.HeldUploads;
             string fallback = TrackingFallbackLine();
             if (fallback != null && (string.IsNullOrEmpty(_capture.Status) || (_profile != null && _capture.Status == _profile.Summary))) return fallback;
             return _capture.Status;

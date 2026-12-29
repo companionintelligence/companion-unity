@@ -134,6 +134,16 @@ namespace Companion.Core.Auth
         /// <summary>Who is signed in, for the page (<see cref="DeviceSignIn.Account"/>).</summary>
         public string Account => SignIn.Account;
 
+        /// The Portal's subject, for comparing local account state across renewals. Never use the display name as an id.
+        public string Subject
+        {
+            get
+            {
+                string claims = JwtClaims.PayloadJson(SignIn.AccessToken);
+                return MiniJson.TryGetString(claims, "sub", out string subject) && !string.IsNullOrWhiteSpace(subject) ? subject : null;
+            }
+        }
+
         /// <summary>The scope the Portal granted (space-separated), or null.</summary>
         public string Scope => _store.Session?.scope;
 

@@ -48,6 +48,49 @@ namespace Companion.Capture.Tests
         }
 
         [Test]
+        public void RelaunchOnAnotherEndpoint_CannotClaimOrEvictAPhotoBeforeItsCountWasSaved()
+        {
+            // The two endpoints can share a host, a local owner and even a server-generated session id.
+            const string owner = ScanQueueOwner.Public;
+            const string original = Server + "/old/";
+            const string other = Server + "/new/";
+            const string session = "sess-first";
+            string text = null;
+            var queued = new KeyframeQueue(_folder);
+            var pending = new PendingFinalizeStore(() => text, value => text = value, queued.HasFrameFiles);
+            for (int i = 0; i < PendingFinalizeStore.MaxScans; i++)
+                pending.Put(new PendingFinalize
+                {
+                    SessionId = i == 0 ? session : "sess-" + i, Server = original, Owner = owner,
+                    Stage = PendingStage.Recording, SavedAtUtc = DateTime.UtcNow, QueuedFrames = i == 0 ? 0 : 1,
+                });
+            Add(queued, session, 0, depth: new byte[] { 1, 2 }, server: original);
+            // Process death between the queue commit and the pending counter write.
+            var files = new KeyframeQueue(_folder);
+            var reopened = new PendingFinalizeStore(() => text, value => text = value, files.HasFrameFiles);
+            Assert.IsTrue(files.HasFrameFiles(original, session));
+            Assert.IsFalse(files.HasFrameFiles(other, session));
+            Assert.IsFalse(reopened.CanBegin(owner));
+            Assert.IsFalse(reopened.CanBegin(owner, session));
+            Assert.IsFalse(reopened.TryPut(new PendingFinalize { Server = other, Owner = owner, SessionId = "ninth" }));
+            Assert.IsFalse(reopened.TryPut(new PendingFinalize { Server = other, Owner = owner, SessionId = session }));
+            Assert.IsFalse(reopened.Find(session).CanResume(other, owner));
+            Assert.IsEmpty(files.Keyframes(other, session));
+
+            List<PendingFinalize> kept = reopened.All();
+            Assert.AreEqual(0, files.RemoveSessionsExcept((server, id) =>
+                kept.Exists(record => record.SessionId == id && record.Server == server)));
+            Assert.IsTrue(reopened.Find(session).CanResume(original, owner));
+            QueuedKeyframe frame = files.Keyframes(original, session).Single();
+            Assert.IsTrue(files.TryRead(frame, out byte[] jpeg, out string meta, out byte[] depth, out string why), why);
+            CollectionAssert.AreEqual(Jpeg(100), jpeg);
+            Assert.AreEqual(Meta(0), meta);
+            CollectionAssert.AreEqual(new byte[] { 1, 2 }, depth);
+            Assert.IsTrue(files.Remove(frame));
+            Assert.IsTrue(reopened.CanBegin(owner));
+        }
+
+        [Test]
         public void AKeyframe_IsKeptWhole_AndReadBackAsItWasToGoUp()
         {
             var queue = new KeyframeQueue(_folder);

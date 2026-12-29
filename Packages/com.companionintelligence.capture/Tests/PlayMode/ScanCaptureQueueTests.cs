@@ -405,6 +405,35 @@ namespace Companion.Capture.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator AnotherEndpointAtLaunch_CannotReceiveOrDisplaceTheOriginalServersPhotos()
+        {
+            UnityEngine.Object.DestroyImmediate(_capture.gameObject);
+            var sessions = new List<string>();
+            ScanServerClient original = ClientFor(_server);
+            for (int i = 0; i < PendingFinalizeStore.MaxScans; i++) sessions.Add(LeftWaiting(1, 1, server: original.Address));
+
+            // Same owner, new default server. Neither automatic retries nor Start may redirect a photo.
+            var other = new MockScanServer();
+            _others.Add(other);
+            ScanCapture next = NewCapture(ClientFor(other));
+            yield return Until(() => !next.IsSendingKept, 30f, "the launch retry to finish");
+            next.RetryPendingNow();
+            yield return Until(() => !next.IsSendingKept, 30f, "the sign-in retry to finish");
+            next.StartScan();
+            yield return Until(() => next.CurrentPhase == ScanCapture.Phase.Idle, 10f, "the full queue to refuse Start");
+            StringAssert.Contains("Scan queue full", next.Status);
+            Assert.IsFalse(other.Authorizations.Any(a => a.Key.StartsWith("POST /sessions")));
+            Assert.AreEqual(sessions.Count, next.QueueForTests.Count());
+            foreach (string id in sessions) Assert.AreEqual(1, next.QueueForTests.Count(original.Address, id));
+
+            Assert.IsTrue(next.SetClient(original));
+            yield return Until(() => !next.IsSendingKept && sessions.All(id => _server.Finalized.Contains(id)), 30f, "the original server's recovery");
+            foreach (string id in sessions) CollectionAssert.AreEqual(new[] { 0 }, Held(id));
+            Assert.AreEqual(0, next.QueueForTests.Count());
+            Assert.IsFalse(other.Authorizations.Any(a => a.Key.StartsWith("POST /sessions")));
+        }
+
+        [UnityTest]
         public IEnumerator LegacyQueue_StaysOnDevice_AfterSignInOnTheSameServer()
         {
             UnityEngine.Object.DestroyImmediate(_capture.gameObject);
@@ -786,7 +815,7 @@ namespace Companion.Capture.Tests.PlayMode
         [UnityTest]
         public IEnumerator KeyframesNothingWaitsToFinalize_AreDeleted_OnAServerTheAppHasLeftToo()
         {
-            // As when a ninth record drops one (PendingFinalizeStore.MaxScans): nothing would ever send them or delete them.
+            // A frame left after its pending record was removed must not outlive its session.
             UnityEngine.Object.DestroyImmediate(_capture.gameObject);
             string orphan = _server.PlantSession();
             Assert.IsTrue(new KeyframeQueue(_folder).TryAdd(LeftBehind, orphan, 0, new byte[] { 0xFF, 0xD8, 0xFF, 0xD9 },

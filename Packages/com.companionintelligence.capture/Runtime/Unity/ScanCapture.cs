@@ -239,8 +239,7 @@ namespace Companion.Capture
             bool resaved = _resaving && sessionId == _lastSessionId;
             PendingFinalize pending = resaved ? PendingAgain(sessionId, _sessionClient ?? _client, _resaveChangedUtc) : Pending.Find(sessionId);
             if (pending == null) return;
-            Owe(pending, modelFile, detections, poses);
-            if (resaved) _resaveKept = true;
+            if (Owe(pending, modelFile, detections, poses) && resaved) _resaveKept = true;
         }
 
         /// Whether KeepChangedModel would record a changed copy of <paramref name="sessionId"/>'s model now: it is the last
@@ -259,7 +258,8 @@ namespace Companion.Capture
         public bool KeepChangedModel(string sessionId, string modelFile, int? detections, int? poses, DateTime? changedAtUtc = null)
         {
             if (string.IsNullOrEmpty(modelFile) || !CanKeepChangedModel(sessionId)) return false;
-            Owe(PendingAgain(sessionId, _sessionClient ?? _client, changedAtUtc ?? DateTime.UtcNow), modelFile, detections, poses);
+            if (!Owe(PendingAgain(sessionId, _sessionClient ?? _client, changedAtUtc ?? DateTime.UtcNow), modelFile, detections, poses))
+                return false;
             // Sent as soon as nothing else is going up: right after the try under way (TryEnded).
             _changedModelKept = true;
             _nextWaitingTry = 0;
@@ -289,16 +289,17 @@ namespace Companion.Capture
         /// The model of <paramref name="sessionId"/> kept on the device that its server does not have yet; null when none.
         public string OwedModel(string sessionId) => string.IsNullOrEmpty(sessionId) ? null : Pending.Find(sessionId)?.ModelFile;
 
-        private void Owe(PendingFinalize pending, string modelFile, int? detections, int? poses)
+        private bool Owe(PendingFinalize pending, string modelFile, int? detections, int? poses)
         {
             pending.ModelFile = modelFile;
             pending.DetectionCount = detections;
             pending.PoseCount = poses;
             pending.SavedAtUtc = DateTime.UtcNow;
             pending.Attempts = 0;
+            if (!Pending.TryPut(pending)) return false;
             _modelBackoff.Remove(pending.SessionId);
             _givenUp.Forget(pending.SessionId); // the newer copy goes: what was said given up of the session no longer holds
-            Pending.Put(pending);
+            return true;
         }
 
         /// Permissions Start asks for after the profile's own, such as ones nobody answered before (the Scan app's room
@@ -742,7 +743,9 @@ namespace Companion.Capture
             {
                 ReleaseFrames();
                 _phase = Phase.Idle;
-                SetStatus(ScanQueueOwner.Held);
+                SetStatus(_client.OwnerCurrent
+                    ? "Scan queue full. Send pending scans from their original accounts and servers first."
+                    : ScanQueueOwner.Held);
                 yield break;
             }
             _phase = Phase.Opening;
@@ -2040,8 +2043,9 @@ namespace Companion.Capture
         internal event Action KeptKeyframeLandedForTests;
 
         /// Keyframes whose upload failed, in the app's data folder (KeyframeQueue.FolderName).
-        private KeyframeQueue Queue => _queue ?? (_queue = new KeyframeQueue(
-            QueueFolderForTests ?? Path.Combine(Application.persistentDataPath, KeyframeQueue.FolderName), folderMade: ExcludeFromBackup)
+        private static string QueueFolder => QueueFolderForTests ?? Path.Combine(Application.persistentDataPath, KeyframeQueue.FolderName);
+
+        private KeyframeQueue Queue => _queue ?? (_queue = new KeyframeQueue(QueueFolder, folderMade: ExcludeFromBackup)
         {
             // What is held back from a server (SendingAllowed) takes none of another's room.
             SetAside = server => SendingAllowed != null && !SendingAllowed(server),
@@ -2882,7 +2886,8 @@ namespace Companion.Capture
                 if (string.IsNullOrEmpty(text)) store.DeleteKey(PendingFinalizeKey);
                 else store.SetString(PendingFinalizeKey, text);
                 store.Save();
-            });
+            },
+            (server, id) => new KeyframeQueue(QueueFolder).HasFrameFiles(server, id));
 
         /// The settings key (PlayerPrefs on a device) that holds the deletes withdrawals asked for and the servers have not
         /// confirmed.

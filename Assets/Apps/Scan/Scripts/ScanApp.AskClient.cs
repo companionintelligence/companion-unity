@@ -15,7 +15,7 @@ namespace Companion.Apps.Scan
         // A typed URL or built-in fallback must never receive a Portal token or a question.
         private ScanAsk _ask;
         private ScanServerClient _askServer, _askRecordingServer;
-        private string _askSession;
+        private string _askSession, _askSubject;
         private CancellationTokenSource _askPending;
         private string AskSource { get; set; }
 
@@ -32,9 +32,11 @@ namespace Companion.Apps.Scan
 
         private void ObserveAskAccount()
         {
-            if (AskServer != null && AskServer == (_askServer ?? _askRecordingServer)) return;
+            if (AskServer != null && AskServer == (_askServer ?? _askRecordingServer) &&
+                !string.IsNullOrEmpty(_askSubject) && _askSubject == _account.Portal.Subject) return;
             InvalidateAskRequests();
             _askRecordingServer = _askServer = null;
+            _askSubject = null;
             _ask = null;
         }
 
@@ -46,6 +48,7 @@ namespace Companion.Apps.Scan
             if (_askSession == session) return;
             _askSession = session;
             _askRecordingServer = session != null ? AskServer : null;
+            if (_askRecordingServer != null) _askSubject = _account.Portal.Subject;
             if (session == null) InvalidateAskRequests();
         }
 
@@ -72,17 +75,44 @@ namespace Companion.Apps.Scan
             _capture.LastScanServer == server.Address && !PosesOnly && ScanConsent.IsGranted(server.Address) &&
             !ScanConsent.IsHeld(server.Address);
 
+        // Share the Portal's renewal with capture. Only a 401 can trigger a single retry,
+        // never a timeout or a 403. A change of user, server or recording cancels even a
+        // pending renewal, before its result could be used for the old scan.
+        private async Task<HttpReply> SendAskAsync(ScanServerClient server, string body, CancellationToken cancel)
+        {
+            var portal = _account.Portal;
+            string owner = _askSubject;
+            bool Current() => !cancel.IsCancellationRequested && this != null && server == AskServer &&
+                portal == _account.Portal && !string.IsNullOrEmpty(owner) && owner == portal.Subject && (body == null || MayAskAboutWalk(server));
+            try
+            {
+                for (int attempt = 0; attempt < 2; attempt++)
+                {
+                    string token = await portal.GetAccessTokenAsync(cancel);
+                    if (!Current() || string.IsNullOrEmpty(token) || token != AccountToken(_account, _clientResource)) return null;
+                    var request = ScanAsk.Request(_clientServer, token, body);
+                    HttpReply reply = await PortalTransport.SendAsync(request, cancel);
+                    if (!Current()) return null;
+                    if (attempt == 1 || reply?.Status != 401 || !await portal.RenewAfterUnauthorizedAsync(token, cancel) ||
+                        !Current()) return reply;
+                }
+            }
+            catch (Exception) { /* No transport exception or server prose belongs in the headset or logs. */ }
+            return null;
+        }
+
         private IEnumerator AskRequest(string question, Action<string> done)
         {
             InvalidateAskRequests();
             var server = AskServer;
-            if (server == null)
+            if (server == null || string.IsNullOrEmpty(_account.Portal.Subject))
             {
                 done("Connect your Scan account first.");
                 yield break;
             }
             if (server != _askServer)
             {
+                _askSubject = _account.Portal.Subject;
                 _askServer = server;
                 _ask = new ScanAsk();
             }
@@ -105,14 +135,11 @@ namespace Companion.Apps.Scan
                 }
             }
 
-            var request = ScanAsk.Request(_clientServer, AccountToken(_account, _clientResource), body);
             using (var pending = new CancellationTokenSource())
             {
                 _askPending = pending;
-                Task<HttpReply> sending;
-                try { sending = request != null ? PortalTransport.SendAsync(request, pending.Token) : null; }
-                catch (Exception) { sending = null; }
-                while (sending != null && !sending.IsCompleted && !pending.IsCancellationRequested) yield return null;
+                Task<HttpReply> sending = SendAskAsync(server, body, pending.Token);
+                while (!sending.IsCompleted && !pending.IsCancellationRequested) yield return null;
                 if (pending != _askPending || pending.IsCancellationRequested) yield break;
                 _askPending = null;
                 if (server != AskServer || (!catalog && !MayAskAboutWalk(server)))
@@ -121,7 +148,7 @@ namespace Companion.Apps.Scan
                     yield break;
                 }
 
-                var reply = sending?.Status == TaskStatus.RanToCompletion ? sending.Result : null;
+                var reply = sending.Status == TaskStatus.RanToCompletion ? sending.Result : null;
                 if (reply != null && reply.IsSuccess)
                 {
                     if (catalog && _ask.AcceptModels(reply.Text))

@@ -1,5 +1,12 @@
 using System;
 using System.Collections;
+using System.IO;
+using System.Text;
+using Companion.Capture;
+using Companion.Capture.Tests.PlayMode;
+using Companion.Core.Settings;
+using Companion.Perception;
+using UnityEngine.SceneManagement;
 using System.Threading;
 using System.Threading.Tasks;
 using Companion.Core.Auth;
@@ -20,6 +27,8 @@ namespace Companion.Apps.Scan.Tests.PlayMode
         {
             internal int Calls;
             internal HttpCall Request;
+            internal string FirstPostAuthorization;
+            internal const string Answer = "Use the tagged chair as a reading spot.";
             internal CancellationToken Cancellation;
             internal TaskCompletionSource<HttpReply> Held;
             internal HttpReply Reply => FakePortal.Json(200, "{\"models\":[\"qwen3.5:4b\",\"qwen3.5:9b\",\"qwen4:35b-a3b\"],\"defaultModel\":\"qwen3.5:4b\"}");
@@ -29,6 +38,16 @@ namespace Companion.Apps.Scan.Tests.PlayMode
                 Calls++;
                 Request = call;
                 Cancellation = cancellationToken;
+                if (call.Method == "POST")
+                {
+                    if (FirstPostAuthorization == null)
+                    {
+                        FirstPostAuthorization = call.Headers["Authorization"];
+                        return Task.FromResult(FakePortal.Json(401, "{}"));
+                    }
+                    return Task.FromResult(FakePortal.Json(200,
+                        "{\"answer\":" + FakePortal.Quote(Answer) + ",\"mode\":\"context\"}"));
+                }
                 return Held?.Task ?? Task.FromResult(Reply);
             }
         }
@@ -91,7 +110,7 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             yield return Picture(app, "account-settings");
             yield return Press(hand, "AskCompanion");
             Assert.AreEqual("Ask", app.Page);
-            Assert.IsFalse(ScanTestScene.FindButton("Ask").interactable, "No room to ask about yet");
+            Assert.IsNull(ScanTestScene.FindButton("Ask"), "No room to ask about yet");
             yield return Press(hand, "Models");
             Assert.AreEqual("Models", app.Page);
             Assert.AreEqual(1, catalog.Calls);
@@ -108,9 +127,105 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             Assert.AreEqual(1, catalog.Calls, "Selecting a model alone never sends scan facts");
         }
 
+        private MockScanServer _server;
+        private string _root, _queueBefore;
+
+        private static void AllowLoopback(Scene _, LoadSceneMode mode)
+        {
+            var app = UnityEngine.Object.FindAnyObjectByType<ScanApp>();
+            if (app == null) return;
+            app.endpoints = UnityEngine.Object.Instantiate(app.endpoints);
+            app.endpoints.devCleartextHosts.Add("127.0.0.1");
+        }
+
+        [UnityTest]
+        public IEnumerator Aura_AskPostsSelectedModelAndLiveCounts_RenewsOnceAndShowsTheAnswer()
+        {
+            // The scan records against a temporary loopback server, with the Editor's
+            // placeholder camera. Only the Portal and scene agent are in memory.
+            _server = new MockScanServer();
+            _root = Path.Combine(Path.GetTempPath(), "companion-scan-ask-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(_root);
+            _queueBefore = ScanCapture.QueueFolderForTests;
+            ScanCapture.QueueFolderForTests = Path.Combine(_root, KeyframeQueue.FolderName);
+            DetectionPinner.SessionsRootForTests = _root;
+            ScanCapture.SleepTimeoutForTests = _ => { };
+            SceneManager.sceneLoaded += AllowLoopback;
+            try
+            {
+                yield return ScanTestScene.Load(CompanionDevice.XrealAura,
+                    portal: p => p.Apps.Add(PortalWithScanServers.App(_server.BaseUrl)));
+            }
+            finally { SceneManager.sceneLoaded -= AllowLoopback; }
+            yield return ScanTestScene.WaitForButton("Settings");
+            var app = ScanTestScene.App();
+            yield return SignIn(app);
+            Assert.AreEqual(_server.BaseUrl, app.ScanServerForTests);
+            var catalog = new Catalog();
+            ScanApp.PortalTransportForTests = catalog;
+            app.Pinner.detect = false;
+            app.Capture.placeholderFrames = true;
+            ScanConsent.Grant(app.Capture.ServerAddress);
+            app.Capture.StartScan();
+            float end = Time.realtimeSinceStartup + 10f;
+            while (app.Capture.CurrentPhase != ScanCapture.Phase.Recording && Time.realtimeSinceStartup < end) yield return null;
+            Assert.AreEqual(ScanCapture.Phase.Recording, app.Capture.CurrentPhase, app.Capture.Status);
+            Assert.IsNotNull(app.Pinner.Book.AddUser("private-id", "chair", default, null, 0, ""));
+
+            var hand = _driver.AddHand(right: true);
+            yield return Press(hand, "Settings");
+            yield return Press(hand, "AskCompanion");
+            yield return Press(hand, "Models");
+            yield return Press(hand, "NextModel");
+            yield return Press(hand, "SelectModel");
+            yield return Press(hand, "NextPrompt");
+            yield return Press(hand, "NextPrompt");
+            yield return Picture(app, "ask-walk");
+            yield return Press(hand, "Ask");
+            end = Time.realtimeSinceStartup + 5f;
+            while (app.Panel.Body.text != Catalog.Answer && Time.realtimeSinceStartup < end) yield return null;
+            Assert.AreEqual(3, catalog.Calls, "One catalog, one refused POST, one renewed attempt");
+            Assert.AreEqual(_server.BaseUrl + "/capture/ask", catalog.Request.Url);
+            Assert.AreEqual("Bearer " + ScanTestScene.Portal.LastAccessToken, catalog.Request.Headers["Authorization"]);
+            Assert.AreNotEqual(catalog.FirstPostAuthorization, catalog.Request.Headers["Authorization"]);
+            string body = Encoding.UTF8.GetString(catalog.Request.Body);
+            StringAssert.Contains("\"modelId\":\"qwen3.5:9b\"", body);
+            StringAssert.Contains("\"kind\":\"chair\",\"count\":1", body);
+            StringAssert.DoesNotContain("private-id", body);
+            Assert.AreEqual("qwen3.5:9b", app.AskSelectedModel);
+            Assert.AreEqual("Companion Hub", app.Panel.Title.text);
+            Assert.AreEqual(Catalog.Answer, app.Panel.Body.text);
+            yield return Picture(app, "ask-answer");
+            // A renewal for another subject cannot take this walk, even if the
+            // endpoint, server audience and display email are all unchanged.
+            ScanTestScene.Portal.Subject = "different-person";
+            var renewal = app.Account.Portal.RenewAfterUnauthorizedAsync();
+            end = Time.realtimeSinceStartup + 5f;
+            while (!renewal.IsCompleted && Time.realtimeSinceStartup < end) yield return null;
+            Assert.IsTrue(renewal.IsCompleted && renewal.Result);
+            Assert.IsNull(app.AskSelectedModel);
+            string error = null;
+            yield return app.AskCurrentScan("Same room?", response => error = response);
+            Assert.IsNotEmpty(error);
+            Assert.AreEqual(3, catalog.Calls, "A second user cannot ask about the prior walk");
+            app.Capture.StopScan();
+            end = Time.realtimeSinceStartup + 20f;
+            while (app.Capture.CurrentPhase != ScanCapture.Phase.Idle && Time.realtimeSinceStartup < end) yield return null;
+            Assert.AreEqual(ScanCapture.Phase.Idle, app.Capture.CurrentPhase);
+        }
+
         public override void TearDown()
         {
             ScanTestScene.Unload();
+            if (_root != null)
+            {
+                ScanCapture.SleepTimeoutForTests = null;
+                ScanCapture.QueueFolderForTests = _queueBefore;
+                DetectionPinner.SessionsRootForTests = null;
+                _server.Dispose();
+                if (Directory.Exists(_root)) Directory.Delete(_root, true);
+                _root = null;
+            }
             base.TearDown();
         }
 

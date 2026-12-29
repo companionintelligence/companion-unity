@@ -129,6 +129,17 @@ namespace Companion.Core.Auth
         /// <summary>The account's email and name, from the access token's claims.</summary>
         public string Email => SignIn.Email;
 
+        /// <summary>For continuity checks across a renewal only. Services still verify the token.
+        /// Null without a subject. Never print or persist this identifier.</summary>
+        public string Subject
+        {
+            get
+            {
+                string claims = JwtClaims.PayloadJson(SignIn.AccessToken);
+                return claims != null && MiniJson.TryGetString(claims, "sub", out string sub) ? sub : null;
+            }
+        }
+
         public string Name => SignIn.Name;
 
         /// <summary>Who is signed in, for the page (<see cref="DeviceSignIn.Account"/>).</summary>

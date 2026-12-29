@@ -785,9 +785,16 @@ namespace Companion.Apps.Scan
             check.rectTransform.anchorMin = check.rectTransform.anchorMax = Vector2.one;
             check.rectTransform.anchoredPosition = new Vector2(-side * 0.19f, -side * 0.20f);
             check.enabled = false;
+            if (_wrist != null)
+            {
+                // The empty header margins give the fingertip a 41 x 34 mm target.
+                button.image.raycastPadding = new Vector4(-5f, -3f, -8f, -3f);
+                button.gameObject.AddComponent<AuraTouchAction>();
+            }
             button.onClick.AddListener(() => _anchor.SetPinned(!_anchor.Pinned));
             _anchor.PinChanged += pinned =>
             {
+                if (Debug.isDebugBuild) Debug.Log(XrInputDiagnostics.Tag + (pinned ? " menu locked" : " menu released"));
                 ButtonTone tone = pinned ? ButtonTone.Primary : ButtonTone.Normal;
                 button.colors = WorldUi.Colors(theme.FillFor(tone));
                 visual.Icon.color = theme.InkFor(tone);
@@ -2563,7 +2570,7 @@ namespace Companion.Apps.Scan
                 _spaceSetup.interactable = XrPlatform.Extras != null && XrPlatform.Extras.CanRequestSceneCapture && phase == ScanCapture.Phase.Idle;
             }
 
-            _panel.Title.text = "Companion Scan";
+            _panel.Title.text = _wrist != null && _anchor.Pinned ? "Menu locked" : "Companion Scan";
             _panel.Body.text = "";
             // The badge: Refresh, for every page, before this (the dock's chip shows it).
             RefreshServerRow(posesOnly, recording);
@@ -2665,6 +2672,12 @@ namespace Companion.Apps.Scan
 
         private void RefreshBadge(ScanCapture.Phase phase, bool posesOnly)
         {
+            if (_mode == Mode.Account && _portalPair != null && _portalPair.Active && _portalPair.Reading)
+            {
+                _status.SetBadge("CAM " + _portalPair.SecondsToRead + "s", StatusTone.Busy);
+                return;
+            }
+
             switch (phase)
             {
                 case ScanCapture.Phase.Preparing:

@@ -286,6 +286,24 @@ namespace Companion.Apps.Scan.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator Aura_PortalQr_FingertipStartsOneRead_AndCannotApproveTheGrant()
+        {
+            int reads = 0;
+            yield return LoadReader(CompanionDevice.XrealAura, _ => reads++);
+            var app = ScanTestScene.App();
+            var rig = CompanionRig.Instance;
+            var left = _driver.AddHand(right: false);
+            var right = _driver.AddHand(right: true);
+            yield return _driver.HoldGripAt(left, rig.Head.position + new Vector3(-0.15f, -0.44f, 0.45f));
+            yield return _driver.Touch(right, (RectTransform)ScanTestScene.FindButton("PortalQr").transform, rig);
+            yield return Until(() => reads > 0, 5f, "one camera request");
+            Assert.AreEqual("Account", app.Page);
+            Assert.AreEqual(1, reads);
+            Assert.IsFalse(app.Account.SignIn.HasToken);
+            Assert.IsNull(app.Capture.SessionId);
+        }
+
+        [UnityTest]
         public IEnumerator Aura_PortalQr_APinchRequestsOneReadAndWaitsForBrowserApproval()
         {
             var reads = new System.Collections.Generic.List<string>();
@@ -305,6 +323,8 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             Assert.IsNull(app.AccountPage.QrPayload);
             Assert.IsFalse(app.AccountPage.QrImage.gameObject.activeInHierarchy);
             Assert.IsFalse(app.Account.SignIn.HasToken, "Reading a QR cannot approve a sign-in");
+            yield return Until(() => app.Status.Badge.StartsWith("CAM "), 2f, "camera countdown");
+            StringAssert.IsMatch("^CAM ([1-9]|[12][0-9]|30)s$", app.Status.Badge);
             yield return Picture(app, "portal-pair");
             ScanTestScene.Portal.Approve();
             yield return Until(() => app.Account.SignIn.HasToken && app.Page == "Settings", 5f, "review of the destination server");

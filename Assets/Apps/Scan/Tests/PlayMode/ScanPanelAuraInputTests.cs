@@ -158,6 +158,39 @@ namespace Companion.Apps.Scan.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator Aura_FingertipPinsAtContact_EvenWhenTheFingerSlidesOffOnRetraction()
+        {
+            yield return ScanTestScene.Load(CompanionDevice.XrealAura);
+            yield return ScanTestScene.WaitForButton("Settings");
+            var app = ScanTestScene.App();
+            var rig = CompanionRig.Instance;
+            var left = _driver.AddHand(right: false);
+            var right = _driver.AddHand(right: true);
+            yield return _driver.HoldGripAt(left, rig.Head.position + new Vector3(-0.15f, -0.44f, 0.45f));
+            var anchor = (RectTransform)app.Panel.Content.Find("PanelAnchor");
+            int changes = 0;
+            app.Anchor.PinChanged += _ => changes++;
+            Vector3 centre = anchor.TransformPoint(anchor.rect.center);
+            Vector3 into = anchor.forward;
+            Vector3 lateral = anchor.right;
+            Vector3 approach = centre - 0.045f * into - 0.009f * lateral;
+            for (int i = 0; i < QuestInputDriver.RestFrames; i++)
+                yield return _driver.HoldTipAt(right, approach, into, rig);
+            Assert.IsFalse(app.Anchor.Pinned, "hover must not count as touch");
+            for (int i = 1; i <= 7; i++)
+                yield return _driver.HoldTipAt(right, Vector3.Lerp(approach, centre + into * 0.006f, i / 7f), into, rig);
+            yield return null;
+            Assert.IsTrue(app.Anchor.Pinned, "lock on contact, before lifting the finger");
+            for (int i = 1; i <= 8; i++)
+                yield return _driver.HoldTipAt(right, centre + lateral * (0.006f * i) - into * (0.001f * i), into, rig);
+            yield return _driver.HoldTipAt(right, centre - into * 0.2f, into, rig);
+            Assert.AreEqual(1, changes, "a release off the edge must not undo the lock");
+            yield return _driver.Touch(right, anchor, rig);
+            Assert.AreEqual(2, changes, "touch and release in the centre toggles only once");
+            Assert.IsFalse(app.Anchor.Pinned);
+        }
+
+        [UnityTest]
         public IEnumerator UnpinWithTheWristOutOfView_StaysReachableUntilThatHandReturns()
         {
             yield return ScanTestScene.Load(CompanionDevice.XrealAura);

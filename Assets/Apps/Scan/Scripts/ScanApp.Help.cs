@@ -159,7 +159,7 @@ namespace Companion.Apps.Scan
                         _anchor.Pinned ? "Select the top-right anchor again to return the menu to your " + (hands ? "hand." : "controller.")
                                        : "Select the top-right anchor to keep the menu here. Select it again to unlock.");
                     HelpRow(1, UiIcon.Check, "Select a button", aura
-                        ? "Point with your right hand, then pinch and release."
+                        ? "Tap with your right index finger or point, pinch and release."
                         : hands ? "Touch a button or aim and pull the trigger or pinch."
                                 : "Aim at a button and pull the trigger.");
                     if (aura)

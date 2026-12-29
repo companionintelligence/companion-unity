@@ -70,6 +70,11 @@ namespace Companion.Apps.Scan
                 var box = (RectTransform)slot.transform;
                 WorldUi.Stretch((RectTransform)button.transform, box.anchorMin, box.anchorMax, box.offsetMin, box.offsetMax);
                 button.GetComponent<IconButton>().Layout();
+                if (_wrist != null)
+                {
+                    button.image.raycastPadding = Vector4.one * -4f;
+                    button.gameObject.AddComponent<AuraTouchAction>();
+                }
                 DisarmsWithdraw(button);
                 button.onClick.AddListener(() => pressed());
                 button.gameObject.SetActive(false);

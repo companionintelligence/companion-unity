@@ -27,6 +27,9 @@ namespace Companion.Core.Auth
         public bool Active => _camera || _request != null || _waiting;
         public bool Reading { get; private set; }
         public bool Linking => _request != null;
+        // The native reader scans for 30 seconds. Unity allows two more for the final status.
+        private const int CameraSeconds = 30, PollGrace = 2;
+        public int SecondsToRead => _camera ? Mathf.Max(0, Mathf.CeilToInt(_deadline - PollGrace - Time.realtimeSinceStartup)) : 0;
 #if UNITY_EDITOR
         // The editor exercises the same timeout and cancellation as the native camera.
         public Action<string> CameraForTests;
@@ -77,7 +80,7 @@ namespace Companion.Core.Auth
             if (CameraForTests != null)
             {
                 _camera = true;
-                _deadline = Time.realtimeSinceStartup + 32;
+                _deadline = Time.realtimeSinceStartup + CameraSeconds + PollGrace;
                 FirstFrame();
                 CameraForTests(code);
             }
@@ -101,7 +104,7 @@ namespace Companion.Core.Auth
                     using var reader = new AndroidJavaClass(Plugin);
                     reader.CallStatic("start", activity, quest, _forScan);
                     _camera = true;
-                    _deadline = Time.realtimeSinceStartup + 32;
+                    _deadline = Time.realtimeSinceStartup + CameraSeconds + PollGrace;
                     Debug.Log("[Account] Portal QR camera requested.");
                     Message = "Camera frames stay on this headset.";
                 }

@@ -37,7 +37,7 @@ namespace Companion.Perception
     /// when the capture sends it again. While a walk records, the scan so far is kept on the device now and then and as
     /// the app goes to the background, so a walk cut off before Stop is sent at the next launch.
     /// </summary>
-    public sealed class DetectionPinner : MonoBehaviour, IScanFinisher, IScanModels, IPinMover
+    public sealed partial class DetectionPinner : MonoBehaviour, IScanFinisher, IScanModels, IPinMover
     {
         /// <summary>Where keyframes go to be tagged.</summary>
         public enum Backend
@@ -109,7 +109,7 @@ namespace Companion.Perception
         // the next copy is due, and what the last one held (the tag book's version, the room's, the camera path's length).
         private DateTimeOffset _startedAt;
         private float _nextKeep;
-        private (int Book, int Room, int Path) _keptState;
+        private (int Book, int Room, int Path, int Marks) _keptState;
         /// <summary>Seconds into a walk until its first copy is kept, and between the copies after that.</summary>
         private const float FirstKeepSeconds = 10f;
         private const float KeepSeconds = 30f;
@@ -600,6 +600,7 @@ namespace Companion.Perception
 
         private void Update()
         {
+            RefreshFloorTracking();
             if (_sessionId != null)
             {
                 foreach (TrackEvent e in _table.Tick(Time.realtimeSinceStartupAsDouble))
@@ -620,7 +621,10 @@ namespace Companion.Perception
         // In the background the system may end the app: the walk is kept first.
         private void OnApplicationPause(bool paused)
         {
-            if (paused) KeepWalk();
+            if (!paused) return;
+            if (_capture != null && _capture.CurrentPhase == ScanCapture.Phase.Recording && _scene != null)
+                _scene.Graph.FloorSync.Track(false, _capture.Gate.Epoch);
+            KeepWalk();
         }
 
         // ── Scene volumes ────────────────────────────────────────────────────────────────────────────────────────────
@@ -940,6 +944,7 @@ namespace Companion.Perception
                 // No consent: forget what this session found, and what the vision model taught the room's volumes, and
                 // remove what it left on the device.
                 string withdrawn = _sessionId ?? _capture.SessionId;
+                ResetFloorSync();
                 _book.Withdraw();
                 _table = new TrackTable();
                 _frames.Clear();
@@ -958,11 +963,16 @@ namespace Companion.Perception
             _lastPhase = phase;
             // At Stop the walk is kept before anything waits (the last keyframe, a vision reply), so an app that ends
             // before the model is built still has it to send.
-            if (stopped) KeepWalk();
+            if (stopped)
+            {
+                RefreshFloorTracking(stopping: true);
+                KeepWalk();
+            }
         }
 
         private void BeginSession(string sessionId)
         {
+            ResetFloorSync();
             _book.ClearSession();
             _table = new TrackTable();
             _frames.Clear();
@@ -971,7 +981,7 @@ namespace Companion.Perception
             _startedAt = DateTimeOffset.UtcNow;
             _sessionStartedUtc = Iso(_startedAt);
             _nextKeep = Time.realtimeSinceStartup + (KeepSecondsForTests ?? FirstKeepSeconds);
-            _keptState = (-1, -1, -1);
+            _keptState = (-1, -1, -1, -1);
             _editsExported = 0;
             _editsBuilt = 0;
             _localCopy = new string[0];
@@ -1004,7 +1014,10 @@ namespace Companion.Perception
             {
                 return;
             }
-            (int, int, int) state = (_book.Version, _scene != null ? _scene.Graph.Version : 0, _capture.CameraPath.Count);
+            RefreshFloorTracking();
+            // A mark-only change at Stop still deserves a durable snapshot, even if the phone did not move.
+            int marks = phase == ScanCapture.Phase.Finalizing && _scene != null ? _scene.Graph.FloorSync.Count : 0;
+            var state = (_book.Version, _scene != null ? _scene.Graph.Version : 0, _capture.CameraPath.Count, marks);
             if (state == _keptState) return;
             string sessionId = _sessionId;
             try
@@ -1062,6 +1075,8 @@ namespace Companion.Perception
                 RoomSetupOffered = RoomSetupOffered,
                 RoomSetupStarted = RoomSetupStarted,
                 OriginFloorY = floorY,
+                // A periodic checkpoint may outlive tracking loss. Only seal verified marks at Stop.
+                IncludeFloorSync = _capture != null && _capture.CurrentPhase != ScanCapture.Phase.Recording,
                 ProjectId = ProjectId,
             };
             ScanExportResult export = ScanExport.Build(input);

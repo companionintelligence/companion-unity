@@ -316,6 +316,9 @@ namespace Companion.Capture
         public string AwaitingPermission => _awaitingForTests ?? (_phase == Phase.Preparing ? _awaiting : null);
         public CaptureProfile Profile => _profile;
         public KeyframeGate Gate => _gate;
+        private bool _trackedPose;
+        /// True only for a measured camera pose in the current, uninterrupted tracking frame.
+        public bool HasCurrentTracking => _trackedPose && !_originChanged && !_pause.IsAway;
         public IFrameSource Frames => _frames;
         public string SessionId => _sessionId ?? _lastSessionId;
         public bool IsLocal => (_local != null && _sessionId != null) || _lastWasLocal;
@@ -827,6 +830,7 @@ namespace Companion.Capture
             _nextPathSample = 0f;
             OriginChanges = 0;
             _originChanged = false;
+            _trackedPose = false;
             _gate.Begin();
             _depth?.SetActive(client != null);
             _arDepth?.SetActive(client != null);
@@ -974,6 +978,7 @@ namespace Companion.Capture
                 _nextPathSample = now + Mathf.Max(0.05f, pathIntervalSeconds);
                 AddPathSample(pose);
             }
+            _trackedPose = tracked && PoseMath.IsRigid(pose);
             GateDecision decision = _gate.Check(now, _uploadInFlight || _captureInFlight, tracked, pose);
             if (decision == GateDecision.LimitReached)
             {
@@ -2753,6 +2758,7 @@ namespace Companion.Capture
             if (paused)
             {
                 if (!_pause.IsAway) _sessionAtPause = _phase == Phase.Recording ? _sessionId : null;
+                _trackedPose = false;
                 _pause.Leave(DateTime.UtcNow, Time.realtimeSinceStartupAsDouble);
                 KeepScreenAwake(false);
                 if (RequestInFlight) BackgroundTask.Begin("Companion Scan upload");

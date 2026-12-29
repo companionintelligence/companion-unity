@@ -126,6 +126,7 @@ namespace Companion.Perception.Export
         public string ProjectId { get; set; }
         public IReadOnlyList<ExportObject> Objects { get; set; } = new ExportObject[0];
         public SceneGraph Scene { get; set; }
+        public bool IncludeFloorSync { get; set; } = true;
         /// <summary>The camera path in the scan frame.</summary>
         public IReadOnlyList<PoseF> CameraPath { get; set; } = new PoseF[0];
         /// <summary>The device snapshot, for the sidecar's <c>device</c>.</summary>
@@ -578,7 +579,7 @@ namespace Companion.Perception.Export
                 ["qualityRecommendations"] = new JArray(),
                 ["qualitySummary"] = JValue.CreateNull(),
                 ["frameEpochs"] = JValue.CreateNull(),
-                ["sceneGraph"] = scene.SummaryJson(input.EnabledFeatures, input.RoomSetupOffered, input.RoomSetupStarted, input.DeletedVolumeIds),
+                ["sceneGraph"] = scene.SummaryJson(input.EnabledFeatures, input.RoomSetupOffered, input.RoomSetupStarted, input.DeletedVolumeIds, input.IncludeFloorSync),
                 ["device"] = input.Device != null ? (JToken)input.Device : JValue.CreateNull(),
                 ["generator"] = Generator,
             };

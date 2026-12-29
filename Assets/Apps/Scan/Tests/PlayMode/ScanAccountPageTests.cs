@@ -315,6 +315,47 @@ namespace Companion.Apps.Scan.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator Aura_PortalQr_LoweringWristDuringGrantAndReadKeepsOneCameraUntilExplicitHide()
+        {
+            int reads = 0;
+            yield return LoadReader(CompanionDevice.XrealAura, _ => reads++);
+            var app = ScanTestScene.App();
+            var rig = CompanionRig.Instance;
+            var left = _driver.AddHand(right: false);
+            var right = _driver.AddHand(right: true);
+            Vector3 wrist = rig.Head.position + new Vector3(-0.15f, -0.44f, 0.45f);
+            yield return _driver.HoldGripAt(left, wrist);
+            app.Anchor.lostGrace = 0f;
+            var portal = ScanTestScene.Portal;
+            portal.Hold = true;
+            var entry = (RectTransform)ScanTestScene.FindButton("PortalQr").transform;
+            yield return _driver.Touch(right, entry, rig);
+            Assert.AreEqual("Account", app.Page);
+            Assert.Zero(reads);
+            _driver.SetUntracked(left);
+            yield return Until(() => !app.Panel.ContentVisible, 2f, "the wrist to park");
+            Assert.AreEqual(HandPanelAnchor.Placement.Parked, app.Anchor.State);
+            portal.Hold = false;
+            portal.Release();
+            yield return Until(() => reads == 1, 5f, "the requested camera while looking at the computer");
+            yield return _driver.HoldGripAt(left, wrist);
+            StringAssert.StartsWith("Camera on", app.AccountPage.AddressText.text);
+            _driver.SetUntracked(left);
+            yield return Until(() => !app.Panel.ContentVisible, 2f, "the wrist to park during the read");
+            yield return _driver.HoldGripAt(left, wrist);
+            Assert.AreEqual("Stop camera", ScanTestScene.FindButton("ReadPortalQr").GetComponent<IconButton>().Label.text);
+            Assert.IsFalse(app.Account.SignIn.HasToken);
+            app.Anchor.SetHidden();
+            yield return null;
+            yield return null;
+            app.Anchor.Reveal();
+            yield return null;
+            yield return null;
+            Assert.AreEqual("Scan Portal QR", ScanTestScene.FindButton("ReadPortalQr").GetComponent<IconButton>().Label.text);
+            Assert.AreEqual(1, reads, "revealing the wrist must not reopen a stopped camera");
+        }
+
+        [UnityTest]
         public IEnumerator Quest_SettingsWaitsForAnExplicitReadAndDoesNotRestartTheCamera()
         {
             int reads = 0;

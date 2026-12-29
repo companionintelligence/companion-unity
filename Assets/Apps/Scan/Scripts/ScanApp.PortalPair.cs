@@ -2,6 +2,7 @@ using System;
 using Companion.Capture;
 using Companion.Core.Auth;
 using Companion.Core.UI;
+using Companion.Core.XR;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -42,10 +43,14 @@ namespace Companion.Apps.Scan
             _accountPage.HideQr = true;
             if (!ReaderAllowed) return;
             _portalPair = new BrowserPair();
+#if UNITY_EDITOR
+            _portalPair.CameraForTests = PortalReaderForTests;
+#endif
             // The idle wrist has an unused Add tag position. Keep the live scan controls unchanged.
             _portalEntry = PairButton(_addTag, "PortalQr", () =>
             {
                 if (_mode != Mode.Main || !CanReadPortalQr) return;
+                Debug.Log("[Account] Portal QR requested from wrist.");
                 _startReaderWhenReady = _returnAfterApproval = true;
                 OpenAccount();
             });
@@ -72,15 +77,18 @@ namespace Companion.Apps.Scan
             }
         }
 
+        // Lowering the wrist to look at the computer parks the panel. That must not
+        // cancel the explicitly requested read, even if the grant is still loading.
+        // Explicitly hiding the menu, leaving Account and pausing still stop it.
+        private bool PortalPageOpen => _accountPage.Visible && (_panel.ContentVisible ||
+            (_anchor != null && _anchor.Shown && _anchor.State == HandPanelAnchor.Placement.Parked));
+
         private void StartPortalReader()
         {
             _startReaderWhenReady = false;
-            if (_mode != Mode.Account || !_accountPage.Visible || !_panel.ContentVisible || !CanReadPortalQr) return;
+            if (_mode != Mode.Account || !PortalPageOpen || !CanReadPortalQr) return;
             var grant = _account.SignIn;
             if (grant.State != DeviceSignInState.ShowingCode || grant.SecondsLeft <= 0 || string.IsNullOrEmpty(grant.UserCode)) return;
-#if UNITY_EDITOR
-            if (PortalReaderForTests != null) { PortalReaderForTests(grant.UserCode); return; }
-#endif
             _portalPair.Begin(grant.UserCode);
         }
 
@@ -107,10 +115,10 @@ namespace Companion.Apps.Scan
                 Show(Mode.Settings);
                 return;
             }
-            if (!_accountPage.Visible || !_panel.ContentVisible || !CanReadPortalQr ||
+            if (!PortalPageOpen || !CanReadPortalQr ||
                 grant.State != DeviceSignInState.ShowingCode || grant.SecondsLeft <= 0)
             {
-                bool pending = _startReaderWhenReady && _accountPage.Visible && _panel.ContentVisible &&
+                bool pending = _startReaderWhenReady && PortalPageOpen &&
                     CanReadPortalQr && grant.State == DeviceSignInState.Checking;
                 if (!pending) StopPortalReader();
                 return;
@@ -120,10 +128,18 @@ namespace Companion.Apps.Scan
             _portalPair.Tick();
             _portalScan.gameObject.SetActive(true);
             _portalScan.interactable = !_portalPair.Linked;
-            SetLabel(_portalScan, _portalPair.Linked ? "QR linked" : _portalPair.Active ? "Stop camera" : "Scan Portal QR");
-            _accountPage.AddressText.text = "Open this page on your computer. Show the QR or enter the code above.";
+            SetLabel(_portalScan, _portalPair.Linked ? "QR linked" :
+                _portalPair.Linking ? "Cancel link" : _portalPair.Active ? "Stop camera" : "Scan Portal QR");
+            var hint = _accountPage.AddressText;
+            hint.fontStyle = FontStyle.Bold;
+            hint.color = _panel.Theme.Accent;
+            hint.text = _portalPair.Linked ? "QR linked. Match the letters on your computer." :
+                _portalPair.Linking ? "QR read. Connecting to Portal…" :
+                _portalPair.Reading ? "Camera on. Look at the Scan QR on your computer." :
+                _portalPair.Active ? "Starting the camera. Face your computer." :
+                "Open this page on your computer to sign in.";
             _accountPage.UriText.text = DefaultPortal + "/device?app=scan";
-            _accountPage.StatusText.text = _portalPair.Message ?? "Point at the QR on your computer, then approve Scan there. Camera frames stay on this headset.";
+            _accountPage.StatusText.text = _portalPair.Message ?? "Select Scan Portal QR or enter the letters above on your computer.";
         }
     }
 }

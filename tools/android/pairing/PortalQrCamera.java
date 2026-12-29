@@ -26,6 +26,7 @@ public final class PortalQrCamera {
     private final HandlerThread thread = new HandlerThread("PortalQR");
     private final Handler handler;
     private volatile String result = "waiting";
+    private volatile boolean receiving;
     private CameraDevice camera;
     private ImageReader reader;
     private long next;
@@ -48,7 +49,9 @@ public final class PortalQrCamera {
     }
 
     public static synchronized String poll() {
-        return current == null ? "unavailable" : current.result;
+        if (current == null) return "unavailable";
+        String status = current.result;
+        return current.receiving && "waiting".equals(status) ? "reading" : status;
     }
 
     public static synchronized void stop() {
@@ -129,6 +132,7 @@ public final class PortalQrCamera {
         try (Image image = source.acquireLatestImage()) {
             long now = SystemClock.elapsedRealtime();
             if (image == null || now < next) return;
+            receiving = true;
             next = now + 170;
             Image.Plane y = image.getPlanes()[0];
             ticket = decode(y.getBuffer(), image.getWidth(), image.getHeight(), y.getRowStride(), forScan);

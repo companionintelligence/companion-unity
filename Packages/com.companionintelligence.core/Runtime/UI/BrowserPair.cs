@@ -25,6 +25,12 @@ namespace Companion.Core.Auth
         private float _deadline;
         public string Message { get; private set; }
         public bool Active => _camera || _request != null || _waiting;
+        public bool Reading { get; private set; }
+        public bool Linking => _request != null;
+#if UNITY_EDITOR
+        // The editor exercises the same timeout and cancellation as the native camera.
+        public Action<string> CameraForTests;
+#endif
         private bool _waiting;
         private int _generation;
 
@@ -67,7 +73,15 @@ namespace Companion.Core.Auth
                 return;
             }
             _code = code;
-#if UNITY_ANDROID && !UNITY_EDITOR
+#if UNITY_EDITOR
+            if (CameraForTests != null)
+            {
+                _camera = true;
+                _deadline = Time.realtimeSinceStartup + 32;
+                FirstFrame();
+                CameraForTests(code);
+            }
+#elif UNITY_ANDROID
 #if COMPANION_DEVICE_QUEST3
             const bool quest = true;
             const string permission = "horizonos.permission.HEADSET_CAMERA";
@@ -88,9 +102,14 @@ namespace Companion.Core.Auth
                     reader.CallStatic("start", activity, quest, _forScan);
                     _camera = true;
                     _deadline = Time.realtimeSinceStartup + 32;
-                    Message = "Look at the browser QR. Frames stay on this headset.";
+                    Debug.Log("[Account] Portal QR camera requested.");
+                    Message = "Camera frames stay on this headset.";
                 }
-                catch (AndroidJavaException) { Message = ScanFailed; }
+                catch (AndroidJavaException)
+                {
+                    Debug.LogWarning("[Account] Portal QR camera unavailable.");
+                    Message = ScanFailed;
+                }
             }
             if (Permission.HasUserAuthorizedPermission(permission)) Open(permission);
             else
@@ -113,6 +132,15 @@ namespace Companion.Core.Auth
             if (_code != null && _code != code) Reset();
         }
 
+        private void FirstFrame()
+        {
+            if (Reading) return;
+            Reading = true;
+            Debug.Log("[Account] Portal QR receiving frames.");
+            Message = _forScan ? "You can lower your hand. Hold still with the full QR in view. Photos stay on this headset." :
+                "Look at the browser QR. Frames stay on this headset.";
+        }
+
         public void Tick()
         {
             if (_request != null)
@@ -123,6 +151,7 @@ namespace Companion.Core.Auth
                 _request.Dispose();
                 _request = null;
                 Linked = linked;
+                Debug.Log(linked ? "[Account] Portal QR linked. Awaiting approval." : "[Account] Portal QR link failed.");
                 Message = linked ? (_forScan ? "Match the letters on your computer. Choose your Scan server and approve." :
                         "Match these letters in your browser. Choose Memory and approve.")
                     : "QR read. Request a fresh QR or enter the letters manually.";
@@ -137,11 +166,15 @@ namespace Companion.Core.Auth
                 using var reader = new AndroidJavaClass(Plugin);
                 string value = reader.CallStatic<string>("poll");
                 if (value == "waiting") return;
+                if (value == "reading") { FirstFrame(); return; }
+                bool hadFrames = Reading;
                 StopCamera();
                 string body = LinkBody(value, _code, _forScan);
                 if (body == null)
                 {
-                    Message = value == "timeout" ? "No QR found. Move closer and retry." :
+                    Debug.Log(value == "timeout" && hadFrames ? "[Account] Portal QR timed out with frames." :
+                        value == "other" ? "[Account] Portal QR wrong application." : "[Account] Portal QR camera unavailable.");
+                    Message = value == "timeout" && hadFrames ? "No QR found. Choose New QR code on your computer and try again." :
                         value == "other" && _forScan ? "That QR is for Compass. Choose Scan on your computer." : ScanFailed;
                     return;
                 }
@@ -163,9 +196,10 @@ namespace Companion.Core.Auth
 
         private void StopCamera()
         {
-#if UNITY_ANDROID && !UNITY_EDITOR
             if (!_camera) return;
             _camera = false;
+            Reading = false;
+#if UNITY_ANDROID && !UNITY_EDITOR
             try { using var reader = new AndroidJavaClass(Plugin); reader.CallStatic("stop"); }
             catch (AndroidJavaException) { /* Native timeout still closes the camera. */ }
 #endif

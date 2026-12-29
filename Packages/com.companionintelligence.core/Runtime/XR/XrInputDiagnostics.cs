@@ -228,11 +228,12 @@ namespace Companion.Core.XR
 
         private void OnPointerClick(GameObject target, PointerEventData data)
         {
+            // XRI also reports a release into empty space when both handlers are null.
+            // lastPress can still refer to a button from a completely different page.
+            if (target == null) return;
             Clicks++;
             string who = data is TrackedDeviceEventData tracked && tracked.interactor is Component c ? c.name : data.pointerId.ToString();
-            // The module can report the click after the pressed object was cleared; fall back to what the pointer pressed.
-            GameObject pressed = target != null ? target : data.pointerClick != null ? data.pointerClick : data.lastPress != null ? data.lastPress : data.rawPointerPress;
-            Debug.Log(Tag + " click " + UiTarget(pressed, path: true, development: Debug.isDebugBuild) + " by " + who);
+            Debug.Log(Tag + " click " + UiTarget(target, path: true, development: Debug.isDebugBuild) + " by " + who);
         }
 
         private void OnDeviceChange(InputDevice device, InputDeviceChange change)

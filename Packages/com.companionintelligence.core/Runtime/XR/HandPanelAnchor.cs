@@ -1,4 +1,5 @@
 using System;
+using Companion.Core.Devices;
 using Companion.Core.UI;
 using UnityEngine;
 using UnityEngine.EventSystems;
@@ -94,6 +95,8 @@ namespace Companion.Core.XR
             OnHand,
             /// <summary>Shown, but its hand is not tracked: out of sight until the hand comes back.</summary>
             Parked,
+            /// <summary>Fixed in this session's world coordinates, independent of either hand and the head.</summary>
+            Pinned,
         }
 
         [Tooltip("Metres between the grip and the panel's lower edge.")]
@@ -126,7 +129,10 @@ namespace Companion.Core.XR
         public bool Shown { get; private set; }
         public Placement State { get; private set; } = Placement.Hidden;
         /// <summary>True while the panel can be seen and pressed.</summary>
-        public bool Visible => State == Placement.InFront || State == Placement.OnHand;
+        public bool Visible => State == Placement.InFront || State == Placement.OnHand || Pinned;
+        public bool Pinned => State == Placement.Pinned;
+        public event Action<bool> PinChanged;
+        private Pose _pinnedPose;
         /// <summary>True while a ray is on the panel (or just left it), so it holds still.</summary>
         public bool Held { get; private set; }
         /// <summary>Show, hide and move presses since start.</summary>
@@ -136,6 +142,7 @@ namespace Companion.Core.XR
         public event Action<PanelHand, bool> Toggled;
 
         private CompanionRig _rig;
+        private AuraPanelInput _auraInput;
         private InputAction _leftGrip, _rightGrip, _leftMenu, _rightMenu;
         private InputAction _leftGesture, _rightGesture;
         private bool _leftGestureDown, _rightGestureDown;
@@ -157,6 +164,8 @@ namespace Companion.Core.XR
         {
             Panel = panel;
             _rig = rig;
+            _auraInput?.Disable();
+            _auraInput = rig != null && rig.Traits.Device == CompanionDevice.XrealAura ? new AuraPanelInput(this, rig) : null;
             Hand = hand;
             Panel.autoPlace = false;
             _leftGrip = Find(true, RigInput.HandAction.Grip);
@@ -186,6 +195,7 @@ namespace Companion.Core.XR
 
         private void OnDisable()
         {
+            _auraInput?.Disable();
             if (Active == this) Active = null;
             // Both hands may touch UI again once no panel sits on either.
             if (_rig != null)
@@ -207,16 +217,36 @@ namespace Companion.Core.XR
         /// </summary>
         public void Toggle(PanelHand hand)
         {
-            if (Shown && Hand == hand) SetHidden();
+            // Either hand can retrieve a panel left out of reach, even the one it came from.
+            if (!Pinned && Shown && Hand == hand) SetHidden();
             else Summon(hand);
             Toggles++;
             Debug.Log(XrInputDiagnostics.Tag + " panel " + (Shown ? "shown on the " + Describe(hand) : "hidden by the " + Describe(hand)));
             Toggled?.Invoke(hand, Shown);
         }
 
+        /// <summary>Keep the actual pose at release, including any temporary hold while aiming.
+        /// Returning to the hand uses the normal front fallback until that hand is tracked.</summary>
+        public void SetPinned(bool pinned)
+        {
+            if (pinned == Pinned || !Visible) return;
+            if (!pinned)
+            {
+                Summon(Hand);
+                return;
+            }
+            _pinnedPose = new Pose(transform.position, transform.rotation);
+            _frontTarget = null;
+            Release();
+            State = Placement.Pinned;
+            UpdatePokeAllowed();
+            PinChanged?.Invoke(true);
+        }
+
         /// <summary>Shows the panel above <paramref name="hand"/> (in front, once, if that hand is not tracked yet).</summary>
         public void Summon(PanelHand hand)
         {
+            bool wasPinned = Pinned;
             Hand = hand;
             Shown = true;
             if (IsTracked(hand))
@@ -231,6 +261,11 @@ namespace Companion.Core.XR
             }
             Release();
             ApplyVisibility();
+            if (wasPinned)
+            {
+                UpdatePokeAllowed();
+                PinChanged?.Invoke(false);
+            }
         }
 
         /// <summary>Shows the panel where the person can see it now: above its hand, or in front.</summary>
@@ -241,10 +276,12 @@ namespace Companion.Core.XR
 
         public void SetHidden()
         {
+            bool wasPinned = Pinned;
             Shown = false;
             State = Placement.Hidden;
             Release();
             ApplyVisibility();
+            if (wasPinned) PinChanged?.Invoke(false);
         }
 
         private void Update()
@@ -279,6 +316,7 @@ namespace Companion.Core.XR
         private void LateUpdate()
         {
             if (Panel == null || _rig == null) return;
+            _auraInput?.Update();
             float now = Time.unscaledTime;
             if (!Shown)
             {
@@ -287,8 +325,13 @@ namespace Companion.Core.XR
                 return;
             }
 
-            bool tracked = IsTracked(Hand);
-            if (tracked)
+            if (Pinned)
+            {
+                // A parent can move with the rig. Only write to the canvas if its world pose changed.
+                if (transform.position != _pinnedPose.position || transform.rotation != _pinnedPose.rotation)
+                    transform.SetPositionAndRotation(_pinnedPose.position, _pinnedPose.rotation);
+            }
+            else if (IsTracked(Hand))
             {
                 _lastTracked = now;
                 if (State != Placement.OnHand)
@@ -365,6 +408,10 @@ namespace Companion.Core.XR
             if (Held) return;
 
             Pose target = Target();
+            // A stationary Aura wrist still moves by a few millimetres. Leave the canvas alone inside
+            // this dead zone so the labels stay readable while waiting for a ray or finger to arrive.
+            if (_auraInput != null && followTime > 0f && (target.position - transform.position).sqrMagnitude < 0.003f * 0.003f &&
+                Quaternion.Angle(target.rotation, transform.rotation) < 0.75f) return;
             float k = followTime <= 0f ? 1f : 1f - Mathf.Exp(-Time.unscaledDeltaTime / followTime);
             transform.SetPositionAndRotation(Vector3.Lerp(transform.position, target.position, k),
                                              Quaternion.Slerp(transform.rotation, target.rotation, k));
@@ -415,15 +462,15 @@ namespace Companion.Core.XR
         }
 
         /// <summary>Whether a rig ray is over one of the panel's elements now.</summary>
-        public bool RayOnPanel()
+        public bool RayOnPanel() => RayOnPanel(true) || RayOnPanel(false);
+
+        private bool RayOnPanel(bool left)
         {
-            foreach (XRRayInteractor ray in new[] { _rig.LeftRay, _rig.RightRay })
-            {
-                if (ray == null || !ray.isActiveAndEnabled) continue;
-                if (ray.TryGetCurrentUIRaycastResult(out RaycastResult hit) && hit.gameObject != null && hit.gameObject.transform.IsChildOf(transform))
-                    return true;
-            }
-            return false;
+            XRRayInteractor ray = _rig.Ray(left);
+            // A pose driver retains its last pose after tracking loss. That stale ray must not hold the wrist still.
+            if (ray == null || !ray.isActiveAndEnabled || (_auraInput != null && !_rig.IsHandTracked(left))) return false;
+            return ray.TryGetCurrentUIRaycastResult(out RaycastResult hit) && hit.gameObject != null &&
+                   hit.gameObject.transform.IsChildOf(transform);
         }
 
         /// <summary>
@@ -435,14 +482,13 @@ namespace Companion.Core.XR
         {
             var rect = transform as RectTransform;
             if (rect == null || _rig == null) return false;
-            foreach (PokePoint point in new[] { _rig.LeftPokePoint, _rig.RightPokePoint })
-            {
-                if (point == null || point.Current == PokePoint.Source.None) continue;
-                if (Visible && State == Placement.OnHand && point.Left == (Hand == PanelHand.Left)) continue;
-                if (IsNear(rect, point.transform.position, pokeHoldDepth, pokeHoldMargin)) return true;
-            }
-            return false;
+            return PokeNearPanel(rect, _rig.LeftPokePoint) || PokeNearPanel(rect, _rig.RightPokePoint);
         }
+
+        private bool PokeNearPanel(RectTransform rect, PokePoint point) =>
+            point != null && point.Current != PokePoint.Source.None &&
+            !(State == Placement.OnHand && point.Left == (Hand == PanelHand.Left)) &&
+            IsNear(rect, point.transform.position, pokeHoldDepth, pokeHoldMargin);
 
         /// <summary>
         /// Whether a world point is within <paramref name="depth"/> metres in front of a world canvas's face (or 3 cm
@@ -478,6 +524,7 @@ namespace Companion.Core.XR
         /// <summary>One line for the input log: where the panel is and on which hand.</summary>
         public string Describe()
         {
+            if (Pinned) return "panel pinned";
             return "panel " + (Shown ? State.ToString().ToLowerInvariant() + " (" + Hand.ToString().ToLowerInvariant() + ")" : "hidden") +
                    (Held ? " held" : "");
         }

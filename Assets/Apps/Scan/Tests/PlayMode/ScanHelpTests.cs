@@ -1,6 +1,7 @@
 using System.Collections;
 using System.Linq;
 using Companion.Core.Devices;
+using Companion.Core.Settings;
 using Companion.Core.UI;
 using NUnit.Framework;
 using UnityEngine;
@@ -10,17 +11,15 @@ using UnityEngine.UI;
 
 namespace Companion.Apps.Scan.Tests.PlayMode
 {
-    /// <summary>
-    /// The Help page (W4 gap G2: Unity Scan had none) on a Quest 3, in the scan app's own scene: a Help button in the title
-    /// band of the main page and of Settings opens it, Back returns to that page, Next goes through its three topics, each
-    /// whole on the hand panel, and the words are this headset's (a grip, a palm-up pinch, a ray), not a phone's. On a PICO
-    /// 4 Pro, which sends nothing, they say what that headset does instead. The phone's Help is in
-    /// ScanPanelPhoneTouchTests. Like the other scene tests it runs on the input test fixture's own devices.
-    /// </summary>
+    /// The hand guide must fit at its intended font size, including on a locked menu.
+    /// The phone's separate text layout is exercised by ScanPanelPhoneTouchTests.
     public class ScanHelpTests : InputTestFixture
     {
         public override void TearDown()
         {
+#if UNITY_EDITOR
+            ScanApp.PortalReaderForTests = null;
+#endif
             ScanTestScene.Unload();
             base.TearDown();
         }
@@ -51,41 +50,113 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             yield return null;
             Assert.IsFalse(app.WithdrawArmedForTests, "Help puts an armed Withdraw back");
             Assert.AreEqual("Help", app.Page);
-            Assert.AreEqual("Help: Signing in (1 of 3)", app.Panel.Title.text);
-            Assert.AreEqual(app.HelpTextForTests(0), app.Panel.Body.text);
+            StringAssert.Contains("top-right anchor", ReadTopic(app, 0));
             Press("Back");
             yield return null;
-            Assert.AreEqual("Main", app.Page, "Back returns to the main page");
+            Assert.AreEqual("Main", app.Page, "Done returns to the main page");
+            Assert.IsFalse(app.Panel.Content.Find("Hand help").gameObject.activeSelf);
 
             Press("Settings");
             yield return null;
             Press("Help");
             yield return null;
             Assert.AreEqual("Help", app.Page);
+            ReadTopic(app, 1);
             Press("Back");
             yield return null;
             Assert.AreEqual("Settings", app.Page, "and to Settings from there");
+            Assert.IsTrue(app.Panel.Body.gameObject.activeInHierarchy, "the settings text returns");
+            Assert.IsFalse(app.Panel.Content.Find("Hand help").gameObject.activeSelf);
+        }
+
+        private static string ReadTopic(ScanApp app, int topic)
+        {
+            Canvas.ForceUpdateCanvases();
+            Assert.AreEqual(topic, app.HelpTopicForTests);
+            Assert.AreEqual($"{topic + 1}/{app.HandHelpCount}   {ScanApp.HandHelpTopics[topic]}", app.Panel.Title.text);
+            ScanTestScene.AssertAllShown(app.Panel.Title);
+            Assert.IsFalse(app.Panel.Body.gameObject.activeSelf, "keep the text of the previous page out of the guide");
+            var guide = app.Panel.Content.Find("Hand help");
+            Assert.IsTrue(guide.gameObject.activeInHierarchy);
+            var rows = guide.GetComponentsInChildren<Text>();
+            Assert.AreEqual(8, rows.Length, "a heading and short instruction for each row");
+            foreach (var label in rows)
+            {
+                Assert.IsNotEmpty(label.text);
+                Assert.IsFalse(label.raycastTarget);
+                Assert.GreaterOrEqual(label.fontSize, 10);
+                Assert.IsFalse(label.resizeTextForBestFit);
+                ScanTestScene.AssertAllShown(label);
+            }
+            var symbols = guide.GetComponentsInChildren<Image>();
+            Assert.AreEqual(4, symbols.Length);
+            Assert.IsTrue(symbols.All(icon => icon.sprite != null && !icon.raycastTarget));
+            if (topic == 0) Assert.AreEqual(UiIcons.Get(UiIcon.Anchor), symbols[0].sprite);
+            foreach (var name in new[] { "Back", "PreviousTopic", "NextTopic" })
+            {
+                var button = ScanTestScene.FindButton(name);
+                Assert.IsNotNull(button);
+                ScanTestScene.AssertAllShown(button.GetComponent<IconButton>().Label);
+                Assert.LessOrEqual(InFill(app, (RectTransform)button.transform).yMax,
+                                   InFill(app, (RectTransform)guide).yMin);
+            }
+            return string.Join("\n", rows.Select(text => text.text));
         }
 
         [UnityTest]
-        public IEnumerator EachTopic_IsWholeOnTheHandPanel_AndNextGoesThroughThem()
+        public IEnumerator Help_RecordingStartsOnScanning_AndDoesNotJumpWhenRecordingEnds()
+        {
+            yield return LoadQuest();
+            var app = ScanTestScene.App();
+            app.SetPhaseForTests("Recording");
+            Press("Help");
+            yield return null;
+            ReadTopic(app, 2);
+            app.SetPhaseForTests(null);
+            yield return null;
+            ReadTopic(app, 2);
+            Press("Back");
+            Press("Help");
+            yield return null;
+            ReadTopic(app, 0);
+        }
+
+        [UnityTest]
+        public IEnumerator Help_ControllerOnlyHeadset_DoesNotSuggestPinching()
+        {
+            yield return ScanTestScene.Load(CompanionDevice.SteamFrame, ScanTestScene.TestServer);
+            yield return ScanTestScene.WaitForButton("Help");
+            var app = ScanTestScene.App();
+            Press("Help");
+            yield return null;
+            string controls = ReadTopic(app, 0);
+            StringAssert.Contains("trigger", controls);
+            Press("PreviousTopic");
+            if (app.HandHelpCount == 5) Press("PreviousTopic");
+            yield return null;
+            string tags = ReadTopic(app, 3);
+            StringAssert.Contains("trigger", tags);
+            StringAssert.DoesNotContain("pinch", controls + tags);
+            StringAssert.DoesNotContain("palm up", controls + tags);
+        }
+
+        [UnityTest]
+        public IEnumerator EachTopic_IsWholeOnTheHandPanel_AndNavigationWorksBothWays()
         {
             yield return LoadQuest();
             ScanApp app = ScanTestScene.App();
             Press("Help");
             yield return null;
-            for (int topic = 0; topic < ScanApp.HelpTopics.Length; topic++)
+            for (int topic = 0; topic < app.HandHelpCount; topic++)
             {
-                Assert.AreEqual(topic, app.HelpTopicForTests);
-                Assert.AreEqual("Help: " + ScanApp.HelpTopics[topic] + " (" + (topic + 1) + " of " + ScanApp.HelpTopics.Length + ")", app.Panel.Title.text);
-                Assert.AreEqual(app.HelpTextForTests(topic), app.Panel.Body.text);
-                ScanTestScene.AssertAllShown(app.Panel.Body);
-                var next = ScanTestScene.FindButton("NextTopic").GetComponent<IconButton>();
-                Assert.AreEqual("Next: " + ScanApp.HelpTopics[(topic + 1) % ScanApp.HelpTopics.Length], next.Label.text, "Next names the next topic");
-                next.Button.onClick.Invoke();
+                ReadTopic(app, topic);
+                Press("NextTopic");
                 yield return null;
             }
-            Assert.AreEqual(0, app.HelpTopicForTests, "after the last topic, Next comes round to the first");
+            ReadTopic(app, 0);
+            Press("PreviousTopic");
+            yield return null;
+            ReadTopic(app, app.HandHelpCount - 1);
         }
 
         [UnityTest]
@@ -126,21 +197,58 @@ namespace Companion.Apps.Scan.Tests.PlayMode
         {
             yield return LoadQuest();
             ScanApp app = ScanTestScene.App();
-            StringAssert.Contains("enter the code", app.HelpTextForTests(0), "a headset's code is entered on another device");
-            StringAssert.DoesNotContain("Open sign-in page", app.HelpTextForTests(0), "a phone's button");
-            string scanning = app.HelpTextForTests(1);
-            StringAssert.Contains("point a ray at the object and pull the trigger, or pinch", scanning);
-            StringAssert.Contains(ScanApp.ConfirmWithdrawLabel + " within " + ScanApp.WithdrawConfirmSeconds + " seconds", scanning);
-            StringAssert.DoesNotContain("It is in Settings", scanning, "a headset's Withdraw is on the main page");
-            string gestures = app.HelpTextForTests(2);
-            StringAssert.Contains("Press a button by touching it", gestures);
-            StringAssert.Contains("squeeze a grip to show this panel above that hand", gestures);
-            StringAssert.Contains("The left menu button does what the left grip does", gestures);
-            StringAssert.Contains("turn your palm up, then pinch", gestures, "a Quest's hands");
-            StringAssert.Contains(ScanApp.RayMoveHelp, gestures, "a ray moves a tag with its sheet's Move (G21), not by holding its pin");
-            StringAssert.DoesNotContain("hold a pin", gestures, "holding a pin is a finger's way");
-            StringAssert.DoesNotContain("Tap", gestures, "no taps on a headset");
+            Press("Help");
+            yield return null;
+            string menu = ReadTopic(app, 0);
+            StringAssert.Contains("Following your hand", menu);
+            StringAssert.Contains("pull the trigger", menu);
+            StringAssert.Contains("Squeeze either grip", menu);
+            StringAssert.Contains("palm up, then pinch", menu);
+            app.Anchor.SetPinned(true);
+            yield return new WaitForSecondsRealtime(0.6f);
+            StringAssert.Contains("Locked in the room", ReadTopic(app, 0));
+            Press("NextTopic");
+            yield return null;
+            string account = ReadTopic(app, 1);
+            StringAssert.Contains("enter the code", account);
+            StringAssert.DoesNotContain("Tap Sign in", account, "the test origin has no reader");
+            Press("NextTopic");
+            yield return null;
+            string scanning = ReadTopic(app, 2);
+            StringAssert.Contains("Stop scan", scanning);
+            StringAssert.Contains("floor", scanning);
+            StringAssert.Contains("ceiling", scanning);
+            Press("NextTopic");
+            yield return null;
+            string tags = ReadTopic(app, 3);
+            StringAssert.Contains("choose Move", tags);
+            StringAssert.Contains("Detect", tags);
+            StringAssert.Contains(ScanApp.ConfirmWithdrawLabel + " within " + ScanApp.WithdrawConfirmSeconds + " seconds", tags);
+            Assert.IsTrue(app.Anchor.Pinned);
+            Press("Back");
+            Assert.IsTrue(app.Anchor.Pinned);
         }
+
+#if UNITY_EDITOR
+        [UnityTest]
+        public IEnumerator AuraHelp_ExplainsComputerQrAndManualFallback_WithoutStartingAReader()
+        {
+            ScanApp.PortalReaderForTests = _ => Assert.Fail("Opening help must not start the camera");
+            yield return ScanTestScene.Load(CompanionDevice.XrealAura, ScanTestScene.TestServer,
+                settings => settings.SetString(ServiceEndpoints.PrefsKey(CompanionService.Portal), ScanApp.DefaultPortal),
+                servers => servers.Portal.VerificationUri = ScanApp.DefaultPortal + "/device");
+            yield return ScanTestScene.WaitForButton("PortalQr");
+            Press("Help");
+            Press("NextTopic");
+            yield return null;
+            string account = ReadTopic(ScanTestScene.App(), 1);
+            StringAssert.Contains("hub.ci.computer/device?app=scan", account);
+            StringAssert.Contains("Tap Sign in", account);
+            StringAssert.Contains("QR on your computer", account);
+            StringAssert.Contains("only if the letters match", account);
+            StringAssert.Contains("Use code", account);
+        }
+#endif
 
         [UnityTest]
         public IEnumerator OnAHeadsetThatSendsNothing_TheHelpSaysWhatItDoes()
@@ -157,19 +265,6 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             yield return new WaitForSecondsRealtime(0.6f);
             Assert.IsNull(ScanTestScene.FindButton("Detect"), "this headset has no Detect");
 
-            string signingIn = app.HelpTextForTests(0);
-            StringAssert.Contains("This headset sends no scans", signingIn);
-            StringAssert.DoesNotContain("go to", signingIn, "no scans go to a Scan server, signed in or out");
-
-            string scanning = app.HelpTextForTests(1);
-            StringAssert.Contains("then records where the headset goes", scanning);
-            StringAssert.Contains("keeps where the headset went and the scan's tags on this headset. Nothing is sent", scanning);
-            StringAssert.Contains("point a ray at the object and pull the trigger, or pinch", scanning, "its controllers' rays");
-            StringAssert.Contains("Withdraw deletes this scan's recording on this headset: press it, then " + ScanApp.ConfirmWithdrawLabel + " within " +
-                                  ScanApp.WithdrawConfirmSeconds + " seconds.", scanning);
-            foreach (string sending in new[] { "camera frames and the room", "SAVING", "SAVED", "Detect", "Scan server", "until the next scan starts" })
-                StringAssert.DoesNotContain(sending, scanning, "nothing is sent, saved on a server or detected from this headset");
-
             // Withdraw's first press says what Help says it does.
             Press("Withdraw");
             Assert.IsTrue(app.WithdrawArmedForTests);
@@ -178,13 +273,73 @@ namespace Companion.Apps.Scan.Tests.PlayMode
 
             Press("Help");
             yield return null;
-            for (int topic = 0; topic < ScanApp.HelpTopics.Length; topic++)
-            {
-                Assert.AreEqual(app.HelpTextForTests(topic), app.Panel.Body.text);
-                ScanTestScene.AssertAllShown(app.Panel.Body);
-                ScanTestScene.FindButton("NextTopic").onClick.Invoke();
-                yield return null;
-            }
+            StringAssert.DoesNotContain("palm up", ReadTopic(app, 0));
+            Press("NextTopic");
+            yield return null;
+            StringAssert.Contains("This headset sends no scans", ReadTopic(app, 1));
+            Press("NextTopic");
+            yield return null;
+            string scanning = ReadTopic(app, 2);
+            StringAssert.Contains("your path and tags", scanning);
+            StringAssert.Contains("Nothing is sent", scanning);
+            Press("NextTopic");
+            yield return null;
+            string tags = ReadTopic(app, 3);
+            StringAssert.Contains("pull the trigger or pinch", tags);
+            StringAssert.Contains("Delete this local scan", tags);
+            StringAssert.Contains(ScanApp.ConfirmWithdrawLabel, tags);
+            foreach (string sending in new[] { "SAVING", "SAVED", "Detect", "server", "until the next scan starts" })
+                StringAssert.DoesNotContain(sending, scanning + tags);
+            Press("NextTopic");
+            yield return null;
+            ReadTopic(app, 0); // The local-only headset has no Ask page.
+        }
+
+        [UnityTest]
+        public IEnumerator AuraHelp_ShowsTheServerFallback_AndTheActualHandAndWithdrawalControls()
+        {
+            yield return ScanTestScene.Load(CompanionDevice.XrealAura, ScanTestScene.TestServer);
+            yield return ScanTestScene.WaitForButton("Help");
+            var app = ScanTestScene.App();
+            Press("Help");
+            yield return null;
+            string menu = ReadTopic(app, 0);
+            StringAssert.Contains("pinch and release", menu);
+            StringAssert.Contains("lift it away", menu);
+            StringAssert.Contains("left hand", menu);
+            StringAssert.Contains("top-right anchor", menu);
+            Press("NextTopic");
+            yield return null;
+            StringAssert.Contains("Companion Account", ReadTopic(app, 1));
+            Press("NextTopic");
+            yield return null;
+            string scanning = ReadTopic(app, 2);
+            StringAssert.Contains("typed or built-in address", scanning);
+            StringAssert.Contains("Stop & save", scanning);
+            StringAssert.DoesNotContain("Space Setup", scanning);
+            Press("NextTopic");
+            yield return null;
+            string tags = ReadTopic(app, 3);
+            StringAssert.Contains("In Details, choose Withdraw, then " + ScanApp.ConfirmWithdrawLabel, tags);
+            StringAssert.Contains("choose Move", tags);
+            Press("NextTopic");
+            yield return null;
+            string ask = ReadTopic(app, 4);
+            foreach (string instruction in new[] { "Tap Ask", "current room", "most recent saved room", "AI model",
+                "model name", "Use model", "Next question", "Type", "Ask Hub" })
+                StringAssert.Contains(instruction, ask);
+            foreach (string otherInput in new[] { "grip", "menu button", "trigger", "palm up" })
+                StringAssert.DoesNotContain(otherInput, menu + tags + ask);
+            Press("NextTopic");
+            yield return null;
+            ReadTopic(app, 0);
+
+            Press("Back");
+            yield return null;
+            Assert.IsNull(ScanTestScene.FindButton("Withdraw"));
+            Press("Details");
+            yield return null;
+            Assert.IsNotNull(ScanTestScene.FindButton("Withdraw"));
         }
 
         /// <paramref name="rect"/> in the panel's fill, where the title band, the badge and the content are laid out.

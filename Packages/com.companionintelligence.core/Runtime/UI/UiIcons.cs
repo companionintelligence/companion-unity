@@ -128,6 +128,7 @@ namespace Companion.Core.UI
         // A panel's own controls
         Minimise,
         Menu,
+        Anchor,
     }
 
     /// <summary>
@@ -1097,6 +1098,18 @@ namespace Companion.Core.UI
                 }
 
                 // ── A panel's controls
+                case UiIcon.Anchor:
+                {
+                    // Eye, crossbar and flukes. Fold the shank's two arms onto the same half of the grid.
+                    var q = new Vector2(Mathf.Abs(p.x - 12f), p.y);
+                    float eye = Ring(p, 12f, 18.6f, 2.55f, 2.1f);
+                    float stock = Mathf.Min(Segment(p, 7.6f, 12.9f, 16.4f, 12.9f, 2.1f),
+                                            Segment(p, 12f, 3.1f, 12f, 16f, 2.4f));
+                    float arm = Mathf.Max(Ring(p, 12f, 11.2f, 7.9f, 2.4f), p.y - 10f);
+                    float tip = Mathf.Min(Segment(q, 5.6f, 8.1f, 8.1f, 10.6f, 2.1f),
+                                          Segment(q, 8.1f, 10.6f, 10.1f, 7.9f, 2.1f));
+                    return Mathf.Min(Mathf.Min(eye, stock), Mathf.Min(arm, tip));
+                }
                 case UiIcon.Minimise:
                     // A chevron pointing down: the panel goes down out of the way.
                     return Polyline(p, ChevronDown, 3f);

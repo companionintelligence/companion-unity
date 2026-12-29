@@ -121,6 +121,70 @@ namespace Companion.Apps.Scan.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator TouchLocksThePanelInTheRoom_AndAPinchReturnsItToTheHand()
+        {
+            ScanApp app = null;
+            QuestInputDriver.Hand left = null;
+            yield return LoadWithThePanelOnTheLeftController((a, hand) => { app = a; left = hand; });
+            var rig = CompanionRig.Instance;
+            var right = _driver.AddHand(right: true);
+            var button = (RectTransform)app.Panel.Content.Find("PanelAnchor");
+            Assert.IsNotNull(button);
+            Transform panel = app.Panel.transform;
+            Pose locked = new Pose(panel.position, panel.rotation);
+            app.Anchor.lostGrace = 0.05f;
+            Assert.IsFalse(app.Anchor.Pinned);
+            yield return _driver.Touch(right, button, rig);
+            Assert.AreEqual(HandPanelAnchor.Placement.Pinned, app.Anchor.State, rig.RightPokePoint.Describe());
+            Assert.IsTrue(rig.LeftPokePoint.Allowed && rig.RightPokePoint.Allowed, "both hands can touch a pinned menu");
+
+            // Walk away, move the wrist beyond its usual hover hold, then lose wrist tracking.
+            rig.transform.position += new Vector3(0.12f, 0f, -0.08f);
+            rig.transform.rotation = Quaternion.Euler(0f, 12f, 0f);
+            Vector3 grip = rig.Head.position + GripOffset + Vector3.down * 0.25f;
+            yield return _driver.HoldGripAt(left, grip);
+            _driver.SetUntracked(left);
+            yield return new WaitForSecondsRealtime(0.1f);
+            Assert.IsTrue(app.Anchor.Pinned && button.gameObject.activeInHierarchy);
+            Assert.Less(Vector3.Distance(locked.position, panel.position), 0.001f);
+            Assert.Less(Quaternion.Angle(locked.rotation, panel.rotation), 0.1f);
+
+            yield return _driver.HoldGripAt(left, grip);
+            Assert.IsTrue(app.Anchor.Pinned, "tracking recovery must not unpin the menu");
+            Assert.Greater(Vector3.Distance(app.Anchor.Target().position, panel.position), 0.2f);
+            yield return _driver.AimAt(right, button.TransformPoint(button.rect.center), rig);
+            yield return _driver.Click(right);
+            Assert.AreEqual(HandPanelAnchor.Placement.OnHand, app.Anchor.State, QuestInputDriver.Describe(rig, right));
+            Assert.AreEqual(PanelHand.Left, app.Anchor.Hand);
+            Assert.IsFalse(rig.LeftPokePoint.Allowed, "the holding hand cannot poke its own menu");
+            Assert.Less(Vector3.Distance(app.Anchor.Target().position, panel.position), 0.005f);
+        }
+
+        [UnityTest]
+        public IEnumerator EitherGripRecallsAPinnedPanel_ThenTheSameGripHidesIt()
+        {
+            ScanApp app = null;
+            QuestInputDriver.Hand left = null;
+            yield return LoadWithThePanelOnTheLeftController((a, hand) => { app = a; left = hand; });
+            var right = _driver.AddTouchPlusController(right: true);
+            yield return _driver.HoldGripAt(right, CompanionRig.Instance.Head.position + new Vector3(0.15f, -0.45f, 0.4f));
+            var button = (RectTransform)app.Panel.Content.Find("PanelAnchor");
+            foreach (var hand in new[] { left, right })
+            {
+                yield return _driver.AimAt(right, button.TransformPoint(button.rect.center));
+                yield return _driver.Click(right);
+                Assert.IsTrue(app.Anchor.Pinned);
+                yield return _driver.SqueezeGrip(hand);
+                Assert.AreEqual(HandPanelAnchor.Placement.OnHand, app.Anchor.State);
+                Assert.AreEqual(hand.Right ? PanelHand.Right : PanelHand.Left, app.Anchor.Hand);
+                Assert.Less(Vector3.Distance(app.Anchor.Target().position, app.Panel.transform.position), 0.005f);
+            }
+            yield return _driver.SqueezeGrip(right);
+            Assert.AreEqual(HandPanelAnchor.Placement.Hidden, app.Anchor.State);
+            Assert.IsFalse(app.Anchor.Pinned);
+        }
+
+        [UnityTest]
         public IEnumerator APin_IsSelectedByTouch()
         {
             ScanApp app = null;
@@ -203,11 +267,12 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             yield return ScanTestScene.Load(CompanionDevice.Quest3);
             yield return ScanTestScene.WaitForButton("Settings");
             ScanApp app = ScanTestScene.App();
+            Button anchor = app.Panel.Content.Find("PanelAnchor").GetComponent<Button>();
             foreach (KeyValuePair<string, IReadOnlyList<Button>> page in app.ButtonsByPage())
             {
                 if (page.Key != "Settings")
                 {
-                    AssertSizedAndSpacedForHands(page.Key, page.Value);
+                    AssertSizedAndSpacedForHands(page.Key, page.Value.Append(anchor));
                     continue;
                 }
                 // Settings has two layouts: on /detect the detection address's buttons join the tagging service's row.
@@ -217,7 +282,7 @@ namespace Companion.Apps.Scan.Tests.PlayMode
                     app.ShowForTests(page.Key);
                     CollectionAssert.AreEquivalent(backend == DetectionPinner.Backend.Detect ? new string[0] : new[] { "EditDetection", "ClearDetection" },
                                                    page.Value.Where(b => !b.gameObject.activeSelf).Select(b => b.name), "hidden on " + backend);
-                    AssertSizedAndSpacedForHands(page.Key + " on /" + backend, page.Value.Where(b => b.gameObject.activeSelf));
+                    AssertSizedAndSpacedForHands(page.Key + " on /" + backend, page.Value.Where(b => b.gameObject.activeSelf).Append(anchor));
                 }
             }
             RectTransform panel = (RectTransform)app.Panel.transform;

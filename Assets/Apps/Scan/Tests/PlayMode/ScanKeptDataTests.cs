@@ -1028,7 +1028,9 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             ServiceEndpoints endpoints = ServiceEndpoints.CreateEmpty();
             endpoints.SetAssetValue(CompanionService.ScanServer, server.BaseUrl);
             endpoints.devCleartextHosts.Add("127.0.0.1");
-            return new ScanServerClient(endpoints.Resolve(CompanionService.ScanServer), token ?? (() => ""));
+            // The refused upload and its retry in this fixture belong to one subject through token renewal.
+            return new ScanServerClient(endpoints.Resolve(CompanionService.ScanServer), token ?? (() => ""),
+                () => token == null ? ScanQueueOwner.Public : "same-test-account");
         }
 
         /// Points the app's capture at <paramref name="server"/>, as Settings do with a typed address.

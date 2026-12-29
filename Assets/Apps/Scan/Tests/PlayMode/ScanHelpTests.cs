@@ -73,7 +73,7 @@ namespace Companion.Apps.Scan.Tests.PlayMode
         {
             Canvas.ForceUpdateCanvases();
             Assert.AreEqual(topic, app.HelpTopicForTests);
-            Assert.AreEqual($"{topic + 1}/{ScanApp.HandHelpTopics.Length}   {ScanApp.HandHelpTopics[topic]}", app.Panel.Title.text);
+            Assert.AreEqual($"{topic + 1}/{app.HandHelpCount}   {ScanApp.HandHelpTopics[topic]}", app.Panel.Title.text);
             ScanTestScene.AssertAllShown(app.Panel.Title);
             Assert.IsFalse(app.Panel.Body.gameObject.activeSelf, "keep the text of the previous page out of the guide");
             var guide = app.Panel.Content.Find("Hand help");
@@ -132,6 +132,7 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             string controls = ReadTopic(app, 0);
             StringAssert.Contains("trigger", controls);
             Press("PreviousTopic");
+            if (app.HandHelpCount == 5) Press("PreviousTopic");
             yield return null;
             string tags = ReadTopic(app, 3);
             StringAssert.Contains("trigger", tags);
@@ -146,7 +147,7 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             ScanApp app = ScanTestScene.App();
             Press("Help");
             yield return null;
-            for (int topic = 0; topic < ScanApp.HandHelpTopics.Length; topic++)
+            for (int topic = 0; topic < app.HandHelpCount; topic++)
             {
                 ReadTopic(app, topic);
                 Press("NextTopic");
@@ -155,7 +156,7 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             ReadTopic(app, 0);
             Press("PreviousTopic");
             yield return null;
-            ReadTopic(app, ScanApp.HandHelpTopics.Length - 1);
+            ReadTopic(app, app.HandHelpCount - 1);
         }
 
         [UnityTest]
@@ -289,6 +290,9 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             StringAssert.Contains(ScanApp.ConfirmWithdrawLabel, tags);
             foreach (string sending in new[] { "SAVING", "SAVED", "Detect", "server", "until the next scan starts" })
                 StringAssert.DoesNotContain(sending, scanning + tags);
+            Press("NextTopic");
+            yield return null;
+            ReadTopic(app, 0); // The local-only headset has no Ask page.
         }
 
         [UnityTest]
@@ -301,6 +305,7 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             yield return null;
             string menu = ReadTopic(app, 0);
             StringAssert.Contains("pinch and release", menu);
+            StringAssert.Contains("lift it away", menu);
             StringAssert.Contains("left hand", menu);
             StringAssert.Contains("top-right anchor", menu);
             Press("NextTopic");
@@ -317,8 +322,17 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             string tags = ReadTopic(app, 3);
             StringAssert.Contains("In Details, choose Withdraw, then " + ScanApp.ConfirmWithdrawLabel, tags);
             StringAssert.Contains("choose Move", tags);
+            Press("NextTopic");
+            yield return null;
+            string ask = ReadTopic(app, 4);
+            foreach (string instruction in new[] { "Tap Ask", "current room", "most recent saved room", "AI model",
+                "model name", "Use model", "Next question", "Type", "Ask Hub" })
+                StringAssert.Contains(instruction, ask);
             foreach (string otherInput in new[] { "grip", "menu button", "trigger", "palm up" })
-                StringAssert.DoesNotContain(otherInput, menu + tags);
+                StringAssert.DoesNotContain(otherInput, menu + tags + ask);
+            Press("NextTopic");
+            yield return null;
+            ReadTopic(app, 0);
 
             Press("Back");
             yield return null;

@@ -289,12 +289,60 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             yield return Until(() => reads == 1, 5f, "the camera");
             yield return Press(hand, "ReadPortalQr");
             Assert.AreEqual(app.Account.SignIn.GroupedCode, Guide(app, "Value"));
+            StringAssert.IsMatch("^0[45]:[0-5][0-9]$", app.Status.Badge, "the code clock immediately replaces the camera clock");
+            StringAssert.Contains("letters match", Guide(app, "Explanation"));
             yield return Picture(app, "portal-manual");
             yield return Press(hand, AccountPage.CancelName);
             Assert.AreEqual("Main", app.Page);
             Assert.AreEqual(DeviceSignInState.Idle, app.Account.SignIn.State);
             Assert.IsNull(app.Capture.SessionId);
             Assert.AreEqual(1, reads);
+        }
+
+        [UnityTest]
+        public IEnumerator Aura_QueuedAndMissedPhotosStayVisibleBesideSignIn()
+        {
+            yield return LoadReader(CompanionDevice.XrealAura, _ => Assert.Fail("No camera requested"));
+            var app = ScanTestScene.App();
+            var gate = app.Capture.Gate;
+            gate.Begin();
+            gate.TakeIndex();
+            gate.UploadFailed(Time.realtimeSinceStartup, true);
+            gate.End();
+            app.NoticeForTests("");
+            Assert.AreEqual("QUEUED", app.Status.Badge);
+            Assert.IsNotNull(ScanTestScene.FindButton("PortalQr"));
+            Assert.IsNotNull(GameObject.Find("Walk path"));
+            Assert.IsFalse(app.Panel.Content.Find("Scan guidance").gameObject.activeSelf);
+
+            gate.WaitingLost();
+            app.NoticeForTests("");
+            Assert.AreEqual("MISSED", app.Status.Badge);
+            Assert.IsNotNull(GameObject.Find("Walk path"));
+            Assert.IsFalse(app.Panel.Content.Find("Scan guidance").gameObject.activeSelf);
+        }
+
+        [UnityTest]
+        public IEnumerator Aura_DeniedApprovalOffersNewCodeWithoutRestartingCamera()
+        {
+            int reads = 0;
+            yield return LoadReader(CompanionDevice.XrealAura, _ => reads++);
+            var app = ScanTestScene.App();
+            var hand = _driver.AddHand(right: true);
+            yield return Press(hand, "PortalQr");
+            yield return Until(() => reads == 1, 5f, "the camera");
+            app.LinkPortalForTests();
+            ScanTestScene.Portal.Deny();
+            yield return Until(() => app.Account.SignIn.State == DeviceSignInState.Denied, 5f, "a declined sign-in");
+            Assert.AreEqual("RETRY", app.Status.Badge);
+            Assert.IsTrue(app.AccountPage.HeadlineText.enabled);
+            Assert.IsFalse(app.Panel.Content.Find("Scan guidance").gameObject.activeSelf);
+            yield return Press(hand, AccountPage.NewCodeName);
+            yield return ScanTestScene.WaitForButton("ReadPortalQr");
+            Assert.AreEqual("BCDF-GHJK", Guide(app, "Value"));
+            StringAssert.IsMatch("^0[45]:[0-5][0-9]$", app.Status.Badge);
+            Assert.AreEqual(1, reads, "a new grant must wait for another explicit Scan QR tap");
+            Assert.IsFalse(app.Account.SignIn.HasToken);
         }
 
         private static IEnumerator Picture(ScanApp app, string name)
@@ -360,11 +408,15 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             yield return Until(() => app.Account.SignIn.HasToken && app.Page == "Main", 5f, "return to the wrist after approval");
             Assert.IsNull(app.Capture.SessionId, "approving sign-in must never start capture");
             Assert.IsFalse(ScanTestScene.FindButton("Start").interactable, "a failed lookup must not silently pick a fallback server");
+            Assert.AreEqual("No server selected", Guide(app, "Value"));
             Assert.AreEqual(1, reads.Count);
             Assert.IsNull(ScanTestScene.FindButton("ReadPortalQr"));
             Assert.IsNull(ScanTestScene.FindButton("PortalQr"));
             yield return Press(hand, "Settings");
             yield return Press(hand, "Account");
+            StringAssert.Contains("No server selected", app.AccountPage.StatusText.text);
+            StringAssert.DoesNotContain(ScanTestScene.TestServer, app.AccountPage.StatusText.text,
+                "a typed fallback is not the server selected for the account");
             yield return Press(hand, AccountPage.SignOutName);
             Assert.AreEqual("Main", app.Page);
             Assert.IsNotNull(ScanTestScene.FindButton("PortalQr"));

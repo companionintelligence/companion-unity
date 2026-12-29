@@ -22,7 +22,8 @@ namespace Companion.Apps.Scan
         private bool _showDestination;
         private bool? _signedOutLayout;
         private int _accountColumns;
-        private bool? _scanning;
+        private enum ReaderStage { Inactive, Manual, Starting, Reading, Linking, Linked }
+        private ReaderStage _readerStage;
 
         private void AccountControls(int columns)
         {
@@ -134,6 +135,7 @@ namespace Companion.Apps.Scan
         private void StopPortalReader()
         {
             _startReaderWhenReady = false;
+            _readerStage = ReaderStage.Inactive;
             if (_portalPair != null && (_portalPair.Active || _portalPair.Linked || _portalPair.Message != null))
                 _portalPair.Reset();
             if (_portalScan != null) _portalScan.gameObject.SetActive(false);
@@ -163,42 +165,68 @@ namespace Companion.Apps.Scan
             bool offer = CanReadPortalQr;
             LayoutWristEntry(offer);
             bool idle = Phase == ScanCapture.Phase.Idle && !_capture.IsResaving;
-            // Never obscure save failures or an active upload with the welcome screen.
-            if (!idle || _capture.IsSendingKept || _capture.LastFinalizeFailed ||
+            bool destination = _showDestination && SignedInToPortal;
+            bool waiting = _findingServer || _serverChangeWaits;
+            bool ready = !waiting && ClientFromAccount && _clientServer.IsUsable &&
+                (_accountServer?.Check == ScanServerCheck.Accepted || _accountServer?.Check == ScanServerCheck.Open);
+            // Keep the same Start restrictions when the delivery status replaces the welcome screen.
+            if (offer && (_signInRequired || !_clientServer.IsUsable)) _start.gameObject.SetActive(false);
+            if (destination && !ready) _start.interactable = false;
+
+            // An upload can still be queued between retries or across app restarts.
+            var gate = _capture.Gate;
+            int waitingPhotos = Mathf.Max(gate?.Waiting ?? 0, _capture.WaitingKeyframes);
+            bool missed = gate != null && gate.Failed > gate.Waiting;
+            StatusTone delivery = _status.Tone(ScanStatusView.Upload);
+            if (!idle || _capture.IsSendingKept || waitingPhotos > 0 || missed ||
+                delivery == StatusTone.Bad || delivery == StatusTone.Busy ||
                 _capture.WithdrawalStatus != null || _capture.GivenUp.Length > 0)
             {
+                if (idle && (_status.BadgeTone == StatusTone.Idle || _status.BadgeTone == StatusTone.Ok))
+                {
+                    if (missed) _status.SetBadge("MISSED", StatusTone.Bad);
+                    else if (waitingPhotos > 0) _status.SetBadge("QUEUED", StatusTone.Busy);
+                }
                 _wrist.Show(true);
                 _steps.Hide();
                 return;
             }
             if (offer)
             {
-                if (_signInRequired || !_clientServer.IsUsable) _start.gameObject.SetActive(false);
                 _wrist.Show(false);
                 _status.SetBadge("SIGN IN", StatusTone.Idle);
                 _steps.Present(ButtonsTop(Mode.Main), 0, UiIcon.Computer, "ON YOUR COMPUTER",
-                    "Open the Scan QR", PortalPage, "Tap Sign in to open the camera.\nLook at the square on your computer.");
+                    "Show the QR code", PortalPage, "Tap Sign in to open the camera.\nLook at the QR code on your computer.");
             }
-            else if (_showDestination && SignedInToPortal)
+            else if (destination)
             {
-                bool waiting = _findingServer || _serverChangeWaits;
-                bool ready = !waiting && ClientFromAccount && _clientServer.IsUsable &&
-                    (_accountServer?.Check == ScanServerCheck.Accepted || _accountServer?.Check == ScanServerCheck.Open);
-                _start.interactable = ready;
+                bool offline = ready && _status.Tone(ScanStatusView.Server) == StatusTone.Bad;
+                bool noSelection = _accountServerProblem == ScanServerFinder.NoServerPicked;
                 _wrist.Show(false);
-                _status.SetBadge(waiting ? "CHECKING" : ready ? "READY" : "CHECK", ready ? StatusTone.Ok : StatusTone.Busy);
+                if (!offline) _status.SetBadge(waiting ? "CHECKING" : ready ? "READY" : "CHECK", ready ? StatusTone.Ok : StatusTone.Busy);
                 _steps.Present(ButtonsTop(Mode.Main), 3, UiIcon.Server, "3   /   SCAN SERVER",
-                    waiting ? "Checking your server…" : ready ? "Ready to scan" : "Check your connection",
-                    ClientFromAccount ? ServerShown(_clientServer, "") : "Waiting for your Scan server",
-                    waiting ? "Keep Scan open while we check access." : ready
-                        ? "Check the address before you start.\nWrong server? Sign out in Settings → Account."
-                        : "Check your network or sign in again.\nSettings → Account lets you switch servers.");
+                    waiting ? "Checking your server…" : offline ? "Server offline" : ready ? "Ready to scan" :
+                        noSelection ? "Choose a Scan server" : "Check server access",
+                    AccountDestination(),
+                    waiting ? "Keep Scan open while we check access." :
+                    offline ? "Check your connection. Open Details to see the server status." :
+                    ready ? "Check the address before you start.\nWrong server? Sign out in Settings → Account." :
+                    noSelection ? "Sign out in Settings → Account. Sign in again and pick a Scan server on your computer." :
+                    "Check your network or sign in again.\nSettings → Account lets you switch servers.");
             }
             else
             {
                 _wrist.Show(true);
                 _steps.Hide();
             }
+        }
+
+        // A typed or built-in address can still be configured while the account lookup has no result.
+        private string AccountDestination()
+        {
+            if (_findingServer || _serverChangeWaits) return "Waiting for your Scan server";
+            if (ClientFromAccount) return ServerShown(_clientServer, "Check your server");
+            return _accountServerProblem == ScanServerFinder.NoServerPicked ? "No server selected" : "No server connected";
         }
 
         // AccountPage owns the grant, cooldown and cancellation. Present only the
@@ -224,20 +252,27 @@ namespace Companion.Apps.Scan
                 _steps.Hide();
                 AccountControls(2);
                 foreach (var field in _accountFields) field.enabled = true;
-                if (grant != null && grant.State == DeviceSignInState.SignedIn && !Recording)
+                if (grant != null && grant.State == DeviceSignInState.SignedIn)
                 {
+                    bool canSignOut = Phase == ScanCapture.Phase.Idle && !_capture.IsSendingKept && !_capture.IsResaving;
                     _accountPage.HeadlineText.text = "Signed in";
-                    _accountPage.StatusText.text = grant.Account + "\n" + ServerShown(_clientServer, "Check your server") +
-                        "\n\nTo switch servers, sign out and sign in again.";
+                    _accountPage.StatusText.text = grant.Account + "\n" + AccountDestination() + "\n\n" +
+                        (canSignOut ? "To switch servers, sign out and sign in again." :
+                        Recording ? "Stop the scan before signing out." : "Wait for the scan to finish before signing out.");
                     _accountPage.StatusText.supportRichText = false;
-                    _accountPage.SignOutButton.interactable = Phase == ScanCapture.Phase.Idle && !_capture.IsSendingKept;
+                    _accountPage.SignOutButton.interactable = canSignOut;
                 }
                 else if (grant != null && grant.HasToken) _accountPage.SignOutButton.interactable = false;
-                else if (grant != null && (grant.State == DeviceSignInState.Expired || grant.State == DeviceSignInState.Denied))
+                else if (grant != null && CanReadPortalQr)
                 {
                     _panel.Title.text = "Sign in";
-                    _status.SetBadge("RETRY", StatusTone.Busy);
-                    _accountPage.StatusText.text = "Choose New code here and open a fresh QR on your computer.";
+                    if (grant.State == DeviceSignInState.Checking) _status.SetBadge("CHECKING", StatusTone.Busy);
+                    else if (grant.State == DeviceSignInState.Failed) _status.SetBadge("RETRY", StatusTone.Bad);
+                    else if (grant.State == DeviceSignInState.Expired || grant.State == DeviceSignInState.Denied)
+                    {
+                        _status.SetBadge("RETRY", StatusTone.Busy);
+                        _accountPage.StatusText.text = "Choose New code here and open a fresh QR on your computer.";
+                    }
                 }
                 return;
             }
@@ -250,10 +285,13 @@ namespace Companion.Apps.Scan
             _portalScan.interactable = !linked;
             AccountControls(busy || linked ? 2 : 3);
             SetLabel(_portalScan, busy ? "Use code" : "Scan QR");
-            SetLabel(_accountPage.CancelButton, "Cancel login");
-            if (_scanning != busy)
+            ReaderStage stage = linked ? ReaderStage.Linked : _portalPair.Linking ? ReaderStage.Linking :
+                _portalPair.Reading ? ReaderStage.Reading : busy ? ReaderStage.Starting : ReaderStage.Manual;
+            if (_readerStage != stage)
             {
-                _scanning = busy;
+                _readerStage = stage;
+                // The instruction and its clock change together, even between the half-second UI refreshes.
+                RefreshBadge(Phase, PosesOnly);
                 Tone(_portalScan, busy ? ButtonTone.Normal : ButtonTone.Primary);
                 _portalScan.GetComponent<IconButton>().SetIcon(busy ? UiIcon.Keyboard : UiIcon.Keyframes);
             }
@@ -261,12 +299,14 @@ namespace Companion.Apps.Scan
             foreach (var field in _accountFields) field.enabled = false;
             _panel.Title.text = "Sign in";
             bool matching = linked || !busy;
-            string action = linked ? "Match these letters" : _portalPair.Linking ? "Checking the QR…" :
-                _portalPair.Reading ? "Look at the whole QR" : busy ? "Starting camera…" : "Enter this code or scan";
-            string detail = linked ? "Pick your Scan server. If the letters match,\ncheck the box and select Connect this device." :
-                _portalPair.Linking ? "Keep this screen open." :
-                _portalPair.Reading ? "Lower your hand and hold still.\nCamera images stay on your glasses." :
-                _portalPair.Message ?? (busy ? "Allow camera access when asked." : "On the computer, choose Enter code instead.\nOr tap Scan QR here to use the camera.");
+            var (action, detail) = stage switch
+            {
+                ReaderStage.Linked => ("Match these letters", "Pick your Scan server. If the letters match,\ncheck the box and select Connect this device."),
+                ReaderStage.Linking => ("Checking the QR…", "Keep this screen open."),
+                ReaderStage.Reading => ("Look at the whole QR", "Lower your hand and hold still.\nCamera images stay on your headset."),
+                ReaderStage.Starting => ("Starting camera…", _portalPair.Message ?? "Allow camera access when asked."),
+                _ => ("Enter these letters", _portalPair.Message ?? "On your computer, choose Enter code instead.\nApprove only if the letters match.")
+            };
             _steps.Present(ButtonsTop(Mode.Account), linked ? 2 : 1, linked ? UiIcon.Check : busy ? UiIcon.Keyframes : UiIcon.Keyboard,
                 linked ? "2   /   ON YOUR COMPUTER" : busy ? "1   /   SCAN THE CODE" : "1   /   " + PortalPage,
                 action, matching ? grant.GroupedCode : PortalPage, detail, matching);

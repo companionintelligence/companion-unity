@@ -16,7 +16,7 @@ namespace Companion.Apps.Scan
         readonly int _size;
         private float _bottom = -1;
         private UiIcon _currentIcon;
-        private bool _longValue;
+        private bool _longValue, _longHeading;
 
         internal ScanStepView(WorldPanel panel, UiTheme theme, int size)
         {
@@ -62,21 +62,26 @@ namespace Companion.Apps.Scan
         {
             if (!_root.gameObject.activeSelf) _root.gameObject.SetActive(true);
             bool longValue = (value?.Length ?? 0) > 38;
-            if (_bottom != bottom || _longValue != longValue)
+            bool longHeading = (heading?.Length ?? 0) > 38;
+            if (_bottom != bottom || _longValue != longValue || _longHeading != longHeading)
             {
                 _bottom = bottom;
                 _longValue = longValue;
+                _longHeading = longHeading;
                 bool compact = bottom > 110;
                 WorldUi.Stretch(_root, Vector2.zero, Vector2.one, new Vector2(0, bottom), new Vector2(0, compact ? -4 : -7));
-                float line = compact ? .90f : .84f;
+                // A typed question may need three lines above the model name. Keep two lines
+                // for instructions even on the shorter Settings page with a long server URL.
+                float line = compact || longHeading ? .90f : .84f;
                 WorldUi.Stretch(_icon.rectTransform, new Vector2(0, line), new Vector2(0, line),
                     new Vector2(0, -6.5f), new Vector2(13, 6.5f));
                 WorldUi.Stretch(_step.rectTransform, new Vector2(0, line - .10f), new Vector2(1, line + .10f), new Vector2(18, 0), Vector2.zero);
-                float headingTop = compact ? .78f : .74f;
-                float headingBottom = longValue ? .55f : compact ? .54f : .51f;
+                float headingTop = compact || longHeading ? .78f : .74f;
+                float headingBottom = longHeading ? .47f : longValue ? .55f : compact ? .54f : .51f;
+                float valueBottom = longValue && !compact ? .21f : .28f;
                 WorldUi.Stretch(_heading.rectTransform, new Vector2(0, headingBottom), new Vector2(1, headingTop), Vector2.zero, Vector2.zero);
-                WorldUi.Stretch(_value.rectTransform, new Vector2(0, longValue ? .21f : .28f), new Vector2(1, headingBottom), Vector2.zero, Vector2.zero);
-                WorldUi.Stretch(_detail.rectTransform, Vector2.zero, new Vector2(1, longValue ? .21f : .27f), Vector2.zero, Vector2.zero);
+                WorldUi.Stretch(_value.rectTransform, new Vector2(0, valueBottom), new Vector2(1, headingBottom), Vector2.zero, Vector2.zero);
+                WorldUi.Stretch(_detail.rectTransform, Vector2.zero, new Vector2(1, Mathf.Min(valueBottom, .27f)), Vector2.zero, Vector2.zero);
             }
             for (int i = 0; i < 3; i++)
             {

@@ -18,7 +18,9 @@ namespace Companion.Apps.Scan
         /// The topics, in the order Next goes through them.
         internal static readonly string[] HelpTopics = { "Signing in", "Scanning", "Gestures" };
 
-        internal static readonly string[] HandHelpTopics = { "Menu", "Sign in", "Scanning", "Tags & data" };
+        internal static readonly string[] HandHelpTopics = { "Menu", "Sign in", "Scanning", "Tags & data", "Ask" };
+        // A local-only headset has no Ask page. A signed-out headset still needs the sign-in instructions.
+        internal int HandHelpCount => _chooseModel != null && !PosesOnly ? HandHelpTopics.Length : HandHelpTopics.Length - 1;
 
         private GameObject _handHelp;
         private readonly (Image icon, Text heading, Text detail)[] _helpRows = new (Image, Text, Text)[4];
@@ -90,7 +92,7 @@ namespace Companion.Apps.Scan
         {
             if (_handHelp != null)
             {
-                _panel.Title.text = $"{_helpTopic + 1}/{HandHelpTopics.Length}   {HandHelpTopics[_helpTopic]}";
+                _panel.Title.text = $"{_helpTopic + 1}/{HandHelpCount}   {HandHelpTopics[_helpTopic]}";
                 RefreshHandHelp();
                 return;
             }
@@ -102,7 +104,7 @@ namespace Companion.Apps.Scan
 
         private void ChangeHandTopic(int step)
         {
-            _helpTopic = (_helpTopic + step + HandHelpTopics.Length) % HandHelpTopics.Length;
+            _helpTopic = (_helpTopic + step + HandHelpCount) % HandHelpCount;
             RefreshHelp();
         }
 
@@ -159,7 +161,7 @@ namespace Companion.Apps.Scan
                         _anchor.Pinned ? "Select the top-right anchor again to return the menu to your " + (hands ? "hand." : "controller.")
                                        : "Select the top-right anchor to keep the menu here. Select it again to unlock.");
                     HelpRow(1, UiIcon.Check, "Select a button", aura
-                        ? "Tap with your right index finger or point, pinch and release."
+                        ? "Tap with your right index finger, then lift it away. Or point, pinch and release."
                         : hands ? "Touch a button or aim and pull the trigger or pinch."
                                 : "Aim at a button and pull the trigger.");
                     if (aura)
@@ -181,14 +183,16 @@ namespace Companion.Apps.Scan
                 case 1:
                     if (CanReadPortalQr)
                     {
-                        HelpRow(0, UiIcon.Computer, "On your computer", "Sign in at hub.ci.computer/device?app=scan");
+                        HelpRow(0, UiIcon.Computer, "On your computer", "Sign in at " + PortalPage);
                         HelpRow(1, UiIcon.Keyframes, "Tap Sign in", "Look at the QR on your computer. You can lower your hand.");
                         HelpRow(2, UiIcon.Check, "Compare the letters", "Choose your Scan server on the computer. Approve only if the letters match.");
                         HelpRow(3, UiIcon.Keyboard, "Use a code instead", "Tap Use code. Enter the letters on your computer.");
                     }
                     else
                     {
-                        HelpRow(0, UiIcon.Account, "Companion Account", "Open Settings, then Companion Account to check your sign-in.");
+                        HelpRow(0, UiIcon.Account, "Companion Account", _chooseModel != null
+                            ? "Open Settings, then Account to check your sign-in."
+                            : "Open Settings, then Companion Account to check your sign-in.");
                         if (SignedInToPortal)
                         {
                             HelpRow(1, UiIcon.Check, "Signed in", "Check Settings to see which server your account uses.");
@@ -203,13 +207,15 @@ namespace Companion.Apps.Scan
                         }
                         HelpRow(3, UiIcon.SignOut, "Sign out", local
                             ? "Open Companion Account to sign out. This headset sends no scans."
-                            : "Return to Companion Account to sign out. Wait for uploads to finish first.");
+                            : "Wait for uploads to finish, then select Sign out on the account page.");
                     }
                     break;
                 case 2:
                     HelpRow(0, local ? UiIcon.Room : UiIcon.Server, local ? "On this headset only" : "Check Settings", local
                         ? "Scan keeps your path and tags here. No photos are taken or sent."
-                        : "Check the Scan server. If it’s offline, Scan may use the typed or built-in address.");
+                        : aura && _portalPair != null
+                            ? "Check the server address before starting. Use Account to switch servers."
+                            : "Check the Scan server. If it’s offline, Scan may use the typed or built-in address.");
                     HelpRow(1, UiIcon.Record, "Start scan", local
                         ? "Choose Allow to record your path or Not now to cancel."
                         : "Choose Allow to send photos and room data as you scan, or Not now to cancel.");
@@ -221,9 +227,9 @@ namespace Companion.Apps.Scan
                         : aura ? "Check Details for uploads. Keep Scan open while photos are queued."
                                : "Keep Scan open until SAVING changes to SAVED.");
                     break;
-                default:
+                case 3:
                     HelpRow(0, UiIcon.TagAdd, "Add tag", aura
-                        ? "Aim at the object, pinch and choose its type."
+                        ? "While scanning, tap Add tag, point at the object and pinch. Choose its type."
                         : hands ? "While scanning, aim, pull the trigger or pinch, then choose a type."
                                 : "While scanning, aim at an object, pull the trigger and choose its type.");
                     HelpRow(1, UiIcon.Pin, "Move a tag", aura
@@ -236,6 +242,14 @@ namespace Companion.Apps.Scan
                     HelpRow(3, UiIcon.Withdraw, local ? "Delete this local scan" : "Delete this scan from the server",
                         (aura ? "In Details, choose " : "Choose ") + "Withdraw, then " + ConfirmWithdrawLabel + " within " +
                         WithdrawConfirmSeconds.ToString(CultureInfo.InvariantCulture) + " seconds.");
+                    break;
+                case 4:
+                    HelpRow(0, UiIcon.Tagging, "Open Ask", aura
+                        ? "Sign in to your Scan server. Tap Ask on the menu or Ask AI in Settings."
+                        : "Sign in to your Scan server, then open Ask AI in Settings.");
+                    HelpRow(1, UiIcon.Room, "Which room?", "Ask about the current room or your most recent saved room from this session.");
+                    HelpRow(2, UiIcon.Swap, "Choose a model", "In Ask, open AI model, select a model name, then choose Use model.");
+                    HelpRow(3, UiIcon.Keyboard, "Ask Hub", "Use Next question for ideas or Type to write your own. Select Ask Hub to send.");
                     break;
             }
         }

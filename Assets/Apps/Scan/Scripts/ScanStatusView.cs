@@ -66,13 +66,13 @@ namespace Companion.Apps.Scan
 
         /// Builds the view on <paramref name="panel"/>: the badge in its title band, the rows and the notice in its content,
         /// from the top down to <paramref name="bottom"/> (canvas units above the content's lower edge, where the buttons end).
-        public static ScanStatusView Create(WorldPanel panel, float bottom)
+        public static ScanStatusView Create(WorldPanel panel, float bottom, bool spacious = false)
         {
             var view = new ScanStatusView();
             PanelStyle style = panel.Style;
             UiTheme theme = panel.Theme;
             int size = style.BodySize;
-            float rowHeight = size * 1.65f;
+            float rowHeight = size * (spacious ? 2.45f : 1.65f);
             float icon = size * 1.15f;
             float labelLeft = icon + size * 0.6f;
             float labelWidth = size * 5.6f;
@@ -132,6 +132,7 @@ namespace Companion.Apps.Scan
             view._notice = WorldUi.AddText(view._root.transform, "Notice", "", Mathf.Max(1, size - 1), noticeColor, TextAnchor.UpperLeft);
             WorldUi.Stretch(view._notice.rectTransform, Vector2.zero, Vector2.one, new Vector2(0f, 0f), new Vector2(0f, -Labels.Length * rowHeight - size * 0.5f));
             // A long notice gets a little smaller rather than losing its last line.
+            if (spacious) view._notice.lineSpacing = 1.24f;
             view._notice.resizeTextForBestFit = true;
             view._notice.resizeTextMinSize = Mathf.Max(1, size - 2);
             view._notice.resizeTextMaxSize = Mathf.Max(1, size - 1);

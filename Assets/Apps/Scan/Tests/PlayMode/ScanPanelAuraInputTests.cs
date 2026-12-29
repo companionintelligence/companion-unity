@@ -1,5 +1,7 @@
 using System.Collections;
+using System.Linq;
 using Companion.Core.Devices;
+using Companion.Core.Settings;
 using Companion.Core.Tests.PlayMode;
 using Companion.Core.UI;
 using Companion.Core.XR;
@@ -46,6 +48,78 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             Assert.IsTrue(target.interactable, button + " is not interactable");
             yield return _driver.AimAt(hand, target.transform.position);
             yield return _driver.Click(hand);
+        }
+
+        [UnityTest]
+        public IEnumerator Sharing_WhenPhotosAlsoGoToDetection_ShowsBothDestinationsUnclipped()
+        {
+            const string detection = "https://detect.example.org:8010";
+            ConfigOverrides.EnvironmentReader = _ => null;
+            yield return ScanTestScene.Load(CompanionDevice.XrealAura, ScanTestScene.TestServer,
+                settings => settings.SetString(ServiceEndpoints.PrefsKey(CompanionService.Detection), detection));
+            yield return ScanTestScene.WaitForButton("Start");
+            var app = ScanTestScene.App();
+            foreach (var name in new[] { "Settings", "Backend", "Back", "Start" })
+                ScanTestScene.FindButton(name).onClick.Invoke();
+            yield return null;
+            var lines = app.Panel.Content.GetComponentsInChildren<Text>().Where(t => t.name == "Point").ToArray();
+            Assert.AreEqual(6, lines.Length);
+            StringAssert.Contains(ScanTestScene.TestServer, lines[4].text);
+            StringAssert.Contains(detection, lines[5].text);
+            foreach (var line in lines) ScanTestScene.AssertAllShown(line);
+            ScanTestScene.FindButton("SharingDetails").onClick.Invoke();
+            yield return null;
+            ScanTestScene.AssertAllShown(app.Panel.Body);
+            StringAssert.Contains(detection, app.Panel.Body.text);
+            Assert.IsNull(app.Capture.SessionId);
+        }
+
+        [UnityTest]
+        public IEnumerator Sharing_SummaryDetailsAndDecline_KeepConsentOff()
+        {
+            yield return ScanTestScene.Load(CompanionDevice.XrealAura, ScanTestScene.TestServer);
+            yield return ScanTestScene.WaitForButton("Start");
+            var app = ScanTestScene.App();
+            var hand = _driver.AddHand(right: true);
+            yield return Press(hand, "Start");
+            Assert.AreEqual("Consent", app.Page);
+            var lines = app.Panel.Content.GetComponentsInChildren<Text>().Where(t => t.name == "Point").ToArray();
+            Assert.AreEqual(5, lines.Length);
+            StringAssert.Contains(ScanTestScene.TestServer, lines.Last().text);
+            foreach (var line in lines)
+            {
+                Assert.IsNotNull(line.transform.parent.Find("Symbol").GetComponent<Image>().sprite);
+                Assert.IsFalse(line.raycastTarget);
+                Assert.LessOrEqual(line.preferredHeight, line.rectTransform.rect.height + 0.5f, line.text);
+            }
+            Assert.IsFalse(app.Panel.Body.gameObject.activeInHierarchy);
+            yield return Press(hand, "SharingDetails");
+            Assert.IsTrue(app.Panel.Body.gameObject.activeInHierarchy);
+            StringAssert.Contains(ScanTestScene.TestServer, app.Panel.Body.text);
+            StringAssert.Contains("Withdrawing", app.Panel.Body.text);
+            yield return Press(hand, "SharingDetails");
+            Assert.IsFalse(app.Panel.Body.gameObject.activeInHierarchy);
+            yield return Press(hand, "Decline");
+            Assert.AreEqual("Main", app.Page);
+            Assert.IsFalse(ScanConsent.IsGranted(ScanTestScene.TestServer));
+            Assert.IsNull(app.Capture.SessionId);
+        }
+
+        [UnityTest]
+        public IEnumerator DetailsAndBack_SwitchBetweenTwoDisjointControlSets()
+        {
+            yield return ScanTestScene.Load(CompanionDevice.XrealAura, ScanTestScene.TestServer);
+            yield return ScanTestScene.WaitForButton("Start");
+            var first = (RectTransform)ScanTestScene.FindButton("Start").transform;
+            Assert.AreEqual(first.rect.width, first.rect.height, 0.01f);
+            var hand = _driver.AddHand(right: true);
+            yield return Press(hand, "Details");
+            foreach (string name in new[] { "Start", "Stop", "AddTag", "Settings", "Detect" })
+                Assert.IsNull(ScanTestScene.FindButton(name), name);
+            Assert.IsNotNull(ScanTestScene.FindButton("Withdraw"));
+            yield return Press(hand, "Back");
+            Assert.IsNull(ScanTestScene.FindButton("Withdraw"));
+            Assert.IsNotNull(ScanTestScene.FindButton("Start"));
         }
 
         [UnityTest]

@@ -283,6 +283,9 @@ namespace Companion.Apps.Scan
         private Button _start;
         private Button _stop;
         private Button _withdraw;
+        private AuraWrist _wrist;
+        private Button _consentToggle;
+        private bool _consentExpanded;
         private Button _detect;
         private Button _addTag;
         private Button _spaceSetup;
@@ -680,8 +683,17 @@ namespace Companion.Apps.Scan
                 return;
             }
             _layout = handheld ? Layout.Handheld : Layout.Wide;
+            bool aura = handheld && _profile?.DeviceId == "aura";
             _panel = WorldPanel.Create("Companion Scan", handheld ? HandPanelSize : WidePanelSize, _traits.Display, _rig.Camera,
-                                       handheld ? PanelStyle.Handheld : PanelStyle.Wide);
+                                       aura ? AuraWrist.Style : handheld ? PanelStyle.Handheld : PanelStyle.Wide);
+            if (aura)
+            {
+                // A translucent fill over a solid mint border blends into pale green on an opaque compositor.
+                // Keep the bright rim for optical displays but draw the interior independently.
+                _panel.Fill.color = UiTheme.Hex(0x061e29);
+                _panel.Body.lineSpacing = 1.23f;
+                _layout = new Layout(30f, 26f, 12f, 10, 14f, 6f, 33f);
+            }
             _panel.transform.SetParent(transform, false);
             _panel.distance = _traits.IsHeadset ? 1.2f : 0.8f;
             if (handheld)
@@ -704,17 +716,33 @@ namespace Companion.Apps.Scan
                 }
                 if (DisarmWithdraw()) Refresh();
             };
-            UiTheme theme = _panel.Theme;
-
-            _start = Add(Mode.Main, "Start", "Start scan", UiIcon.Record, ButtonTone.Primary, theme, 0, 0, 3, OnStart);
-            _stop = Add(Mode.Main, "Stop", "Stop scan", UiIcon.Stop, ButtonTone.Danger, theme, 0, 0, 3, OnStop);
-            _addTag = Add(Mode.Main, "AddTag", "Add tag", UiIcon.TagAdd, ButtonTone.Normal, theme, 0, 1, 3, OnAddTag);
-            _detect = Add(Mode.Main, "Detect", "Detect: on", UiIcon.Detect, ButtonTone.Normal, theme, 0, 2, 3, ToggleDetect);
-            // Settings and Withdraw at the row's two ends.
-            Add(Mode.Main, "Settings", "Settings", UiIcon.Settings, ButtonTone.Normal, theme, 1, 0, 3, () => Show(Mode.Settings));
-            _spaceSetup = Add(Mode.Main, "SpaceSetup", "Space Setup", UiIcon.Room, ButtonTone.Normal, theme, 1, 1, 3, OnSpaceSetup);
-            _withdraw = Add(Mode.Main, "Withdraw", "Withdraw", UiIcon.Withdraw, ButtonTone.Caution, theme, 1, 2, 3, OnWithdraw);
-            _status = ScanStatusView.Create(_panel, ButtonsTop(Mode.Main));
+            UiTheme theme = aura ? AuraWrist.Palette : _panel.Theme;
+            if (aura)
+            {
+                _start = Add(Mode.Main, "Start", "Start scan", UiIcon.Record, ButtonTone.Primary, theme, 0, 0, 3, OnStart);
+                _stop = Add(Mode.Main, "Stop", "Stop & save", UiIcon.Stop, ButtonTone.Danger, theme, 0, 0, 3, OnStop);
+                _addTag = Add(Mode.Main, "AddTag", "Add tag", UiIcon.TagAdd, ButtonTone.Normal, theme, 0, 1, 3, OnAddTag);
+                _detect = Add(Mode.Main, "Detect", "Detect", UiIcon.Detect, ButtonTone.Normal, theme, 0, 2, 3, ToggleDetect);
+                Button settings = Add(Mode.Main, "Settings", "Settings", UiIcon.Settings, ButtonTone.Normal, theme, 1, 1, 3, () => Show(Mode.Settings));
+                Button details = Add(Mode.Main, "Details", "Details", UiIcon.Room, ButtonTone.Normal, theme, 1, 2, 3, () => Show(Mode.Status));
+                Add(Mode.Status, "Back", "Back", UiIcon.Back, ButtonTone.Normal, theme, 0, 0, 3, () => Show(Mode.Main));
+                _spaceSetup = Add(Mode.Status, "SpaceSetup", "Space Setup", UiIcon.Room, ButtonTone.Normal, theme, 0, 1, 3, OnSpaceSetup);
+                _withdraw = Add(Mode.Status, "Withdraw", "Withdraw", UiIcon.Withdraw, ButtonTone.Caution, theme, 0, 2, 3, OnWithdraw);
+                _status = ScanStatusView.Create(_panel, ButtonsTop(Mode.Status), spacious: true);
+                _wrist = new AuraWrist(_panel, ButtonsTop(Mode.Main), _layout.Gap, _start, _stop, settings, details, _addTag, _detect);
+            }
+            else
+            {
+                _start = Add(Mode.Main, "Start", "Start scan", UiIcon.Record, ButtonTone.Primary, theme, 0, 0, 3, OnStart);
+                _stop = Add(Mode.Main, "Stop", "Stop scan", UiIcon.Stop, ButtonTone.Danger, theme, 0, 0, 3, OnStop);
+                _addTag = Add(Mode.Main, "AddTag", "Add tag", UiIcon.TagAdd, ButtonTone.Normal, theme, 0, 1, 3, OnAddTag);
+                _detect = Add(Mode.Main, "Detect", "Detect: on", UiIcon.Detect, ButtonTone.Normal, theme, 0, 2, 3, ToggleDetect);
+                // Settings and Withdraw at the row's two ends.
+                Add(Mode.Main, "Settings", "Settings", UiIcon.Settings, ButtonTone.Normal, theme, 1, 0, 3, () => Show(Mode.Settings));
+                _spaceSetup = Add(Mode.Main, "SpaceSetup", "Space Setup", UiIcon.Room, ButtonTone.Normal, theme, 1, 1, 3, OnSpaceSetup);
+                _withdraw = Add(Mode.Main, "Withdraw", "Withdraw", UiIcon.Withdraw, ButtonTone.Caution, theme, 1, 2, 3, OnWithdraw);
+                _status = ScanStatusView.Create(_panel, ButtonsTop(Mode.Main));
+            }
             AddHelpButton(Mode.Main, theme);
 
             AddConsentPage(theme);
@@ -766,7 +794,7 @@ namespace Companion.Apps.Scan
             _accountEntry = Add(Mode.Settings, "Account", "Companion Account", UiIcon.Account, ButtonTone.Normal, theme, 2, 0, 3, OpenAccount,
                                 _dock != null ? 3 : 2);
             var metrics = AccountPage.Metrics.For(_panel.Style, _layout.Button, _layout.Gap, _layout.Font, _layout.Icon, _layout.Corner);
-            _accountPage = AccountPage.Create(_panel.Content, theme, metrics, _account);
+            _accountPage = AccountPage.Create(_panel.Content, _wrist != null ? _panel.Theme : theme, metrics, _account);
             // "Companion Account" once signed in, "Sign in to Companion" until then, as the page changes.
             _accountPage.TitleTarget = _panel.Title;
             _accountPage.Closed += () =>
@@ -864,7 +892,16 @@ namespace Companion.Apps.Scan
 
         private void AddConsentPage(UiTheme theme)
         {
-            Add(Mode.Consent, "Allow", ScanConsent.Allow, UiIcon.Check, ButtonTone.Primary, theme, 0, 0, 2, () =>
+            int columns = _wrist == null ? 2 : 3;
+            if (_wrist != null)
+            {
+                _consentToggle = Add(Mode.Consent, "SharingDetails", "Details", UiIcon.Book, ButtonTone.Normal, theme, 0, 1, 3, () =>
+                {
+                    _consentExpanded = !_consentExpanded;
+                    RefreshConsent();
+                });
+            }
+            Add(Mode.Consent, "Allow", ScanConsent.Allow, UiIcon.Check, ButtonTone.Primary, theme, 0, 0, columns, () =>
             {
                 string server = _capture.ServerAddress;
                 // What was held has its time to go up from now, however long it was held.
@@ -873,7 +910,7 @@ namespace Companion.Apps.Scan
                 Show(Mode.Main);
                 BeginScan();
             });
-            Add(Mode.Consent, "Decline", ScanConsent.Decline, UiIcon.Close, ButtonTone.Normal, theme, 0, 1, 2, () => Show(Mode.Main));
+            Add(Mode.Consent, "Decline", ScanConsent.Decline, UiIcon.Close, ButtonTone.Normal, theme, 0, columns - 1, columns, () => Show(Mode.Main));
         }
 
         private void ToggleDetect()
@@ -996,11 +1033,14 @@ namespace Companion.Apps.Scan
             if (mode == Mode.Settings) LayoutSettings();
             // The phone's main page has no card: its buttons are in the dock.
             if (_dock == null || mode != Mode.Main)
-                WorldUi.Stretch(_panel.Body.rectTransform, Vector2.zero, Vector2.one, new Vector2(0, ButtonsTop(mode)), Vector2.zero);
+                WorldUi.Stretch(_panel.Body.rectTransform, Vector2.zero, Vector2.one, new Vector2(0, ButtonsTop(mode)), _wrist != null ? new Vector2(0, -6) : Vector2.zero);
             // The status rows show on the main page (the phone's Status page); the others show their own text (the sign-in
             // page has its own texts).
             bool rows = StatusRowsShown;
-            if (_status != null) _status.SetVisible(rows);
+            if (_status != null) _status.SetVisible(rows && (_wrist == null || mode == Mode.Status));
+            _wrist?.Show(mode == Mode.Main);
+            if (mode != Mode.Consent) _consentExpanded = false;
+            _wrist?.HideSharing();
             _panel.Body.gameObject.SetActive(!rows && mode != Mode.Account);
             // Every page's text is the panel's body size, and wraps at it. The consent page and the tag pages were a size
             // smaller: the words a person agrees to, and a tag's fields, in 8 mm text on the hand panel, whose body text is
@@ -1018,7 +1058,7 @@ namespace Companion.Apps.Scan
             // rather than lose its last lines. Best fit keeps the full size whenever the page holds the text. The consent page
             // needs it on a phone held sideways, where the line cut off would be the server it asks about; on a phone it never
             // goes under MinBodySizeOnScreen (G5 of the Scan parity review, 2026-12-04).
-            _panel.Body.resizeTextForBestFit = _dock != null || mode == Mode.Settings;
+            _panel.Body.resizeTextForBestFit = _dock != null || mode == Mode.Settings || _wrist != null;
             _panel.Body.resizeTextMaxSize = _panel.Body.fontSize;
             _panel.Body.resizeTextMinSize = _dock != null ? Mathf.Min(_panel.Body.fontSize, MinBodySizeOnScreen)
                                                           : Mathf.Max(1, _panel.Body.fontSize - 3);
@@ -1037,7 +1077,7 @@ namespace Companion.Apps.Scan
         internal const int MinBodySizeOnScreen = 12;
 
         /// The status rows show on headsets' main page, and on the phone's Status page (its main page is the dock).
-        private bool StatusRowsShown => _dock != null ? _mode == Mode.Status : _mode == Mode.Main;
+        private bool StatusRowsShown => _dock != null ? _mode == Mode.Status : _mode == Mode.Main || (_wrist != null && _mode == Mode.Status);
 
         private UiIcon TitleIcon(Mode mode)
         {
@@ -2162,7 +2202,12 @@ namespace Companion.Apps.Scan
             {
                 if (!PosesOnly && _capture != null && !HealthChecksOffForTests)
                 {
-                    yield return _health.Check(_capture.Client);
+                    bool wasOffline = _health.Current == ScanServerHealth.State.Unreachable;
+                    var checkedClient = _capture.Client;
+                    yield return _health.Check(checkedClient);
+                    if (_wrist != null && wasOffline && _health.IsReachable && _capture.Client == checkedClient &&
+                        _capture.WaitingKeyframes > 0 && _capture.CurrentPhase == ScanCapture.Phase.Idle && !_capture.IsSendingKept)
+                        _capture.RetryPendingNow();
                     RefreshSoon();
                 }
                 float wait = _capture != null && _capture.CurrentPhase == ScanCapture.Phase.Recording ? HealthEveryRecording : HealthEveryIdle;
@@ -2442,22 +2487,23 @@ namespace Companion.Apps.Scan
             bool posesOnly = PosesOnly;
             ScanCapture.Phase phase = Phase;
             bool recording = phase == ScanCapture.Phase.Recording;
+            bool details = _wrist != null && _mode == Mode.Status;
             // Start and Stop share one place: Stop while recording; otherwise Start, which says what is going on.
-            _start.gameObject.SetActive(!recording);
-            _stop.gameObject.SetActive(recording);
+            _start.gameObject.SetActive(!recording && !details);
+            _stop.gameObject.SetActive(recording && !details);
             // Changes sent to the scan after Stop finish first: a new scan starts when they have.
             bool resaving = _capture.IsResaving && phase == ScanCapture.Phase.Idle;
             _start.interactable = phase == ScanCapture.Phase.Idle && !resaving;
             SetLabel(_start, resaving ? "Saving…" : StartLabel(phase));
             _stop.interactable = recording;
             _withdraw.interactable = _capture.CanWithdraw;
-            _detect.gameObject.SetActive(!posesOnly);
+            _detect.gameObject.SetActive(!posesOnly && !details);
             SetLabel(_detect, "Detect: " + (_pinner.detect ? "on" : "off"));
             // A tag placed while no scan records would be dropped at the next Start, unseen by any upload.
             _addTag.interactable = _pinner.Probe != null && recording;
             if (_spaceSetup != null)
             {
-                _spaceSetup.gameObject.SetActive(XrPlatform.Extras != null);
+                _spaceSetup.gameObject.SetActive(XrPlatform.Extras != null && (_wrist == null || (details && XrPlatform.Extras.CanRequestSceneCapture)));
                 _spaceSetup.interactable = XrPlatform.Extras != null && XrPlatform.Extras.CanRequestSceneCapture && phase == ScanCapture.Phase.Idle;
             }
 
@@ -2469,7 +2515,24 @@ namespace Companion.Apps.Scan
             RefreshTaggingRow(posesOnly, recording);
             RefreshRoomRow();
             RefreshUploadRow(posesOnly, phase);
-            _status.SetNotice(NoticeText(posesOnly, phase));
+            if (_wrist != null && _capture.WaitingKeyframes > 0 && phase == ScanCapture.Phase.Idle)
+            {
+                if (_status.Badge == "READY") _status.SetBadge("QUEUED", StatusTone.Busy);
+                if (_status.Tone(ScanStatusView.Upload) == StatusTone.Idle)
+                    _status.SetRow(ScanStatusView.Upload, "Waiting for upload", StatusTone.Busy);
+            }
+            if (_wrist == null) _status.SetNotice(NoticeText(posesOnly, phase));
+            else if (details)
+            {
+                string message = LatestMessage();
+                _status.SetNotice(message == _profile.Summary ? "Point with your right hand and pinch a button." : message);
+            }
+            else
+            {
+                _status.SetNotice(LatestMessage());
+                _wrist.Refresh(_capture, phase, _status, _scene?.PlaneCount ?? 0, _pinner.Book.Listed().Count(),
+                    _pinner.detect, _notice, _clientServer.IsUsable, _health.IsReachable);
+            }
             RefreshDock(phase, posesOnly);
         }
 
@@ -2830,7 +2893,7 @@ namespace Companion.Apps.Scan
             if (_scene == null) return "no scene";
             string line = _scene.PlaneCount + " planes, " + _scene.VolumeCount + " volumes, " + _scene.MeshCount + " meshes";
             if (_scene.MeshCount > 0) line += " (" + _scene.MeshVertexCount + " vertices)";
-            if (_scene.PlaneCount == 0 && _scene.VolumeCount == 0 && XrPlatform.Extras != null) line += " (run Space Setup?)";
+            if (_wrist == null && _scene.PlaneCount == 0 && _scene.VolumeCount == 0 && XrPlatform.Extras != null) line += " (run Space Setup?)";
             return line;
         }
 
@@ -2842,7 +2905,19 @@ namespace Companion.Apps.Scan
             bool detect = OnDetect;
             ScanConsent.Words words = ScanConsent.For(_profile, !posesOnly, detect);
             var sb = new StringBuilder();
-            _panel.Title.text = words.Title;
+            _panel.Title.text = _wrist != null && !posesOnly ? "Share this scan?" : words.Title;
+            if (_wrist != null)
+            {
+                SetLabel(_consentToggle, _consentExpanded ? "Summary" : "Details");
+                _panel.Body.gameObject.SetActive(_consentExpanded);
+                if (!_consentExpanded)
+                {
+                    _wrist.Sharing(ServerShown(_clientServer, "Choose a server in Settings"),
+                        detect ? DetectionShown(_endpoints.Resolve(CompanionService.Detection)) : null);
+                    return;
+                }
+                _wrist.HideSharing();
+            }
             sb.AppendLine(words.Line);
             if (!posesOnly)
             {
@@ -2903,7 +2978,8 @@ namespace Companion.Apps.Scan
             else
             {
                 string tagging = _pinner.BackendAddress;
-                sb.AppendLine("Tagging: " + (EndpointCheck.IsUnavailableUrl(tagging) ? "needs a usable Scan server" : tagging + (_pinner.BackendUsable ? "" : " (not usable)")));
+                if (_wrist == null || OnDetect || !_pinner.BackendUsable)
+                    sb.AppendLine("Tagging: " + (EndpointCheck.IsUnavailableUrl(tagging) ? "needs a usable Scan server" : tagging + (_pinner.BackendUsable ? "" : " (not usable)")));
             }
             if (!string.IsNullOrEmpty(_notice)) sb.AppendLine(_notice);
             // A change of server made on this page gives up what waited too long for the one it leaves. Last, so that it

@@ -187,6 +187,41 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             }
         }
 
+        [UnityTest]
+        public IEnumerator AuraHelp_ShowsTheServerFallback_AndTheActualHandAndWithdrawalControls()
+        {
+            yield return ScanTestScene.Load(CompanionDevice.XrealAura, ScanTestScene.TestServer);
+            yield return ScanTestScene.WaitForButton("Help");
+            var app = ScanTestScene.App();
+            Press("Help");
+            yield return null;
+            StringAssert.Contains("Companion Account", app.Panel.Body.text);
+            StringAssert.Contains("typed or built-in address", app.Panel.Body.text);
+            ScanTestScene.AssertAllShown(app.Panel.Body);
+
+            Press("NextTopic");
+            yield return null;
+            StringAssert.Contains("Stop & save", app.Panel.Body.text);
+            StringAssert.Contains("open Details, press Withdraw, then " + ScanApp.ConfirmWithdrawLabel, app.Panel.Body.text);
+            StringAssert.DoesNotContain("Space Setup", app.Panel.Body.text);
+            ScanTestScene.AssertAllShown(app.Panel.Body);
+
+            Press("NextTopic");
+            yield return null;
+            StringAssert.Contains("pinch and release", app.Panel.Body.text);
+            StringAssert.Contains("choose Move", app.Panel.Body.text);
+            foreach (string otherInput in new[] { "grip", "menu button", "trigger", "palm up" })
+                StringAssert.DoesNotContain(otherInput, app.Panel.Body.text);
+            ScanTestScene.AssertAllShown(app.Panel.Body);
+
+            Press("Back");
+            yield return null;
+            Assert.IsNull(ScanTestScene.FindButton("Withdraw"));
+            Press("Details");
+            yield return null;
+            Assert.IsNotNull(ScanTestScene.FindButton("Withdraw"));
+        }
+
         /// <paramref name="rect"/> in the panel's fill, where the title band, the badge and the content are laid out.
         private static Rect InFill(ScanApp app, RectTransform rect)
         {

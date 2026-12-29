@@ -89,6 +89,7 @@ namespace Companion.Apps.Scan
         /// </summary>
         private string HelpText(int topic)
         {
+            if (_wrist != null) return AuraHelpText(topic);
             bool phone = _dock != null;
             bool posesOnly = PosesOnly;
             // Without a ray (a phone, the desktop) a tag goes where the camera looks (OnAddTag).
@@ -158,6 +159,26 @@ namespace Companion.Apps.Scan
                     break;
             }
             return sb.ToString().TrimEnd();
+        }
+
+        private static string AuraHelpText(int topic)
+        {
+            switch (topic)
+            {
+                case 0:
+                    return "Open Settings, then Companion Account. On your phone or computer, open the address shown, enter the code and choose your Scan server.\n" +
+                           "Check the server in Settings before you start. If your account server is unreachable, Scan may use the typed or built-in address.\n" +
+                           "To sign out, open Companion Account again.";
+                case 1:
+                    return "Start scan sends photos and room data to your Scan server after permission. Detect turns automatic tags on or off.\n" +
+                           "Choose Stop & save. Check Details for uploads. Keep Scan open while photos are queued.\n" +
+                           "To delete this scan from the server, open Details, press Withdraw, then " + ConfirmWithdrawLabel + " within " +
+                           WithdrawConfirmSeconds.ToString(CultureInfo.InvariantCulture) + " seconds.";
+                default:
+                    return "Raise your left hand to see the panel. Point at a button with your right hand, then pinch and release.\n" +
+                           "While scanning, choose Add tag. Point at the object, pinch and choose its type.\n" +
+                           "To move a tag during a scan, select its pin, choose Move, then point at its new spot and pinch.";
+            }
         }
 
         /// How a headset's ray moves a tag (ScanApp.TagSheet.cs, OnTagMove); the Moving page says how to cancel.

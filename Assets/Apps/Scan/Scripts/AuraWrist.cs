@@ -109,9 +109,13 @@ namespace Companion.Apps.Scan
             for (int column = 0; column < count; column++)
             {
                 var button = column == 0 ? _settings : column == 1 ? _details : ask;
+                // Give "Settings" the space that the shorter "Ask" label frees.
+                // Both dividers move together, preserving the 12 mm touch gaps.
                 float from = (float)column / count, to = (float)(column + 1) / count;
+                float shift = available ? 9f : 0f;
                 WorldUi.Stretch((RectTransform)button.transform, new Vector2(from, 0), new Vector2(to, 0),
-                    new Vector2(_gap + (1 - from) * _side, y), new Vector2((1 - to) * _side, _side));
+                    new Vector2(_gap + (1 - from) * _side + (column == 0 ? 0 : shift), y),
+                    new Vector2((1 - to) * _side + (column == count - 1 ? 0 : shift), _side));
                 button.GetComponent<IconButton>().Layout();
             }
         }

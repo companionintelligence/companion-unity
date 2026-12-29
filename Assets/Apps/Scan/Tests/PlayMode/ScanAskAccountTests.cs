@@ -175,6 +175,11 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             yield return ScanTestScene.WaitForButton("AskQuick");
             Assert.IsNotNull(ScanTestScene.FindButton("AddTag"));
             yield return Picture(app, "wrist-active");
+            foreach (string key in new[] { "Settings", "Details", "AskQuick", "AddTag", "Detect", "Stop" })
+            {
+                var label = ScanTestScene.FindButton(key).GetComponent<Companion.Core.UI.IconButton>().Label;
+                Assert.AreEqual(1, label.cachedTextGenerator.lineCount, key + " must fit on one line while scanning");
+            }
 
             var hand = _driver.AddHand(right: true);
             yield return Press(hand, "Settings");

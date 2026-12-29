@@ -15,9 +15,9 @@ The [walking tests](../Assets/Apps/Compass/Tests/Editor/CompassWalkingTests.cs) 
 
 ## Compass distribution and device status · December 29, 2026 UTC
 
-Merged [Compass #196](https://github.com/companionintelligence/companion-compass/pull/196) · [Unity #137](https://github.com/companionintelligence/companion-unity/pull/137) · [Marketplace #2090](https://github.com/companionintelligence/CI-Marketplace/pull/2090)
+Merged [Compass #197](https://github.com/companionintelligence/companion-compass/pull/197) · [Unity #138](https://github.com/companionintelligence/companion-unity/pull/138) · [Marketplace #2090](https://github.com/companionintelligence/CI-Marketplace/pull/2090)
 
-All three test Hubs run Compass update 7. Google Play published mobile 30 and Android XR 27. Apple 30 is waiting for review and Steamworks identity verification is pending. Store checks ran December 29, 2026 from 23:31 to 23:39 UTC. The Marketplace correction affected Compass only. Native store submissions and release settings stayed unchanged. Device and simulator results are from earlier runs.
+Compass update 7 is live in the signed Marketplace catalog and running on all three test Hubs. Store checks ran December 29, 2026 from 23:46 to 23:49 UTC. Google Play published mobile 30 and Android XR 27. Apple 30 is waiting for review, Meta 25 is submitted and PICO 25 is under review. Steamworks identity verification is pending. Store submissions and release settings stayed unchanged. Native device and simulator results are from earlier runs.
 
 | Target | Publishing status | Device evidence and remaining checks |
 | --- | --- | --- |
@@ -26,21 +26,25 @@ All three test Hubs run Compass update 7. Google Play published mobile 30 and An
 | Immersive Android XR · [Google Play](https://play.google.com/store/apps/details?id=com.companionintelligence.compass) | **Published.** [Google Play submission 12](https://play.google.com/console/u/1/developers/6572821238491971082/app/4972625800646979815/publishing/submission-activity/12/details) completed the full production rollout of immersive 0.2.3 (27). | The production track completed alongside mobile 30. The separate XR internal test track still lists build 15. |
 | XREAL Aura with Puck | **Standalone 0.2.3 (25) installed previously.** Verified against the signed APK on XREAL Puck. | The Aura profile passed simulated Nearby search and all 15 walking milestones. The earlier physical run passed 41/41. Optical fit remains unverified. |
 | Steam Frame · [Steamworks](https://partner.steamgames.com/newpartner/) | **Identity verification pending.** Valve lists December 23 as the latest document date. Verification still blocks a Steam submission. | Steam Frame passed Nearby, coordinate entry and alignment in Unity. No physical Frame run or Steam upload. |
-| [Hub Marketplace](https://hub.ci.computer/api/store/ci-compass) · [film](https://hub.ci.computer/api/store/ci-compass/demo-video/ci-compass-ac7a507d473714-portrait.mp4) | **Live.** Hub update 7 serves the [published image](https://github.com/companionintelligence/companion-compass/actions/runs/52611492816) sha-ce49a8a for AMD64 and ARM64. [Marketplace #2090](https://github.com/companionintelligence/CI-Marketplace/pull/2090) pins its digest. | **3/3 test Hubs running update 7.** Both new upgrades preserved saved data and passed the popup test twice. All 68 static files matched on each. The first Hub was rechecked without changing it. |
+| [Hub Marketplace](https://hub.ci.computer/api/store/ci-compass) · [film](https://hub.ci.computer/api/store/ci-compass/demo-video/ci-compass-ac7a507d473714-portrait.mp4) | **Live.** Hub update 7 serves the [published image](https://github.com/companionintelligence/companion-compass/actions/runs/52611492816) sha-ce49a8a for AMD64 and ARM64. [Marketplace #2090](https://github.com/companionintelligence/CI-Marketplace/pull/2090) pins its digest. | **3/3 test Hubs verified.** Each local catalog and running installation matches production. All six browser runs passed with saved data intact. The 12 other apps remain development-only. |
 
 [Image build](https://github.com/companionintelligence/companion-compass/actions/runs/52611492816) · [Published web app](https://xr.ci.computer/) · [Hub listing](https://hub.ci.computer/api/store/ci-compass)
 
-### Two more test Hubs upgraded from 2 to 7
+### Production catalog and test Hubs
 
-We selected a public landmark on each test Hub and cleared eight synthetic Memory pins with a delayed reply. Update 2 lost the selection on both Hubs. Update 7 kept a single popup open until the landmark disappeared. Both Hubs passed the [landmark regression](https://github.com/companionintelligence/companion-compass/blob/238ffdd9f08fb2b771a6ffddcf293c2e205b608d/tests-e2e/map-layers.spec.ts#L408-L445) again after a browser relaunch. All eight pins returned at the end of each run.
+An independent [production deployment](https://github.com/companionintelligence/CI-Marketplace/actions/runs/52639678641) published [Marketplace 0356ffc28](https://github.com/companionintelligence/CI-Marketplace/blob/0356ffc283954bbd0c807009d0c4ce9083a98f8d/apps/ci-compass/config.json). Production, staging and development now pin the same Compass files. Both production signatures verified, and the file hashes match update 7. A local regression check confirmed the catalog builder rejects a downgrade from 7 to 6.
 
-We used a different Chromium profile and GPX file on each Hub, keeping the same address and profile across all three launches per Hub. Both hidden layers retained their two waypoints. The 7 km range, 23° heading offset, Lakes off, Mountains on and test Memory connections also persisted. The tests used simulated Memory replies and sample positions with browser caching and service workers disabled.
+The promotion included source changes to 12 other apps. All 12 remained development-only and absent from the signed and public catalogs. Of 560 other public listings, 559 changed only their update timestamp and one was identical. We made no additional Marketplace changes.
 
-Both upgrades started at 23:36:17 UTC and reached version 7 running at 23:36:44. Each kept its configuration, port and local access settings. All 68 static files on each Hub matched the published image. The only difference was telemetry.json, which the container generates at startup.
+The public listing, catalog and two searches returned update 7. Both AMD64 and ARM64 use the image index at `sha256:089440b284373ca4153c2a41271dc4eeb949cd6195cab2635746e0b42e0bddae`.
 
-The [production catalog deployment](https://github.com/companionintelligence/CI-Marketplace/actions/runs/52633552878) had restored update 6. We republished only Compass and verified that the other 560 listings were unchanged. The [production branch](https://github.com/companionintelligence/CI-Marketplace/blob/main/apps/ci-compass/config.json) still pins update 6. A full deployment from that revision could revert the listing again. Staging includes update 7 and changes to 12 other apps, so we left the full promotion pending.
+All six browser runs passed the [landmark regression](https://github.com/companionintelligence/companion-compass/blob/40dd2dae9199d21a373b9b7fd1d2d5178c4f0d95/tests-e2e/map-layers.spec.ts#L408-L445). On each Hub, a delayed Memory refresh cleared eight synthetic pins. One popup stayed open on the selected public landmark. Removing the landmark closed the popup. All eight pins returned and no page errors occurred.
 
-The checks covered the Hub web app. The headset binaries are unchanged.
+Each Hub served its running app to a copy of its previous Chromium profile. We used sample coordinates and simulated Memory replies with browser caching disabled. On both launches per Hub, each profile retained two waypoints in a hidden GPX layer, a 7 km range, a 23° offset, Lakes off, Mountains on and its test connection.
+
+Before and after the deployment, each Hub matched all 68 static files in the pinned image and returned valid runtime telemetry. The installed configuration, privacy settings and backup counts held steady. We verified the saved test markers in five backup archives across the three Hubs. We did not perform a restore or reinstall.
+
+The Hub checks covered the web app. The headset binaries are unchanged.
 
 ### Earlier simulator evidence
 

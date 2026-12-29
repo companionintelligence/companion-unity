@@ -6,13 +6,18 @@ using UnityEngine.Networking;
 using UnityEngine.Android;
 #endif
 
-namespace Companion.Apps.Compass
+namespace Companion.Core.Auth
 {
     // A scan only fills in the existing device grant in the signed-in browser.
     // The device keeps polling the same grant. It never follows a scanned URL.
-    internal sealed class BrowserPair
+    public sealed class BrowserPair
     {
-        private const string Plugin = "com.companionintelligence.compass.CompassQrCamera";
+        private const string Portal = "https://hub.ci.computer";
+        private readonly bool _forScan;
+        public BrowserPair(bool forScan = true) => _forScan = forScan;
+        public bool Linked { get; private set; }
+
+        private const string Plugin = "com.companionintelligence.pairing.PortalQrCamera";
         private const string ScanFailed = "Camera unavailable. Enter the letters in your browser.";
         private string _code;
         private bool _camera;
@@ -33,21 +38,34 @@ namespace Companion.Apps.Compass
         }
 
         internal static bool IsPortal(string origin) =>
-            string.Equals(origin?.TrimEnd('/'), CompassPortal.PublicAddress, StringComparison.OrdinalIgnoreCase);
+            string.Equals(origin?.TrimEnd('/'), Portal, StringComparison.OrdinalIgnoreCase);
 
-        internal static string LinkBody(string ticket, string code)
+        internal static string LinkBody(string ticket, string code, bool forScan = true)
         {
-            if (!Guid.TryParseExact(ticket, "D", out var id) || id.ToString("D") != ticket ||
+            if (ticket == null || ticket.Length != 36 || !Guid.TryParseExact(ticket, "D", out var id) || id.ToString("D") != ticket ||
                 ticket[14] != '4' || !"89ab".Contains(ticket[19].ToString())) return null;
-            string letters = code?.Replace("-", "");
+            string letters = Letters(code);
+            if (letters == null) return null;
+            string client = forScan ? "\"client_id\":\"companion-unity-scan\"," : "";
+            return "{" + client + "\"ticket\":\"" + ticket + "\",\"user_code\":\"" + letters + "\"}";
+        }
+
+        private static string Letters(string code)
+        {
+            string letters = code != null && code.Length == 9 && code[4] == '-' ? code.Remove(4, 1) : code;
             if (letters == null || letters.Length != 8) return null;
             foreach (char letter in letters) if ("ABCDEFGHJKMNPQRSTVWXYZ".IndexOf(letter) < 0) return null;
-            return "{\"ticket\":\"" + ticket + "\",\"user_code\":\"" + letters + "\"}";
+            return letters;
         }
 
         public void Begin(string code)
         {
             Reset();
+            if (Letters(code) == null)
+            {
+                Message = "Request a new sign-in code.";
+                return;
+            }
             _code = code;
 #if UNITY_ANDROID && !UNITY_EDITOR
 #if COMPANION_DEVICE_QUEST3
@@ -67,7 +85,7 @@ namespace Companion.Apps.Compass
                     using var player = new AndroidJavaClass("com.unity3d.player.UnityPlayer");
                     using var activity = player.GetStatic<AndroidJavaObject>("currentActivity");
                     using var reader = new AndroidJavaClass(Plugin);
-                    reader.CallStatic("start", activity, quest);
+                    reader.CallStatic("start", activity, quest, _forScan);
                     _camera = true;
                     _deadline = Time.realtimeSinceStartup + 32;
                     Message = "Look at the browser QR. Frames stay on this headset.";
@@ -104,7 +122,9 @@ namespace Companion.Apps.Compass
                     _request.downloadHandler.text.Trim() == "{\"linked\":true}";
                 _request.Dispose();
                 _request = null;
-                Message = linked ? "Match these letters in your browser. Choose Memory and approve."
+                Linked = linked;
+                Message = linked ? (_forScan ? "Match the letters on your computer. Choose your Scan server and approve." :
+                        "Match these letters in your browser. Choose Memory and approve.")
                     : "QR read. Request a fresh QR or enter the letters manually.";
                 return;
             }
@@ -118,10 +138,15 @@ namespace Companion.Apps.Compass
                 string value = reader.CallStatic<string>("poll");
                 if (value == "waiting") return;
                 StopCamera();
-                string body = LinkBody(value, _code);
-                if (body == null) { Message = value == "timeout" ? "No QR found. Move closer and retry." : ScanFailed; return; }
-                Debug.Log("[Compass] Browser pairing QR decoded locally. Camera closed.");
-                _request = new UnityWebRequest(CompassPortal.PublicAddress + "/api/auth/device/qr/link", "POST")
+                string body = LinkBody(value, _code, _forScan);
+                if (body == null)
+                {
+                    Message = value == "timeout" ? "No QR found. Move closer and retry." :
+                        value == "other" && _forScan ? "That QR is for Compass. Choose Scan on your computer." : ScanFailed;
+                    return;
+                }
+                Debug.Log("[Account] Browser pairing QR decoded locally. Camera closed.");
+                _request = new UnityWebRequest(Portal + "/api/auth/device/qr/link", "POST")
                 {
                     uploadHandler = new UploadHandlerRaw(Encoding.UTF8.GetBytes(body)),
                     downloadHandler = new DownloadHandlerBuffer(),
@@ -156,6 +181,7 @@ namespace Companion.Apps.Compass
         {
             ++_generation;
             _waiting = false;
+            Linked = false;
             StopCamera();
             _request?.Abort();
             _request?.Dispose();

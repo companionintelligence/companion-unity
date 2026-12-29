@@ -125,6 +125,18 @@ namespace Companion.Core.UI
         public Text HeadlineText { get; private set; }
         /// <summary>The status line, what signing in does in this app, and the server.</summary>
         public Text StatusText { get; private set; }
+        /// <summary>For headsets that read the browser's code. The headset only shows matching letters.</summary>
+        public bool HideQr
+        {
+            get => _hideQr;
+            set
+            {
+                if (_hideQr == value) return;
+                _hideQr = value;
+                if (Account != null) Refresh();
+            }
+        }
+        private bool _hideQr;
         public Image QrImage { get; private set; }
         /// <summary>The QR code's texture now (null without a code).</summary>
         public Texture2D QrTexture2D => _qrTexture;
@@ -303,7 +315,7 @@ namespace Companion.Core.UI
             bool openHere = code && _openInBrowserLabel != null;
 
             CodeText.gameObject.SetActive(code);
-            CodeBesideText.gameObject.SetActive(code);
+            CodeBesideText.gameObject.SetActive(code && !HideQr);
             AddressText.gameObject.SetActive(code);
             UriText.gameObject.SetActive(code);
             CountdownText.gameObject.SetActive(code);
@@ -312,15 +324,15 @@ namespace Companion.Core.UI
             {
                 CodeText.text = signIn.GroupedCode;
                 CodeBesideText.text = signIn.GroupedCode;
-                AddressText.text = openHere
+                AddressText.text = HideQr ? "On your computer, open this address and enter the letters above." : openHere
                     ? "Tap " + _openInBrowserLabel + " to approve on this device, then come back here. Or open this address on another device and enter the code:"
                     : "On your phone, open this address and enter the code, or scan the QR code:";
                 UriText.text = signIn.VerificationUri;
                 // With the open button, the line above says what to do: the sign-in's own "Approve this code on your phone"
                 // would only say it again, and less exactly. A problem still shows.
-                StatusText.text = openHere && signIn.Problem == DeviceSignInProblem.None ? Account.Purpose : signIn.Message + "\n" + Account.Purpose;
+                StatusText.text = (openHere || HideQr) && signIn.Problem == DeviceSignInProblem.None ? Account.Purpose : signIn.Message + "\n" + Account.Purpose;
                 StatusText.color = _theme.Body;
-                ShowQr(signIn.VerificationUriComplete);
+                ShowQr(HideQr ? null : signIn.VerificationUriComplete);
             }
             else
             {
@@ -493,6 +505,22 @@ namespace Companion.Core.UI
             Place(CodeText.rectTransform, 0f, h - codeHeight, w, codeHeight);
             float midTop = h - codeHeight - gap;
             float statusHeight = m.BodySize * 1.25f * 3f;
+            if (HideQr)
+            {
+                // A single full-width column, with room for a two-line scanning hint.
+                float available = Mathf.Max(0f, midTop - bottom - 3f * gap);
+                float row = Mathf.Min(line, available / 6f);
+                float status = Mathf.Min(statusHeight, available - 4f * row);
+                float top = midTop;
+                Place(AddressText.rectTransform, 0f, top - row * 2f, w, row * 2f);
+                top -= row * 2f + gap;
+                Place(UriText.rectTransform, 0f, top - row, w, row);
+                top -= row + gap;
+                Place(CountdownText.rectTransform, 0f, top - row, w, row);
+                Place(StatusText.rectTransform, 0f, bottom, w, status);
+                AddressText.alignment = UriText.alignment = CountdownText.alignment = TextAnchor.MiddleCenter;
+                return;
+            }
             bool tall = midTop - (bottom + statusHeight + gap) > w;
             if (tall) statusHeight = m.BodySize * 1.25f * 4f; // narrow: its lines wrap more
             Place(StatusText.rectTransform, 0f, bottom, w, statusHeight);

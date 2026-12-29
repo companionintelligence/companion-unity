@@ -47,7 +47,7 @@ namespace Companion.Apps.Compass
         private Texture2D _qr;
         private string _qrPayload;
         private bool _mirrorQr;
-        private readonly BrowserPair _pair = new BrowserPair();
+        private readonly BrowserPair _pair = new BrowserPair(forScan: false);
         private bool CanScan => !_onScreen && !_mirrorQr && BrowserPair.Supported(_portal.Origin);
         public void PauseScan() => _pair.Pause();
         public void StopScan() { if (_pair.Active || _pair.Message != null) _pair.Reset(); }

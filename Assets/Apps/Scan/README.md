@@ -92,15 +92,31 @@ the reason, and never the stand-in address a missing server gets; nor does the c
 (`POST /infer`, as the web scanner) by default; Settings can switch to the Grounding DINO service (`POST /detect`), and
 then shows Detection address and Clear beside the switch.
 
-## Companion Account (sign in with a code)
+## Companion Account
+
+**XREAL Aura and Quest 3**
+
+1. On your computer, open [Scan device sign-in](https://hub.ci.computer/device?app=scan) and sign in.
+2. On the idle headset, select **Scan Portal QR** and allow camera access. Look at the QR on your computer.
+   For manual sign-in, go to **Settings → Companion Account** and enter the headset's eight letters on the computer.
+3. Match the letters on both screens, select your Scan server and approve on the computer.
+4. Check the destination in **Settings** before starting the scan. A typed or built-in server can be the fallback
+   when your account server is unreachable.
+
+`ScanApp.PortalPair.cs` starts the reader only on request. It reads tickets locally and links the pending device code
+to the browser. The Portal still requires approval. The reader is unavailable during capture or saving, on other
+Portal origins and on builds without camera support. Manual sign-in remains available. Select **Stop camera** to
+continue manually, **New code** to replace the code or **Cancel** to leave sign-in.
+
+**Device grant**
 
 Settings > Companion Account opens core's sign-in page, "Sign in to Companion" (`AccountPage`; the core package's README
 has the details): in the hand panel on headsets, full screen on phones. Since 2026-12-05 it signs in to the CI Portal, as
 Compass and Avatar do, with Scan's own client id `companion-unity-scan` (LOGIN-01): the device grant of RFC 8628, through
 core's `PortalSignIn`, asks for a code (`POST /api/auth/device/code`) and polls for the tokens
-(`POST /api/auth/device/token`). The page shows the code grouped `XXXX-XXXX` in large letters, the QR code of the
-Portal's approval address with the code in it (`verification_uri_complete`) and the code again beside it, the short
-address (the Portal's `/device`), the time left, and "Approve this code on your phone". On the Portal's page the person
+(`POST /api/auth/device/token`). The page shows the code grouped `XXXX-XXXX` in large letters, the Portal's address
+and the time left. Phones and tablets also show a QR with the Portal's approval address and the code
+(`verification_uri_complete`). On the Portal's page the person
 approves the code and picks the Scan server the sign-in is for. The polls then bring an access token of about an hour,
 addressed to that server's device (`urn:ci:device:<id>` in its `aud`), and a refresh token that renews it before it runs
 out; the page shows the account and Sign out. Cancel stops it and goes back to Settings; New code asks for another; Sign
@@ -122,11 +138,6 @@ back to the account signed in (review of the iOS clients, 2026-12-02, U-06; `Acc
 iOS and "Open link" on Android until 2026-12-05. In the page's third column it takes two lines on a phone held upright,
 its words whole. The page has no Copy code button yet: that, and a row of its own for the open button, are core's page,
 and the change is proposed for core (part 1 of the proposals patch).
-
-Two more changes to core's page are proposed there (2026-12-06). Back in the app with a code on screen, the page now
-waits out the rest of the poll interval; it would poll at once when the wait is over (G13 of the Scan parity review).
-On headsets it shows a QR code that is inside the person's own display; it would show none, and the code and the short
-address large instead (G10).
 
 - **Which Scan server:** signed in, Scan asks the Portal for the person's Scan servers
   (`GET /api/users/me/apps?slug=ci-web-xr-scan&include=self-hosted`, with the access token; `ScanServerFinder`) and
@@ -274,10 +285,10 @@ is 36 dp with a 48 dp hit area (G5 of the Scan parity review, 2026-12-04):
 
 | Page | Buttons, bottom row first |
 | --- | --- |
-| Main | Start scan / Stop scan, Add tag, Detect; Settings, Space Setup, Withdraw (Settings and Withdraw at the row's two ends, an empty place between them where there is no Space Setup) |
+| Main | Start scan / Stop scan, Add tag (Scan Portal QR on supported headsets while idle and signed out), Detect; Settings, Space Setup, Withdraw (Settings and Withdraw at the row's two ends, an empty place between them where there is no Space Setup) |
 | Consent | Allow, Not now |
 | Settings | Back, Type address, Use build's; Tagging: /infer or /detect (on /detect with Detection address and Clear beside it); Companion Account and, on headsets, Place |
-| Companion Account | Cancel (Back when nothing is under way), New code, Sign out; on a phone or tablet, Open sign-in page in Sign out's place while a code shows |
+| Companion Account | Cancel (Back when nothing is under way), New code, Sign out. While a code shows, supported headsets offer Scan Portal QR and phones and tablets offer Open sign-in page |
 | Tag (the tag's sheet) | Done, Move (on headsets), Confirm, Delete; above them a row per field: Type, Name, Colour, Size, Memory's other fields and the person's own once they have a value, and + Add field (More fields when they need another page) |
 | Tag: type (all the groups) | Back, Other; the groups (Architecture, Furniture, Decor, Devices, Appliances, Stuff), above them the tag's own type and the vision model's, to keep with one tap. The type row opens the tag's own group (next row) instead, and its Back comes here; a type in no group opens here |
 | Tag: a type's group | Back (to the groups), (‹, ›,) Other; the group's types as chips with their icons (`TagGroups.Choices`), the tag's type lit and on the page shown, four across, or three where four would break one of the group's words in two (on a phone held upright, "nightstand" would be); a type of two words may take two lines |

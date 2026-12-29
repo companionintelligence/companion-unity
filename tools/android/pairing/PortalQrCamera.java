@@ -1,4 +1,4 @@
-package com.companionintelligence.compass;
+package com.companionintelligence.pairing;
 
 import android.app.Activity;
 import android.content.Context;
@@ -19,25 +19,28 @@ import java.util.Collections;
 import java.util.regex.Pattern;
 
 /** One opt-in scan. Only a typed pairing ticket or a fixed status may leave this class. */
-public final class CompassQrCamera {
+public final class PortalQrCamera {
     private static final Pattern PAIR = Pattern.compile(
-        "compass-pair:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}");
-    private static CompassQrCamera current;
-    private final HandlerThread thread = new HandlerThread("CompassQR");
+        "(compass|scan)-pair:([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})");
+    private static PortalQrCamera current;
+    private final HandlerThread thread = new HandlerThread("PortalQR");
     private final Handler handler;
     private volatile String result = "waiting";
     private CameraDevice camera;
     private ImageReader reader;
     private long next;
 
-    private CompassQrCamera() {
+    private final boolean forScan;
+
+    private PortalQrCamera(boolean forScan) {
+        this.forScan = forScan;
         thread.start();
         handler = new Handler(thread.getLooper());
     }
 
-    public static synchronized void start(Activity activity, boolean quest) {
+    public static synchronized void start(Activity activity, boolean quest, boolean forScan) {
         stop();
-        CompassQrCamera scan = new CompassQrCamera();
+        PortalQrCamera scan = new PortalQrCamera(forScan);
         current = scan;
         CameraManager manager = (CameraManager) activity.getSystemService(Context.CAMERA_SERVICE);
         scan.handler.post(() -> scan.open(manager, quest));
@@ -49,7 +52,7 @@ public final class CompassQrCamera {
     }
 
     public static synchronized void stop() {
-        CompassQrCamera scan = current;
+        PortalQrCamera scan = current;
         current = null;
         if (scan != null) scan.handler.post(() -> scan.finish("cancelled"));
     }
@@ -128,13 +131,14 @@ public final class CompassQrCamera {
             if (image == null || now < next) return;
             next = now + 170;
             Image.Plane y = image.getPlanes()[0];
-            ticket = decode(y.getBuffer(), image.getWidth(), image.getHeight(), y.getRowStride());
+            ticket = decode(y.getBuffer(), image.getWidth(), image.getHeight(), y.getRowStride(), forScan);
         } catch (RuntimeException e) { finish("unavailable"); return; }
         if (ticket != null) finish(ticket);
     }
 
-    static String decode(ByteBuffer buffer, int width, int height, int stride) {
+    static String decode(ByteBuffer buffer, int width, int height, int stride, boolean forScan) {
         byte[] pixels = new byte[width * height];
+        buffer = buffer.duplicate();
         int start = buffer.position();
         for (int row = 0; row < height; row++) {
             buffer.position(start + row * stride);
@@ -143,7 +147,10 @@ public final class CompassQrCamera {
         LuminanceSource y = new PlanarYUVLuminanceSource(pixels, width, height, 0, 0, width, height, false);
         try {
             String text = new QRCodeReader().decode(new BinaryBitmap(new HybridBinarizer(y))).getText();
-            return PAIR.matcher(text).matches() ? text.substring("compass-pair:".length()) : null;
+            java.util.regex.Matcher match = PAIR.matcher(text);
+            if (!match.matches()) return null;
+            // Never hand another app's ticket to the player.
+            return match.group(1).equals(forScan ? "scan" : "compass") ? match.group(2) : "other";
         } catch (ReaderException ignored) { return null; }
     }
 }

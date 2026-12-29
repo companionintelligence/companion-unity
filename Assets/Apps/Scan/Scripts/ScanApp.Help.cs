@@ -89,6 +89,10 @@ namespace Companion.Apps.Scan
         /// </summary>
         private string HelpText(int topic)
         {
+            if (topic == 0 && CanReadPortalQr)
+                return "Choose Scan Portal QR. On a computer, open hub.ci.computer/device?app=scan. Look at the QR or enter the letters, then choose your server and approve.\n" +
+                       "Check Settings before scanning. If the server is offline, Scan may use the typed or built-in address.\n" +
+                       "For manual sign-in or sign-out, open Settings, then Companion Account.";
             if (_wrist != null) return AuraHelpText(topic);
             bool phone = _dock != null;
             bool posesOnly = PosesOnly;

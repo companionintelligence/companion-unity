@@ -38,6 +38,9 @@ namespace Companion.Apps.Scan.Tests.PlayMode
 
         public override void TearDown()
         {
+#if UNITY_EDITOR
+            ScanApp.PortalReaderForTests = null;
+#endif
             ScanTestScene.Unload();
             WorldUi.ScreenForTests = null;
             _surface?.Release();
@@ -88,7 +91,7 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             return SettingsSignInStore.TokenFor(ScanTestScene.Settings, DeviceClientIds.Scan, url);
         }
 
-        /// The page as it stands once a code is shown: the grouped code, twice, and the QR code of the address with it.
+        /// The headset shows only the letters. Phone and desktop keep the approval address in a QR.
         private static void AssertCodeShown(ScanApp app, string grouped, string userCode)
         {
             AccountPage page = app.AccountPage;
@@ -98,11 +101,21 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             Assert.AreEqual(DeviceSignInState.ShowingCode, app.Account.SignIn.State, app.Account.SignIn.Message);
             Assert.AreEqual(grouped, page.CodeText.text, "the code, grouped XXXX-XXXX");
             Assert.IsTrue(page.CodeText.gameObject.activeInHierarchy);
-            Assert.AreEqual(grouped, page.CodeBesideText.text, "and again beside the QR code");
-            Assert.AreEqual(ScanTestScene.TestPortal + "/device?user_code=" + userCode, page.QrPayload, "the Portal's verification_uri_complete");
-            Assert.IsTrue(page.QrImage.gameObject.activeInHierarchy, "the QR code shows");
-            Assert.AreEqual(33 + 2 * QrTexture.QuietZone, page.QrTexture2D.width, "version 4 with its quiet zone");
-            Assert.AreEqual(FilterMode.Point, page.QrTexture2D.filterMode);
+            if (page.HideQr)
+            {
+                Assert.IsFalse(page.CodeBesideText.gameObject.activeInHierarchy);
+                Assert.IsFalse(page.QrImage.gameObject.activeInHierarchy);
+                Assert.IsNull(page.QrTexture2D);
+                Assert.IsNull(page.QrPayload);
+            }
+            else
+            {
+                Assert.AreEqual(grouped, page.CodeBesideText.text, "and again beside the QR code");
+                Assert.AreEqual(ScanTestScene.TestPortal + "/device?user_code=" + userCode, page.QrPayload, "the Portal's verification_uri_complete");
+                Assert.IsTrue(page.QrImage.gameObject.activeInHierarchy, "the QR code shows");
+                Assert.AreEqual(33 + 2 * QrTexture.QuietZone, page.QrTexture2D.width, "version 4 with its quiet zone");
+                Assert.AreEqual(FilterMode.Point, page.QrTexture2D.filterMode);
+            }
             Assert.AreEqual(ScanTestScene.TestPortal + "/device", page.UriText.text, "the short address: the Portal's /device");
             StringAssert.IsMatch("^Expires in [45]:[0-5][0-9]$", page.CountdownText.text, "the five minutes counting down");
             if (page.OpenInBrowserLabel != null)
@@ -113,7 +126,8 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             }
             else
             {
-                StringAssert.Contains("Approve this code on your phone", page.StatusText.text);
+                if (page.HideQr) StringAssert.Contains("enter the letters", page.AddressText.text);
+                else StringAssert.Contains("Approve this code on your phone", page.StatusText.text);
                 Assert.IsFalse(page.OpenInBrowserButton.gameObject.activeInHierarchy, "no open button off a phone");
             }
             StringAssert.Contains("sends this sign-in with every request", page.StatusText.text, "what signing in does in Scan");
@@ -250,6 +264,84 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             Assert.IsFalse(app.AccountPage.Visible);
         }
 
+#if UNITY_EDITOR
+        private static IEnumerator LoadReader(CompanionDevice headset, Action<string> read)
+        {
+            // Real origin check and identity, but only the in-memory Portal and a recording callback.
+            ScanApp.PortalReaderForTests = read;
+            yield return ScanTestScene.Load(headset, ScanTestScene.TestServer,
+                settings => settings.SetString(ServiceEndpoints.PrefsKey(CompanionService.Portal), ScanApp.DefaultPortal),
+                servers => servers.Portal.VerificationUri = ScanApp.DefaultPortal + "/device");
+            yield return ScanTestScene.WaitForButton("PortalQr");
+        }
+
+        private static IEnumerator Picture(ScanApp app, string name)
+        {
+            const string folder = "SCAN_SCREENSHOT_DIR";
+            if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable(folder))) yield break;
+            yield return new WaitForSecondsRealtime(0.3f);
+            Canvas.ForceUpdateCanvases();
+            PanelPictures.Keep(folder, "aura", name,
+                PanelPictures.RenderPanel(app.Panel.Canvas, CompanionRig.Instance.Head.position));
+        }
+
+        [UnityTest]
+        public IEnumerator Aura_PortalQr_APinchRequestsOneReadAndWaitsForBrowserApproval()
+        {
+            var reads = new System.Collections.Generic.List<string>();
+            yield return LoadReader(CompanionDevice.XrealAura, reads.Add);
+            var app = ScanTestScene.App();
+            var hand = _driver.AddHand(right: true);
+            Assert.IsNull(ScanTestScene.FindButton("AddTag"));
+            Assert.IsEmpty(reads);
+            yield return Picture(app, "portal-ready");
+            yield return Press(hand, "PortalQr");
+            yield return Until(() => reads.Count == 1, 5f, "the Portal QR reader");
+            Assert.AreEqual("Account", app.Page);
+            Assert.AreEqual(app.Account.SignIn.UserCode, reads.Single());
+            Assert.AreEqual(DeviceClientIds.Scan, app.Account.SignIn.ClientId);
+            Assert.AreEqual("WDJB-MJHT", app.AccountPage.CodeText.text);
+            Assert.AreEqual(ScanApp.DefaultPortal + "/device?app=scan", app.AccountPage.UriText.text);
+            Assert.IsNull(app.AccountPage.QrPayload);
+            Assert.IsFalse(app.AccountPage.QrImage.gameObject.activeInHierarchy);
+            Assert.IsFalse(app.Account.SignIn.HasToken, "Reading a QR cannot approve a sign-in");
+            yield return Picture(app, "portal-pair");
+            ScanTestScene.Portal.Approve();
+            yield return Until(() => app.Account.SignIn.HasToken && app.Page == "Settings", 5f, "review of the destination server");
+            Assert.AreEqual(1, reads.Count);
+            Assert.IsNull(ScanTestScene.FindButton("ReadPortalQr"));
+            yield return Press(hand, "Back");
+            Assert.IsNull(ScanTestScene.FindButton("PortalQr"));
+        }
+
+        [UnityTest]
+        public IEnumerator Quest_SettingsWaitsForAnExplicitReadAndDoesNotRestartTheCamera()
+        {
+            int reads = 0;
+            yield return LoadReader(CompanionDevice.Quest3, code => reads++);
+            var app = ScanTestScene.App();
+            var controller = _driver.AddTouchPlusController(right: true);
+            yield return Press(controller, "Settings");
+            yield return Press(controller, "Account");
+            yield return ScanTestScene.WaitForButton("ReadPortalQr");
+            Assert.Zero(reads, "manual entry is available without a camera");
+            yield return Press(controller, "ReadPortalQr");
+            Assert.AreEqual(1, reads);
+            yield return Press(controller, AccountPage.NewCodeName);
+            Assert.AreEqual("BCDF-GHJK", app.AccountPage.CodeText.text);
+            yield return Press(controller, AccountPage.CancelName);
+            app.SetPhaseForTests("Recording");
+            yield return Press(controller, "Back");
+            Assert.IsNull(ScanTestScene.FindButton("PortalQr"));
+            Assert.IsNotNull(ScanTestScene.FindButton("AddTag"));
+            yield return Press(controller, "Settings");
+            yield return Press(controller, "Account");
+            yield return Until(() => app.Account.SignIn.State == DeviceSignInState.ShowingCode, 5f, "manual sign in while recording");
+            Assert.IsNull(ScanTestScene.FindButton("ReadPortalQr"));
+            Assert.AreEqual(1, reads);
+        }
+#endif
+
         [UnityTest]
         public IEnumerator Aura_APinch_OpensTheSignInPage_AndCancelStopsThePolls()
         {
@@ -259,6 +351,8 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             ScanApp app = ScanTestScene.App();
             var hand = _driver.AddHand(right: true);
 
+            Assert.IsTrue(app.AccountPage.HideQr);
+            Assert.IsNull(ScanTestScene.FindButton("PortalQr"), "custom Portal uses manual sign-in");
             yield return Press(hand, "Settings");
             yield return Press(hand, "Account");
             AssertCodeShown(app, "WDJB-MJHT", "WDJBMJHT");
@@ -286,6 +380,8 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             yield return null;
             ScanApp app = ScanTestScene.App();
             Assert.IsNotNull(app.Dock, "the phone layout");
+            Assert.IsFalse(app.AccountPage.HideQr);
+            Assert.IsNull(ScanTestScene.FindButton("PortalQr"));
 
             yield return Tap("Settings");
             yield return Tap("Account");

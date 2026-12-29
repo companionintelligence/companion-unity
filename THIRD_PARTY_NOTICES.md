@@ -13,7 +13,7 @@ carry their own licences. Add an entry whenever third-party code is vendored or 
 
 ## Headset QR reader
 
-Quest 3 and XREAL Aura Compass builds use [ZXing Core 3.5.3](https://github.com/zxing/zxing/tree/zxing-3.5.3/core)
+Quest 3 and XREAL Aura Scan and Compass builds use [ZXing Core 3.5.3](https://github.com/zxing/zxing/tree/zxing-3.5.3/core)
 through Gradle. Copyright ZXing authors. [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0).
 
 ## QR Code generator (Project Nayuki)

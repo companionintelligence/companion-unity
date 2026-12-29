@@ -76,7 +76,6 @@ namespace Companion.Apps.Compass.Editor
             var device = Companion.Build.BuildContext.Current?.Device ?? CompanionDevice.Unknown;
             string xml = AddLocationToManifest(File.ReadAllText(manifest));
             File.WriteAllText(manifest, AddScannerPermissions(xml, device));
-            InstallScanner(path, device);
         }
 
         public void OnPostprocessBuild(BuildReport report)
@@ -148,25 +147,6 @@ namespace Companion.Apps.Compass.Editor
             foreach (string feature in new[] { "android.hardware.camera", "android.hardware.camera.autofocus" })
                 if (!Has(root, "uses-feature", feature)) Append(doc, root, "uses-feature", feature, "false");
             return WriteManifest(doc);
-        }
-
-        private static void InstallScanner(string path, CompanionDevice device)
-        {
-            string dest = Path.Combine(path, "src/main/java/com/companionintelligence/compass/CompassQrCamera.java");
-            string gradle = Path.Combine(path, "build.gradle");
-            const string dependency = "\ndependencies { implementation 'com.google.zxing:core:3.5.3' } // Compass QR\n";
-            string script = File.ReadAllText(gradle).Replace(dependency, "");
-            if (device == CompanionDevice.Quest3 || device == CompanionDevice.XrealAura)
-            {
-                Directory.CreateDirectory(Path.GetDirectoryName(dest));
-                File.Copy("tools/android/compass/CompassQrCamera.java", dest, true);
-                script += dependency;
-                string rules = Path.Combine(path, "proguard-unity.txt");
-                const string keep = "-keep class com.companionintelligence.compass.CompassQrCamera { public static *; }";
-                if (File.Exists(rules) && !File.ReadAllText(rules).Contains(keep)) File.AppendAllText(rules, "\n" + keep + "\n");
-            }
-            else if (File.Exists(dest)) File.Delete(dest);
-            File.WriteAllText(gradle, script);
         }
 
         private static string WriteManifest(XmlDocument doc)

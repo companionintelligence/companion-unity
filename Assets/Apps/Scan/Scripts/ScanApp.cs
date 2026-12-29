@@ -804,6 +804,7 @@ namespace Companion.Apps.Scan
                 Show(Mode.Settings);
             };
             foreach (Button button in _accountPage.Buttons) Register(Mode.Account, button);
+            BuildPortalPair(theme);
             if (_dock == null) return;
             // On a phone the code is approved on the phone itself, in its browser: the page's open button, in Sign out's
             // place while a code shows (review of the iOS clients, 2026-12-02, U-06).
@@ -1015,6 +1016,11 @@ namespace Companion.Apps.Scan
             DisarmWithdraw();
             if (IsTagPage(mode) && !IsTagPage(_mode)) _editsBeforeTagPage = _pinner.EditCount;
             Mode was = _mode;
+            if (was == Mode.Account && mode != Mode.Account)
+            {
+                StopPortalReader();
+                _returnAfterApproval = false;
+            }
             _mode = mode;
             if (mode != Mode.Tag) _confirmDelete = false;
             _confirmRemove = null;
@@ -1384,7 +1390,13 @@ namespace Companion.Apps.Scan
         /// answered a prompt left open), the scene managers start again.
         private void OnApplicationPause(bool paused)
         {
-            if (paused || _profile == null) return;
+            if (paused)
+            {
+                _startReaderWhenReady = false;
+                _portalPair?.Pause();
+                return;
+            }
+            if (_profile == null) return;
             _checkHealthNow = true;
             // The network may be back, or the person set their Scan server up while away: a look-up that found none asks
             // again now (FindAccountServerAgain does nothing when none waits).
@@ -2501,6 +2513,12 @@ namespace Companion.Apps.Scan
             SetLabel(_detect, "Detect: " + (_pinner.detect ? "on" : "off"));
             // A tag placed while no scan records would be dropped at the next Start, unseen by any upload.
             _addTag.interactable = _pinner.Probe != null && recording;
+            if (_portalEntry != null && !details)
+            {
+                bool offer = CanReadPortalQr && _mode == Mode.Main;
+                _portalEntry.gameObject.SetActive(offer);
+                _addTag.gameObject.SetActive(!offer && _mode == Mode.Main);
+            }
             if (_spaceSetup != null)
             {
                 _spaceSetup.gameObject.SetActive(XrPlatform.Extras != null && (_wrist == null || (details && XrPlatform.Extras.CanRequestSceneCapture)));

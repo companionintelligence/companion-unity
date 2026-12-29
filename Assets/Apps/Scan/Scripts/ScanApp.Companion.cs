@@ -14,7 +14,8 @@ namespace Companion.Apps.Scan
         private readonly Button[] _modelRows = new Button[3];
         private Mode _askReturn = Mode.Settings;
         private bool _askOnTop;
-        private string _modelError, _questionDraft, _questionError;
+        private string _modelError, _questionDraft, _questionError, _askFailure;
+        private float _askingSince;
         private bool _asking, _loadingModels, _typingQuestion;
         private int _modelIndex, _modelOffset, _questionIndex, _responsePage, _requestGeneration;
         private Sprite _agentOrb;
@@ -118,7 +119,7 @@ namespace Companion.Apps.Scan
                 else
                 {
                     if (_questionDraft == null) _questionIndex = (_questionIndex + 1) % WalkQuestions.Length;
-                    _questionDraft = _questionError = null;
+                    _questionDraft = _questionError = _askFailure = null;
                 }
                 Refresh();
             });
@@ -193,7 +194,7 @@ namespace Companion.Apps.Scan
             _response.Clear();
             _responsePage = 0;
             _asking = _loadingModels = false;
-            _modelError = _questionError = null;
+            _modelError = _questionError = _askFailure = null;
         }
 
         private void OpenModels()
@@ -219,7 +220,7 @@ namespace Companion.Apps.Scan
         private void ComposeQuestion()
         {
             if (_asking || !MayAskAboutWalk(AskServer) || _keyboardDone != null) return;
-            _questionError = null;
+            _questionError = _askFailure = null;
             int current = ++_requestGeneration;
             OpenKeyboard(_questionDraft, TouchScreenKeyboardType.Default, "Ask about this room", value =>
             {
@@ -239,20 +240,26 @@ namespace Companion.Apps.Scan
         {
             if (_response.Count > 0 || _asking)
             {
-                CloseCompanion();
+                CloseCompanion(keepDraft: _asking);
                 Refresh();
                 return;
             }
             if (_keyboardDone != null || !MayAskAboutWalk(AskServer)) { Refresh(); return; }
             _asking = true;
-            _questionError = null;
+            _askingSince = Time.unscaledTime;
+            _questionError = _askFailure = null;
             int current = ++_requestGeneration;
             StartCoroutine(AskCurrentScan(_questionDraft ?? WalkQuestions[_questionIndex], answer =>
             {
                 if (_mode != Mode.Ask || current != _requestGeneration || !MayAskAboutWalk(AskServer)) return;
                 _asking = false;
                 if (Debug.isDebugBuild) Debug.Log("[scan] agent result " + (AskSource ?? "error"));
-                if (string.IsNullOrWhiteSpace(answer)) answer = "No reply received. Check the connection and try again.";
+                if (AskSource == null || string.IsNullOrWhiteSpace(answer))
+                {
+                    _askFailure = string.IsNullOrWhiteSpace(answer) ? "No reply received. Check your connection." : answer;
+                    Refresh();
+                    return;
+                }
                 while (answer.Length > 110)
                 {
                     int take = answer.LastIndexOf(' ', 110);
@@ -337,7 +344,7 @@ namespace Companion.Apps.Scan
             _chooseModel.interactable = server != null && !_asking && !typing;
             _askNow.interactable = login || (available && !typing && (_questionError == null || _questionError == KeyboardFallback));
             _askNow.GetComponent<IconButton>().SetIcon(login ? UiIcon.Account : _asking ? UiIcon.Close : answer ? UiIcon.Check : UiIcon.Tagging);
-            SetLabel(_askNow, login ? "Sign in" : _asking ? "Cancel" : answer ? "Done" : "Ask Hub");
+            SetLabel(_askNow, login ? "Sign in" : _asking ? "Cancel" : answer ? "Done" : _askFailure != null ? "Retry" : "Ask Hub");
             SetLabel(_questionNext, answer ? $"Next page   {_responsePage + 1} / {_response.Count}" : "Next question");
             float bottom = ButtonsTop(Recording || next ? Mode.Ask : Mode.Account);
             if (answer)
@@ -362,10 +369,12 @@ namespace Companion.Apps.Scan
                 saving ? "Keep Scan open. Ask will check the saved room." :
                 failed ? "Check the upload in Details before asking about this room." :
                 Recording ? "Check your account and server in Settings." : "Start a walk to ask about your space.";
-            _steps.Present(bottom, 0, UiIcon.Tagging,
-                available ? (Recording ? "CURRENT SCAN" : "LAST SAVED SCAN") : "COMPANION HUB",
-                _asking ? "Asking Companion…" : available ? _questionDraft ?? WalkQuestions[_questionIndex] : blocked,
-                model, !available ? help : _questionError ?? "Shares your question, tracking status and counts with the Hub. No photos.");
+            int waiting = Mathf.Max(0, Mathf.FloorToInt(Time.unscaledTime - _askingSince));
+            string caption = _asking ? "ASKING HUB   ·   " + waiting + " s" : !available ? "COMPANION HUB" :
+                _askFailure != null ? "NO REPLY" : Recording ? "CURRENT SCAN" : "LAST SAVED SCAN";
+            string detail = _asking ? (waiting >= 12 ? "Still waiting. Cancel to try a different model." : "Cancel to stop waiting and keep your question.") :
+                !available ? help : _askFailure ?? _questionError ?? "Shares your question, tracking status and counts with the Hub. No photos.";
+            _steps.Present(bottom, 0, UiIcon.Tagging, caption, available ? _questionDraft ?? WalkQuestions[_questionIndex] : blocked, model, detail);
         }
         private const string KeyboardFallback = "Keyboard unavailable. You can still ask a preset question.";
     }

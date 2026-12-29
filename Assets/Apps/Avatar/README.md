@@ -50,6 +50,10 @@ step uses 1 only in a build made without the core builder and without the variab
   downloads are capped at 64 MB and contain no external texture or animation dependencies. The selected avatar source
   stays in PlayerPrefs and Reset clears it. `-companionAvatar orb` chooses the orb at launch. GLB uses glTFast; VRM 0.x/1.0
   uses UniVRM. VRM visemes and blink use expression adapters, while audio playback drives the active face/lip-sync path.
+- **Neural guide** in Settings cycles the four bundled 3D portraits and restores the previous avatar source at Default.
+  In the museum use **June >** beside the demonstration control. Select a portrait, then choose **Tour** to hear the
+  room narration. The portrait changes locally for this session. The selected chat voice or recorded tour remains
+  unchanged. No camera feed, remote portrait service or additional account is required.
 - **Phones and tablets:** they have their own screen, not the headsets' card: the status line at the top; at the bottom
   the transcript, the typed question and a bar with Hold to talk, Settings and Recenter, leaving the middle to the
   avatar. Held sideways, the transcript is a column on the left. The AI notice and Settings are full-screen cards;
@@ -128,3 +132,29 @@ The sixteen exhibits, stories, quizzes and 36 narration clips work offline. The 
 | `COMPANION_MUSEUM_LIVE=1` | Ask two scripted questions per room through the private bridge. A missing live answer or audio fails the run. Omit for a narrated offline tour. |
 
 The offline capture invokes the app’s button callbacks. The live capture drives its tour and question methods directly. It renders 20 frames per second of simulated time, skips inference waits and animates the jaw from the exported speech samples. Each WAV is named for its first frame. Delay it by that number times 50 milliseconds when assembling the video. Use bridge traces for latency measurements.
+
+## Neural portrait rendering and tests
+
+Each guide combines a skinned Rocketbox body and a matching pair of Companion Avatar data files. These come from
+\`assets/avatars/drawn/gaussian-01\` and \`gaussian-02\` in the web project at \`3a64a442\`. The imported GLBs retain the
+body mesh, rest pose with arms relaxed, skin weights and named head, gaze and limb joints. The original face triangles are removed while the skinned collar stays attached to the torso. The source body mapping is Jane to Female Adult 07, John to Male Adult 07, Sasha to Female Adult 04
+and Jack to Male Adult 13. See [the included licenses](Neural/NOTICE.txt).
+
+The Unity shader projects each anisotropic Gaussian separately in each eye. A shared center-eye depth sort updates
+on viewpoint changes. Four of the twelve sparse CF2 expression channels drive speech amplitude, blinks, a gentle
+smile and lip closure. The existing gaze and body controllers drive the skeleton. These are single-view captures
+with a simple backing for the neck and head. Front and three-quarter views give the best results. The portrait
+does not synthesize a new voice, perform model inference or capture facial movements.
+
+Run `python3 tools/import-avatar-guides.py <web-checkout>` and **Companion > Avatar > Rebuild neural guides** if the source data changes. The library is referenced by the
+two Avatar scenes so other products do not package it. Existing guide references are retained when rebuilding.
+
+The Play Mode checks create the Quest 3 and XREAL Aura rigs, exercise the world-space guide picker, render all four
+portraits and restore June. Set \`AVATAR_SCREENSHOT_DIR\` to an empty directory to retain PNGs. Use the graphics-enabled
+editor for captures. The tests exercise the Unity camera and scene with simulated inputs. Physical stereo playback,
+frame rate and hand interactions still require a separate headset run.
+
+\`\`\`sh
+Unity -batchmode -projectPath . -runTests -testPlatform PlayMode \
+  -testFilter Companion.Avatar.Tests.PlayMode.NeuralGuideTests -testResults /tmp/portrait-tests.xml
+\`\`\`

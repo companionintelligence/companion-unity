@@ -27,6 +27,7 @@ namespace Companion.Avatar.EditorTools
             if (!Application.isBatchMode && !EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()) return;
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             var guide = new GameObject("Computer history").AddComponent<MuseumGuide>();
+            guide.portraits = NeuralGuideBuilder.Library;
             guide.catalogue = Load<TextAsset>(Gallery + "museum.json");
             guide.finishes = Load<Shader>(Gallery + "MuseumDisplay.shader");
             var data = JsonUtility.FromJson<MuseumCatalogue>(guide.catalogue.text);

@@ -293,6 +293,7 @@ namespace Companion.Avatar.EditorTools
             var settings = appObject.AddComponent<AvatarSettingsPanel>();
             settings.Configure(ai, backend);
             var app = appObject.AddComponent<AvatarApp>();
+            app.portraits = NeuralGuideBuilder.Library;
             SetPrivate(app, "config", ai);
             SetPrivate(app, "conversation", runner);
             SetPrivate(app, "avatar", avatar);

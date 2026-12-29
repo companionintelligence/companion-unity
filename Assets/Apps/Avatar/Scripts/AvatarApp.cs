@@ -32,6 +32,23 @@ namespace Companion.Avatar
 
         [Header("Avatar")]
         [SerializeField] private AvatarRig avatar;
+        public NeuralGuides portraits;
+        public int PortraitSlot { get; private set; }
+
+        internal void ChangePortrait(int direction)
+        {
+            if (!avatar || !portraits) return;
+            int slot = portraits.Step(PortraitSlot, direction);
+            var player = conversation != null ? conversation.SpeechPlayer : null;
+            if (!portraits.Show(slot, avatar, player?.Source, Viewer)) return;
+            _avatarModelLoader?.CancelPending();
+            PortraitSlot = slot;
+            AvatarStylePreference.Current = AvatarStyle.Model;
+            BindAvatar();
+            ApplyAvatarStyle(AvatarStyle.Model);
+            if (bodyMotion && bodyMotion.isActiveAndEnabled) bodyMotion.TriggerGreeting();
+            if (slot == 0) LoadAvatarSource(AvatarModelSourcePreference.Url);
+        }
         [SerializeField] private AvatarLipSync lipSync;
         [SerializeField] private GazeController gaze;
         [SerializeField] private BlinkController blink;
@@ -214,8 +231,8 @@ namespace Companion.Avatar
             if (avatar == null) return;
             avatar.EnsureAvatar();
             var player = conversation != null ? conversation.SpeechPlayer : null;
-            if (lipSync != null && player != null) lipSync.Configure(player.Source, avatar.Face);
-            if (blink != null) blink.Configure(avatar.Face);
+            if (PortraitSlot == 0 && lipSync != null && player != null) lipSync.Configure(player.Source, avatar.Face);
+            if (PortraitSlot == 0 && blink != null) blink.Configure(avatar.Face);
             if (bodyMotion != null) bodyMotion.Configure(avatar, conversation);
             if (gaze != null) gaze.SetRig(avatar.AvatarRoot != null ? avatar.AvatarRoot : avatar.transform, avatar.Head);
         }
@@ -226,6 +243,7 @@ namespace Companion.Avatar
             if (string.IsNullOrWhiteSpace(url))
             {
                 _avatarModelLoader?.CancelPending();
+                PortraitSlot = 0;
                 avatar.RestoreDefaultAvatar();
                 BindAvatar();
                 ApplyAvatarStyle(AvatarStylePreference.Current);
@@ -248,8 +266,10 @@ namespace Companion.Avatar
                 return;
             }
 
+            PortraitSlot = 0;
             AvatarStylePreference.Current = AvatarStyle.Model;
             BindAvatar();
+            ApplyAvatarStyle(AvatarStyle.Model);
             if (bodyMotion != null && bodyMotion.isActiveAndEnabled) bodyMotion.TriggerGreeting();
             OnNotice(model.name + " ready. " + avatar.Status);
         }
@@ -267,9 +287,9 @@ namespace Companion.Avatar
         {
             bool useOrb = style == AvatarStyle.GreenOrb && orb != null;
             if (avatar != null && avatar.AvatarRoot != null) avatar.AvatarRoot.gameObject.SetActive(!useOrb);
-            if (lipSync != null) lipSync.enabled = !useOrb;
+            if (lipSync != null) lipSync.enabled = !useOrb && PortraitSlot == 0;
             if (gaze != null) gaze.enabled = !useOrb;
-            if (blink != null) blink.enabled = !useOrb;
+            if (blink != null) blink.enabled = !useOrb && PortraitSlot == 0;
             if (bodyMotion != null) bodyMotion.enabled = !useOrb;
             if (orb == null) return;
             orb.Mood = OrbMoodNow;

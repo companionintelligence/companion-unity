@@ -1,0 +1,49 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 625eb3d06eba3479a97b54a033641db1, type: 3}
+  m_Name: Guides
+  m_EditorClassIdentifier: Companion.Avatar.App::Companion.Avatar.NeuralGuides
+  projection: {fileID: 4800000, guid: d0e812348d01a4852a66b3252657c53f, type: 3}
+  notice: {fileID: 4900000, guid: 6e6a0e20749d74bea96042054c0bfa5c, type: 3}
+  guides:
+  - label: Jane
+    body: {fileID: -2421897732936121439, guid: d3504398e2ab4a58aea2e0e25f9816c0, type: 3}
+    costume: {fileID: 2100000, guid: ea97c9fd6d4eb445b9eb3208c8ba1bf0, type: 2}
+    skin: {fileID: 2100000, guid: 54af422b26bca43d797f75ae55c557d2, type: 2}
+    hair: {fileID: 2100000, guid: c6baa9ef0c520459798b125fd7db4bfa, type: 2}
+    cloud: {fileID: 4900000, guid: 66e458499e0164fcf80a90c2d6d6bc04, type: 3}
+    fields: {fileID: 4900000, guid: 361a6f31208484e2cbcb9dba195a7c3f, type: 3}
+    scale: 0.89
+  - label: John
+    body: {fileID: -2421897732936121439, guid: 579ec4504af642ee8dd540bba4b4b42e, type: 3}
+    costume: {fileID: 2100000, guid: 51ffd4385936b42e8863de080da87331, type: 2}
+    skin: {fileID: 2100000, guid: fa9c134e531b64b6d9ff74ddde820f46, type: 2}
+    hair: {fileID: 2100000, guid: 7fadf47ff7a254cf383dceb3e48ac13d, type: 2}
+    cloud: {fileID: 4900000, guid: 3562ec74d0da541469911eb440f36c70, type: 3}
+    fields: {fileID: 4900000, guid: 5fd5c1c890f154885aa5b802e578f40c, type: 3}
+    scale: 0.98
+  - label: Sasha
+    body: {fileID: -2421897732936121439, guid: 2475e6f6b7ae43ad876f598b91095d30, type: 3}
+    costume: {fileID: 2100000, guid: 0edb07c2a17284f759558fbefa88bc34, type: 2}
+    skin: {fileID: 2100000, guid: 83380f4e3b0804bd0b8cf632e5d4afae, type: 2}
+    hair: {fileID: 2100000, guid: ff93d5ed9017b47099653772ccd3dae4, type: 2}
+    cloud: {fileID: 4900000, guid: cd4d9b7b5f7244e1f8558b3409dbdaa2, type: 3}
+    fields: {fileID: 4900000, guid: b9de2ed02179b496da439d816057211c, type: 3}
+    scale: 0.89
+  - label: Jack
+    body: {fileID: -2421897732936121439, guid: 94ba0bb5b96245b8aa28ad68b5d3c976, type: 3}
+    costume: {fileID: 2100000, guid: 5b9381efaa5394a0bb3807619462c49c, type: 2}
+    skin: {fileID: 2100000, guid: 1cf517bc22015420389b72bcdca97e45, type: 2}
+    hair: {fileID: 2100000, guid: 1dd474b0e9dc44951bbf57d9b25c3367, type: 2}
+    cloud: {fileID: 4900000, guid: 621042feb28714a79af4966183a4b058, type: 3}
+    fields: {fileID: 4900000, guid: 42fa983f7793741e796a01484d524943, type: 3}
+    scale: 0.98

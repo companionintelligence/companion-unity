@@ -75,6 +75,28 @@ namespace Companion.Avatar
         public AudioClip[] tour;
         public Shader finishes;
         public AvatarRig june;
+        public NeuralGuides portraits;
+        public int PortraitSlot { get; private set; }
+
+        public void NextPortrait()
+        {
+            if (!portraits) return;
+            int slot = portraits.Step(PortraitSlot, 1);
+            View(-1);
+            if (!portraits.Show(slot, june, speech, Viewer)) return;
+            PortraitSlot = slot;
+            var lips = june.GetComponent<AvatarLipSync>();
+            var blink = june.GetComponent<BlinkController>();
+            lips.enabled = blink.enabled = slot == 0;
+            if (slot == 0)
+            {
+                lips.Configure(speech, june.Face);
+                blink.Configure(june.Face);
+            }
+            june.GetComponent<GazeController>().SetRig(june.transform, june.Head);
+            body.Configure(june, null);
+            body.TriggerGreeting();
+        }
         public AudioSource speech;
         public bool motion = true;
         public const int ClipsPerRoom = 9;
@@ -138,8 +160,10 @@ namespace Companion.Avatar
             manifest = JsonUtility.FromJson<MuseumCatalogue>(catalogue.text);
             string url = Environment.GetEnvironmentVariable("COMPANION_MUSEUM_BRIDGE");
             if ((Application.isEditor || Debug.isDebugBuild) && PrivateBridge(url)) endpoint = url;
-            InHeadset = BuildIdentity.Traits.IsHeadset;
-            if (InHeadset)
+            var rig = CompanionRig.Instance;
+            InHeadset = rig ? rig.Traits.IsHeadset : BuildIdentity.Traits.IsHeadset;
+            if (InHeadset && rig) Viewer = rig.Camera;
+            else if (InHeadset)
             {
                 var origin = new GameObject("Museum XR origin");
                 origin.transform.SetPositionAndRotation(new Vector3(0, 0, 2.6f), Quaternion.Euler(0, 180, 0));
@@ -219,7 +243,7 @@ namespace Companion.Avatar
             if (index < -1 || index >= Current.things.Length) return;
             Selected = index;
             if (InHeadset) return; // A headset always owns its pose.
-            foreach (var mesh in june.GetComponentsInChildren<SkinnedMeshRenderer>()) mesh.enabled = index < 0;
+            foreach (var mesh in june.GetComponentsInChildren<Renderer>()) mesh.enabled = index < 0;
             if (index < 0)
             {
                 eye = new Vector3(0, 1.45f, 3.45f);

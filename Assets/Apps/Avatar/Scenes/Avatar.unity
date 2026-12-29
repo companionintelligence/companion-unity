@@ -300,6 +300,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 6c3b2eadca6cf4966bd90ffb3a3d9265, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Companion.Avatar.App::Companion.Avatar.AvatarApp
+  portraits: {fileID: 11400000, guid: 26a12fb6388664ef1bbc4754946cc7ea, type: 2}
   config: {fileID: 11400000, guid: 7a9376f405f314f459bffbf7eef58494, type: 2}
   conversation: {fileID: 1597217445}
   avatar: {fileID: 1864223028}

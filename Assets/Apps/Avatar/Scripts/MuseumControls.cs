@@ -98,7 +98,17 @@ namespace Companion.Avatar
             prev = ActionAt(header,"<",12,93,44,()=>Visit(-1));
             next = ActionAt(header,">",60,93,44,()=>Visit(1));
             ActionAt(header,"Room",108,93,77,()=>app.View(-1));
-            show = ActionAt(header,"Demonstrate",189,93,247,()=>app.Demonstrate());
+            show = ActionAt(header,"Demonstrate",189,93,app.portraits ? 139 : 247,()=>app.Demonstrate());
+            if (app.portraits)
+            {
+                Button host = null;
+                host = ActionAt(header,"Guide",332,93,104,()=>{
+                    app.NextPortrait();
+                    host.GetComponentInChildren<Text>().text = (app.PortraitSlot == 0 ? "June" :
+                        app.portraits.NameOf(app.PortraitSlot)) + "  >";
+                });
+                host.GetComponentInChildren<Text>().text = "June  >";
+            }
             ActionAt(header,"Tour",12,139,76,()=>{app.View(-1);app.Play(0);});
             ActionAt(header,"Story",92,139,80,()=>app.Play(8));
             quiz = ActionAt(header,"Quiz",176,139,88,()=>{app.Play(reveal?7:6);reveal=!reveal;});
@@ -126,10 +136,10 @@ namespace Companion.Avatar
             field.raycastTarget = true;
             input = field.gameObject.AddComponent<InputField>();
             input.textComponent = TextAt(field.transform,"",12,0,width-155,40,17,Color.white);
-            input.placeholder = TextAt(field.transform,"Ask June about this room…",12,0,width-155,40,17,Mint);
+            input.placeholder = TextAt(field.transform,"Ask about this room…",12,0,width-155,40,17,Mint);
             input.characterLimit = 500;
             input.onSubmit.AddListener(_=>Send());
-            ask = ActionAt(footer,"Ask June",width-115,108,103,Send);
+            ask = ActionAt(footer,"Ask guide",width-115,108,103,Send);
         }
 
         void Visit(int step)

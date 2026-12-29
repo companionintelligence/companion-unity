@@ -434,6 +434,14 @@ namespace Companion.Avatar
             var room = FindAnyObjectByType<TapeRoom>();
             if (room) AddTourRows(room);
             AddAvatarRow();
+            var app = GetComponent<AvatarApp>();
+            if (app && app.portraits)
+            {
+                var line = AddLine("NeuralGuide", "Neural guide:  " + app.portraits.NameOf(app.PortraitSlot),
+                    "Local animated portraits for this session. Keeps your voice settings.", false);
+                AddButton(line, "<", WorldButtonsFrom, .86f, () => { app.ChangePortrait(-1); Refresh(); });
+                AddButton(line, ">", .88f, 1f, () => { app.ChangePortrait(1); Refresh(); });
+            }
             AddAccountRow();
             if (MuseumRoute.Available(MuseumRoute.Museum))
             {

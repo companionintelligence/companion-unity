@@ -439,6 +439,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 646a8874877d74933b9664477deb0157, type: 3}
   m_Name:
   m_EditorClassIdentifier: Companion.Avatar.App::Companion.Avatar.MuseumGuide
+  portraits: {fileID: 11400000, guid: 26a12fb6388664ef1bbc4754946cc7ea, type: 2}
   catalogue: {fileID: 4900000, guid: 54538663715ee4443960078f4348d9e1, type: 3}
   rooms:
   - {fileID: 1156034817}

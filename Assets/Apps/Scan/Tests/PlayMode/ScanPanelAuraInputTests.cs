@@ -158,6 +158,38 @@ namespace Companion.Apps.Scan.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator UnpinWithTheWristOutOfView_StaysReachableUntilThatHandReturns()
+        {
+            yield return ScanTestScene.Load(CompanionDevice.XrealAura);
+            yield return ScanTestScene.WaitForButton("Settings");
+            var app = ScanTestScene.App();
+            var rig = CompanionRig.Instance;
+            var left = _driver.AddHand(right: false);
+            var right = _driver.AddHand(right: true);
+            yield return _driver.HoldGripAt(left, rig.Head.position + new Vector3(-0.15f, -0.44f, 0.45f));
+            var anchor = (RectTransform)app.Panel.Content.Find("PanelAnchor");
+            var check = anchor.Find("Anchored").GetComponent<Image>();
+            Assert.IsFalse(check.enabled);
+            yield return _driver.AimAt(right, anchor.TransformPoint(anchor.rect.center));
+            yield return _driver.Click(right);
+            Assert.IsTrue(app.Anchor.Pinned && check.enabled);
+
+            app.Anchor.lostGrace = 0f;
+            _driver.SetUntracked(left);
+            yield return Press(right, "Help");
+            Assert.AreEqual("Help", app.Page);
+            Assert.IsTrue(app.Anchor.Pinned);
+            yield return _driver.AimAt(right, anchor.TransformPoint(anchor.rect.center));
+            yield return _driver.Click(right);
+            Assert.AreEqual(HandPanelAnchor.Placement.InFront, app.Anchor.State);
+            Assert.IsTrue(anchor.gameObject.activeInHierarchy && !check.enabled);
+            yield return _driver.HoldGripAt(left, rig.Head.position + new Vector3(-0.25f, -0.35f, 0.5f));
+            Assert.AreEqual(HandPanelAnchor.Placement.OnHand, app.Anchor.State);
+            Assert.AreEqual(PanelHand.Left, app.Anchor.Hand);
+            Assert.AreEqual("Help", app.Page, "locking or recalling a panel must not navigate away");
+        }
+
+        [UnityTest]
         public IEnumerator TheLeftHand_HoldsThePanel_AndTheRightHandPresses()
         {
             yield return ScanTestScene.Load(CompanionDevice.XrealAura);

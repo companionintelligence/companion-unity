@@ -534,13 +534,16 @@ namespace Companion.Core.Tests
             SignInWithCode();
             Assert.AreEqual("urn:ci:device:hub-device-42", _signIn.MemoryAudience);
             Assert.AreEqual("hub-device-42", _signIn.MemoryDeviceId);
+            Assert.AreEqual(_portal.Subject, _signIn.Subject);
             _now += 3_600_000;
             Done(_signIn.GetAccessTokenAsync());
             Assert.AreEqual(1, Renewals);
             Assert.AreEqual("urn:ci:device:hub-device-42", _signIn.MemoryAudience, "read from the renewed token");
+            Assert.AreEqual(_portal.Subject, _signIn.Subject);
 
             _signIn.SignOut();
             Assert.IsNull(_signIn.MemoryAudience);
+            Assert.IsNull(_signIn.Subject);
             _portal.PickedMemory = null;
             SignInWithCode();
             Assert.IsNull(_signIn.MemoryAudience, "approved without a Memory: aud is the client alone");

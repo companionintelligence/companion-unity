@@ -37,6 +37,57 @@ namespace Companion.Capture.Tests
         }
 
         [Test]
+        public void OwnerSurvivesRestart_AndNobodyMayClaimAnOlderRecord()
+        {
+            string Original(string id) => ScanQueueOwner.Portal("https://portal.example", id, "device");
+            PendingFinalize saved = Scan("active");
+            saved.Owner = Original("first");
+            _store.Put(saved);
+            _store.Put(Scan("legacy"));
+            var reopened = new PendingFinalizeStore(() => _text, value => _text = value);
+            Assert.IsFalse(_text.Contains("first"));
+            PendingFinalize active = reopened.Find("active");
+            Assert.IsTrue(active.CanResume(Server, Original("first")));
+            Assert.IsFalse(active.CanResume(Elsewhere, Original("first")));
+            Assert.IsFalse(active.CanResume(Server, Original("second")));
+            Assert.IsFalse(active.CanResume(Server, ScanQueueOwner.Portal("https://elsewhere.example", "first", "device")));
+            Assert.IsFalse(active.CanResume(Server, ScanQueueOwner.Portal("https://portal.example", "first", "other")));
+            Assert.IsFalse(active.CanResume(Server, ScanQueueOwner.Public));
+            Assert.IsNull(Original(null));
+            Assert.IsNull(Original("  "));
+            Assert.IsFalse(reopened.Find("legacy").CanResume(Server, null));
+            Assert.IsFalse(reopened.Find("legacy").CanResume(Server, ScanQueueOwner.Public));
+            var conflict = Scan("legacy");
+            conflict.Owner = Original("second");
+            reopened.Put(conflict);
+            Assert.IsNull(reopened.Find("legacy").Owner);
+            Assert.IsFalse(reopened.CanBegin(Original("second"), "active"));
+            Assert.IsEmpty(reopened.Prune(T0.AddYears(2), Elsewhere, eligible: row => row.Owner == Original("second")));
+            Assert.AreEqual(2, reopened.All().Count);
+        }
+
+        [Test]
+        public void FullQueue_ProtectsAnotherSubjectFromAnUnrelatedNewWalk()
+        {
+            string first = ScanQueueOwner.Configured("first-secret");
+            string second = ScanQueueOwner.Configured("second-secret");
+            for (int i = 0; i < PendingFinalizeStore.MaxScans; i++)
+            {
+                var scan = Scan("scan-" + i);
+                scan.Owner = first;
+                _store.Put(scan);
+            }
+            Assert.IsFalse(_text.Contains("first-secret"));
+            Assert.IsTrue(_store.CanBegin(first));
+            Assert.IsFalse(_store.CanBegin(second));
+            var extra = Scan("new");
+            extra.Owner = second;
+            _store.Put(extra);
+            Assert.IsNull(_store.Find("new"));
+            Assert.IsNotNull(_store.Find("scan-0"));
+        }
+
+        [Test]
         public void AScan_RoundTripsThroughItsText()
         {
             var scan = new PendingFinalize

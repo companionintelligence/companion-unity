@@ -37,6 +37,21 @@ namespace Companion.Capture.Tests
             new PendingDelete { Kind = WithdrawnKind.Session, Name = sessionId, Server = server, SessionId = sessionId, SavedAtUtc = T0 };
 
         [Test]
+        public void AConfirmedDeleteOnlySettlesTheOriginalAccount()
+        {
+            var first = Session("session");
+            first.Owner = ScanQueueOwner.Configured("first-token");
+            var other = Session("session");
+            other.Owner = ScanQueueOwner.Configured("second-token");
+            _store.Put(first);
+            _store.Put(other);
+            Assert.AreEqual(2, _store.All().Count);
+            _store.Settle(other, DeleteVerdict.Done, 200);
+            Assert.AreEqual(first.Owner, _store.All()[0].Owner);
+            Assert.IsFalse(_text.Contains("first-token"));
+        }
+
+        [Test]
         public void ADelete_RoundTripsThroughItsText()
         {
             var delete = new PendingDelete

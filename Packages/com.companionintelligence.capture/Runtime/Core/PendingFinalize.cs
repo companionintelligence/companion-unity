@@ -25,6 +25,11 @@ namespace Companion.Capture
         public string SessionId { get; set; }
         /// The server the session is on (ScanServerClient.Address). It is finalized there and nowhere else.
         public string Server { get; set; }
+        /// The original local queue scope. Absent on old records, which must never be claimed by a later sign-in.
+        public string Owner { get; set; }
+
+        public bool CanResume(string server, string owner) =>
+            Server == server && !string.IsNullOrEmpty(owner) && owner == Owner;
         public PendingStage Stage { get; set; }
         /// The stored model the finalize names; null for none.
         public string GlbFilename { get; set; }
@@ -127,20 +132,32 @@ namespace Companion.Capture
         /// The pending session <paramref name="sessionId"/>, or null.
         public PendingFinalize Find(string sessionId) => All().Find(s => s.SessionId == sessionId);
 
+        /// Never take a different account's pending slot, even if the server reuses a session id.
+        public bool CanBegin(string owner, string sessionId = null)
+        {
+            if (string.IsNullOrEmpty(owner)) return false;
+            List<PendingFinalize> scans = All();
+            return !scans.Exists(s => s.SessionId == sessionId) &&
+                   (scans.Count < MaxScans || scans.Exists(s => s.Owner == owner));
+        }
+
         /// Keeps <paramref name="scan"/> as the newest, in place of an earlier record of the same session. One without a
         /// session id or a server is not kept.
         public void Put(PendingFinalize scan)
         {
             if (scan == null || string.IsNullOrEmpty(scan.SessionId) || string.IsNullOrEmpty(scan.Server)) return;
             List<PendingFinalize> scans = All();
+            if (scans.Exists(s => s.SessionId == scan.SessionId && (s.Server != scan.Server || s.Owner != scan.Owner))) return;
             scans.RemoveAll(s => s.SessionId == scan.SessionId);
             scans.Add(scan);
             while (scans.Count > MaxScans)
             {
                 // A record with something still waiting on the device (its model, or keyframes) outlives one with nothing:
                 // without it, that is never sent. The one just put, the last, stays.
-                int at = scans.FindIndex(0, scans.Count - 1, s => string.IsNullOrEmpty(s.ModelFile) && s.QueuedFrames == 0);
-                scans.RemoveAt(at >= 0 ? at : 0);
+                int at = scans.FindIndex(0, scans.Count - 1, s => s.Owner == scan.Owner && string.IsNullOrEmpty(s.ModelFile) && s.QueuedFrames == 0);
+                if (at < 0) at = scans.FindIndex(0, scans.Count - 1, s => s.Owner == scan.Owner);
+                if (at < 0) return;
+                scans.RemoveAt(at);
             }
             Write(scans);
         }
@@ -298,11 +315,11 @@ namespace Companion.Capture
         /// try goes: it cannot be tried. What waits for <paramref name="server"/> is not given up for its age here, but
         /// after its try (GiveUpAfterTry); null for none. A session that still owes its model gives up the model alone (it
         /// joins <paramref name="modelsGivenUp"/>), as ForgetModel does; the others are dropped, and returned.
-        public List<PendingFinalize> Prune(DateTime utcNow, string server, ICollection<PendingFinalize> modelsGivenUp = null)
+        public List<PendingFinalize> Prune(DateTime utcNow, string server, ICollection<PendingFinalize> modelsGivenUp = null, Func<PendingFinalize, bool> eligible = null)
         {
             List<PendingFinalize> scans = All();
-            List<PendingFinalize> dropped = scans.FindAll(s => s.Attempts >= MaxAttempts ||
-                                                               (s.Server != server && (utcNow - s.SavedAtUtc).TotalDays > MaxUnansweredDays));
+            List<PendingFinalize> dropped = scans.FindAll(s => (eligible == null || eligible(s)) &&
+                (s.Attempts >= MaxAttempts || (s.Server != server && (utcNow - s.SavedAtUtc).TotalDays > MaxUnansweredDays)));
             if (dropped.Count == 0) return dropped;
             foreach (PendingFinalize scan in dropped.FindAll(s => !string.IsNullOrEmpty(s.ModelFile)))
             {
@@ -390,6 +407,11 @@ namespace Companion.Capture
                 JsonText.AppendString(sb, scan.SessionId);
                 sb.Append(",\"server\":");
                 JsonText.AppendString(sb, scan.Server);
+                if (!string.IsNullOrEmpty(scan.Owner))
+                {
+                    sb.Append(",\"owner\":");
+                    JsonText.AppendString(sb, scan.Owner);
+                }
                 sb.Append(",\"stage\":");
                 JsonText.AppendString(sb, StageName(scan.Stage));
                 if (!string.IsNullOrEmpty(scan.GlbFilename))
@@ -453,6 +475,7 @@ namespace Companion.Capture
                 {
                     SessionId = sessionId,
                     Server = server,
+                    Owner = Text(entry, "owner"),
                     Stage = StageFrom(Text(entry, "stage")),
                     GlbFilename = Text(entry, "glbFilename"),
                     ModelFile = ModelName(Text(entry, "model")),

@@ -91,14 +91,24 @@ namespace Companion.Capture
             _endpoint = endpoint;
             string token = bearerToken ?? "";
             _bearerToken = () => token;
+            QueueOwner = ScanQueueOwner.Configured(token);
+            _owner = () => QueueOwner;
         }
 
         /// A client that asks <paramref name="bearerToken"/> for the token at each request (null or empty: none is sent).
-        public ScanServerClient(EndpointCheck endpoint, Func<string> bearerToken)
+        /// An account-backed client must supply its live stable subject scope, so a refresh is distinct from a switch.
+        public ScanServerClient(EndpointCheck endpoint, Func<string> bearerToken, Func<string> owner = null)
         {
             _endpoint = endpoint;
             _bearerToken = bearerToken ?? (() => "");
+            _owner = owner ?? (() => ScanQueueOwner.Configured(_bearerToken()));
+            QueueOwner = _owner();
         }
+
+        private readonly Func<string> _owner;
+        internal string QueueOwner { get; }
+        public bool OwnerCurrent => !string.IsNullOrEmpty(QueueOwner) && QueueOwner == _owner();
+        internal bool CanResume(PendingFinalize scan) => scan != null && scan.CanResume(Address, QueueOwner) && OwnerCurrent;
 
         /// Raised when the server answers a request with 401, or an upload's sign-in check finds the token refused (whoami's
         /// 401 or 403), on the main thread, before the request's own callback. Not raised for an upload cancelled meanwhile.
@@ -181,7 +191,7 @@ namespace Companion.Capture
             for (int attempt = 0; attempt < UploadPolicy.Attempts; attempt++)
             {
                 // Compare the exact transient value. Never persist it with a pending frame.
-                if (generation != _cancelGeneration || token != (_bearerToken() ?? ""))
+                if (!OwnerCurrent || generation != _cancelGeneration || token != (_bearerToken() ?? ""))
                 {
                     done(ApiResult.Refused("The capture session changed. Keep this frame on the device."));
                     yield break;
@@ -378,7 +388,7 @@ namespace Companion.Capture
             int noResponses = 0;
             for (int attempt = 0; attempt < UploadPolicy.Attempts; attempt++)
             {
-                if (generation != _cancelGeneration || token != (_bearerToken() ?? ""))
+                if (!OwnerCurrent || generation != _cancelGeneration || token != (_bearerToken() ?? ""))
                 {
                     done(ApiResult.Refused("The capture session changed. Keep this scan on the device."), null);
                     yield break;
@@ -665,6 +675,11 @@ namespace Companion.Capture
         {
             refused = default;
             url = null;
+            if (!OwnerCurrent)
+            {
+                refused = ApiResult.Refused(ScanQueueOwner.Held);
+                return false;
+            }
             try
             {
                 url = HttpsRequests.UrlFor(_endpoint, path);

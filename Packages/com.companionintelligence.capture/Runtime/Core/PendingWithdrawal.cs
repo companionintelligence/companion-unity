@@ -24,6 +24,7 @@ namespace Companion.Capture
         public string Name { get; set; }
         /// The server it is on (ScanServerClient.Address). It is asked there and nowhere else.
         public string Server { get; set; }
+        public string Owner { get; set; }
         /// The withdrawn session it belongs to: the session itself, or the one that uploaded the scan.
         public string SessionId { get; set; }
         /// When consent was withdrawn (UTC).
@@ -279,7 +280,7 @@ namespace Companion.Capture
             return answered.LastStatus == 0 ? "no answer from the server" : "the server answered HTTP " + answered.LastStatus.Value.ToString(CultureInfo.InvariantCulture);
         }
 
-        private static bool Same(PendingDelete a, PendingDelete b) => a.Kind == b.Kind && a.Name == b.Name && a.Server == b.Server;
+        private static bool Same(PendingDelete a, PendingDelete b) => a.Kind == b.Kind && a.Name == b.Name && a.Server == b.Server && a.Owner == b.Owner;
 
         private void Write(List<PendingDelete> deletes) => _write(deletes.Count == 0 ? "" : ToJson(deletes));
 
@@ -300,6 +301,11 @@ namespace Companion.Capture
                 JsonText.AppendString(sb, delete.Name);
                 sb.Append(",\"server\":");
                 JsonText.AppendString(sb, delete.Server);
+                if (!string.IsNullOrEmpty(delete.Owner))
+                {
+                    sb.Append(",\"owner\":");
+                    JsonText.AppendString(sb, delete.Owner);
+                }
                 if (!string.IsNullOrEmpty(delete.SessionId))
                 {
                     sb.Append(",\"sessionId\":");
@@ -330,6 +336,7 @@ namespace Companion.Capture
                     Kind = kind == "session" ? WithdrawnKind.Session : WithdrawnKind.Scan,
                     Name = Text(entry, "name"),
                     Server = Text(entry, "server"),
+                    Owner = Text(entry, "owner"),
                     SessionId = Text(entry, "sessionId"),
                     SavedAtUtc = When(Text(entry, "savedAt")),
                     LastStatus = Status(entry, "lastStatus"),

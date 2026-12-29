@@ -186,10 +186,14 @@ address large instead (G10).
   says so meanwhile (`ScanAccountServerTests`).
 - **Where the token goes:** as `Authorization: Bearer` on every request to the Scan server the account lists, while the
   sign-in is still addressed to its device: sessions, keyframes, finalize, the scan upload, `/infer`, and deletes. It is
-  read at each request, so a renewal or a sign-in during a scan reaches its next keyframe. Never to a typed or built-in
+  read at each request, so a renewal for the same account reaches its next keyframe. Never to a typed or built-in
   server, which gets the configured token or none; not to `/health`, which is open; never to the detection service.
   The macOS viewer (the session list and keyframe images) reads the typed or built-in server only
   (`ScanAccountServerTests`).
+- **Held uploads.** Sign back in to the original account and choose the same Scan server. The app can then
+  retry queued photos, depth, models and the final save. A different person on the same server cannot resume them.
+  Uploads saved by an older app without an account record remain on this device. Keep the app data intact because
+  signing in cannot establish who took those photos.
 - **The Scan server has to take CI Portal sign-ins:** the server checks the token itself (its signature, issuer and
   audience, the client, a verified email, and its allowlist), and one not set up for them refuses it with 401 (the Scan
   parity round's sign-in contract, LOGIN-02, in Companion-Scan). Its own code sign-in and sessions keep working, for the

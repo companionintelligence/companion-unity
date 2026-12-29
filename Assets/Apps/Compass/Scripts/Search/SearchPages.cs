@@ -84,6 +84,7 @@ namespace Companion.Apps.Compass
         private uint? _resultsVersion;
         private string _service, _draftBeforeService;
         private int _selectionVersion = -1;
+        private int _nearbyVersion = -1;
         private Action<Place> _refreshSelection;
         private readonly List<Result> _results = new List<Result>();
         private bool _memoryLoading;
@@ -612,9 +613,11 @@ namespace Companion.Apps.Compass
         private Place Latest(Place place) => place.Source == PlaceSource.OpenStreetMap
             ? _feed.Places().FirstOrDefault(p => p.Source == place.Source && p.Id == place.Id) ?? place : place;
 
-        internal void RefreshSelection(Place latest)
+        internal void RefreshSelection(Place latest, bool selectionChanged)
         {
-            if (_selectionVersion == _ui.ScreenVersion) _refreshSelection?.Invoke(latest);
+            // Nearby also depends on other labels, even if its centre did not change.
+            if (_nearbyVersion == _ui.ScreenVersion || (selectionChanged && _selectionVersion == _ui.ScreenVersion))
+                _refreshSelection?.Invoke(latest);
         }
 
         private void ShowDetails(Place place, Action back, int offset = 0)
@@ -676,6 +679,9 @@ namespace Companion.Apps.Compass
                 screen.ListCategories[screen.List.Count] = PlaceStyle.Marker(target);
                 screen.List.Add((Short(target.Name, 23) + " · " + Geodesy.FormatDistance(other.Metres), () =>
                 {
+                    // A partial feed can change between frames before the next label layout.
+                    // Selecting a stale row would put it back into the feed as an extra pin.
+                    if (!_feed.Places().Contains(target)) return;
                     _select(target);
                     ShowCard(target, back);
                 }));
@@ -684,6 +690,8 @@ namespace Companion.Apps.Compass
                 "Straight-line distance from " + Short(centre.Name, 32);
             screen.Actions.Add(("Back", () => ShowCard(centre, back)));
             _ui.Show(screen);
+            _nearbyVersion = _ui.ScreenVersion;
+            _refreshSelection = latest => ShowNearby(latest, back);
         }
 
         private string GuideAction => _cardPlaced ? "Follow guide" : "Align on Home";

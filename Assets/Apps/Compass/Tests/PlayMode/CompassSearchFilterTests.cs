@@ -840,6 +840,101 @@ namespace Companion.Apps.Compass.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator ServiceMoves_CloseConsentAndCancelAnOutstandingRequest()
+        {
+            yield return StartCompass(memories: false);
+            yield return FaceNorth();
+            var reply = new TaskCompletionSource<string>();
+            CancellationToken pending = default;
+            _app.Walks.Fetch = (from, to, token) => { pending = token; return reply.Task; };
+            for (int i = 0; i < 2; ++i)
+            {
+                _app.Feed.Put("services", new[] { Service("osm_wc", "Pier", "toilets", 50) });
+                yield return Press("Search");
+                yield return Press("Restroom");
+                yield return Press(ListButtons().Single());
+                yield return Press("Walk");
+                Assert.IsNotNull(Find("Get route"));
+                if (i == 1) yield return Press("Get route");
+                _app.Feed.Put("services", new[] { Service("osm_wc", "Pier", "toilets", 250) });
+                yield return null;
+                Assert.IsNull(_app.Selected);
+                Assert.IsNull(_app.Arrow.Target);
+                Assert.IsNull(Find("Get route"));
+                StringAssert.Contains("destination changed", Body());
+            }
+            Assert.IsTrue(pending.IsCancellationRequested);
+            reply.SetResult("{}");
+            yield return null;
+            Assert.IsNull(Find("Retry"), "a late reply cannot resurrect an invalid destination");
+        }
+
+        [UnityTest]
+        public IEnumerator ServiceWalk_PreservesMetadataUpdatesButStopsAtChangedCoordinates()
+        {
+            yield return StartCompass(memories: false);
+            yield return FaceNorth();
+            // A synthetic route from Palace, with two turns and an arrival.
+            const string route = @"{""trip"":{""legs"":[{""shape"":""gxhbgA~_tphFoU??b^ob@?"",""summary"":{""time"":116},""maneuvers"":[
+                {""type"":1,""instruction"":""Walk north."",""travel_mode"":""pedestrian"",""begin_shape_index"":0,""end_shape_index"":1},
+                {""type"":15,""instruction"":""Turn left."",""travel_mode"":""pedestrian"",""begin_shape_index"":1,""end_shape_index"":2},
+                {""type"":10,""instruction"":""Turn right."",""travel_mode"":""pedestrian"",""begin_shape_index"":2,""end_shape_index"":3},
+                {""type"":4,""instruction"":""Arrive."",""travel_mode"":""pedestrian"",""begin_shape_index"":3,""end_shape_index"":3}]}]}}";
+            Place Tap() => new Place("osm_tap", "Park tap", PlaceSource.OpenStreetMap, PlaceCategories.Buildings,
+                37.803828, -122.448898) { Amenity = "drinking_water" };
+            _app.Walks.Fetch = (from, to, token) => Task.FromResult(route);
+            _app.Feed.Put("services", new[] { Tap() });
+            yield return Press("Search");
+            yield return Press("Water");
+            yield return Press(ListButtons().Single());
+            yield return Press("Walk");
+            yield return Press("Get route");
+            StringAssert.Contains("Turn left.", Body());
+            yield return Press("Start walk");
+            var active = _app.Arrow.Route;
+            Assert.IsNotNull(active);
+            var fresh = Tap();
+            fresh.Fee = "no";
+            _app.Feed.Put("services", new[] { fresh });
+            Assert.AreSame(active, _app.Arrow.Route);
+            Assert.AreSame(fresh, _app.Arrow.Target);
+            _app.Feed.Put("services", new[] { Service(fresh.Id, fresh.Name, fresh.Amenity, 150) });
+            yield return null;
+            Assert.IsNull(_app.Arrow.Route);
+            Assert.IsNull(_app.Arrow.Target);
+            _app.Ui.Minimised = false;
+            Assert.IsNull(Find("Resume"));
+        }
+
+        [UnityTest]
+        public IEnumerator Nearby_RefreshesOtherRowsAndCannotReinsertAWithdrawnService()
+        {
+            yield return StartCompass(memories: false);
+            yield return FaceNorth();
+            var centre = Service("osm_wc", "Pier", "toilets", 50);
+            var tap = Service("osm_tap", "Old tap", "drinking_water", -90);
+            _app.Feed.Put("services", new[] { centre, tap });
+            yield return Press("Search");
+            yield return Press("Restroom");
+            yield return Press(ListButtons().Single());
+            yield return Press("Nearby");
+            StringAssert.Contains("Old tap", ListNames().Single());
+            var renamed = Service(tap.Id, "Quay tap", tap.Amenity, -90);
+            _app.Feed.Put("services", new[] { centre, renamed });
+            yield return null;
+            StringAssert.Contains("Quay tap", ListNames().Single());
+            var oldClick = ListButtons().Single().onClick;
+            _app.Feed.Put("services", new[] { centre });
+            oldClick.Invoke();
+            yield return null;
+            Assert.IsEmpty(ListNames());
+            Assert.AreSame(centre, _app.Selected);
+            Assert.IsFalse(_app.Feed.Places().Any(p => p.Id == tap.Id));
+            yield return Press("Back");
+            Assert.AreEqual(centre.Name, Title());
+        }
+
+        [UnityTest]
         public IEnumerator ControllerTypingPreviewsNearbyPlacesBeforeSubmitting()
         {
             yield return StartCompass(memories: false);

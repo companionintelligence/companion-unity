@@ -467,32 +467,45 @@ namespace Companion.Apps.Compass
             }
         }
 
+        // A map correction can move a destination without changing its OSM id. Never
+        // reuse a route, including one hidden behind a preview, for the new endpoint.
+        private static bool SameDestination(Place previous, Place current) =>
+            current != null && previous.Source == current.Source && previous.Id == current.Id &&
+            previous.Amenity == current.Amenity && previous.LatitudeDeg == current.LatitudeDeg &&
+            previous.LongitudeDeg == current.LongitudeDeg;
+
         private void RefreshPlaceViews()
         {
             _shownResultsVersion = _feed.ResultsVersion;
-            bool serviceLost = false;
+            string destinationNotice = null;
+            bool selectionChanged = false;
             if (_selected?.Source == PlaceSource.OpenStreetMap)
             {
                 var latest = _feed.Places().FirstOrDefault(p => p.Id == _selected.Id && p.Source == _selected.Source);
                 // Failed map requests keep their last good answer. A service that has actually
                 // left the loaded map must not survive as a tappable pin or an active route.
-                if (_selected.AmenityLabel != null && latest?.Amenity != _selected.Amenity)
+                if ((latest != null || _selected.AmenityLabel != null) && !SameDestination(_selected, latest))
                 {
                     ResetDestination();
-                    serviceLost = !_search.EditingOrBrowsing;
-                    if (serviceLost) _search.ForgetResults();
+                    if (!_search.EditingOrBrowsing)
+                    {
+                        destinationNotice = latest == null ? "The selected service is no longer on this map." :
+                            "The mapped destination changed. Select it again to check the new location.";
+                        _search.ForgetResults();
+                    }
                 }
                 else if (latest != null && latest != _selected)
                 {
                     _selected = latest;
                     _arrow.Point(latest);
-                    _search?.RefreshSelection(latest);
+                    selectionChanged = true;
                 }
             }
             LayOutLabels();
-            if (serviceLost && (_mode == Mode.Search || _mode == Mode.Home))
+            if (_selected != null) _search.RefreshSelection(_selected, selectionChanged);
+            if (destinationNotice != null && (_mode == Mode.Search || _mode == Mode.Home))
             {
-                _message = "The selected service is no longer on this map.";
+                _message = destinationNotice;
                 ShowHome();
             }
             if (_mode == Mode.PickPlace) ShowPickPlace();
@@ -757,7 +770,8 @@ namespace Companion.Apps.Compass
                 // Back from a preview returns to the same view. Clear explicitly ends guidance.
                 if (exploring && _selected != null)
                 {
-                    if (previous != null && _labels.TryGetValue(previous.Id, out var original))
+                    if (previous != null && _labels.TryGetValue(previous.Id, out var original) &&
+                        SameDestination(previous, original.Place))
                     {
                         Select(original.Place);
                         _arrow.Route = previousRoute;

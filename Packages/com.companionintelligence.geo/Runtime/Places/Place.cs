@@ -62,6 +62,31 @@ namespace Companion.Geo.Places
 
         /// <summary>A short line under the name: a place's kind, a memory's type and date.</summary>
         public string Description { get; set; }
+
+        /// <summary>The mapped everyday service, e.g. "drinking_water". Other places have no service tag.</summary>
+        public string Amenity { get; set; }
+        public string AmenityLabel => AmenityInfo(Amenity).label;
+
+        /// <summary>Extra terms for local prefix search, even when the mapped name does not mention the service.</summary>
+        public string AmenitySearchTerms => AmenityInfo(Amenity).terms;
+
+        internal static (string label, string terms) AmenityInfo(string amenity)
+        {
+            switch (amenity)
+            {
+                case "drinking_water": return ("Drinking water", "drinking water fountain refill");
+                case "toilets": return ("Restroom", "toilets restrooms bathrooms washrooms wc loo");
+                case "pharmacy": return ("Pharmacy", "pharmacy pharmacies chemist drugstore");
+                default: return (null, null);
+            }
+        }
+
+        /// <summary>OpenStreetMap access tag. An absent tag does not establish public access.</summary>
+        public string Access { get; set; }
+        /// <summary>Mapped indoor and floor information, if present, e.g. "Indoors · Level 1".</summary>
+        public string FacilityLocation { get; set; }
+        /// <summary>Mapped charge text for an explicitly paid service. Currency and conditions are left as mapped.</summary>
+        public string Charge { get; set; }
         public string Address { get; set; }
         public string OpeningHours { get; set; }
         public string Wheelchair { get; set; }

@@ -19,11 +19,17 @@ namespace Companion.Apps.Compass
         /// <summary>An icon's colour on a category's colour: the panel's dark green.</summary>
         public static readonly Color Ink = UiTheme.Hex(0x0a221f);
 
+        // Keep services under the Buildings filter while using a distinct marker on the pin, list and card.
+        internal static string Marker(Place place) => place.AmenityLabel == null ? place.Category : place.Amenity;
+
         /// <summary>A category's colour; an unknown one gets the buildings' grey.</summary>
         public static Color Colour(string category)
         {
             switch (category)
             {
+                case "drinking_water": return UiTheme.Hex(0x69d9ff);
+                case "toilets": return UiTheme.Hex(0xc6b8ff);
+                case "pharmacy": return UiTheme.Hex(0x92e2b2);
                 case PlaceCategories.Memories: return UiTheme.Hex(0xf6ac38);
                 case PlaceCategories.Wikipedia: return UiTheme.Hex(0xf4f1f0);
                 case PlaceCategories.Mountains: return UiTheme.Hex(0xb78663);
@@ -42,6 +48,9 @@ namespace Companion.Apps.Compass
         {
             switch (category)
             {
+                case "drinking_water": return UiIcon.Water;
+                case "toilets": return UiIcon.Toilet;
+                case "pharmacy": return UiIcon.Hospital;
                 case PlaceCategories.Memories: return UiIcon.Pin;
                 case PlaceCategories.Wikipedia: return UiIcon.Book;
                 case PlaceCategories.Mountains: return UiIcon.Mountain;

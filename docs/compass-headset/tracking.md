@@ -43,3 +43,17 @@ Both units ran in parallel at a fixed Boston viewpoint. The temporary signed dia
 Values are absolute range changes over short samples. They do not measure vehicle speed or accuracy. The [per-device record](live-checks.json) includes the observation times, revisions and installed SHA-256 digests. Both devices were updated in place. The final APKs used the XR release key and passed 16 KB alignment and signature checks. A metadata check confirmed that the diagnostic selector and its launch option were absent.
 
 Both standalone APKs logged a Google Play `AssetPackManager` class lookup failure at startup. The base APKs contain the Unity assets, the generated Gradle projects have no Play asset packs, and neither application crashed in the measured run. Recheck this separately for any future Play asset delivery configuration. The device run did not validate wearer alignment, controller aiming or optical contrast.
+
+### Checking nearby and walking captures
+
+Use [the journey checker](../../tools/check_compass_xr_journey.py) on one app process and a single launch at a time. Feed it a local, app-only logcat window in `-v time` format. Keep individual device logs private. For example, after confirming that the standalone APK contains all its assets and does not use Play asset delivery, run
+
+```sh
+python3 tools/check_compass_xr_journey.py --standalone regular < regular.events
+python3 tools/check_compass_xr_journey.py --standalone services < services.events
+python3 tools/check_compass_xr_journey.py --standalone walking < walking.events
+```
+
+A regular launch needs observed OpenXR focus and a non-empty place refresh. This says nothing about uninterrupted focus or lens visibility. The two isolated test journeys additionally use their own `[Discovery25]` begin, ordered action checks and completion records with sample places. The [test fixtures](../../tools/test_check_compass_xr_journey.py) show the expected markers. A completed test cannot hide a fatal error, another process, a missing step or a reported failure.
+
+The standalone check reports two specific diagnostics separately, the absent Play asset pack manager and the unsupported Meta hand tracking frequency hint. Both occurred on these standalone headsets. Omit `--standalone` for an asset delivery build. Keep the [resume test](../../tools/check_compass_xr_resume.py) separate because the journey check does not test sleep cycles.

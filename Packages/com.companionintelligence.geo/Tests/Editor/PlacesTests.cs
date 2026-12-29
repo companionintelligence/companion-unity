@@ -61,7 +61,12 @@ namespace Companion.Geo.Tests
             string buildings = Overpass.BuildQuery(Overpass.Part.Buildings, 37.8047, -122.443, 30000);
             StringAssert.Contains("node[\"building\"][\"name\"](around:5000,", buildings);
             StringAssert.Contains("way[\"historic\"][\"name\"](around:20000,", buildings);
+            const string services = "nwr[\"amenity\"~\"^(drinking_water|toilets|pharmacy)$\"]";
+            StringAssert.Contains(services + "(around:1500,37.8047,-122.443);", buildings);
+            StringAssert.Contains(services + "(around:300,1,2);", Overpass.BuildQuery(Overpass.Part.Buildings, 1, 2, 300));
+            StringAssert.DoesNotContain(services, nature);
             string infra = Overpass.BuildQuery(Overpass.Part.Infrastructure, 1, 2, 3000);
+            StringAssert.DoesNotContain(services, infra);
             StringAssert.Contains("node[\"place\"~\"city|town|village\"](around:3000,1,2);", infra);
             StringAssert.Contains("node[\"amenity\"=\"hospital\"](around:3000,1,2);", infra);
         }
@@ -98,6 +103,107 @@ namespace Companion.Geo.Tests
             Assert.AreEqual(PlaceCategories.Airports, byId["osm_way_7"].Category);
             Assert.AreEqual(PlaceCategories.Buildings, byId["osm_way_8"].Category);
             Assert.IsNull(byId["osm_way_8"].AltitudeM, "an ele that is not a number is no height");
+        }
+
+        [Test]
+        public void NearbyServicesPreserveMappedDetailsAndSupplyNamesForUnnamedFacilities()
+        {
+            const string json = @"{""elements"":[
+                {""type"":""node"",""id"":1,""lat"":51.501,""lon"":-0.13,""tags"":{""amenity"":""drinking_water"",""drinking_water"":""yes""}},
+                {""type"":""way"",""id"":2,""center"":{""lat"":51.502,""lon"":-0.13},""tags"":{""amenity"":""toilets"",""name"":"" "",""access"":""permissive"",""fee"":""yes"",""wheelchair"":""limited"",""operator"":""Parks"",""opening_hours"":""09:00-17:00""}},
+                {""type"":""relation"",""id"":3,""center"":{""lat"":51.503,""lon"":-0.13},""tags"":{""amenity"":""pharmacy"",""disused"":""no"",""access"":""public"",""addr:housenumber"":""25"",""addr:street"":""High Street""}},
+                {""type"":""node"",""id"":4,""lat"":51.504,""lon"":-0.13,""tags"":{""name:en"":""Waterside"",""amenity"":""pharmacy"",""building"":""yes"",""access"":""yes"",""description"":""Next to the pier""}}
+            ]}";
+            var places = Overpass.Parse(json).Places;
+            CollectionAssert.AreEqual(new[] { "Drinking water", "Restroom", "Pharmacy", "Waterside" }, places.Select(p => p.Name));
+            Assert.IsTrue(places.All(p => p.Source == PlaceSource.OpenStreetMap && p.Category == PlaceCategories.Buildings));
+            Assert.IsNull(places[0].Access, "an unknown access tag must not be presented as public");
+            Assert.AreEqual("drinking_water", places[0].Amenity);
+            StringAssert.Contains("refill", places[0].AmenitySearchTerms);
+            Assert.AreEqual("permissive", places[1].Access);
+            Assert.AreEqual("yes", places[1].Fee);
+            Assert.AreEqual("limited", places[1].Wheelchair);
+            Assert.AreEqual("Parks", places[1].Operator);
+            Assert.AreEqual("09:00-17:00", places[1].OpeningHours);
+            StringAssert.Contains("toilets", places[1].AmenitySearchTerms);
+            Assert.AreEqual("25 High Street", places[2].Address);
+            Assert.AreEqual("https://www.openstreetmap.org/relation/3", places[2].Url);
+            Assert.AreEqual("Next to the pier", places[3].Description);
+            Assert.AreEqual("Pharmacy", places[3].AmenityLabel);
+            StringAssert.Contains("chemist", places[3].AmenitySearchTerms);
+        }
+
+        [TestCase("fountain", "bottle_refill", "Bottle refill")]
+        [TestCase("bottle", "yes", "Bottle refill")]
+        [TestCase("fountain", "bubbler", "Drinking fountain")]
+        [TestCase("man_made", "water_tap", "Water tap")]
+        [TestCase("bottle", "no", "Drinking water")]
+        [TestCase("name", "Garden pump", "Garden pump")]
+        public void WaterPointsHaveDistinctFallbacksWithoutChangingTheirService(string key, string value, string expected)
+        {
+            string json = @"{""type"":""node"",""id"":1,""lat"":51.501,""lon"":-0.13,""tags"":{
+                ""amenity"":""drinking_water"",""" + key + "\":\"" + value + "\"}}";
+            var place = Overpass.ParseElement(JsonText.Parse(json));
+            Assert.AreEqual(expected, place.Name);
+            Assert.AreEqual("drinking_water", place.Amenity);
+            Assert.AreEqual("Drinking water", place.AmenityLabel);
+        }
+
+        [Test]
+        public void FacilityHintsAndChargesReflectOnlyExplicitTags()
+        {
+            const string json = @"{""elements"":[
+                {""type"":""node"",""id"":1,""lat"":51.501,""lon"":-0.13,""tags"":{""amenity"":""toilets"",""indoor"":""yes"",""level"":""1"",""fee"":""yes"",""charge"":"" 0.50 GBP ""}},
+                {""type"":""node"",""id"":2,""lat"":51.501,""lon"":-0.13,""tags"":{""amenity"":""pharmacy"",""level"":""0"",""charge"":""2 GBP""}},
+                {""type"":""node"",""id"":3,""lat"":51.501,""lon"":-0.13,""tags"":{""amenity"":""drinking_water"",""indoor"":"" YES "",""bottle"":""yes"",""fountain"":""bubbler"",""fee"":""no"",""charge"":""1 GBP""}},
+                {""type"":""node"",""id"":4,""lat"":51.501,""lon"":-0.13,""tags"":{""amenity"":""drinking_water"",""name"":""Garden pump"",""man_made"":""water_tap"",""indoor"":""no"",""level"":"" "",""fee"":""yes""}}
+            ]}";
+            var places = Overpass.Parse(json).Places;
+            CollectionAssert.AreEqual(new[] { "Indoors · Level 1", "Level 0", "Indoors", null }, places.Select(p => p.FacilityLocation));
+            CollectionAssert.AreEqual(new[] { "0.50 GBP", null, null, null }, places.Select(p => p.Charge));
+            Assert.AreEqual("Bottle refill", places[2].Name);
+            Assert.AreEqual("Garden pump", places[3].Name, "keep the source name when a subtype is also present");
+        }
+
+        [TestCase("access", "no")]
+        [TestCase("access", " PRIVATE ")]
+        [TestCase("access", "customers")]
+        [TestCase("access", "permit")]
+        [TestCase("disused", "yes")]
+        [TestCase("abandoned", "yes")]
+        [TestCase("closed", "yes")]
+        [TestCase("construction", "yes")]
+        [TestCase("maintenance", "broken")]
+        [TestCase("operational_status", " OUT_OF_ORDER ")]
+        [TestCase("opening_hours", "closed")]
+        [TestCase("opening_hours", "OFF")]
+        [TestCase("drinking_water", "no")]
+        [TestCase("drinking_water:legal", " NO ")]
+        [TestCase("drinking_water", "conditional")]
+        public void AServiceDoesNotReappearAsANamedBuildingWhenRestricted(string tag, string value)
+        {
+            string json = @"{""type"":""node"",""id"":1,""lat"":51.501,""lon"":-0.13,""tags"":{
+                ""amenity"":""drinking_water"",""building"":""yes"",""name"":""Fountain"",""" + tag + "\":\"" + value + "\"}}";
+            Assert.IsNull(Overpass.ParseElement(JsonText.Parse(json)));
+        }
+
+        [Test]
+        public void ServicesFromTheWiderBuildingQueryMustStillBeNearby()
+        {
+            const string json = @"{""elements"":[
+                {""type"":""way"",""id"":1,""center"":{""lat"":51.51,""lon"":-0.13},""tags"":{""amenity"":""toilets"",""building"":""yes"",""name"":""Pier""}},
+                {""type"":""way"",""id"":2,""center"":{""lat"":51.52,""lon"":-0.13},""tags"":{""amenity"":""pharmacy"",""building"":""yes"",""name"":""Quay""}},
+                {""type"":""way"",""id"":3,""center"":{""lat"":51.52,""lon"":-0.13},""tags"":{""building"":""yes"",""name"":""Gallery""}},
+                {""type"":""node"",""id"":4,""lat"":51.5,""lon"":359.87,""tags"":{""amenity"":""drinking_water""}}
+            ]}";
+            var here = new GeoPoint(51.5, -0.13);
+            var places = Overpass.Parse(json).Places;
+            Assert.AreEqual(3, places.Count, "out-of-range coordinates must not wrap around");
+            IEnumerable<string> Names(GeoPoint centre, double radiusM) =>
+                places.Where(p => Overpass.WithinAmenityRadius(p, centre, radiusM)).Select(p => p.Name);
+            CollectionAssert.AreEqual(new[] { "Pier", "Gallery" }, Names(here, 5000));
+            CollectionAssert.AreEqual(new[] { "Gallery" }, Names(here, 250));
+            CollectionAssert.AreEqual(new[] { "Quay", "Gallery" }, Names(new GeoPoint(51.52, -0.13), 250));
         }
 
         [Test]
@@ -420,6 +526,59 @@ namespace Companion.Geo.Tests
             };
             List<Place> kept = PlaceSelection.Deduplicate(places);
             CollectionAssert.AreEquivalent(new[] { "wiki_1", "wiki_2" }, kept.Select(p => p.Id));
+        }
+
+        [Test]
+        public void DeduplicationChecksEveryNamesakeAndPreservesSourceOrder()
+        {
+            var places = new[]
+            {
+                At("near", "St. Mary's", PlaceSource.OpenStreetMap, 0, 620),
+                At("first", "St Mary's", PlaceSource.Wikipedia, 0, 100),
+                At("second", "ST MARYS", PlaceSource.Wikipedia, 0, 600),
+                At("third", "St. Mary's", PlaceSource.Wikipedia, 0, 620),
+                At("far", "St Marys", PlaceSource.OpenStreetMap, 0, 900),
+                At("memory", "Museum", PlaceSource.Memory, 0, 100),
+                At("custom", "St. Mary's", PlaceSource.Custom, 0, 910),
+            };
+            CollectionAssert.AreEqual(new[] { "memory", "first", "second", "third", "far" },
+                PlaceSelection.Deduplicate(places).Select(p => p.Id));
+        }
+
+        [Test]
+        public void ADiscardedPlaceReservesItsIdButCannotHideAnotherNearbyPlace()
+        {
+            var places = new[]
+            {
+                At("memory", "Market", PlaceSource.Memory, 0, 100),
+                At("wiki", "Market", PlaceSource.Wikipedia, 0, 200),
+                At("wiki", "Different place", PlaceSource.OpenStreetMap, 0, 900),
+                At("osm", "Market", PlaceSource.OpenStreetMap, 0, 300),
+            };
+            CollectionAssert.AreEqual(new[] { "memory", "osm" }, PlaceSelection.Deduplicate(places).Select(p => p.Id));
+        }
+
+        [Test]
+        public void ASelectedServiceSurvivesANamesakeMemoryAndKeepsItsOwnDetails()
+        {
+            var service = At("osm", "Pier", PlaceSource.OpenStreetMap, 0, 110);
+            service.Amenity = "toilets";
+            service.Wheelchair = "yes";
+            var memory = At("memory", "Pier", PlaceSource.Memory, 0, 100);
+            var places = new[] { service, memory, service };
+            CollectionAssert.AreEqual(new[] { memory, service }, PlaceSelection.Deduplicate(places));
+            var selected = PlaceSelection.Select(places, new GeoPoint(37.8047, -122.443),
+                new SelectionOptions { PreferredId = service.Id, MaxLabels = 1 });
+            Assert.AreSame(service, selected.Single().Place);
+        }
+
+        [Test]
+        public void DenseSameSourceNamesRemainDistinct()
+        {
+            var places = Enumerable.Range(0, 14319)
+                .Select(i => new Place("osm_" + i, "Building", PlaceSource.OpenStreetMap, PlaceCategories.Buildings,
+                    51.506, -0.119)).ToList();
+            CollectionAssert.AreEqual(places, PlaceSelection.Deduplicate(places));
         }
 
         [Test]

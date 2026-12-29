@@ -217,6 +217,18 @@ namespace Companion.Apps.Compass
 
         public void SetStack(int stack) => _stack = stack;
 
+        // Reuse the world anchor only if its position and visual identity are unchanged. Even then,
+        // presses and drags must see the latest address, hours, access and other non-visual metadata.
+        internal bool TryRefresh(Place latest, int stack)
+        {
+            if (Place.Id != latest.Id || Place.LatitudeDeg != latest.LatitudeDeg || Place.LongitudeDeg != latest.LongitudeDeg ||
+                Place.AltitudeM != latest.AltitudeM || Place.Name != latest.Name || PlaceStyle.Marker(Place) != PlaceStyle.Marker(latest))
+                return false;
+            Place = latest;
+            SetStack(stack);
+            return true;
+        }
+
         /// <summary>
         /// The card's border in <paramref name="colour"/>: four edges round the fill, none under it. A whole rectangle behind
         /// the fill, as the panel has, showed through the fill's 8 % and more as a far card faded, and blending in linear
@@ -248,11 +260,11 @@ namespace Companion.Apps.Compass
             _group = _canvas.gameObject.AddComponent<CanvasGroup>();
             // The category shows before the words can be read, even on the horizon: the frame in its colour, and its tile
             // (its icon on its colour) at the card's left. It was an 8 mm strip down the left edge until 2026-12-08.
-            Color colour = PlaceStyle.Colour(Place.Category);
+            Color colour = PlaceStyle.Colour(PlaceStyle.Marker(Place));
             AddFrame(colour);
             _fill = WorldUi.AddImage(_canvas.transform, "Fill", _theme.Panel);
             WorldUi.Stretch(_fill.rectTransform, Vector2.zero, Vector2.one, new Vector2(FrameMm, FrameMm), new Vector2(-FrameMm, -FrameMm));
-            _tile = PlaceStyle.AddTile(_fill.transform, Place.Category, TileMm);
+            _tile = PlaceStyle.AddTile(_fill.transform, PlaceStyle.Marker(Place), TileMm);
             RectTransform tile = _tile.rectTransform;
             tile.anchorMin = tile.anchorMax = tile.pivot = new Vector2(0f, 0.5f);
             tile.anchoredPosition = new Vector2(5f, 10f);
@@ -505,6 +517,8 @@ namespace Companion.Apps.Compass
                 return;
             }
             string what = Place.Description ?? string.Empty;
+            if (Place.AmenityLabel != null)
+                what = Place.AmenityLabel == Place.Name ? string.Empty : Place.AmenityLabel;
             if (Place.LowConfidence && !what.Contains("date unknown")) what += " · date unknown";
             _distance.text = distance;
             _subtitle.text = what;

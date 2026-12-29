@@ -126,6 +126,7 @@ namespace Companion.Apps.Compass
         private float _rowHeight = RowHeight;
 
         public bool Headset { get; private set; }
+        private bool _optical;
         private const float HeadsetWidth = 1024f;
         private const float HeadsetDistance = 1.6f;
         private const float HeadsetGap = 16f;
@@ -314,6 +315,7 @@ namespace Companion.Apps.Compass
 
             var ui = new CompassUi(panel, list, actions, lead, status, CreateReticle(viewer, panel.Theme, headset), frame, picture, caption, minimise, chip);
             ui.Headset = headset;
+            ui._optical = headset && display == DisplayKind.OpticalSeeThrough;
             if (headset)
             {
                 ui._dial = BearingDial.Create(panel.TitleIcon.rectTransform);
@@ -536,6 +538,13 @@ namespace Companion.Apps.Compass
         {
             var card = (RectTransform)_panel.Canvas.transform;
             if (Mathf.Abs(card.sizeDelta.y - height) > 0.5f) card.sizeDelta = new Vector2(Headset ? HeadsetWidth : PanelMm.x, height);
+            if (_optical)
+            {
+                // Leave a degree above and below a tall keyboard or results page in a level 30° optical view.
+                // Keep the panel fixed in space so a ray still lands on the button after a page change.
+                float visibleM = 2f * HeadsetDistance * Mathf.Tan(14f * Mathf.Deg2Rad);
+                card.localScale = Vector3.one * Mathf.Min(WorldUi.MetresPerUnit, visibleM / height);
+            }
         }
 
         /// <summary>A band across the content, <paramref name="height"/> tall, its bottom <paramref name="bottom"/> above the content's.</summary>
@@ -640,7 +649,14 @@ namespace Companion.Apps.Compass
 
         private Button HeadsetButton(RectTransform parent, string label, int size, bool selected, bool primary)
         {
-            UiIcon icon = selected ? UiIcon.Check : label switch
+            string service = parent == _actions ? label switch
+            {
+                "Water" => "drinking_water",
+                "Restroom" => "toilets",
+                "Pharmacy" => "pharmacy",
+                _ => null,
+            } : null;
+            UiIcon icon = selected ? UiIcon.Check : service != null ? PlaceStyle.Icon(service) : label switch
             {
                 "Search" => UiIcon.Detect,
                 "Filters" => UiIcon.Tag,
@@ -660,7 +676,13 @@ namespace Companion.Apps.Compass
             var theme = _panel.Theme;
             bool accent = primary;
             Button button = WorldUi.AddButton(parent, label, label, theme, size, icon,
-                accent ? ButtonTone.Primary : ButtonTone.Normal, size * 1.15f, 22f);
+                accent ? ButtonTone.Primary : ButtonTone.Normal, size * 1.15f, service == null ? 22f : 12f);
+            if (service != null)
+            {
+                var control = button.GetComponent<IconButton>();
+                control.SetStacked(true);
+                control.Icon.color = accent ? PlaceStyle.Ink : PlaceStyle.Colour(service);
+            }
             bool optical = theme.Frame == UiTheme.Additive.Frame;
             Color fill = primary ? UiTheme.Hex(0xc3e7dc) : selected ? UiTheme.Hex(0x06635b) :
                 optical ? theme.Button : _home && parent == _actions ? UiTheme.Hex(0x10343d) : UiTheme.Hex(0x12343d);

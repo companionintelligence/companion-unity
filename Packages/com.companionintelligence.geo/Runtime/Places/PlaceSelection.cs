@@ -41,8 +41,8 @@ namespace Companion.Geo.Places
     /// <summary>
     /// Which places get a label, without piling more than <see cref="SelectionOptions.MaxStack"/> onto one bearing: the
     /// preferred (selected) place first, then the user's own memories, then Wikipedia's articles, then OpenStreetMap,
-    /// each nearest first. Duplicates across sources (the same name within 150 m) are merged first, keeping the richer
-    /// source.
+    /// each nearest first. Duplicates across sources (the same name and service within 150 m) are merged first,
+    /// keeping the richer source.
     /// </summary>
     public static class PlaceSelection
     {
@@ -52,23 +52,37 @@ namespace Companion.Geo.Places
         {
             var kept = new List<Place>();
             var byId = new HashSet<string>(StringComparer.Ordinal);
+            var byName = new Dictionary<string, List<Place>>(StringComparer.Ordinal);
+            int indexed = 0;
             foreach (Place p in places.OrderBy(Rank))
             {
                 if (!byId.Add(p.Id)) continue;
-                string key = NameKey(p.Name);
-                bool duplicate = false;
-                foreach (Place k in kept)
+                // Same-source names never suppress one another. Index a batch of kept
+                // places only when another source needs it. A large final OSM batch
+                // then needs no index of its own, even when many names are identical.
+                while (indexed < kept.Count && kept[indexed].Source != p.Source)
                 {
-                    if (k.Source != p.Source && NameKey(k.Name) == key &&
-                        Geodesy.HaversineDistanceM(k.LatitudeDeg, k.LongitudeDeg, p.LatitudeDeg, p.LongitudeDeg) < DuplicateDistanceM)
-                    {
-                        duplicate = true;
-                        break;
-                    }
+                    Place prior = kept[indexed++];
+                    string key = NameKey(prior.Name);
+                    if (!byName.TryGetValue(key, out var bucket)) byName.Add(key, bucket = new List<Place>());
+                    bucket.Add(prior);
                 }
-                if (!duplicate) kept.Add(p);
+                if (byName.Count > 0 && byName.TryGetValue(NameKey(p.Name), out var matches) && HasDuplicate(p, matches)) continue;
+                kept.Add(p);
             }
             return kept;
+        }
+
+        private static bool HasDuplicate(Place place, List<Place> matches)
+        {
+            foreach (Place other in matches)
+            {
+                // A namesake article or memory does not carry the service's access information or search terms.
+                if (other.Source != place.Source && other.Amenity == place.Amenity &&
+                    Geodesy.HaversineDistanceM(other.LatitudeDeg, other.LongitudeDeg, place.LatitudeDeg, place.LongitudeDeg) < DuplicateDistanceM)
+                    return true;
+            }
+            return false;
         }
 
         public static List<LabelledPlace> Select(IEnumerable<Place> places, GeoPoint user, SelectionOptions options = null)

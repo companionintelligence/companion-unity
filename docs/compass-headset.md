@@ -13,23 +13,79 @@ The [guide](../Assets/Apps/Compass/Scripts/Search/GuideArrow.cs) keeps the next 
 
 The [walking tests](../Assets/Apps/Compass/Tests/Editor/CompassWalkingTests.cs) cover left, right and rear glances, missing orientation, loss of position, arrival drift and the boundary between public walking routes and private Memory bearings.
 
+## Nearby search and walking · December 28–29, 2026 UTC
+
+[Compass #188](https://github.com/companionintelligence/companion-compass/pull/188) · [Unity #128](https://github.com/companionintelligence/companion-unity/pull/128)
+
+Store checks began at 23:58 UTC on December 28. Device results below use public sample locations. The test apps used scripted input. No release, rollout or listing was changed.
+
+| Target | Publishing status | Device evidence and remaining checks |
+| --- | --- | --- |
+| Quest 3 and 3S · [Meta Horizon Store](https://www.meta.com/experiences/companion-compass/1510806912112263/) | **LIVE and RC show 0.1.0.** [Meta v4](https://developers.meta.com/vr/manage/applications/1510806912112263/submissions/1576798515513102/build/) last showed Submitted for build 20 on December 27. Meta’s [readiness check](https://developers.meta.com/vr/manage/applications/1510806912112263/submissions/1576798515513102/metadata/name/) flags the display name and both descriptions. The public page has a title and description. No rejection was returned. Sign in to compare v4 against the [live v2 listing](https://developers.meta.com/vr/manage/applications/1510806912112263/store-metadata/1575957008930586/). | **Build 25 installed.** Quest 3 regained focus after a boundary interruption and refreshed 80 labels. Passed 14 nearby and 27 walking checks on hardware. Temporary copy removed and release digest verified. No 3S hardware test. |
+| PICO 4 Pro · [Global Consumer Store](https://developer.picoxr.com/newconsole/organization/7718953187985866805/overview/7718980726000402485) | **Last verified December 27.** [PICO 4 Pro release](https://developer.picoxr.com/newconsole/organization/7718953187985866805/overview/7718980726000402485/7719302654094376965) 0.2.3 (20) was under review. | Consumer console required sign-in. The PICO profile passed the synthetic Nearby journey. |
+| Immersive Android XR · [Google Play](https://play.google.com/store/apps/details?id=com.companionintelligence.compass) | **Published.** [Play submission 9](https://play.google.com/console/u/0/developers/6572821238491971082/app/4972625800646979815/publishing/submission-activity/9/details) lists 0.2.3 (21) for full Android XR production rollout. | The Play bundle uses the shared mobile ID. The standalone XREAL build uses its own package and signer. |
+| XREAL Aura with Puck | **Standalone 0.2.3 (25) installed.** The USB connection recovered. The installed APK matched the signed file. | **41/41 on hardware.** The Puck refreshed 80 labels. A connection drop interrupted capture. Rechecked 14 nearby and 27 walking assertions after reconnecting. Removed the test copy and verified the release digest. Optical fit still needs a wearer check. |
+| Steam Frame · [Steamworks](https://partner.steamgames.com/newpartner/) | **Last verified December 27.** Steamworks identity verification was pending. | Onboarding requires sign-in to recheck. The Steam Frame profile passed the synthetic Nearby journey. No public release confirmed. |
+
+When a map update moves the destination, the headset clears the old route and asks for a new selection. A removed service cannot be selected from an older Nearby screen. On mobile, an empty map refresh removes withdrawn services even if hidden, and the walking cue follows the header below the iPad window controls.
+
+[Search and route regressions](../Assets/Apps/Compass/Tests/PlayMode/CompassSearchFilterTests.cs) · [Profile journeys](../Assets/Apps/Compass/Tests/PlayMode/CompassScreenshotTests.cs)
+
+- **Unity · 0.2.3 (25) · c203287** 111 PlayMode and 108 EditMode checks passed. 27 optional captures skipped. All three changed-destination and stale-row regressions passed.
+- **XR simulation · Quest 3, XREAL Aura, PICO 4 Pro and Steam Frame** The four Nearby profiles passed. Separate Quest and XREAL simulations passed four checks covering search, service selection, route retry, turns, off-route, rejoin and arrival.
+- **Headset tests · Quest 3 and XREAL Puck** Scripted headset input used public sample coordinates, fixture places and a local walking response. The route first failed on purpose. The verifier checks selection, consent, retry, both turns, leaving the path, rejoining, arrival and Finish. Controller aim, optical fit and outdoor walking remain unverified.
+
+**Parallel Android packaging.** The initial Quest DEX merge referenced a class under a previous checkout. The Puck build lost its Gradle daemon. Both rebuilt successfully from the existing native outputs with separate Gradle caches. For each generated Unity project, use a separate Gradle user home and a single-use daemon. When reusing an isolated build workspace, set aside only its generated Gradle state and module outputs before rebuilding. Keep the generated source, ARM64 libraries and unrelated workspaces intact. Verify the manifest, signing certificate, version and APK digest before treating a package as ready.
+
+**Isolated build configuration.** [CompassBuildHooks](../Assets/Apps/Compass/Editor/CompassBuildHooks.cs) matches an exact application ID. The first temporary build missed ZXing and the manifest changes. Match the temporary ID only inside the disposable project, then check camera and location declarations, backup protection and scanner linkage. Keep the release ID unchanged.
+
+**Release APK evidence.** Version 0.2.3 (25) used the XR signer and the standalone Unity application ID. Both installed APKs matched the signed hashes below. The [log checker](compass-headset/tracking.md#checking-nearby-and-walking-captures) reports the two standalone startup diagnostics separately. All 45 Python tooling tests passed.
+
+- Quest 3 SHA-256 64cb15bdfc4d670eef5f62e649cce0367bb77d9d5b744ea93d16d9e1fa267dfa
+- XREAL Aura SHA-256 2738cb0a76cbc213f17f872133426d0052a1db3796e57696b85c6bbd7039b196
+
+## Finding water, restrooms and pharmacies · December 28 local build
+
+Open **Search** and choose **Water**, **Restroom** or **Pharmacy**. The shortcuts use the OpenStreetMap buildings feed. The list shows the closest four mapped matches first, within the smaller of the selected radius and 1.5 km. Choose **Next** for more. **Back** restores any unfinished typing. The shortcut does not send that draft to Memory. See [controller and draft tests](../Assets/Apps/Compass/Tests/PlayMode/CompassSearchFilterTests.cs).
+
+Choose a place to compare the bearing and distance with any mapped level, fee, opening hours and access notes. **Follow guide** points toward it. **Walk** asks before requesting a route. A missing access tag leaves access unknown. A mapped service may be unavailable in person. The [place tests](../Packages/com.companionintelligence.geo/Tests/Editor/PlacesTests.cs) cover access restrictions, broken fixtures, different kinds of water point and distance limits.
+
+| Target | Evidence in the local build | Physical check still needed |
+| --- | --- | --- |
+| Quest 3 | A simulated ray selected a service, paged through more than four matches and started a guide. | Try both controllers and two real sleep cycles with a service selected. |
+| XREAL Aura with Puck | The same journey passed with the optical panel checked inside a 30° vertical field. | Confirm text size, aim and edge visibility through the glasses. |
+| PICO 4 Pro | The simulated ray selected a restroom and a water point and opened their details. | Check controller aim and return from system overlays. |
+| Steam Frame | The simulated ray followed the same flow. | Confirm input and panel scale on hardware. |
+
+[NearbyServices tests](../Assets/Apps/Compass/Tests/PlayMode/CompassScreenshotTests.cs) rendered four screens per profile with synthetic places. The Unity 6000.6.10f1 Compass rerun passed 108 PlayMode and 108 EditMode tests, with 27 optional PlayMode captures skipped. The four profile journeys are included in PlayMode. The separate .NET geography suite passed 189 checks. These changes have no physical install or store submission in this run.
+
 ## Compass 0.2.3 release
 
-December 27, 2026 UTC. Store checks ran from 21:26 to 21:30. Hardware checked through 22:27 UTC. Apple build 20 is waiting for review with automatic release. Meta lists the update as submitted. No store release settings changed.
+Store checks ran December 27, 2026 from 23:55 to 23:59 UTC. Hardware retries continued through December 28 at 00:05 UTC. No submissions or release settings changed.
 
 | Target | Publishing status | Evidence and next check |
 | --- | --- | --- |
 | Quest 3 and 3S · [Meta Horizon Store](https://www.meta.com/experiences/companion-compass/1510806912112263/) | **Submitted.** [Meta v4](https://developers.meta.com/vr/manage/applications/1510806912112263/submissions/1576798515513102/build/) uses the [live v2 listing](https://developers.meta.com/vr/manage/applications/1510806912112263/store-metadata/1575957008930586/) and [0.2.3 build 20](https://developers.meta.com/vr/manage/applications/1510806912112263/builds/1577514975441456/). The LIVE channel still reports 0.1.0. | **Quest 3 passed 44/44 scripted checks on build 20.** Two full sleep cycles on the regular app reproduced XR_ERROR_LAYER_INVALID. No Quest 3S hardware run. Build 23 rejected a frame on wake one and logged no frame error on wake two. Removed the test copy. Build 24 (Unity 40dc1f6) passed the local provider shutdown test. Its two physical wake cycles are pending. |
 | PICO 4 Pro · [Global Consumer Store](https://developer.picoxr.com/newconsole/organization/7718953187985866805/overview/7718980726000402485) | **Under review.** The [PICO 4 Pro global release](https://developer.picoxr.com/newconsole/organization/7718953187985866805/overview/7718980726000402485/7719302654094376965) is a full release of 0.2.3 (20). | Verified directly in the signed-in PICO consumer console. The earlier device checks used an emulator. |
 | Immersive Android XR · [Google Play](https://play.google.com/store/apps/details?id=com.companionintelligence.compass) | **Published.** [Play submission 9](https://play.google.com/console/u/0/developers/6572821238491971082/app/4972625800646979815/publishing/submission-activity/9/details) lists 0.2.3 (21) for a full Android XR production rollout. | The Google Play release uses the shared mobile package. The standalone XREAL APK below has a separate package and release signer. |
-| XREAL Aura with Puck | **Standalone 0.2.3 (20).** Verified the signed release and installed APK against the recorded digest. | **Retry blocked.** No USB connection. The Puck advertised wireless debugging but refused repeated connections. Signed build 20 was verified earlier. Its previous flowqa20 run and cleanup still need confirmation. |
+| XREAL Aura with Puck | **Standalone 0.2.3 (20).** Verified the signed release and installed APK against the recorded digest. | **44/44 scripted checks passed on the Puck.** Reconnected by USB, recovered the same process and removed the isolated test app. The original package list and signed release APK matched. Regular Compass regained focus and showed 80 public labels. |
 | Steam Frame · [Steamworks](https://partner.steamgames.com/newpartner/) | **Identity verification pending.** Confirmed in Steamworks onboarding. | The private Frame package is separate from Steam distribution. No public release confirmed. |
 
-- **Meta listing verification.** [Submission v4](https://developers.meta.com/vr/manage/applications/1510806912112263/submissions/1576798515513102/) points to metadata v2 marked Live in Store. The [English (US) form](https://developers.meta.com/vr/manage/applications/1510806912112263/submissions/1576798515513102/metadata/name/) shows 17/40 characters for the display name, 229/500 for the short description and 930/1,500 for the long description. All three fields pass browser validation. The CLI flags those fields against v4, while the dashboard confirms that the existing listing is live. Preserve the active submission. Check the release schedule after approval.
-- **Quest 3 evidence.** Isolated build 20 from Unity 57082b5 logged 44 successful checks and DONE. Scripted checks covered QR generation, synthetic approval and Memory, sign-out, north alignment, Garden Pavilion search, walking consent, route retry, both turns, off-route recovery and Finish. Removed the isolated app and verified the release digest and original package list. Two signed-app wake cycles logged an unsupported layer at frame submission. Isolated build 23 (Unity e29dd22) slept twice in one process. On the first wake OpenXR rejected a layer 24 ms after recreating passthrough and restored focus 18 ms later. The second wake had no reported frame rejection. Neither stop logged removal of the old layer. Removed build 23, verified the original package list and regular APK digest, and reopened build 20.
+- **Meta listing.** [Submission v4](https://developers.meta.com/vr/manage/applications/1510806912112263/submissions/1576798515513102/) shows Submitted and the store metadata shows Live in Store. The listing and the submitted update have separate statuses.
+- **Quest 3 resume.** Isolated 0.2.3 (24) from Unity 40dc1f6 removed the old layer before each restart. From OpenXR READY, passthrough returned in 19 ms both times and focus in 44 ms and 41 ms. A third, shorter interruption also recovered. All used one process. The original package list and release digest matched after cleanup. No visual inspection through the lenses was performed.
+- **Quest comparison.** Build 20 passed its 44-step walkthrough but rejected a layer on both wakes. Build 23 rejected one on the first wake. The corrected checker ignores a startup restart before passthrough exists. It rejected both older captures and passed the untrimmed build 24 log and each commanded cycle separately.
+- **XREAL Puck.** Signed build 20 and its test copy were based on Unity 57082b5. The Puck used a different ADB server from the Quest. The scripted journey recorded 44 successful checks and DONE, covering synthetic QR approval and Memory, sign-out, north alignment, search, route retry, turns, off-route recovery and finish. The test app logged nonfatal SDK messages about optional Play asset packs and an unsupported Meta hand-tracking hint.
+- **Place selection.** Four one-second samples dropped to 14, 12, 24 and 16 FPS during the London run. Indexing names across sources reduced selection time for 14,779 synthetic places from 2,885 ms to 18 ms on the Mac (median of seven runs). Both implementations selected the same 80 labels. Hardware performance remains unverified for the change.
+- **Regression results.** All 41 Python tooling cases and 164 geography tests passed. The local benchmark also matched the prior ordered results in 1,000 randomized cases. Unity passed 105 Edit Mode and 104 Play Mode tests including Quest and XREAL walking. Another 27 Play Mode tests were skipped. Isolated Quest build 25 (Unity 85d4499) passed local package and debug signature checks. It has not been installed or submitted.
 - **Physical test scope.** Live account approval, optical QR scanning and outdoor walking remain unverified on this retry. No personal location was sent. The 10th-generation iPad was left untouched.
 - **Previous route comparison.** The live London request returned 346 m and five maneuvers. The mobile and Unity engines agreed through arrival on all 124 simulated fixes on the Mac.
 - **Release numbering.** Build 22 is a local Apple device build. Check the highest accepted code on each store track before the next upload.
+
+### Recover a Puck connection on macOS
+
+When macOS sees the Puck but the default ADB server lists only Quest, check which local ADB process owns USB. Use \`lsof -nP -a -c adb -iTCP -sTCP:LISTEN\` to identify the listening ports. Run \`adb -P "$PORT" devices -l\` against the active local server and confirm the target serial with \`adb -P "$PORT" -s "$PUCK" shell getprop ro.serialno\`. The port can change. Leave the other server running during parallel headset tests.
+
+If a test loses its connection, confirm the same device and process before collecting the earlier log. Before cleanup, verify that the isolated package was created by this run and that its APK digest matches. Confirm that the original packages and signed release digest match after removal.
 
 ### Quest 3 resume regression
 
@@ -43,7 +99,7 @@ test -n "$pid" && adb -s "$QUEST" logcat --pid="$pid" -v time -T 1 OpenXR_Sessio
 python3 tools/check_compass_xr_resume.py --sleep-cycles 2 --require-dequeue < "$LOG"
 ```
 
-Set QUEST to the selected device and LOG to a fresh private local file. Keep logs off the PR. The checker requires a runtime focus loss and return, and fails on invalid layers or a crash even when a later line reports focus. Inspect the headset for blank or frozen frames separately. The dequeue check requires the shutdown log from the revised build in each cycle. Omit --require-dequeue when evaluating earlier builds. Both 20 and 23 failed the frame check. A menu interruption alone cannot count as sleep. Use a fresh PID and capture from before sleep through both returns, including the first frame after each wake.
+Set QUEST to the selected device and LOG to a fresh private local file. Keep logs off the PR. The checker requires a runtime focus loss and return, and fails on invalid layers or a crash even when a later line reports focus. Inspect the headset for blank or frozen frames separately. A startup interruption before passthrough is created cannot count as a sleep. Once passthrough is present, the checker requires the removal event before READY. Check the headset power state separately to distinguish sleep from a runtime restart. Omit --require-dequeue when evaluating earlier builds. Both 20 and 23 failed the frame check. A menu interruption alone cannot count as sleep. Use a fresh PID and capture from before sleep through both returns, including the first frame after each wake.
 
 ## Compass 0.2.2 release (historical)
 

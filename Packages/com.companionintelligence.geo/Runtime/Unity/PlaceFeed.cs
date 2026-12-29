@@ -74,7 +74,10 @@ namespace Companion.Geo.Unity
             var byId = new Dictionary<string, Place>();
             foreach (List<Place> list in _lastGood.Values)
             {
-                foreach (Place p in list) byId[p.Id] = p;
+                foreach (Place p in list)
+                {
+                    if (Overpass.WithinAmenityRadius(p, LastCentre, RadiusM)) byId[p.Id] = p;
+                }
             }
             return byId.Values.ToList();
         }

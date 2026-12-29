@@ -8,7 +8,7 @@ namespace Companion.Geo.Places
     /// <summary>
     /// OpenStreetMap places through the Overpass API, in Compass's three parts (src/api/osm.ts), each its own query so one
     /// failing leaves the others: nature (peaks, lakes, parks), infrastructure (cities, towns and villages, airports,
-    /// hospitals) and buildings (named buildings, historic sites). The query text and the classification are Compass's.
+    /// hospitals) and buildings (named buildings, historic sites, nearby everyday services).
     /// </summary>
     public static class Overpass
     {
@@ -33,6 +33,7 @@ namespace Companion.Geo.Places
 
         /// <summary>An Overpass server runs two queries at a time for one address and refuses a third with a 429.</summary>
         public const int MaxQueriesInFlight = 2;
+        public const double AmenityRadiusM = 1500;
 
         public enum Part
         {
@@ -74,9 +75,11 @@ namespace Companion.Geo.Places
                            "  way[\"amenity\"=\"hospital\"](around:" + r10 + "," + at + ");\n" +
                            ");\nout center body;\n";
                 default:
+                    string nearby = F(Math.Min(radiusM, AmenityRadiusM));
                     return "\n[out:json][timeout:25];\n(\n" +
                            "  node[\"building\"][\"name\"](around:" + r5 + "," + at + ");\n" +
                            "  way[\"building\"][\"name\"](around:" + r5 + "," + at + ");\n" +
+                           "  nwr[\"amenity\"~\"^(drinking_water|toilets|pharmacy)$\"](around:" + nearby + "," + at + ");\n" +
                            "  node[\"historic\"][\"name\"](around:" + r20 + "," + at + ");\n" +
                            "  way[\"historic\"][\"name\"](around:" + r20 + "," + at + ");\n" +
                            ");\nout center body;\n";
@@ -109,12 +112,25 @@ namespace Companion.Geo.Places
             return new PlaceResult(places);
         }
 
-        /// <summary>One element to a place, or null when it has no name, no position or no category Compass shows.</summary>
+        /// <summary>
+        /// A service may also arrive through a wider building query or the last good answer for an earlier position.
+        /// Apply its local radius on delivery. Other places retain their own query ranges.
+        /// </summary>
+        public static bool WithinAmenityRadius(Place place, GeoPoint? centre, double radiusM) =>
+            place.Amenity == null || !centre.HasValue ||
+            Geodesy.HaversineDistanceM(centre.Value, place.Point) <= Math.Min(AmenityRadiusM, radiusM);
+
+        /// <summary>One element to a place. Only an eligible everyday service may substitute its type for a missing name.</summary>
         public static Place ParseElement(JsonNode element)
         {
             JsonNode tags = element["tags"];
-            string name = tags["name"].AsString() ?? tags["name:en"].AsString();
-            if (string.IsNullOrEmpty(name)) return null;
+            string amenity = tags["amenity"].AsString();
+            string label = Place.AmenityInfo(amenity).label;
+            if (label != null && !AvailableService(tags, amenity)) return null;
+            string name = tags["name"].AsString()?.Trim();
+            if (string.IsNullOrEmpty(name)) name = tags["name:en"].AsString()?.Trim();
+            if (string.IsNullOrEmpty(name)) name = amenity == "drinking_water" ? WaterName(tags, label) : label;
+            if (name == null) return null;
 
             string type = element["type"].AsString();
             double lat, lon;
@@ -132,18 +148,19 @@ namespace Companion.Geo.Places
             {
                 return null;
             }
-            if (double.IsNaN(lat) || double.IsNaN(lon)) return null;
+            if (double.IsNaN(lat) || Math.Abs(lat) > 90 || double.IsNaN(lon) || Math.Abs(lon) > 180) return null;
 
             string natural = tags["natural"].AsString();
             string water = tags["water"].AsString();
             string placeTag = tags["place"].AsString();
             string category;
-            if (natural == "peak") category = PlaceCategories.Mountains;
+            if (label != null) category = PlaceCategories.Buildings;
+            else if (natural == "peak") category = PlaceCategories.Mountains;
             else if (natural == "water" || water == "lake") category = PlaceCategories.Lakes;
             else if (placeTag == "city" || placeTag == "town" || placeTag == "village") category = PlaceCategories.Cities;
             else if (tags["leisure"].AsString() == "park") category = PlaceCategories.Parks;
             else if (tags.Has("historic")) category = PlaceCategories.History;
-            else if (tags["amenity"].AsString() == "hospital") category = PlaceCategories.Medical;
+            else if (amenity == "hospital") category = PlaceCategories.Medical;
             else if (tags["aeroway"].AsString() == "aerodrome") category = PlaceCategories.Airports;
             else if (tags.Has("building")) category = PlaceCategories.Buildings;
             else return null;
@@ -153,19 +170,68 @@ namespace Companion.Geo.Places
             string idText = id.ToString(CultureInfo.InvariantCulture);
             var place = new Place("osm_" + type + "_" + idText, name, PlaceSource.OpenStreetMap, category, lat, lon)
             {
+                Amenity = label == null ? null : amenity,
+                Access = tags["access"].AsString()?.Trim(),
+                FacilityLocation = label != null ? FacilityLocation(tags) : null,
+                Charge = label != null && TagIs(tags, "fee", "yes") ? NonBlank(tags["charge"]) : null,
                 Address = ((tags["addr:housenumber"].AsString() ?? "") + " " + tags["addr:street"].AsString() +
                            " " + tags["addr:city"].AsString()).Trim(),
                 OpeningHours = tags["opening_hours"].AsString(),
                 Wheelchair = tags["wheelchair"].AsString(),
                 Fee = tags["fee"].AsString(),
                 Operator = tags["operator"].AsString(),
-                Description = tags["description"].AsString() ?? tags["wikipedia"].AsString() ?? DescriptionFor(category),
+                Description = tags["description"].AsString() ?? tags["wikipedia"].AsString() ?? label ?? DescriptionFor(category),
                 Url = "https://www.openstreetmap.org/" + type + "/" + idText,
             };
             // Elevation, when the feature has a usable `ele` tag; without one the label goes at eye level.
             string ele = tags["ele"].AsString();
             if (ele != null && TryParseLeadingNumber(ele, out double metres)) place.AltitudeM = metres;
             return place;
+        }
+
+        private static string NonBlank(JsonNode value)
+        {
+            string text = value.AsString()?.Trim();
+            return string.IsNullOrEmpty(text) ? null : text;
+        }
+
+        private static bool TagIs(JsonNode tags, string key, string value) =>
+            string.Equals(NonBlank(tags[key]), value, StringComparison.OrdinalIgnoreCase);
+
+        private static string WaterName(JsonNode tags, string fallback)
+        {
+            if (TagIs(tags, "fountain", "bottle_refill") || TagIs(tags, "bottle", "yes")) return "Bottle refill";
+            if (TagIs(tags, "fountain", "bubbler")) return "Drinking fountain";
+            if (TagIs(tags, "man_made", "water_tap")) return "Water tap";
+            return fallback;
+        }
+
+        private static string FacilityLocation(JsonNode tags)
+        {
+            bool indoors = TagIs(tags, "indoor", "yes");
+            string level = NonBlank(tags["level"]);
+            if (level == null) return indoors ? "Indoors" : null;
+            return (indoors ? "Indoors · Level " : "Level ") + level;
+        }
+
+        // Restrictions apply even to named buildings that were returned by another part of the query.
+        private static bool AvailableService(JsonNode tags, string amenity)
+        {
+            string Tag(string key) => tags.Has(key) ? tags[key].AsString()?.Trim().ToLowerInvariant() : "";
+            bool Flagged(string key)
+            {
+                string value = Tag(key);
+                return value != "" && value != "no";
+            }
+            string access = Tag("access");
+            if (access != "" && access != "yes" && access != "public" && access != "permissive") return false;
+            if (Flagged("disused") || Flagged("abandoned") || Flagged("closed") || Flagged("construction")) return false;
+            if (Tag("maintenance") == "broken" || Tag("operational_status") == "out_of_order") return false;
+            string hours = Tag("opening_hours");
+            if (hours == "closed" || hours == "off") return false;
+            if (amenity != "drinking_water") return true;
+            string drinkingWater = Tag("drinking_water");
+            return (drinkingWater == "" || drinkingWater == "yes") && Tag("drinking_water:legal") != "no";
         }
 
         private static string DescriptionFor(string category)

@@ -255,7 +255,7 @@ Home > Settings > Companion Account signs in to the CI Portal with a code (core'
 grant; client id `companion-unity-compass`), on Compass's own page (`PortalAccountPage`: core's `AccountPage` draws the
 Scan server's sign-in only). The page shows the Portal's address (an https one without `https://`, as it is typed) and
 the code and its lifetime, with New code and Cancel. On a phone the QR and Open link are visible right away.
-On a headset **Show QR** is optional for scanning a private mirrored display. **Hide QR**, a replacement code, or
+On a headset **QR for cast** is optional for scanning a private mirrored display. **Hide QR**, a replacement code, or
 approval removes it (`CompassAccountPageTests`). Signed in, it shows the account and the Memory read, with Sign out (and
 Find my Memory when none was found). Each state's text fits the panel, which cuts a body off past about nine lines;
 `CompassScreenshotTests` checks that on a Quest and a phone.
@@ -287,9 +287,10 @@ pins come from `search` (`hasLocation`, the box, newest first, 100 at a time ins
 change. Where `eventTypes` is refused, the list of kinds in Filters needs a Memory key. Photos are fetched from
 `/static` with no credentials, as with a key.
 
-**With a key as well:** while signed in, the Memory of the sign-in is read; a Memory address and key typed in Settings or
-given at launch are used again once signed out, or when the sign-in finds no Memory. A change of credentials drops the
-memories shown and asks again.
+**With a key as well** — Starting sign-in pauses the manual connection. Pending approval, cancellation,
+failed discovery and sign-out never reactivate it. To reconnect while signed out, enter the Memory
+address and key in Settings. A changed address requires a fresh key. See
+`CompassAccountPageTests.StartingACode_SuspendsThePreviousKey_EvenOnCancelAndSignOut`.
 
 The tokens are kept per Portal and app where core's `SignInStores` says (on an iPhone in the Keychain; on Quest, PICO,
 Steam Frame, the Aura and Android phones sealed with a key in the Android Keystore; on a Mac in PlayerPrefs, plain text), and are

@@ -788,7 +788,7 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             bool mirror = _surface == null && !desktop;
             yield return Until(() => _app.Ui.Lead.text.Length > 0 && (mirror || _app.AccountPage.Qr != null), 8, "Login code");
             if (mirror)
-                yield return Press("Show QR");
+                yield return Press("QR for cast");
             Assert.IsNotNull(_app.Ui.Picture.texture);
             yield return Shot("10-login", 2.5f, true, 0, -1);
             _server.PinsAndKindsInHistoryScope = true;

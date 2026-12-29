@@ -301,6 +301,9 @@ namespace Companion.Apps.Compass.Tests.PlayMode
                 At("osm_2", "Crissy Field", PlaceSource.OpenStreetMap, PlaceCategories.Parks, -1400, 300),
                 At("osm_3", "Fort Mason", PlaceSource.OpenStreetMap, PlaceCategories.Buildings, 1500, 400),
             });
+            if (device != "phone")
+                StringAssert.DoesNotContain("No nearby pins yet", _app.Ui.Panel.Body.text,
+                    "the Home count must update on the same frame as the first populated feed");
             yield return capture(device, "12-home-with-search-and-filters");
             yield return Press("Aim at a place");
             yield return capture(device, "35-calibrate-landmarks");
@@ -458,7 +461,7 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             yield return Shot("28-account-code");
             if (device != "phone")
             {
-                yield return Press("Show QR");
+                yield return Press("QR for cast");
                 Assert.IsNotNull(_app.Ui.Picture.texture);
                 yield return Shot("29-account-qr");
             }

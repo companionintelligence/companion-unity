@@ -33,6 +33,13 @@ namespace Companion.Core.Auth
 #if UNITY_EDITOR
         // The editor exercises the same timeout and cancellation as the native camera.
         public Action<string> CameraForTests;
+
+        public void LinkForTests()
+        {
+            if (CameraForTests == null || !Reading) throw new InvalidOperationException();
+            StopCamera();
+            Linked = true;
+        }
 #endif
         private bool _waiting;
         private int _generation;

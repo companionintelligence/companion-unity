@@ -10,8 +10,8 @@ namespace Companion.Apps.Scan
     {
         internal static PanelStyle Style => new PanelStyle(1f, 11f, 35f, 7f, 7f, 11f, 13, 9, WorldUi.PixelsPerMm(PanelStyle.HandheldDistance),
             cornerRadius: 11f, titleIcon: 13f, readingDistance: PanelStyle.HandheldDistance);
-        internal static UiTheme Palette => new UiTheme(UiTheme.Hex(0x061e29), UiTheme.Hex(0x60d6bf), UiTheme.Sage,
-            UiTheme.Hex(0xf1faf7), UiTheme.Hex(0xa0f4cb), UiTheme.Hex(0x103c48), UiTheme.Hex(0xedfaf9));
+        internal static UiTheme Palette => new UiTheme(UiTheme.Hex(0x041620), UiTheme.Hex(0x4fd1b5), UiTheme.Sage,
+            UiTheme.Hex(0xe8f2f4), UiTheme.Hex(0x74e6cd), UiTheme.Hex(0x0c323c), UiTheme.Hex(0xe8f2f4));
 
         private readonly GameObject _root;
         private readonly Text _guide, _photos, _room, _tags, _mapNote;
@@ -25,14 +25,21 @@ namespace Companion.Apps.Scan
             UiIcon.Keyframes, UiIcon.Room, UiIcon.Settings, UiIcon.Withdraw, UiIcon.Server, UiIcon.Detect
         };
         private float _radius = 0.5f;
+        private readonly Button _settings, _details;
+        private readonly float _side, _gap;
 
         public AuraWrist(WorldPanel panel, float bottom, float gap, Button start, Button stop, params Button[] controls)
         {
             float side = bottom - gap;
+            _settings = controls[0];
+            _details = controls[1];
+            _side = side;
+            _gap = gap;
             foreach (var action in new[] { start, stop })
             {
                 WorldUi.Stretch((RectTransform)action.transform, Vector2.zero, Vector2.zero, Vector2.zero, new Vector2(side, side));
                 var visual = action.GetComponent<IconButton>();
+                visual.SetStackedIconSize(29f);
                 visual.SetStacked(true);
                 visual.Layout();
             }
@@ -72,6 +79,7 @@ namespace Companion.Apps.Scan
             var map = WorldUi.AddImage(root, "Walk path", UiTheme.Hex(0x0c343e));
             map.raycastTarget = false;
             WorldUi.MakeRounded(map, 7f);
+            ScanSurface.Inset(map);
             WorldUi.Stretch(map.rectTransform, Vector2.zero, Vector2.up, Vector2.zero, new Vector2(102, 0));
             for (int i = -3; i <= 3; i++)
                 for (int j = -3; j <= 3; j++) Dot(map.transform, "Grid", 1.2f, UiTheme.Hex(0x396b71), i * 12, j * 12 + 6);
@@ -90,6 +98,22 @@ namespace Companion.Apps.Scan
             _photos = Row(root, "Photos", UiIcon.Upload, 46);
             _room = Row(root, "Room", UiIcon.Room, 23);
             _tags = Row(root, "Tags", UiIcon.Tagging, 0);
+        }
+
+        // Match the native Quest controls. The square on the left and both rows
+        // share their outer edges. Never shrink the physical gap between targets.
+        public void SetQuickAsk(Button ask, bool available)
+        {
+            int count = available ? 3 : 2;
+            float y = (_side + _gap) * 0.5f;
+            for (int column = 0; column < count; column++)
+            {
+                var button = column == 0 ? _settings : column == 1 ? _details : ask;
+                float from = (float)column / count, to = (float)(column + 1) / count;
+                WorldUi.Stretch((RectTransform)button.transform, new Vector2(from, 0), new Vector2(to, 0),
+                    new Vector2(_gap + (1 - from) * _side, y), new Vector2((1 - to) * _side, _side));
+                button.GetComponent<IconButton>().Layout();
+            }
         }
 
         private static Image Dot(Transform parent, string name, float side, Color tint, float x, float y)

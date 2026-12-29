@@ -182,9 +182,9 @@ namespace Companion.Apps.Scan
                     if (CanReadPortalQr)
                     {
                         HelpRow(0, UiIcon.Computer, "On your computer", "Sign in at hub.ci.computer/device?app=scan");
-                        HelpRow(1, UiIcon.Keyframes, "Scan Portal QR", "Select it, then look at the QR on your computer.");
+                        HelpRow(1, UiIcon.Keyframes, "Tap Sign in", "Look at the QR on your computer. You can lower your hand.");
                         HelpRow(2, UiIcon.Check, "Compare the letters", "Choose your Scan server on the computer. Approve only if the letters match.");
-                        HelpRow(3, UiIcon.Keyboard, "Use a code instead", "Find the letters in Settings → Companion Account. Enter them on the computer.");
+                        HelpRow(3, UiIcon.Keyboard, "Use a code instead", "Tap Use code. Enter the letters on your computer.");
                     }
                     else
                     {

@@ -210,7 +210,7 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             yield return null;
             string account = ReadTopic(app, 1);
             StringAssert.Contains("enter the code", account);
-            StringAssert.DoesNotContain("Scan Portal QR", account, "the test origin has no reader");
+            StringAssert.DoesNotContain("Tap Sign in", account, "the test origin has no reader");
             Press("NextTopic");
             yield return null;
             string scanning = ReadTopic(app, 2);
@@ -242,10 +242,10 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             yield return null;
             string account = ReadTopic(ScanTestScene.App(), 1);
             StringAssert.Contains("hub.ci.computer/device?app=scan", account);
-            StringAssert.Contains("Scan Portal QR", account);
+            StringAssert.Contains("Tap Sign in", account);
             StringAssert.Contains("QR on your computer", account);
             StringAssert.Contains("only if the letters match", account);
-            StringAssert.Contains("Companion Account", account);
+            StringAssert.Contains("Use code", account);
         }
 #endif
 

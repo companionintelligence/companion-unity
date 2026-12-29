@@ -275,6 +275,28 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             yield return ScanTestScene.WaitForButton("PortalQr");
         }
 
+        private static string Guide(ScanApp app, string part) =>
+            app.Panel.Content.Find("Scan guidance/" + part).GetComponent<Text>().text;
+
+        [UnityTest]
+        public IEnumerator Aura_CancelAfterUsingManualCode_ReturnsToWrist_NoCaptureOrRestart()
+        {
+            int reads = 0;
+            yield return LoadReader(CompanionDevice.XrealAura, _ => reads++);
+            var app = ScanTestScene.App();
+            var hand = _driver.AddHand(right: true);
+            yield return Press(hand, "PortalQr");
+            yield return Until(() => reads == 1, 5f, "the camera");
+            yield return Press(hand, "ReadPortalQr");
+            Assert.AreEqual(app.Account.SignIn.GroupedCode, Guide(app, "Value"));
+            yield return Picture(app, "portal-manual");
+            yield return Press(hand, AccountPage.CancelName);
+            Assert.AreEqual("Main", app.Page);
+            Assert.AreEqual(DeviceSignInState.Idle, app.Account.SignIn.State);
+            Assert.IsNull(app.Capture.SessionId);
+            Assert.AreEqual(1, reads);
+        }
+
         private static IEnumerator Picture(ScanApp app, string name)
         {
             const string folder = "SCAN_SCREENSHOT_DIR";
@@ -319,19 +341,33 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             Assert.AreEqual(app.Account.SignIn.UserCode, reads.Single());
             Assert.AreEqual(DeviceClientIds.Scan, app.Account.SignIn.ClientId);
             Assert.AreEqual("WDJB-MJHT", app.AccountPage.CodeText.text);
-            Assert.AreEqual(ScanApp.DefaultPortal + "/device?app=scan", app.AccountPage.UriText.text);
+            Assert.IsFalse(app.AccountPage.CodeText.enabled, "the camera step shows only the current instruction");
+            StringAssert.Contains("hub.ci.computer/device?app=scan", Guide(app, "Value"));
             Assert.IsNull(app.AccountPage.QrPayload);
             Assert.IsFalse(app.AccountPage.QrImage.gameObject.activeInHierarchy);
             Assert.IsFalse(app.Account.SignIn.HasToken, "Reading a QR cannot approve a sign-in");
             yield return Until(() => app.Status.Badge.StartsWith("CAM "), 2f, "camera countdown");
             StringAssert.IsMatch("^CAM ([1-9]|[12][0-9]|30)s$", app.Status.Badge);
             yield return Picture(app, "portal-pair");
+            app.LinkPortalForTests();
+            yield return Until(() => Guide(app, "Value") == app.Account.SignIn.GroupedCode, 2f, "the match step");
+            StringAssert.Contains("server", Guide(app, "Explanation"));
+            Assert.IsFalse(app.Account.SignIn.HasToken);
+            Assert.IsNull(ScanTestScene.FindButton("ReadPortalQr"));
+            Assert.IsNull(ScanTestScene.FindButton(AccountPage.NewCodeName));
+            yield return Picture(app, "portal-approve");
             ScanTestScene.Portal.Approve();
-            yield return Until(() => app.Account.SignIn.HasToken && app.Page == "Settings", 5f, "review of the destination server");
+            yield return Until(() => app.Account.SignIn.HasToken && app.Page == "Main", 5f, "return to the wrist after approval");
+            Assert.IsNull(app.Capture.SessionId, "approving sign-in must never start capture");
+            Assert.IsFalse(ScanTestScene.FindButton("Start").interactable, "a failed lookup must not silently pick a fallback server");
             Assert.AreEqual(1, reads.Count);
             Assert.IsNull(ScanTestScene.FindButton("ReadPortalQr"));
-            yield return Press(hand, "Back");
             Assert.IsNull(ScanTestScene.FindButton("PortalQr"));
+            yield return Press(hand, "Settings");
+            yield return Press(hand, "Account");
+            yield return Press(hand, AccountPage.SignOutName);
+            Assert.AreEqual("Main", app.Page);
+            Assert.IsNotNull(ScanTestScene.FindButton("PortalQr"));
         }
 
         [UnityTest]
@@ -359,11 +395,11 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             portal.Release();
             yield return Until(() => reads == 1, 5f, "the requested camera while looking at the computer");
             yield return _driver.HoldGripAt(left, wrist);
-            StringAssert.StartsWith("Camera on", app.AccountPage.AddressText.text);
+            StringAssert.Contains("whole QR", Guide(app, "Instruction"));
             _driver.SetUntracked(left);
             yield return Until(() => !app.Panel.ContentVisible, 2f, "the wrist to park during the read");
             yield return _driver.HoldGripAt(left, wrist);
-            Assert.AreEqual("Stop camera", ScanTestScene.FindButton("ReadPortalQr").GetComponent<IconButton>().Label.text);
+            Assert.AreEqual("Use code", ScanTestScene.FindButton("ReadPortalQr").GetComponent<IconButton>().Label.text);
             Assert.IsFalse(app.Account.SignIn.HasToken);
             app.Anchor.SetHidden();
             yield return null;
@@ -371,7 +407,7 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             app.Anchor.Reveal();
             yield return null;
             yield return null;
-            Assert.AreEqual("Scan Portal QR", ScanTestScene.FindButton("ReadPortalQr").GetComponent<IconButton>().Label.text);
+            Assert.AreEqual("Scan QR", ScanTestScene.FindButton("ReadPortalQr").GetComponent<IconButton>().Label.text);
             Assert.AreEqual(1, reads, "revealing the wrist must not reopen a stopped camera");
         }
 
@@ -388,6 +424,8 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             Assert.Zero(reads, "manual entry is available without a camera");
             yield return Press(controller, "ReadPortalQr");
             Assert.AreEqual(1, reads);
+            Assert.IsNull(ScanTestScene.FindButton(AccountPage.NewCodeName), "Use code closes the camera before replacing the grant");
+            yield return Press(controller, "ReadPortalQr");
             yield return Press(controller, AccountPage.NewCodeName);
             Assert.AreEqual("BCDF-GHJK", app.AccountPage.CodeText.text);
             yield return Press(controller, AccountPage.CancelName);

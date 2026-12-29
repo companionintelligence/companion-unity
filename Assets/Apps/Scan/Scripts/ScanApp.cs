@@ -164,6 +164,7 @@ namespace Companion.Apps.Scan
             switch (mode)
             {
                 case Mode.Main:
+                case Mode.Ask:
                     return new[] { _layout.Primary, _layout.Button };
                 case Mode.Consent:
                     return new[] { _layout.Primary };
@@ -190,7 +191,7 @@ namespace Companion.Apps.Scan
         /// the app on this device (ScanApp.Help.cs). Moving is a headset's ray moving a tag, from the sheet's Move
         /// (ScanApp.TagSheet.cs). Place is where the scans go on the Scan server and where the last one is on Earth
         /// (ScanApp.Place.cs).
-        private enum Mode { Main, Consent, Settings, Tag, Placing, Status, Account, TagType, TagField, TagAdd, TagNewType, Help, Moving, Place }
+        private enum Mode { Main, Consent, Settings, Tag, Placing, Status, Account, TagType, TagField, TagAdd, TagNewType, Help, Moving, Place, Ask, Models }
 
         private CompanionRig _rig;
         private DeviceTraits _traits;
@@ -690,7 +691,7 @@ namespace Companion.Apps.Scan
             {
                 // A translucent fill over a solid mint border blends into pale green on an opaque compositor.
                 // Keep the bright rim for optical displays but draw the interior independently.
-                _panel.Fill.color = UiTheme.Hex(0x061e29);
+                _panel.Fill.color = AuraWrist.Palette.Panel;
                 _panel.Body.lineSpacing = 1.23f;
                 _layout = new Layout(30f, 26f, 12f, 10, 14f, 6f, 33f);
             }
@@ -748,18 +749,20 @@ namespace Companion.Apps.Scan
 
             AddConsentPage(theme);
             Add(Mode.Settings, "Back", "Back", UiIcon.Back, ButtonTone.Normal, theme, 0, 0, 3, () => Show(Mode.Main));
-            Add(Mode.Settings, "EditServer", "Type address", UiIcon.Keyboard, ButtonTone.Normal, theme, 0, 1, 3, OnEditServer);
-            Add(Mode.Settings, "ResetServer", "Use build's", UiIcon.Reset, ButtonTone.Normal, theme, 0, 2, 3, () => SetServer(null));
+            Add(Mode.Settings, "EditServer", aura ? "Edit server" : "Type address", UiIcon.Keyboard, ButtonTone.Normal, theme, 0, 1, 3, OnEditServer);
+            Add(Mode.Settings, "ResetServer", aura ? "Default" : "Use build's", UiIcon.Reset, ButtonTone.Normal, theme, 0, 2, 3, () => SetServer(null));
             _backend = Add(Mode.Settings, "Backend", "Tagging: /infer", UiIcon.Swap, ButtonTone.Normal, theme, 1, 0, 3, ToggleBackend, 3);
             AddDetectionButtons(theme);
             AddHelpButton(Mode.Settings, theme);
             AddAccountPage(theme);
+            BuildCompanion(theme);
             // Settings' top row: Companion Account over two columns, and Place, where the scans go (G20).
             AddPlaceEntry(Mode.Settings, 2, 2);
             AddTagPage(theme);
             AddHelpPage(theme);
             AddPlacePage(theme);
             Add(Mode.Placing, "Cancel", "Cancel", UiIcon.Close, ButtonTone.Normal, theme, 0, 0, 3, () => Show(Mode.Main));
+            if (aura) ScanSurface.Finish(_panel);
             Show(Mode.Main);
         }
 
@@ -843,7 +846,7 @@ namespace Companion.Apps.Scan
             {
                 // A sign-in asked for after a 401 is done once signed in: its notice would only mislead in Settings now.
                 if (_account.SignIn != null && _account.SignIn.State == DeviceSignInState.SignedIn) _notice = "";
-                Show(Mode.Settings);
+                Show(_accountReturn);
             };
             foreach (Button button in _accountPage.Buttons) Register(Mode.Account, button);
             BuildPortalPair(theme);
@@ -868,6 +871,7 @@ namespace Companion.Apps.Scan
         /// Opens the sign-in page and starts the sign-in (a code, or the account when signed in already).
         private void OpenAccount()
         {
+            _accountReturn = _portalPair != null && _mode != Mode.Settings ? Mode.Main : Mode.Settings;
             Show(Mode.Account);
             _accountPage.Open();
         }
@@ -1058,9 +1062,12 @@ namespace Companion.Apps.Scan
             DisarmWithdraw();
             if (IsTagPage(mode) && !IsTagPage(_mode)) _editsBeforeTagPage = _pinner.EditCount;
             Mode was = _mode;
+            _steps?.Hide();
+            if (was == Mode.Ask || was == Mode.Models) CloseCompanion();
             if (was == Mode.Account && mode != Mode.Account)
             {
                 StopPortalReader();
+                if (_accountFields != null) foreach (var field in _accountFields) field.enabled = true;
                 _returnAfterApproval = false;
             }
             _mode = mode;
@@ -1139,6 +1146,8 @@ namespace Companion.Apps.Scan
                 // size only without the icon.
                 case Mode.Settings: return _dock != null ? UiIcon.None : UiIcon.Settings;
                 case Mode.Account: return UiIcon.Account;
+                case Mode.Ask: return UiIcon.Tagging;
+                case Mode.Models: return UiIcon.Server;
                 case Mode.Help: return UiIcon.Book;
                 case Mode.Tag:
                 case Mode.TagType:
@@ -1953,6 +1962,7 @@ namespace Companion.Apps.Scan
                 Debug.Log("[scan] the Scan server asks for a sign-in: open Settings > Companion Account on a device with the panel");
                 return false;
             }
+            if (_portalPair != null) _signInRequired = true;
             _notice = "The Scan server asks you to sign in: Settings > Companion Account.";
             if (_mode == Mode.Account) return false;
             Debug.Log("[scan] the Scan server asks for a sign-in; showing the sign-in page");
@@ -2016,6 +2026,9 @@ namespace Companion.Apps.Scan
         /// launch (ScanCapture.RetryPendingNow). SignInWatch says which changes are such a sign-in.
         private void OnAccountChanged()
         {
+            ObserveAskAccount();
+            if (_portalPair != null && _account.SignIn?.State == DeviceSignInState.SignedIn)
+                _showDestination = true;
             DeviceSignIn signIn = _account.SignIn;
             DeviceSignInState state = signIn != null ? signIn.State : DeviceSignInState.Idle;
             if (_signInAtStop && (state == DeviceSignInState.SignedIn || state == DeviceSignInState.NotNeeded))
@@ -2394,6 +2407,7 @@ namespace Companion.Apps.Scan
 
         private void OnDestroy()
         {
+            InvalidateAskRequests();
             // A look-up of the account's Scan server still out is for nobody now.
             _lookup?.Cancel();
         }
@@ -2412,6 +2426,8 @@ namespace Companion.Apps.Scan
         /// changes made until then: a tag's page that stays open meanwhile holds none from before that (ChangesNotSent).
         private void NoteRecording()
         {
+            ObserveAskSession();
+            if (Recording) _showDestination = false;
             if (_capture.CurrentPhase != ScanCapture.Phase.Recording) return;
             ScanConsent.Recorded(_capture.LastScanServer);
             _editsBeforeTagPage = 0;
@@ -2442,6 +2458,10 @@ namespace Companion.Apps.Scan
             {
                 case Mode.Consent:
                     RefreshConsent();
+                    break;
+                case Mode.Ask:
+                case Mode.Models:
+                    RefreshCompanion();
                     break;
                 case Mode.Settings:
                     RefreshSettings();
@@ -2595,6 +2615,8 @@ namespace Companion.Apps.Scan
                 _status.SetNotice(LatestMessage());
                 _wrist.Refresh(_capture, phase, _status, _scene?.PlaneCount ?? 0, _pinner.Book.Listed().Count(),
                     _pinner.detect, _notice, _clientServer.IsUsable, _health.IsReachable);
+                RefreshWristEntry();
+                LayoutQuickAsk(recording);
             }
             RefreshDock(phase, posesOnly);
         }
@@ -2672,6 +2694,12 @@ namespace Companion.Apps.Scan
 
         private void RefreshBadge(ScanCapture.Phase phase, bool posesOnly)
         {
+            if (_mode == Mode.Account && _portalPair != null && _account.SignIn?.State == DeviceSignInState.ShowingCode &&
+                CanReadPortalQr && !_portalPair.Reading)
+            {
+                _status.SetBadge(_portalPair.Linking ? "LINKING" : Clock(_account.SignIn.SecondsLeft), StatusTone.Busy);
+                return;
+            }
             if (_mode == Mode.Account && _portalPair != null && _portalPair.Active && _portalPair.Reading)
             {
                 _status.SetBadge("CAM " + _portalPair.SecondsToRead + "s", StatusTone.Busy);
@@ -3057,10 +3085,25 @@ namespace Companion.Apps.Scan
             // never pushes off the answer to what was just done here, such as why an address is refused.
             string givenUp = _capture.GivenUp;
             if (givenUp.Length > 0) sb.AppendLine(givenUp);
-            SetLabel(_backend, "Tagging: " + (_pinner.backend == DetectionPinner.Backend.Infer ? "/infer (vision model)" : "/detect"));
+            SetLabel(_backend, _wrist != null ? (OnDetect ? "External" : "Tags from Scan server") :
+                "Tagging: " + (_pinner.backend == DetectionPinner.Backend.Infer ? "/infer (vision model)" : "/detect"));
             // The phone's Withdraw is on this page.
             _withdraw.interactable = _capture.CanWithdraw;
             _panel.Body.text = sb.ToString();
+            if (_wrist != null && _steps != null && withdrawal == null && string.IsNullOrEmpty(givenUp) &&
+                !OnDetect && string.IsNullOrEmpty(_buildProblem) && (string.IsNullOrEmpty(_notice) || _signInRequired))
+            {
+                string heading = SignedInToPortal ? "Signed in" : "Sign in to connect";
+                string location = _findingServer ? "Checking server…" : ServerShown(check, "Choose a server");
+                string ai = AskServer == null ? "Ask AI needs a connected account." : "AI model   " + (AskSelectedModel ?? "Server default");
+                _panel.Body.gameObject.SetActive(false);
+                _steps.Present(ButtonsTop(Mode.Settings), 0, UiIcon.Account, heading, "Scan server", location, ai);
+            }
+            else
+            {
+                _steps?.Hide();
+                _panel.Body.gameObject.SetActive(true);
+            }
         }
 
         /// What Settings says of the Companion Account's Scan server when it is not the one in use: a change waiting for the

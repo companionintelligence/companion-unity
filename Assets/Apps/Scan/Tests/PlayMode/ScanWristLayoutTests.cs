@@ -203,6 +203,8 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             yield return ScanTestScene.WaitForButton("Stop");
             Assert.IsNull(ScanTestScene.FindButton("AskQuick"));
             Assert.IsNotNull(ScanTestScene.FindButton("AddTag"));
+            Assert.IsNotNull(GameObject.Find("Walk path"), "leaving Ready restores the live map");
+            Assert.Greater(ButtonRect("Stop").GetComponent<IconButton>().Icon.rectTransform.rect.width, 25f);
             yield return Picture("wrist-walk");
             AssertLayout();
             Assert.IsNull(_app.Capture.SessionId);

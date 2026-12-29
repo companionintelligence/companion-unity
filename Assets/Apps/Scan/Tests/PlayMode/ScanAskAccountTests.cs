@@ -171,6 +171,10 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             while (app.Capture.CurrentPhase != ScanCapture.Phase.Recording && Time.realtimeSinceStartup < end) yield return null;
             Assert.AreEqual(ScanCapture.Phase.Recording, app.Capture.CurrentPhase, app.Capture.Status);
             Assert.IsNotNull(app.Pinner.Book.AddUser("private-id", "chair", default, null, 0, ""));
+            yield return ScanTestScene.WaitForButton("Stop");
+            yield return ScanTestScene.WaitForButton("AskQuick");
+            Assert.IsNotNull(ScanTestScene.FindButton("AddTag"));
+            yield return Picture(app, "wrist-active");
 
             var hand = _driver.AddHand(right: true);
             yield return Press(hand, "Settings");

@@ -26,13 +26,31 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Check out the Companion Scan contract fixtures
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: companionintelligence/Companion-Scan
+          ref: main
+          path: .scan-contract-source
+          sparse-checkout: /tests/fixtures/scan-contract/
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
       - uses: actions/setup-dotnet@c2fa09f4bde5ebb9d1777cf28262a3eb3db3ced7 # v5.2.0
         with:
           dotnet-version: '8.0.x'
-      - name: Run Scan capture and upload recovery tests
+      - name: Run Scan capture and upstream contract tests
         id: capture
         working-directory: Packages/com.companionintelligence.capture/Tests~/DotNet
-        run: bash ./run.sh
+        env:
+          COMPANION_SCAN_DIR: ${{ github.workspace }}/.scan-contract-source
+        run: |
+          if [[ ! -f "$COMPANION_SCAN_DIR/tests/fixtures/scan-contract/README.md" ]]; then
+            printf 'Companion Scan contract fixtures are missing\n' >&2
+            exit 1
+          fi
+          scan_sha=$(git -C "$COMPANION_SCAN_DIR" rev-parse HEAD)
+          printf 'scan_sha=%s\n' "$scan_sha" | tee -a "$GITHUB_OUTPUT"
+          bash ./run.sh
       - name: Run Scan perception and withdrawal contract tests
         id: perception
         working-directory: Packages/com.companionintelligence.perception/Tests~/DotNet
@@ -56,6 +74,7 @@ jobs:
         if: always()
         env:
           CAPTURE: ${{ steps.capture.outcome }}
+          SCAN_SHA: ${{ steps.capture.outputs.scan_sha }}
           PERCEPTION: ${{ steps.perception.outcome }}
           GEO: ${{ steps.geo.outcome }}
           SIGN_IN: ${{ steps.sign_in.outcome }}
@@ -64,7 +83,8 @@ jobs:
           {
             printf '### Critical Unity contracts\n\n'
             printf 'Commit %s\n' "$GITHUB_SHA"
-            printf 'Scan capture %s\n' "${CAPTURE:-skipped}"
+            printf 'Scan capture and upstream contract %s\n' "${CAPTURE:-skipped}"
+            printf 'Companion Scan commit %s\n' "${SCAN_SHA:-unavailable}"
             printf 'Scan perception %s\n' "${PERCEPTION:-skipped}"
             printf 'Compass geography %s\n' "${GEO:-skipped}"
             printf 'Portal and device sign-in %s\n' "${SIGN_IN:-skipped}"

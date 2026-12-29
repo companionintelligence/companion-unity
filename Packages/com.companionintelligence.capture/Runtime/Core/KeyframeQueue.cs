@@ -229,6 +229,21 @@ namespace Companion.Capture
             return keyframes;
         }
 
+        /// Read-only capacity check. A photo may already be on disk when the pending counter still says zero.
+        /// Do not run Keyframes' housekeeping here or reclaim a slot whose folder cannot be checked.
+        public bool HasFrameFiles(string server, string sessionId)
+        {
+            try
+            {
+                foreach (string _ in Directory.EnumerateFiles(SessionFolder(server, sessionId), "*" + ImageExtension))
+                    return true;
+                return false;
+            }
+            catch (DirectoryNotFoundException) { return false; }
+            catch (IOException) { return true; }
+            catch (UnauthorizedAccessException) { return true; }
+        }
+
         /// How many keyframes of <paramref name="sessionId"/> on <paramref name="server"/> wait.
         public int Count(string server, string sessionId) => Keyframes(server, sessionId).Count;
 

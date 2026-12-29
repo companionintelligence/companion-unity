@@ -88,6 +88,57 @@ namespace Companion.Capture.Tests
         }
 
         [Test]
+        public void FullQueue_SameOwnerEvenAcrossServers_CannotEvictFramesOrModels()
+        {
+            string owner = ScanQueueOwner.Public;
+            for (int i = 0; i < PendingFinalizeStore.MaxScans; i++)
+            {
+                var scan = Scan("pending-" + i);
+                scan.Owner = owner;
+                scan.Server = i == 0 ? Elsewhere : Server;
+                if (i % 2 == 0) scan.QueuedFrames = 1;
+                else scan.ModelFile = "model-" + i + ".glb";
+                _store.Put(scan);
+            }
+            int before = _writes;
+            var next = Scan("new");
+            next.Owner = owner;
+            _store.Put(next);
+            Assert.AreEqual(before, _writes);
+            Assert.IsFalse(_store.CanBegin(owner));
+            Assert.IsFalse(_store.CanBegin(owner, next.SessionId));
+
+            // A retry can still checkpoint an existing slot and free capacity.
+            PendingFinalize first = _store.Find("pending-0");
+            first.QueuedFrames = 0;
+            _store.Put(first);
+            Assert.IsTrue(_store.CanBegin(owner));
+            _store.Put(next);
+            Assert.IsNull(_store.Find(first.SessionId));
+            Assert.IsNotNull(_store.Find(next.SessionId));
+            Assert.IsNotNull(_store.Find("pending-1"));
+        }
+
+        [Test]
+        public void FullQueue_AnotherOwnerEmptyRecordCannotMakeRoomForMine()
+        {
+            string owner = ScanQueueOwner.Public;
+            for (int i = 0; i < PendingFinalizeStore.MaxScans; i++)
+            {
+                var scan = Scan("pending-" + i);
+                scan.Owner = i == 0 ? owner : "different-owner";
+                scan.QueuedFrames = i == 0 ? 1 : 0;
+                _store.Put(scan);
+            }
+            Assert.IsFalse(_store.CanBegin(owner));
+            var next = Scan("new");
+            next.Owner = owner;
+            _store.Put(next);
+            Assert.IsNull(_store.Find(next.SessionId));
+            Assert.AreEqual(1, _store.Find("pending-0").QueuedFrames);
+        }
+
+        [Test]
         public void AScan_RoundTripsThroughItsText()
         {
             var scan = new PendingFinalize
@@ -169,7 +220,7 @@ namespace Companion.Capture.Tests
         }
 
         [Test]
-        public void Put_WithEveryOtherSessionOwingAModel_DropsTheOldest_NeverTheOneJustPut()
+        public void Put_WithEverySessionOwingAModel_RefusesTheNewRecord()
         {
             for (int i = 1; i <= PendingFinalizeStore.MaxScans; i++)
             {
@@ -179,8 +230,8 @@ namespace Companion.Capture.Tests
             }
             _store.Put(Scan("sess-new"));
             Assert.AreEqual(PendingFinalizeStore.MaxScans, _store.All().Count);
-            Assert.IsNull(_store.Find("sess-1"));
-            Assert.IsNotNull(_store.Find("sess-new"), "the one just put stays");
+            Assert.IsNotNull(_store.Find("sess-1"));
+            Assert.IsNull(_store.Find("sess-new"), "no pending model may be evicted");
         }
 
         [Test]

@@ -616,7 +616,7 @@ namespace Companion.Apps.Compass.Tests
             page.Open();
             CompassUi.Screen screen = page.Build();
 
-            Assert.AreEqual(new[] { "New code", "Show QR", "Cancel" }, Labels(screen));
+            Assert.AreEqual(new[] { "New code", "QR for cast", "Cancel" }, Labels(screen));
             StringAssert.DoesNotContain("Open link", screen.Body);
             Assert.AreEqual("WDJB-MJHT", screen.Lead);
             Assert.IsNull(page.Qr, "no phone's camera sees inside a headset");

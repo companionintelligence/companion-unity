@@ -46,3 +46,30 @@ class JourneyTests(unittest.TestCase):
                         [*steps, 'I/Unity (9): [Discovery25] FAIL late'],
                         [steps[0].replace('25', '24'), *steps[1:]]):
                 self.assertIsNotNone(check([FOCUS, *bad], name)[0])
+
+    def test_require_focused_checkpoints(self):
+        lost = FOCUS.replace('yes', 'no')
+        for lines in ([PINS, FOCUS], [FOCUS, lost, PINS], [FOCUS, lost, PINS, FOCUS]):
+            self.assertIsNotNone(check(lines, 'regular')[0])
+        self.assertIsNone(check([PINS, FOCUS, lost, FOCUS, PINS], 'regular')[0])
+        for name, steps in [('walking', WALK), ('services', PLACES)]:
+            for index in range(len(steps)):
+                with self.subTest(name=name, index=index):
+                    gap = [FOCUS, *steps[:index], lost, steps[index], FOCUS, *steps[index+1:]]
+                    self.assertIsNotNone(check(gap, name)[0])
+                    self.assertIsNotNone(check([FOCUS, *steps[:index+1], *steps[index:]], name)[0])
+
+    def test_live_transition_and_matching_process(self):
+        prefix = 'I/OpenXR (9): PostSessionStateChange:[pid: 9] '
+        back = prefix + 'XR_SESSION_STATE_VISIBLE -> XR_SESSION_STATE_FOCUSED'
+        lost = prefix + 'XR_SESSION_STATE_FOCUSED -> XR_SESSION_STATE_VISIBLE'
+        self.assertIsNone(check([back, PINS], 'regular')[0])
+        self.assertIsNone(check([back, lost, back, PINS], 'regular')[0])
+        for lines in ([back, lost, FOCUS, PINS], [back.replace('pid: 9', 'pid: 8'), PINS],
+                      [back.replace('PostSessionStateChange', 'History'), PINS]):
+            self.assertIsNotNone(check(lines, 'regular')[0])
+        self.assertIsNotNone(check([FOCUS, lost, *WALK, back], 'walking')[0])
+
+
+if __name__ == '__main__':
+    unittest.main()

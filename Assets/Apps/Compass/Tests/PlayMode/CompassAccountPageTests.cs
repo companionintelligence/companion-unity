@@ -139,6 +139,52 @@ namespace Companion.Apps.Compass.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator ColdStart_DoesNotReenableAPausedKey()
+        {
+            _settings.SetString(CompassApp.MemoryUrlPrefsKey, FakeMemoryServer.Origin);
+            _settings.SetString(CompassApp.MemoryKeyPrefsKey, FakeMemoryServer.Key);
+            _settings.SetString(CompassApp.PausedMemoryPrefsKey, "1");
+            yield return StartCompass(Portal);
+            Assert.IsFalse(_app.Memory.IsConfigured);
+            Assert.IsNull(_app.Memory.ApiKey);
+            yield return Press(_driver.AddTouchPlusController(right: true), "Settings");
+            StringAssert.Contains("Public places only", Body);
+            StringAssert.DoesNotContain(FakeMemoryServer.Key, Body);
+            Assert.IsFalse(_memory.Requests.Any());
+        }
+
+        [UnityTest]
+        public IEnumerator StartingACode_SuspendsThePreviousKey_EvenOnCancelAndSignOut()
+        {
+            yield return StartCompass(Portal);
+            var controller = _driver.AddTouchPlusController(right: true);
+            _app.TypedMemoryAddressForTests(FakeMemoryServer.Origin);
+            _app.TypedMemoryKeyForTests(FakeMemoryServer.Key);
+            Assert.IsTrue(_app.Memory.IsConfigured);
+            yield return Press(controller, "Settings");
+            yield return Press(controller, "Companion Account");
+            Assert.IsFalse(_app.Memory.IsConfigured, "pause private reads before approval");
+            Assert.IsNull(_app.Memory.ApiKey);
+            Assert.AreEqual("1", _settings.GetString(CompassApp.PausedMemoryPrefsKey));
+            yield return Press(controller, "Cancel");
+            Assert.IsFalse(_app.Memory.IsConfigured);
+            StringAssert.Contains("Public places only", Body);
+            yield return Press(controller, "Companion Account");
+            _portal.Approve();
+            yield return Until(() => _app.Memory.UsesPortalSignIn, 5f, "the approved sign-in");
+            yield return Press(controller, "Sign out");
+            Assert.IsFalse(_app.Memory.IsConfigured, "sign-out never resumes the old key");
+            Assert.IsNull(_app.Memory.ApiKey);
+            Assert.IsNull(_app.Selected);
+            Assert.IsNull(_app.History.Days);
+            Assert.AreEqual("1", _settings.GetString(CompassApp.PausedMemoryPrefsKey));
+            yield return Press(controller, "Back");
+            _app.TypedMemoryKeyForTests(FakeMemoryServer.Key);
+            Assert.IsTrue(_app.Memory.IsConfigured, "entering the key explicitly reconnects");
+            Assert.IsNull(_settings.GetString(CompassApp.PausedMemoryPrefsKey));
+        }
+
+        [UnityTest]
         public IEnumerator Settings_SignsInWithACode_ReadsTheMemoryPicked_ThenSignsOut()
         {
             yield return StartCompass(Portal);
@@ -153,7 +199,7 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             Assert.AreEqual(PortalAccountPage.Title, Title);
             Assert.IsTrue(_app.AccountPage.IsShowing);
             StringAssert.Contains("Sign in and choose your Memory", Body);
-            Assert.AreEqual("Show QR", _app.AccountPage.Build().Primary);
+            Assert.AreEqual("QR for cast", _app.AccountPage.Build().Primary);
             Assert.AreEqual("WDJB-MJHT", Lead.text, "the code, grouped, in large type");
             Assert.IsTrue(Lead.gameObject.activeInHierarchy);
             Assert.Greater(Lead.fontSize, 2 * _app.Ui.Panel.Body.fontSize, "more than twice the body's size");
@@ -165,16 +211,16 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             Assert.IsNull(Find("Open link"), "a headset opens no browser: the person approves on their phone");
             StringAssert.Contains("\"client_id\":\"companion-unity-compass\"", _portal.To(PortalSignIn.CodePath).Single().Body);
 
-            yield return Press(controller, "Show QR");
+            yield return Press(controller, "QR for cast");
             Assert.IsNotNull(_app.AccountPage.Qr);
             Assert.AreSame(_app.AccountPage.Qr, _app.Ui.Picture.texture);
             yield return Press(controller, "Hide QR");
             Assert.IsNull(_app.Ui.Picture.texture);
-            yield return Press(controller, "Show QR");
+            yield return Press(controller, "QR for cast");
             yield return Press(controller, "New code");
             Assert.AreEqual("BCDF-GHJK", Lead.text, "the new code replaces the old one");
             Assert.IsNull(_app.Ui.Picture.texture, "a new code must not leave a previous QR on screen");
-            yield return Press(controller, "Show QR");
+            yield return Press(controller, "QR for cast");
             Assert.IsNotNull(_app.AccountPage.Qr);
 
             _portal.Approve();

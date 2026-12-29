@@ -15,7 +15,7 @@ namespace Companion.Apps.Compass
     /// link, which opens the Portal's page there, and the QR code of the address with the code in it. Signed in: the
     /// account, the Memory Compass reads with it (or why none), Sign out and Back. With no usable Portal address: why, and
     /// Portal address to type one.
-    /// <para>On a headset the large code comes first. When mirroring to a private display, Show QR lets a second device
+    /// <para>On a headset the large code comes first. When mirroring to a private display, QR for cast lets a second device
     /// scan it there. Changing or closing the code restores the large-code view.</para>
     /// <para>The panel's text is cut off past <c>CompassUi</c>'s greatest body height (about nine lines), so each state's text
     /// is kept within it, and the QR code is under the text: beside it, the text's column was narrower than a Portal's
@@ -139,7 +139,7 @@ namespace Companion.Apps.Compass
                 TitleIcon = UiIcon.Account,
                 Primary = !_portal.HasAddress ? "Portal address" : _portal.SignedIn
                     ? (_portal.State == CompassPortal.MemoryState.Failed ? "Find my Memory" : "Back")
-                    : code ? (_onScreen ? "Open link" : CanScan ? (_pair.Active ? "Stop scan" : "Scan browser QR") : _mirrorQr ? "Hide QR" : "Show QR") : "New code",
+                    : code ? (_onScreen ? "Open link" : CanScan ? (_pair.Active ? "Stop scan" : "Scan browser QR") : _mirrorQr ? "Hide QR" : "QR for cast") : "New code",
                 Lead = code ? signIn.GroupedCode : null,
                 Body = Body(),
                 Picture = _qr,
@@ -176,7 +176,7 @@ namespace Companion.Apps.Compass
             if (code && _onScreen && !string.IsNullOrEmpty(signIn.VerificationUriComplete))
                 screen.Actions.Add(("Open link", () => OpenLink(signIn.VerificationUriComplete)));
             if (code && !_onScreen && !string.IsNullOrEmpty(signIn.VerificationUriComplete))
-                screen.Actions.Add((_mirrorQr ? "Hide QR" : "Show QR", () =>
+                screen.Actions.Add((_mirrorQr ? "Hide QR" : "QR for cast", () =>
                 {
                     StopScan();
                     _mirrorQr = !_mirrorQr;
@@ -224,6 +224,7 @@ namespace Companion.Apps.Compass
                     lines.Add("It expires in " + (signIn.SecondsLeft / 60).ToString(CultureInfo.InvariantCulture) + ":" +
                               (signIn.SecondsLeft % 60).ToString("00", CultureInfo.InvariantCulture) + ".");
                     if (_onScreen) lines.Add("Or use Open link on this device.");
+                    else if (!_mirrorQr) lines.Add("QR for cast is optional.");
                     lines.Add("3. Sign in and choose your Memory.");
                     // The sign-in's own "Approve this code on your phone." says again what the first line does, and its
                     // line pushed the page's last one off a phone's panel: only a problem shows.

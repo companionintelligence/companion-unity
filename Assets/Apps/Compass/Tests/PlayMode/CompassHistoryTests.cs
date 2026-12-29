@@ -129,7 +129,11 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             yield return null;
             Assert.AreEqual("https://memory.example.org", _settings.GetString(CompassApp.MemoryUrlPrefsKey), "kept without /graphql");
             StringAssert.Contains("Memory address: memory.example.org (set in Settings)", Body());
+            Assert.IsFalse(_app.Memory.IsConfigured, "an unbound saved key cannot follow a newly typed address");
+            _app.TypedMemoryKeyForTests(FakeMemoryServer.Key);
             Assert.IsTrue(_app.Memory.IsConfigured);
+            _app.TypedMemoryAddressForTests("https://other.example.org");
+            Assert.IsFalse(_app.Memory.IsConfigured, "a key cannot follow an address change");
         }
 
         [UnityTest]
@@ -677,7 +681,8 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             _compass.endpoints = ServiceEndpoints.CreateEmpty();
             _app = _root.AddComponent<CompassApp>();
             _app.settings = _compass;
-            yield return Until(() => Find("Settings") != null && _app.Session != null && (!withPosition || _app.Session.Estimate.HasPosition), 5f,
+            yield return Until(() => Find("Settings") != null && _app.Portal?.Address.Source != null &&
+                _app.Session != null && (!withPosition || _app.Session.Estimate.HasPosition), 5f,
                 "Compass's home screen");
             _app.Memory.UtcNow = _server.Clock;
             yield return null; // the panel places itself in front of the viewer in LateUpdate

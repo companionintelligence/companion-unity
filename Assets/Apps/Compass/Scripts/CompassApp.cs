@@ -58,6 +58,7 @@ namespace Companion.Apps.Compass
 
         /// <summary>The settings-store key a typed Memory key is kept under. The key is never logged or shown.</summary>
         public const string MemoryKeyPrefsKey = LaunchOptions.MemoryApiKeyPrefsKey;
+        internal const string PausedMemoryPrefsKey = "Companion.Compass.ManualMemoryPaused";
 
         private enum Mode
         {
@@ -115,7 +116,8 @@ namespace Companion.Apps.Compass
         private Place _selected;
         private string _memoryUrlSource;
         private string _memoryKeySource;
-        // The address and key typed in, given at launch or built in: Compass uses them while no Portal sign-in gives a Memory.
+        // Once Portal sign-in begins, a saved manual key must not become an implicit fallback.
+        private bool _manualPaused;
         private string _typedUrl;
         private string _typedKey;
         private float _nextStatus;
@@ -343,7 +345,12 @@ namespace Companion.Apps.Compass
             _memoryKeySource = launch.MemoryApiKeySource;
             _typedUrl = url;
             _typedKey = launch.MemoryApiKey;
-            return new MemoryConnection(url, launch.MemoryApiKey);
+            _manualPaused = ConfigOverrides.GetOverride(PausedMemoryPrefsKey) != null;
+            // Do not send a manual request while the Portal is still restoring its own account.
+            // Mixing an override URL with a different source's key also needs fresh confirmation.
+            if (_typedKey != null && (_typedUrl == null || _memoryKeySource != _memoryUrlSource))
+                PauseManualMemory();
+            return new MemoryConnection(url, null);
         }
 
         /// <summary>
@@ -391,15 +398,28 @@ namespace Companion.Apps.Compass
             return copy;
         }
 
-        /// <summary>
-        /// Which credentials the Memory connection uses: the Portal sign-in's Memory when it has found one, otherwise the
-        /// address and key typed in or given at launch. A change asks for fresh memories and history.
-        /// </summary>
+        private bool PortalActive => _portal != null && (_portal.SignedIn ||
+            _portal.SignIn?.SignIn.State == DeviceSignInState.Checking ||
+            _portal.SignIn?.SignIn.State == DeviceSignInState.ShowingCode);
+
+        // Keep the stored key until the owner removes it. Never use it after an account
+        // boundary, including a cancelled code, a failed lookup or a later cold launch.
+        private void PauseManualMemory()
+        {
+            if (_manualPaused) return;
+            _manualPaused = true;
+            ConfigOverrides.SetOverride(PausedMemoryPrefsKey, "1");
+        }
+
+        /// <summary>Changing credential ownership clears all private views before another read.</summary>
         private void ApplyMemoryCredentials()
         {
             int generation = _memory.Generation;
-            if (_portal != null && _portal.Memory != null) _memory.UseBearer(_portal.Memory.Url, _portal.SignIn);
-            else _memory.Configure(_typedUrl, _typedKey);
+            if (PortalActive) PauseManualMemory();
+            if (_portal != null && _portal.SignedIn && _portal.Memory != null)
+                _memory.UseBearer(_portal.Memory.Url, _portal.SignIn);
+            else
+                _memory.Configure(_typedUrl, _manualPaused || _portal?.Address.Source == null ? null : _typedKey);
             if (generation != _memory.Generation) MemoryChanged();
         }
 
@@ -619,10 +639,12 @@ namespace Companion.Apps.Compass
 
         private void LayOutLabels()
         {
+            int previousCount = _labels.Count;
             GeoPoint? here = _session.DevicePosition;
             if (!here.HasValue)
             {
                 foreach (string id in _labels.Keys.ToList()) RemoveLabel(id);
+                if (_mode == Mode.Home && previousCount != 0) _ui.SetBody(HomeBody());
                 return;
             }
             var options = new SelectionOptions
@@ -660,6 +682,8 @@ namespace Companion.Apps.Compass
                 _labels[l.Place.Id] = label;
             }
             foreach (string id in _labels.Keys.Where(id => !keep.Contains(id)).ToList()) RemoveLabel(id);
+            // Keep the status text in the same rendered frame as the pins.
+            if (_mode == Mode.Home && previousCount != _labels.Count) _ui.SetBody(HomeBody());
         }
 
         private void RemoveLabel(string id)
@@ -963,9 +987,12 @@ namespace Companion.Apps.Compass
                 string why = _accountPage.MemoryLine();
                 if (!string.IsNullOrEmpty(why)) lines.Add(why);
             }
+            if (_manualPaused && !fromPortal)
+                memories = PortalActive ? "Public places only until your Memory connects."
+                    : "Public places only. Enter a Memory key to reconnect.";
             lines.Add(memories);
-            lines.Add("Memory address: " + typedAddress + (fromPortal && _typedUrl != null ? ", used when signed out" : string.Empty));
-            lines.Add("Memory key: " + key);
+            lines.Add("Memory address: " + typedAddress);
+            lines.Add("Memory key: " + key + (_manualPaused && _typedKey != null ? " (paused)" : ""));
             return string.Join("\n", lines);
         }
 
@@ -1002,6 +1029,7 @@ namespace Companion.Apps.Compass
             string typed = text == null ? string.Empty : text.Trim();
             if (typed.Length == 0 || typed == "https://")
             {
+                if (_typedKey != null) PauseManualMemory();
                 ConfigOverrides.SetOverride(MemoryUrlPrefsKey, null);
                 _typedUrl = null;
                 _memoryUrlSource = null;
@@ -1017,6 +1045,8 @@ namespace Companion.Apps.Compass
                 }
                 else
                 {
+                    if (_typedKey != null && Companion.Geo.Places.CiServerMemories.NormalizeServerUrl(_typedUrl) != url)
+                        PauseManualMemory();
                     ConfigOverrides.SetOverride(MemoryUrlPrefsKey, url);
                     _typedUrl = url;
                     _memoryUrlSource = LaunchOptions.FromSettings;
@@ -1036,11 +1066,23 @@ namespace Companion.Apps.Compass
         private void OnTypedMemoryKey(string text)
         {
             string key = text == null ? string.Empty : text.Trim();
+            if (key.Length > 0 && (PortalActive || _portal?.Address.Source == null || string.IsNullOrEmpty(_typedUrl)))
+            {
+                _settingsNote = PortalActive ? "Sign out of Companion before connecting a key."
+                    : "Wait for Settings to load and enter a Memory address first.";
+                if (_mode == Mode.Settings) ShowSettings();
+                return;
+            }
             ConfigOverrides.SetOverride(MemoryKeyPrefsKey, key.Length > 0 ? key : null);
+            if (key.Length == 0) PauseManualMemory();
+            else
+            {
+                _manualPaused = false;
+                ConfigOverrides.SetOverride(PausedMemoryPrefsKey, null);
+            }
             _typedKey = key.Length > 0 ? key : null;
             _memoryKeySource = key.Length > 0 ? LaunchOptions.FromSettings : null;
             _settingsNote = key.Length > 0 ? "Memory key saved." : "The Memory key is removed.";
-            if (key.Length > 0 && _memory.UsesPortalSignIn) _settingsNote += " Compass reads the Memory of your Companion Account while you are signed in.";
             ApplyMemoryCredentials();
             if (_mode == Mode.Settings) ShowSettings();
         }
@@ -1085,6 +1127,8 @@ namespace Companion.Apps.Compass
         {
             _mode = Mode.Account;
             _ui.ReticleVisible = false;
+            PauseManualMemory();
+            ApplyMemoryCredentials();
             _accountPage.Open();
         }
 

@@ -260,7 +260,6 @@ namespace Companion.Core.XR
             if (traits.UsesArFoundation)
             {
                 // Phone: the camera feed is the background.
-                Origin.RequestedTrackingOriginMode = XROrigin.TrackingOriginMode.NotSpecified;
                 Origin.CameraYOffset = 0f;
                 Camera.backgroundColor = Color.black;
                 CameraManager = cameraGo.AddComponent<ARCameraManager>();
@@ -270,7 +269,6 @@ namespace Companion.Core.XR
             }
             else
             {
-                Origin.RequestedTrackingOriginMode = XROrigin.TrackingOriginMode.Floor;
                 Origin.CameraYOffset = 0f;
                 // Transparent black: passthrough shows through on Quest (Meta asks for alpha 0), and black is clear on
                 // an additive see-through display.
@@ -293,6 +291,9 @@ namespace Companion.Core.XR
             }
 
             originGo.SetActive(true);
+            // Setting the mode can start a coroutine when the XR subsystem is still coming up.
+            Origin.RequestedTrackingOriginMode = traits.UsesArFoundation
+                ? XROrigin.TrackingOriginMode.NotSpecified : XROrigin.TrackingOriginMode.Floor;
         }
 
         private XRRayInteractor BuildHand(Transform parent, bool left, XRInteractionManager manager, out Transform grip, out HandDeviceSelector selector,

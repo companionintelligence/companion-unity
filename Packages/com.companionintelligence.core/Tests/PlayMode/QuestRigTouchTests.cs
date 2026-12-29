@@ -8,6 +8,8 @@ using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
 using UnityEngine.TestTools;
 using UnityEngine.UI;
+using UnityEngine.XR.Hands;
+using UnityEngine.XR.Hands.ProviderImplementation;
 using UnityEngine.XR.Interaction.Toolkit.Interactors;
 using UnityEngine.XR.Interaction.Toolkit.UI;
 
@@ -101,6 +103,7 @@ namespace Companion.Core.Tests.PlayMode
             yield return _driver.Touch(hand, Target);
             Assert.AreEqual(1, _clicks, _rig.RightPokePoint.Describe());
             Assert.AreEqual(PokePoint.Source.HandProfile, _rig.RightPokePoint.Current, "the Hand Interaction profile's poke pose");
+            Assert.IsFalse(_rig.Outline.IsTipShown(false), "the fingertip marker is specific to Aura");
             Assert.AreEqual(0, _rig.Haptics.Sent, "hands have no motor: the click sound confirms it");
             Assert.AreEqual(UiSound.Click, _rig.Sounds.Last);
         }
@@ -129,6 +132,51 @@ namespace Companion.Core.Tests.PlayMode
             yield return null;
             yield return null;
             Assert.AreEqual(1, _clicks, _rig.RightPokePoint.Describe());
+        }
+
+        [Test]
+        public void IndexTouch_RequiresOnlyTheTip_AndUsesTheDistalJointWhenAvailable()
+        {
+            var pose = new Pose(new Vector3(0.2f, 1.1f, 0.4f), Quaternion.Euler(0, 20, 0));
+            var tip = XRHandProviderUtility.CreateJoint(Handedness.Right, XRHandJointTrackingState.Pose,
+                XRHandJointID.IndexTip, pose);
+            var distal = XRHandProviderUtility.CreateJoint(Handedness.Right, XRHandJointTrackingState.Pose,
+                XRHandJointID.IndexDistal, new Pose(pose.position - Vector3.forward * 0.03f, Quaternion.identity));
+            Assert.IsTrue(HandJoints.TryIndexPose(tip, default, out Pose partial));
+            Assert.AreEqual(pose.position, partial.position);
+            Assert.AreEqual(pose.rotation, partial.rotation);
+            Assert.IsTrue(HandJoints.TryIndexPose(tip, distal, out Pose full));
+            Assert.AreEqual(pose.position, full.position);
+            Assert.Less(Quaternion.Angle(Quaternion.identity, full.rotation), 0.01f);
+            Assert.IsFalse(HandJoints.TryIndexPose(default, distal, out _), "a missing tip cannot press anything");
+        }
+
+        [UnityTest]
+        public IEnumerator Aura_ShowsOnlyTheActiveTouchPoint_WhileTheOutlineIsMissing()
+        {
+            _rig = QuestInputDriver.BuildRig(CompanionDevice.XrealAura, out _root);
+            _hands = new QuestInputDriver.FakeHands { LeftTracked = false, RightTracked = false };
+            HandJoints.OverrideForTests = _hands;
+            var right = _driver.AddHand(right: true);
+            yield return _driver.HoldTipAt(right, _rig.Head.position + Vector3.forward * 0.4f, Vector3.forward);
+            yield return null;
+            Assert.AreEqual(PokePoint.Source.HandProfile, _rig.RightPokePoint.Current);
+            Assert.IsTrue(_rig.Outline.IsTipShown(false));
+            Assert.IsFalse(_rig.Outline.IsTipShown(true));
+            _rig.SetPokeAllowed(false, false);
+            _rig.Outline.Refresh();
+            Assert.IsFalse(_rig.Outline.IsTipShown(false), "the hand holding the panel cannot touch it");
+            _rig.SetPokeAllowed(false, true);
+            _hands.RightTracked = true;
+            _rig.Outline.Refresh();
+            Assert.IsTrue(_rig.Outline.IsShown(false));
+            Assert.IsFalse(_rig.Outline.IsTipShown(false), "do not double-draw the index tip");
+            _hands.RightTracked = false;
+            _driver.SetUntracked(right);
+            yield return null;
+            yield return null;
+            Assert.AreEqual(PokePoint.Source.None, _rig.RightPokePoint.Current);
+            Assert.IsFalse(_rig.Outline.IsTipShown(false));
         }
 
         [UnityTest]

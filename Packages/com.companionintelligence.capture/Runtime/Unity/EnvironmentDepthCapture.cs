@@ -97,7 +97,6 @@ namespace Companion.Capture
             _manager = manager;
             _ownsManager = ownsManager;
             _trackingSpace = trackingSpace;
-            _manager.frameReceived += OnFrame;
         }
 
         /// Why the last Create gave no reader, or null.
@@ -158,7 +157,15 @@ namespace Companion.Capture
         public void SetActive(bool active)
         {
             _active = active;
-            if (_ownsManager && _manager != null) _manager.enabled = active;
+            if (_manager != null)
+            {
+                // AR Foundation emits a default frame on disable. It queries the occlusion
+                // subsystem for shader keywords even when this rig has no depth provider.
+                // Listen only during capture and detach before stopping the manager.
+                _manager.frameReceived -= OnFrame;
+                if (_ownsManager) _manager.enabled = active;
+                if (active) _manager.frameReceived += OnFrame;
+            }
             if (!active) _hasFrame = false;
         }
 

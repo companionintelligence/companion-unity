@@ -13,6 +13,7 @@ namespace Companion.Apps.Scan
         private Button _typeQuestion, _quickModel, _askStop;
         private readonly Button[] _modelRows = new Button[3];
         private Mode _askReturn = Mode.Settings;
+        private Mode _modelReturn = Mode.Ask;
         private bool _askOnTop;
         private string _modelError, _questionDraft, _questionError, _askFailure;
         private float _askingSince;
@@ -124,7 +125,7 @@ namespace Companion.Apps.Scan
                 Refresh();
             });
 
-            _modelBack = Key(Mode.Models, "Back", "Back", UiIcon.Back, ButtonTone.Normal, 0, 0, () => Show(Mode.Ask));
+            _modelBack = Key(Mode.Models, "Back", "Back", UiIcon.Back, ButtonTone.Normal, 0, 0, () => Show(_modelReturn));
             _modelNext = Key(Mode.Models, "NextModel", "More", UiIcon.Swap, ButtonTone.Normal, 0, 1, () =>
             {
                 if (AskModels.Count <= _modelRows.Length) return;
@@ -151,7 +152,7 @@ namespace Companion.Apps.Scan
                 if (_modelError != null || _modelIndex < 0 || _modelIndex >= AskModels.Count) { OpenModels(); return; }
                 if (!SelectAskModel(AskModels[_modelIndex])) { OpenModels(); return; }
                 if (Debug.isDebugBuild) Debug.Log("[scan] agent model selected, slot " + (_modelIndex + 1));
-                Show(Mode.Ask);
+                Show(_modelReturn);
             });
         }
 
@@ -199,6 +200,7 @@ namespace Companion.Apps.Scan
 
         private void OpenModels()
         {
+            if (_mode != Mode.Models) _modelReturn = _mode == Mode.Settings ? Mode.Settings : Mode.Ask;
             _modelError = null;
             Show(Mode.Models);
             _loadingModels = true;

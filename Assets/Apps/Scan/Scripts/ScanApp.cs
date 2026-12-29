@@ -193,7 +193,7 @@ namespace Companion.Apps.Scan
         /// the app on this device (ScanApp.Help.cs). Moving is a headset's ray moving a tag, from the sheet's Move
         /// (ScanApp.TagSheet.cs). Place is where the scans go on the Scan server and where the last one is on Earth
         /// (ScanApp.Place.cs).
-        private enum Mode { Main, Consent, Settings, Tag, Placing, Status, Account, TagType, TagField, TagAdd, TagNewType, Help, Moving, Place, Ask, Models }
+        private enum Mode { Main, Consent, Settings, Tag, Placing, Status, Account, TagType, TagField, TagAdd, TagNewType, Help, Moving, Place, Ask, Models, FloorSync }
 
         private CompanionRig _rig;
         private DeviceTraits _traits;
@@ -751,6 +751,7 @@ namespace Companion.Apps.Scan
                 _withdraw = Add(Mode.Status, "Withdraw", "Withdraw", UiIcon.Withdraw, ButtonTone.Caution, theme, 0, 2, 3, OnWithdraw);
                 _status = ScanStatusView.Create(_panel, ButtonsTop(Mode.Status), spacious: true, rightInset: PanelAnchorInset);
                 _wrist = new AuraWrist(_panel, ButtonsTop(Mode.Main), _layout.Gap, _start, _stop, settings, details, _addTag, _detect);
+                BuildFloorSync(theme);
                 settings.gameObject.AddComponent<AuraTouchAction>();
                 details.gameObject.AddComponent<AuraTouchAction>();
             }
@@ -1116,6 +1117,7 @@ namespace Companion.Apps.Scan
             DisarmWithdraw();
             if (IsTagPage(mode) && !IsTagPage(_mode)) _editsBeforeTagPage = _pinner.EditCount;
             Mode was = _mode;
+            if (was == Mode.FloorSync) CloseFloorSync();
             _steps?.Hide();
             if (was == Mode.Ask || was == Mode.Models)
             {
@@ -1217,6 +1219,7 @@ namespace Companion.Apps.Scan
                 case Mode.TagNewType:
                 case Mode.Moving:
                     return _pinner != null && _pinner.Book.TryGet(_tagKey ?? "", out TaggedObject item) ? TagIcons.For(item.Label) : UiIcon.Tag;
+                case Mode.FloorSync: return UiIcon.Pin;
                 case Mode.Placing: return UiIcon.TagAdd;
                 case Mode.Place: return UiIcon.Room;
                 default: return UiIcon.App;
@@ -1510,6 +1513,7 @@ namespace Companion.Apps.Scan
                 _startReaderWhenReady = false;
                 _recall = default;
                 _pendingWrist = null;
+                if (_mode == Mode.FloorSync) CloseFloorSync();
                 _portalPair?.Pause();
                 return;
             }
@@ -1538,7 +1542,7 @@ namespace Companion.Apps.Scan
         {
             // While the ray moves a tag, a pin's card under it is not a press to open that tag (G21), nor is the press that
             // dropped it, whose click comes on release, once the sheet is back (DropPressHeld).
-            if (_mode == Mode.Consent || _mode == Mode.Placing || _mode == Mode.Moving || DropPressHeld) return;
+            if (_mode == Mode.Consent || _mode == Mode.Placing || _mode == Mode.FloorSync || _mode == Mode.Moving || DropPressHeld) return;
             if (!_pinner.Book.TryGet(key, out TaggedObject item) || !item.IsListed) return;
             _tagKey = key;
             ResetTagPages();
@@ -2477,6 +2481,7 @@ namespace Companion.Apps.Scan
             // A look-up that found no Scan server for the account is asked again when its wait is over (LookAgainLater).
             if (LookupWaits && Time.unscaledTime >= _lookupAgainAt) FindAccountServerAgain();
             if (_mode == Mode.Placing) UpdatePlacing();
+            if (_mode == Mode.FloorSync) UpdateFloorSync();
             UpdateDropPress();
             if (_mode == Mode.Moving) UpdateMoving();
             RoomMeshFollowsTheScan();
@@ -2490,6 +2495,7 @@ namespace Companion.Apps.Scan
         private void OnDestroy()
         {
             InvalidateAskRequests();
+            if (_floorInk != null) Destroy(_floorInk);
             if (_agentOrb != null)
             {
                 Destroy(_agentOrb.texture);
@@ -2562,6 +2568,9 @@ namespace Companion.Apps.Scan
                 case Mode.TagAdd:
                 case Mode.TagNewType:
                     RefreshTagSubPage();
+                    break;
+                case Mode.FloorSync:
+                    RefreshFloorSync();
                     break;
                 case Mode.Placing:
                     if (!Recording)
@@ -2701,13 +2710,14 @@ namespace Companion.Apps.Scan
             else if (details)
             {
                 string message = LatestMessage();
-                _status.SetNotice(message == _profile.Summary ? "Point with your right hand and pinch a button." : message);
+                _status.SetNotice(message == _profile.Summary ? "Point with your free hand and pinch a button." : message);
             }
             else
             {
                 _status.SetNotice(LatestMessage());
                 _wrist.Refresh(_capture, phase, _status, _scene?.PlaneCount ?? 0, _pinner.Book.Listed().Count(),
                     _pinner.detect, _notice, _clientServer.IsUsable, _health.IsReachable, !recording && MayAskAboutWalk(AskServer));
+                LayoutFloorSync(recording);
                 RefreshWristEntry();
                 LayoutQuickAsk(recording);
             }

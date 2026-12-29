@@ -253,9 +253,9 @@ and the change is proposed for core (part 1 of the proposals patch).
 Compass and Avatar sign in to the same Portal with their own client ids (`companion-unity-compass`,
 `companion-unity-avatar`), and their tokens go to their own servers, never to Scan's.
 
-## The panel on Quest 3
+## The panel on Quest 3 and XREAL
 
-The panel hovers above the left hand instead of floating in front, so it never stands in the way while the person walks
+The panel starts above the left hand by default, so it never stands in the way while the person walks
 the room. Since 2026-12-05 its lower edge sits 2 cm above the grip and its centre 3 cm beyond the hand, away from the
 body (`ScanApp.PanelLift` and `PanelOutward`, the values Scan for Quest uses), because the owner found it too high and
 asked for it closer to the hand. From 2026-11-29 it had core's own placement, 7 cm above the grip and 8 cm beyond the
@@ -270,6 +270,10 @@ hand, which Compass and Avatar keep. It is still 30 by 26 cm with 9 mm text. The
 | A fingertip of the other hand, or the other controller's tip, touching a button | Presses it, as on a touch screen: push through the button's face and back |
 | The trigger, or a pinch, with the other hand's ray | Presses a button; while that hand's fingertip is within 10 cm of a panel its ray stands down |
 
+**Move the XREAL menu.** Select **Right hand** or **Left hand** in the header on Main, Settings or Help.
+The menu releases its room lock and remembers that wrist. If the main menu disappears when you lower the
+wrist, open your other hand, pinch for a second, then release to bring the menu to it.
+
 **Anchor the menu.** Touch the anchor at the top right, or point and pinch or pull the trigger. A mint
 button with a check means the menu stays at that position and angle in the room, even when you lower
 your hands or open a different page. Either hand can press it. Select the anchor again to return to
@@ -281,6 +285,21 @@ While following a hand, the panel holds still while a ray is on it or the other 
 it (its fingertip sits just below the bottom row). When its hand is not tracked the panel waits out of sight and comes
 back with it. Selecting a pin (by ray or by touching its card) shows the panel again if it was hidden. Every press
 clicks and pulses the pressing controller; showing and hiding have their own sounds.
+
+**Align an XREAL walk.** While recording, open **Sync** between **Add tag** and **Detect**.
+Raise the hand holding the menu. With the other hand or a tracked controller, point away from the menu at
+a recognizable spot on a measured floor, such as a tile corner. Pinch or pull the trigger when you see
+a mint ring. Release, then repeat at a second spot at least 60 cm away on the same floor. An amber
+ring means the points are too close. Check the arrow from the first point toward the second.
+
+- Choose **Undo** to replace the last mark, **Retake** to clear both, or **Done** to return to the walk.
+- **Stop** saves the walk. Only a complete pair in the current tracking frame can align it. If tracking resets,
+  measure the floor again and mark both points before stopping.
+- On another device, mark the same two spots in the same order. Verify alignment in the editor.
+
+`Tests/PlayMode/ScanFloorSyncTests.cs` exercises the Unity wrist and input paths with a synthetic measured
+floor and checks both points in the GLB upload metadata sent to a local test server after **Stop**.
+Hardware checks still need a headset reporting a classified floor with a valid boundary.
 
 **Hands.** While a hand is tracked, its outline is drawn over everything, panels included (core's `HandOutline`, from XR
 Hands' joints): a finger reaching for a button stays visible in front of it. A hand holding a controller shows a small
@@ -306,6 +325,7 @@ is 36 dp with a 48 dp hit area (G5 of the Scan parity review, 2026-12-04):
 | Tag: a field | Back, Clear (Remove for an own field), Type, Done; above them the field's editor (see below) |
 | Tag: add a field | Back, (‹, ›,) Own field; the person's own fields this device remembers, then Memory's not yet set |
 | Tag: a new field | Back; Text, Number, Whole number, Date, Yes / no |
+| Floor sync (XREAL, recording) | Back or Done, Undo, Retake, Stop |
 | Placing | Cancel |
 | Moving (headsets) | Back: the tag stays where it was. The ray drags the tag's pin; the trigger or a pinch puts it there |
 | Place | Back (to Settings, or a phone's Status page), No Place, More (the next Places); above them a row per Place, two at a time, the chosen one ticked |

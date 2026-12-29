@@ -120,6 +120,23 @@ namespace Companion.Apps.Scan
             }
         }
 
+        public void SetRecordingActions(Button tag, Button sync, Button detect, bool recording)
+        {
+            // Stack icons on the narrower recording row so Add tag and the Detect state stay on one line.
+            int count = recording ? 3 : 2;
+            for (int i = 0; i < count; i++)
+            {
+                var button = i == 0 ? tag : i == count - 1 ? detect : sync;
+                float from = (float)i / count, to = (float)(i + 1) / count;
+                WorldUi.Stretch((RectTransform)button.transform, new Vector2(from, 0), new Vector2(to, 0),
+                    new Vector2(_gap + (1 - from) * _side, 0),
+                    new Vector2((1 - to) * _side, (_side - _gap) * 0.5f));
+                var visual = button.GetComponent<IconButton>();
+                visual.SetStacked(recording);
+                visual.Layout();
+            }
+        }
+
         private static Image Dot(Transform parent, string name, float side, Color tint, float x, float y)
         {
             var dot = WorldUi.AddImage(parent, name, tint);

@@ -23,7 +23,7 @@ namespace Companion.Core.XR
     /// <item><b>Headsets (OpenXR):</b> an XR Origin at floor level whose camera follows the headset, with a ray
     /// interactor on each hand that a controller or a tracked hand aims, and a poke interactor at each index fingertip
     /// (or controller tip), so any button can be pressed by touching it as well as by pointing at it. Each hand's poke
-    /// comes before its ray (an XR Interaction Group): while the fingertip is within <see cref="PokeReach"/> of a panel,
+    /// comes before its ray (an XR Interaction Group): while the fingertip is within poke reach of a panel,
     /// that hand's ray stands down. The hands' outlines are drawn whenever they are tracked (<see cref="HandOutline"/>).
     /// On passthrough headsets the camera clears to transparent black and has an AR Camera Manager, which turns Meta's
     /// passthrough on. On see-through glasses black is transparent, so the camera clears to black.</item>
@@ -47,6 +47,11 @@ namespace Companion.Core.XR
         /// reach the button's face.
         /// </summary>
         public const float PokeReach = 0.1f;
+
+        // A hovering poke blocks the same hand's pinch ray. On Aura the hands are close together at
+        // the wrist panel, so reserve just the final 5 cm for direct touch. Contact still requires
+        // reaching the face, and the anchor holds still throughout the longer approach.
+        internal const float AuraHandPokeReach = 0.05f;
 
         /// <summary>How far a hand's ray reaches when nothing has asked for more, in metres: panels within reach of a person.</summary>
         public const float DefaultRayReach = 20f;
@@ -357,7 +362,7 @@ namespace Companion.Core.XR
             // UI only: a 3D object would need a poke filter to be poked, and the apps have none.
             poke.requirePokeFilter = true;
             pokePoint = pokeGo.AddComponent<PokePoint>();
-            pokePoint.Init(left, actions, selector, poke);
+            pokePoint.Init(left, actions, selector, poke, Traits.Device == CompanionDevice.XrealAura ? AuraHandPokeReach : PokeReach);
             pokeGo.SetActive(true);
 
             // Poke before ray: while the fingertip is touching a panel the ray is blocked, as Meta's hybrid hands guidance asks.

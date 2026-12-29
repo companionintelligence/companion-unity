@@ -50,9 +50,9 @@ namespace Companion.Core.Tests.PlayMode
         }
 
         /// A panel in front of the eyes at arm's length, a 30 mm button in its bottom row.
-        private IEnumerator BuildRigAndPanel()
+        private IEnumerator BuildRigAndPanel(CompanionDevice device = CompanionDevice.Quest3)
         {
-            _rig = QuestInputDriver.BuildQuestRig(out _root);
+            _rig = QuestInputDriver.BuildRig(device, out _root);
             _panel = WorldPanel.Create("Companion Scan", new Vector2(300f, 260f), DisplayKind.VideoPassthrough, _rig.Camera, PanelStyle.Handheld);
             _panel.transform.SetParent(_root.transform, false);
             _panel.distance = 0.5f;
@@ -74,6 +74,106 @@ namespace Companion.Core.Tests.PlayMode
         }
 
         private RectTransform Target => (RectTransform)_button.transform;
+
+        private IEnumerator BuildAuraWrist()
+        {
+            yield return BuildRigAndPanel(CompanionDevice.XrealAura);
+            _anchor = HandPanelAnchor.Attach(_panel, _rig);
+            for (int i = 0; i < 3; ++i) yield return null;
+        }
+
+        [UnityTest]
+        public IEnumerator Aura_OneTouchCannotPressTheButtonThatReplacesIt()
+        {
+            yield return BuildAuraWrist();
+            var hand = _driver.AddHand(right: true);
+            int nextClicks = 0, downs = 0, blocked = 0;
+            var next = WorldUi.AddButton(_panel.Content, "Cancel", "Cancel", _panel.Theme, 9, UiIcon.Back, ButtonTone.Normal, 13f, 6f);
+            var nextRect = (RectTransform)next.transform;
+            WorldUi.Stretch(nextRect, Target.anchorMin, Target.anchorMax, Target.offsetMin, Target.offsetMax);
+            next.onClick.AddListener(() => nextClicks++);
+            next.gameObject.SetActive(false);
+            _button.onClick.AddListener(() =>
+            {
+                _button.gameObject.SetActive(false);
+                next.gameObject.SetActive(true);
+            });
+            Object.FindAnyObjectByType<XRUIInputModule>().pointerDown += (target, data) =>
+            {
+                if (target != next.gameObject) return;
+                downs++;
+                if (!data.eligibleForClick) blocked++;
+            };
+
+            Vector3 centre = Target.TransformPoint(Target.rect.center);
+            Vector3 into = Target.forward;
+            // Two real XRI presses. Lift only 1 cm between them, even while waiting for the toolkit's
+            // velocity window to clear. The second down must be consumed before any button handles it.
+            for (int tap = 0; tap < 2; tap++)
+            {
+                float from = tap == 0 ? 0.045f : 0.01f;
+                for (int i = 0; i < QuestInputDriver.RestFrames; i++)
+                    yield return _driver.HoldTipAt(hand, centre - into * from, into);
+                for (int i = 0; i <= 16; i++)
+                {
+                    float z = i < 8 ? Mathf.Lerp(-from, 0.009f, i / 8f) : Mathf.Lerp(0.009f, -0.01f, (i - 8) / 8f);
+                    yield return _driver.HoldTipAt(hand, centre + into * z, into);
+                }
+            }
+            yield return null;
+            Assert.AreEqual(1, _clicks);
+            Assert.AreEqual(1, downs, "the second contact reached the replacement button");
+            Assert.AreEqual(1, blocked, "the same fingertip cannot activate a new page before lifting");
+            Assert.AreEqual(0, nextClicks);
+            yield return _driver.Touch(hand, nextRect);
+            Assert.AreEqual(1, nextClicks, "a deliberate new tap must work");
+        }
+
+        [UnityTest]
+        public IEnumerator Aura_PinchNearTheWrist_IsNotBlockedByHover_AndOneFrameOfChatterCannotRepeatIt()
+        {
+            yield return BuildAuraWrist();
+            var right = _driver.AddHand(right: true);
+            Vector3 centre = Target.TransformPoint(Target.rect.center);
+            for (int i = 0; i < 7; i++)
+                yield return _driver.HoldTipAt(right, centre - Target.forward * (0.08f - 0.002f * i), Target.forward);
+            Assert.IsTrue(_anchor.RayOnPanel(), QuestInputDriver.Describe(_rig, right));
+            Assert.IsFalse(_rig.RightRay.IsBlockedByInteractionWithinGroup());
+
+            Set(right.SelectValue, 1f);
+            Press(right.Select);
+            for (int i = 0; i < 3; i++) yield return null;
+            Set(right.SelectValue, 0f);
+            Release(right.Select);
+            yield return null;
+            yield return _driver.Click(right);
+            Assert.AreEqual(1, _clicks, "a one-frame release followed by another down is still one pinch");
+            yield return _driver.Click(right);
+            Assert.AreEqual(2, _clicks, "a new pinch after opening the hand is accepted");
+        }
+
+        [UnityTest]
+        public IEnumerator Aura_TrackingLossDoesNotClickOrKeepThePanelHeldByAStaleRay()
+        {
+            yield return BuildAuraWrist();
+            var right = _driver.AddHand(right: true);
+            yield return _driver.AimAt(right, Target.TransformPoint(Target.rect.center));
+            Assert.IsTrue(_anchor.RayOnPanel());
+            Set(right.SelectValue, 1f);
+            Press(right.Select);
+            for (int i = 0; i < 3; i++) yield return null;
+            // Preserve the last valid pose as a runtime can do when the hand leaves view.
+            Release(right.IsTracked);
+            Set(right.TrackingState, 0);
+            Set(right.SelectValue, 0f);
+            Release(right.Select);
+            for (int i = 0; i < 3; i++) yield return null;
+            Assert.IsFalse(_anchor.RayOnPanel());
+            Assert.AreEqual(0, _clicks);
+            yield return _driver.AimAt(right, Target.TransformPoint(Target.rect.center));
+            yield return _driver.Click(right);
+            Assert.AreEqual(1, _clicks);
+        }
 
         [UnityTest]
         public IEnumerator AControllersTip_PressesAButton_ByTouchingIt()

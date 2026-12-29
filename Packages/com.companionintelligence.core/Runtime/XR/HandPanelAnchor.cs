@@ -1,4 +1,5 @@
 using System;
+using Companion.Core.Devices;
 using Companion.Core.UI;
 using UnityEngine;
 using UnityEngine.EventSystems;
@@ -141,6 +142,7 @@ namespace Companion.Core.XR
         public event Action<PanelHand, bool> Toggled;
 
         private CompanionRig _rig;
+        private AuraPanelInput _auraInput;
         private InputAction _leftGrip, _rightGrip, _leftMenu, _rightMenu;
         private InputAction _leftGesture, _rightGesture;
         private bool _leftGestureDown, _rightGestureDown;
@@ -162,6 +164,8 @@ namespace Companion.Core.XR
         {
             Panel = panel;
             _rig = rig;
+            _auraInput?.Disable();
+            _auraInput = rig != null && rig.Traits.Device == CompanionDevice.XrealAura ? new AuraPanelInput(this, rig) : null;
             Hand = hand;
             Panel.autoPlace = false;
             _leftGrip = Find(true, RigInput.HandAction.Grip);
@@ -191,6 +195,7 @@ namespace Companion.Core.XR
 
         private void OnDisable()
         {
+            _auraInput?.Disable();
             if (Active == this) Active = null;
             // Both hands may touch UI again once no panel sits on either.
             if (_rig != null)
@@ -311,6 +316,7 @@ namespace Companion.Core.XR
         private void LateUpdate()
         {
             if (Panel == null || _rig == null) return;
+            _auraInput?.Update();
             float now = Time.unscaledTime;
             if (!Shown)
             {
@@ -402,6 +408,10 @@ namespace Companion.Core.XR
             if (Held) return;
 
             Pose target = Target();
+            // A stationary Aura wrist still moves by a few millimetres. Leave the canvas alone inside
+            // this dead zone so the labels stay readable while waiting for a ray or finger to arrive.
+            if (_auraInput != null && followTime > 0f && (target.position - transform.position).sqrMagnitude < 0.003f * 0.003f &&
+                Quaternion.Angle(target.rotation, transform.rotation) < 0.75f) return;
             float k = followTime <= 0f ? 1f : 1f - Mathf.Exp(-Time.unscaledDeltaTime / followTime);
             transform.SetPositionAndRotation(Vector3.Lerp(transform.position, target.position, k),
                                              Quaternion.Slerp(transform.rotation, target.rotation, k));
@@ -452,15 +462,15 @@ namespace Companion.Core.XR
         }
 
         /// <summary>Whether a rig ray is over one of the panel's elements now.</summary>
-        public bool RayOnPanel()
+        public bool RayOnPanel() => RayOnPanel(true) || RayOnPanel(false);
+
+        private bool RayOnPanel(bool left)
         {
-            foreach (XRRayInteractor ray in new[] { _rig.LeftRay, _rig.RightRay })
-            {
-                if (ray == null || !ray.isActiveAndEnabled) continue;
-                if (ray.TryGetCurrentUIRaycastResult(out RaycastResult hit) && hit.gameObject != null && hit.gameObject.transform.IsChildOf(transform))
-                    return true;
-            }
-            return false;
+            XRRayInteractor ray = _rig.Ray(left);
+            // A pose driver retains its last pose after tracking loss. That stale ray must not hold the wrist still.
+            if (ray == null || !ray.isActiveAndEnabled || (_auraInput != null && !_rig.IsHandTracked(left))) return false;
+            return ray.TryGetCurrentUIRaycastResult(out RaycastResult hit) && hit.gameObject != null &&
+                   hit.gameObject.transform.IsChildOf(transform);
         }
 
         /// <summary>
@@ -472,14 +482,13 @@ namespace Companion.Core.XR
         {
             var rect = transform as RectTransform;
             if (rect == null || _rig == null) return false;
-            foreach (PokePoint point in new[] { _rig.LeftPokePoint, _rig.RightPokePoint })
-            {
-                if (point == null || point.Current == PokePoint.Source.None) continue;
-                if (Visible && State == Placement.OnHand && point.Left == (Hand == PanelHand.Left)) continue;
-                if (IsNear(rect, point.transform.position, pokeHoldDepth, pokeHoldMargin)) return true;
-            }
-            return false;
+            return PokeNearPanel(rect, _rig.LeftPokePoint) || PokeNearPanel(rect, _rig.RightPokePoint);
         }
+
+        private bool PokeNearPanel(RectTransform rect, PokePoint point) =>
+            point != null && point.Current != PokePoint.Source.None &&
+            !(State == Placement.OnHand && point.Left == (Hand == PanelHand.Left)) &&
+            IsNear(rect, point.transform.position, pokeHoldDepth, pokeHoldMargin);
 
         /// <summary>
         /// Whether a world point is within <paramref name="depth"/> metres in front of a world canvas's face (or 3 cm

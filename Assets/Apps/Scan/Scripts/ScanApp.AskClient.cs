@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Companion.Capture;
 using Companion.Core.Auth;
 using Companion.Core.Net;
+using Companion.Perception;
 
 namespace Companion.Apps.Scan
 {
@@ -14,8 +15,11 @@ namespace Companion.Apps.Scan
         // Keep the model choice for this sign-in only, including between walks.
         // A typed URL or built-in fallback must never receive a Portal token or a question.
         private ScanAsk _ask;
-        private ScanServerClient _askServer, _askRecordingServer;
-        private string _askSession, _askSubject;
+        private ScanServerClient _askServer;
+        private string _askSession, _askSubject, _askGrant;
+        private ScanCapture.Phase _askPhase;
+        private ScanAsk.Room _stoppedRoom;
+        private int _stoppedEdits;
         private CancellationTokenSource _askPending;
         private string AskSource { get; set; }
 
@@ -26,30 +30,91 @@ namespace Companion.Apps.Scan
             _account?.SignIn?.State == DeviceSignInState.SignedIn && !string.IsNullOrEmpty(AccountToken(_account, _clientResource))
                 ? _client : null;
 
-        internal IReadOnlyList<string> AskModels => _askServer != null && _askServer == AskServer
+        private bool SameAskAccount(ScanServerClient server) =>
+            server != null && server == _askServer && _askSubject == _account.Portal.Subject;
+
+        internal IReadOnlyList<string> AskModels => SameAskAccount(AskServer)
             ? _ask.Models : Array.Empty<string>();
-        internal string AskSelectedModel => _askServer != null && _askServer == AskServer ? _ask.Selected : null;
+        internal string AskSelectedModel => SameAskAccount(AskServer) ? _ask.Selected : null;
+
+        private void ForgetAskRoom()
+        {
+            _askSession = _askGrant = null;
+            _stoppedRoom = null;
+        }
 
         private void ObserveAskAccount()
         {
-            if (AskServer != null && AskServer == (_askServer ?? _askRecordingServer) &&
-                !string.IsNullOrEmpty(_askSubject) && _askSubject == _account.Portal.Subject) return;
-            InvalidateAskRequests();
-            _askRecordingServer = _askServer = null;
+            if (_askServer == null || SameAskAccount(AskServer)) return;
+            CloseCompanion();
+            ForgetAskRoom();
+            _askServer = null;
             _askSubject = null;
             _ask = null;
         }
 
+        private bool BindAskAccount(ScanServerClient server)
+        {
+            if (server == null || string.IsNullOrEmpty(_account.Portal.Subject)) return false;
+            if (SameAskAccount(server)) return true;
+            ForgetAskRoom();
+            _askSubject = _account.Portal.Subject;
+            _askServer = server;
+            _ask = new ScanAsk();
+            return true;
+        }
+
         private void ObserveAskSession()
         {
-            // Bind at the beginning of recording, never when the person first asks.
-            // A sign-out revokes this binding even if somebody else selects the same server.
-            string session = Recording ? _capture.SessionId : null;
-            if (_askSession == session) return;
-            _askSession = session;
-            _askRecordingServer = session != null ? AskServer : null;
-            if (_askRecordingServer != null) _askSubject = _account.Portal.Subject;
-            if (session == null) InvalidateAskRequests();
+            // SetClient also raises Changed while idle. Revoke even if a different
+            // client later points back at the same address.
+            if (_askServer != null && _askServer != _capture.Client) ObserveAskAccount();
+            var phase = _capture.CurrentPhase;
+            if (_askPhase == phase) return;
+            _askPhase = phase;
+            if (_askSession != null && !_loadingModels) CloseCompanion();
+            switch (phase)
+            {
+                case ScanCapture.Phase.Preparing:
+                    // Pin the account before even the session-open request. A later
+                    // sign-in or consent cannot adopt a scan already under way.
+                    ForgetAskRoom();
+                    var server = AskServer;
+                    if (!PosesOnly && BindAskAccount(server) && !ScanConsent.IsHeld(server.Address))
+                        ScanConsent.TryGetGrant(server.Address, out _askGrant);
+                    break;
+                case ScanCapture.Phase.Recording:
+                    if (_askGrant != null) _askSession = _capture.SessionId;
+                    break;
+                case ScanCapture.Phase.Finalizing:
+                    if (SameAskWalk(AskServer))
+                    {
+                        _stoppedRoom = ReadAskRoom();
+                        _stoppedEdits = _pinner.EditCount;
+                    }
+                    break;
+                case ScanCapture.Phase.Idle:
+                    if (!MayAskAboutWalk(AskServer)) ForgetAskRoom();
+                    break;
+                case ScanCapture.Phase.Withdrawing:
+                    ForgetAskRoom();
+                    break;
+            }
+        }
+
+        private ScanAsk.Room ReadAskRoom()
+        {
+            try
+            {
+                var camera = _rig.Camera != null ? _rig.Camera.transform : null;
+                bool tracked = new DevicePose(camera, _profile, PoseF.Identity, false).TrackingStateName() == "tracking";
+                return new ScanAsk.Room(_pinner.Book.Listed(), tracked, _capture.Gate?.Sent ?? 0, _scene?.Graph.Planes);
+            }
+            catch (Exception)
+            {
+                // Stop must still run the scan finisher if XR sensing became unavailable.
+                return null;
+            }
         }
 
         private void InvalidateAskRequests()
@@ -62,7 +127,7 @@ namespace Companion.Apps.Scan
 
         internal bool SelectAskModel(string modelId)
         {
-            if (_askServer == null || _askServer != AskServer || !_ask.Select(modelId)) return false;
+            if (!SameAskAccount(AskServer) || !_ask.Select(modelId)) return false;
             InvalidateAskRequests();
             return true;
         }
@@ -70,10 +135,17 @@ namespace Companion.Apps.Scan
         internal IEnumerator LoadAskModels(Action<string> done) => AskRequest(null, done);
         internal IEnumerator AskCurrentScan(string question, Action<string> done) => AskRequest(question ?? "", done);
 
+        private bool SameAskWalk(ScanServerClient server) =>
+            !string.IsNullOrEmpty(_askSession) && _capture.SessionId == _askSession && SameAskAccount(server) &&
+            _capture.LastScanServer == server.Address && !PosesOnly && !ScanConsent.IsHeld(server.Address) &&
+            ScanConsent.TryGetGrant(server.Address, out string grant) && grant == _askGrant;
+
         private bool MayAskAboutWalk(ScanServerClient server) =>
-            server != null && server == _askRecordingServer && Recording && _capture.SessionId == _askSession &&
-            _capture.LastScanServer == server.Address && !PosesOnly && ScanConsent.IsGranted(server.Address) &&
-            !ScanConsent.IsHeld(server.Address);
+            SameAskWalk(server) && (Recording ||
+                (Phase == ScanCapture.Phase.Idle && _stoppedRoom != null && !_capture.LastFinalizeFailed &&
+                 !_capture.IsResaving && _pinner.EditCount == _stoppedEdits &&
+                 _pinner.Export == DetectionPinner.ExportStep.Uploaded && !string.IsNullOrEmpty(_capture.LastGlbFilename) &&
+                 _capture.LastGlbFilename == _pinner.UploadedFile));
 
         // Share the Portal's renewal with capture. Only a 401 can trigger a single retry,
         // never a timeout or a 403. A change of user, server or recording cancels even a
@@ -93,7 +165,8 @@ namespace Companion.Apps.Scan
                     var request = ScanAsk.Request(_clientServer, token, body);
                     HttpReply reply = await PortalTransport.SendAsync(request, cancel);
                     if (!Current()) return null;
-                    if (attempt == 1 || reply?.Status != 401 || !await portal.RenewAfterUnauthorizedAsync(token, cancel) ||
+                    if (attempt == 1 || reply?.Status != 401 || reply.TimedOut || reply.Cancelled ||
+                        !await portal.RenewAfterUnauthorizedAsync(token, cancel) ||
                         !Current()) return reply;
                 }
             }
@@ -105,16 +178,10 @@ namespace Companion.Apps.Scan
         {
             InvalidateAskRequests();
             var server = AskServer;
-            if (server == null || string.IsNullOrEmpty(_account.Portal.Subject))
+            if (!BindAskAccount(server))
             {
                 done("Connect your Scan account first.");
                 yield break;
-            }
-            if (server != _askServer)
-            {
-                _askSubject = _account.Portal.Subject;
-                _askServer = server;
-                _ask = new ScanAsk();
             }
             bool catalog = question == null;
             string body = null;
@@ -125,9 +192,13 @@ namespace Companion.Apps.Scan
                     done("Start a scan with this account to ask about the room.");
                     yield break;
                 }
-                var camera = _rig.Camera != null ? _rig.Camera.transform : null;
-                bool tracked = new DevicePose(camera, _profile, PoseF.Identity, false).TrackingStateName() == "tracking";
-                body = _ask.Question(question, _pinner.Book.Listed(), tracked, _capture.Gate?.Sent ?? 0, _scene?.Graph.Planes);
+                var room = Recording ? ReadAskRoom() : _stoppedRoom;
+                if (room == null)
+                {
+                    done("Could not read this scan. Try again.");
+                    yield break;
+                }
+                body = _ask.Question(question, room);
                 if (body == null)
                 {
                     done("Enter a question up to 1,000 characters.");
@@ -142,7 +213,7 @@ namespace Companion.Apps.Scan
                 while (!sending.IsCompleted && !pending.IsCancellationRequested) yield return null;
                 if (pending != _askPending || pending.IsCancellationRequested) yield break;
                 _askPending = null;
-                if (server != AskServer || (!catalog && !MayAskAboutWalk(server)))
+                if (server != AskServer || !SameAskAccount(server) || (!catalog && !MayAskAboutWalk(server)))
                 {
                     done("This session changed. Open Ask again.");
                     yield break;

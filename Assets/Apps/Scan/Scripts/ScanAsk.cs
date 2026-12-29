@@ -20,16 +20,27 @@ namespace Companion.Apps.Scan
         private static bool ModelId(string id) =>
             !string.IsNullOrEmpty(id) && id.Length <= 200 &&
             Regex.IsMatch(id, @"\A[A-Za-z0-9][A-Za-z0-9_.:@+/-]*\z") &&
-            !Regex.IsMatch(id, @"(?:^|[.:@+/-])cloud(?:$|[.:@+/-])|^auto$|://", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+            !Regex.IsMatch(id, @"(?:^|[.:@+/-])cloud(?:$|[.:@+/-])|^auto(?:$|[:@])|://", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+        private static Dictionary<string, object> Fields(string json, int limit)
+        {
+            if (json == null || json.Length > limit) return null;
+            // JsonText reads plain values. Some player runtimes throw on a numeric
+            // overflow, even in an unused field. Treat it like any other bad reply.
+            try
+            {
+                return JsonText.TryParse(json, out object root, out _) ? root as Dictionary<string, object> : null;
+            }
+            catch (OverflowException) { return null; }
+        }
 
         internal bool AcceptModels(string json)
         {
-            if (json == null || json.Length > 32768 ||
-                !JsonText.TryParse(json, out object root, out _) || !(root is Dictionary<string, object> fields) ||
+            var fields = Fields(json, 32768);
+            if (fields == null ||
                 !fields.TryGetValue("models", out object ids) || !(ids is List<object> list) ||
                 list.Count == 0 || list.Count > 64 ||
-                !fields.TryGetValue("defaultModel", out object first) || !(first is string primary) ||
-                primary != list[0] as string) return false;
+                !fields.TryGetValue("defaultModel", out object first) || !(first is string primary)) return false;
 
             var items = new List<string>();
             foreach (object entry in list)
@@ -37,6 +48,9 @@ namespace Companion.Apps.Scan
                 if (!(entry is string id) || !ModelId(id) || items.Contains(id)) return false;
                 items.Add(id);
             }
+            // Slot zero means omit modelId. Keep this true even if a server sorts the list.
+            if (!items.Remove(primary)) return false;
+            items.Insert(0, primary);
             Models = items.AsReadOnly();
             if (!items.Contains(Selected) || Selected == primary) Selected = null;
             return true;
@@ -60,19 +74,40 @@ namespace Companion.Apps.Scan
 
         private static string Kind(TaggedObject item)
         {
-            string label = item.Label?.Trim().ToLowerInvariant();
+            // Scene volumes survive TagBook.ClearSession, including earlier people's
+            // renames and reviews. Use only the runtime's own tentative category.
+            string label = (item.Origin == ObjectOrigin.Scene ? item.SceneLabel : item.Label)?.Trim().ToLowerInvariant();
             return Kinds.Contains(label) ? label : "object";
         }
 
         internal string Question(string question, IEnumerable<TaggedObject> tags, bool tracked, int photos,
-            IReadOnlyList<ScenePlaneRecord> planes)
+            IReadOnlyList<ScenePlaneRecord> planes) => Question(question, new Room(tags, tracked, photos, planes));
+
+        internal string Question(string question, Room room)
         {
             question = question?.Trim();
-            if (string.IsNullOrEmpty(question) || question.Length > 1000) return null;
+            if (room == null || string.IsNullOrEmpty(question) || question.Length > 1000) return null;
 
             var body = new StringBuilder("{\"question\":").Append(JsonText.Quote(question));
             if (Selected != null) body.Append(",\"modelId\":").Append(JsonText.Quote(Selected));
-            body.Append(",\"live\":{\"observations\":[");
+            return body.Append(",\"live\":").Append(room.Json).Append('}').ToString();
+        }
+
+        // Keep only the bounded text sent to /capture/ask. A stopped walk must
+        // never read the headset's current pose, planes or mutable tag book.
+        internal sealed class Room
+        {
+            internal readonly string Json;
+
+            internal Room(IEnumerable<TaggedObject> tags, bool tracked, int photos, IReadOnlyList<ScenePlaneRecord> planes)
+            {
+                Json = Counts(tags, tracked, photos, planes);
+            }
+        }
+
+        private static string Counts(IEnumerable<TaggedObject> tags, bool tracked, int photos, IReadOnlyList<ScenePlaneRecord> planes)
+        {
+            var body = new StringBuilder("{\"observations\":[");
             bool truncated = false;
             int rows = 0;
             foreach (var group in tags.Where(item => item.IsListed).GroupBy(Kind)
@@ -82,7 +117,7 @@ namespace Companion.Apps.Scan
                 if (rows++ > 0) body.Append(',');
                 int count = group.Count();
                 if (count > 100000) truncated = true;
-                int uncertain = group.Key == "object" ? count : group.Count(item => !item.Reviewed);
+                int uncertain = group.Key == "object" ? count : group.Count(item => item.Origin == ObjectOrigin.Scene || !item.Reviewed);
                 body.Append("{\"kind\":").Append(JsonText.Quote(group.Key))
                     .Append(",\"count\":").Append(Math.Min(count, 100000))
                     .Append(",\"uncertain\":").Append(Math.Min(uncertain, 100000)).Append('}');
@@ -99,7 +134,7 @@ namespace Companion.Apps.Scan
                     .Append(",\"walls\":").Append(Count("wall"))
                     .Append(",\"ceilings\":").Append(Count("ceiling")).Append('}');
             else body.Append("null");
-            return body.Append("}}").ToString();
+            return body.Append('}').ToString();
         }
 
         internal static HttpCall Request(EndpointCheck server, string bearer, string body)
@@ -116,28 +151,34 @@ namespace Companion.Apps.Scan
         internal static string Answer(string json, out string source)
         {
             source = null;
-            if (json == null || json.Length > 65536 || !JsonText.TryGetString(json, "answer", out string answer) ||
-                string.IsNullOrWhiteSpace(answer) || !JsonText.TryGetString(json, "mode", out string mode)) return null;
+            var fields = Fields(json, 65536);
+            if (fields == null || !fields.TryGetValue("answer", out object text) || !(text is string answer) ||
+                !fields.TryGetValue("mode", out object kind) || !(kind is string mode)) return null;
+            answer = Regex.Replace(answer.Replace('<', '‹').Replace('>', '›'), @"[\p{Cc}\p{Cf}]", " ").Trim();
+            if (answer.Length == 0) return null;
             if (mode == "evidence") source = "Scan evidence";
             else if (mode == "tools" || mode == "context") source = "Companion Hub";
             else return null;
-            return Regex.Replace(answer.Trim().Replace('<', '‹').Replace('>', '›'), @"[\p{Cc}\p{Cf}]", " ");
+            return answer;
         }
 
         internal static string Failure(HttpReply reply, bool catalog)
         {
             if (reply == null) return "Check your connection and try again.";
-            if (reply.TimedOut || reply.Status == 504) return "The Hub timed out. Try again.";
+            if (reply.TimedOut || reply.Status == 408 || reply.Status == 504) return "The Hub timed out. Try again.";
             switch (reply.Status)
             {
                 case 0: return "Check your connection and try again.";
                 case 401: case 403: return "Sign in to your Scan server first.";
                 case 404: case 405: return catalog ? "This server only supports the default model." : "Ask is unavailable on this server.";
                 case 400:
-                    if (JsonText.TryGetString(reply.Text, "code", out string code) && code == "invalid-model")
+                    var fields = Fields(reply.Text, 32768);
+                    if (fields != null && fields.TryGetValue("code", out object code) && code as string == "invalid-model")
                         return "Model unavailable. Refresh the model list.";
                     break;
+                case 409: return "The scan or account changed. Open Ask again.";
                 case 429: return "The Hub is busy. Try again shortly.";
+                case 502: return "The Hub did not answer. Try another model.";
                 case 503: return "Ask is unavailable on this server.";
             }
             return catalog ? "Could not load models. Try again." : "No answer yet. Try another question.";

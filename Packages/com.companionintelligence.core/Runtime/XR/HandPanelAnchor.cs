@@ -94,6 +94,8 @@ namespace Companion.Core.XR
             OnHand,
             /// <summary>Shown, but its hand is not tracked: out of sight until the hand comes back.</summary>
             Parked,
+            /// <summary>Fixed in this session's world coordinates, independent of either hand and the head.</summary>
+            Pinned,
         }
 
         [Tooltip("Metres between the grip and the panel's lower edge.")]
@@ -126,7 +128,10 @@ namespace Companion.Core.XR
         public bool Shown { get; private set; }
         public Placement State { get; private set; } = Placement.Hidden;
         /// <summary>True while the panel can be seen and pressed.</summary>
-        public bool Visible => State == Placement.InFront || State == Placement.OnHand;
+        public bool Visible => State == Placement.InFront || State == Placement.OnHand || Pinned;
+        public bool Pinned => State == Placement.Pinned;
+        public event Action<bool> PinChanged;
+        private Pose _pinnedPose;
         /// <summary>True while a ray is on the panel (or just left it), so it holds still.</summary>
         public bool Held { get; private set; }
         /// <summary>Show, hide and move presses since start.</summary>
@@ -207,16 +212,36 @@ namespace Companion.Core.XR
         /// </summary>
         public void Toggle(PanelHand hand)
         {
-            if (Shown && Hand == hand) SetHidden();
+            // Either hand can retrieve a panel left out of reach, even the one it came from.
+            if (!Pinned && Shown && Hand == hand) SetHidden();
             else Summon(hand);
             Toggles++;
             Debug.Log(XrInputDiagnostics.Tag + " panel " + (Shown ? "shown on the " + Describe(hand) : "hidden by the " + Describe(hand)));
             Toggled?.Invoke(hand, Shown);
         }
 
+        /// <summary>Keep the actual pose at release, including any temporary hold while aiming.
+        /// Returning to the hand uses the normal front fallback until that hand is tracked.</summary>
+        public void SetPinned(bool pinned)
+        {
+            if (pinned == Pinned || !Visible) return;
+            if (!pinned)
+            {
+                Summon(Hand);
+                return;
+            }
+            _pinnedPose = new Pose(transform.position, transform.rotation);
+            _frontTarget = null;
+            Release();
+            State = Placement.Pinned;
+            UpdatePokeAllowed();
+            PinChanged?.Invoke(true);
+        }
+
         /// <summary>Shows the panel above <paramref name="hand"/> (in front, once, if that hand is not tracked yet).</summary>
         public void Summon(PanelHand hand)
         {
+            bool wasPinned = Pinned;
             Hand = hand;
             Shown = true;
             if (IsTracked(hand))
@@ -231,6 +256,11 @@ namespace Companion.Core.XR
             }
             Release();
             ApplyVisibility();
+            if (wasPinned)
+            {
+                UpdatePokeAllowed();
+                PinChanged?.Invoke(false);
+            }
         }
 
         /// <summary>Shows the panel where the person can see it now: above its hand, or in front.</summary>
@@ -241,10 +271,12 @@ namespace Companion.Core.XR
 
         public void SetHidden()
         {
+            bool wasPinned = Pinned;
             Shown = false;
             State = Placement.Hidden;
             Release();
             ApplyVisibility();
+            if (wasPinned) PinChanged?.Invoke(false);
         }
 
         private void Update()
@@ -287,8 +319,13 @@ namespace Companion.Core.XR
                 return;
             }
 
-            bool tracked = IsTracked(Hand);
-            if (tracked)
+            if (Pinned)
+            {
+                // A parent can move with the rig. Only write to the canvas if its world pose changed.
+                if (transform.position != _pinnedPose.position || transform.rotation != _pinnedPose.rotation)
+                    transform.SetPositionAndRotation(_pinnedPose.position, _pinnedPose.rotation);
+            }
+            else if (IsTracked(Hand))
             {
                 _lastTracked = now;
                 if (State != Placement.OnHand)
@@ -478,6 +515,7 @@ namespace Companion.Core.XR
         /// <summary>One line for the input log: where the panel is and on which hand.</summary>
         public string Describe()
         {
+            if (Pinned) return "panel pinned";
             return "panel " + (Shown ? State.ToString().ToLowerInvariant() + " (" + Hand.ToString().ToLowerInvariant() + ")" : "hidden") +
                    (Held ? " held" : "");
         }

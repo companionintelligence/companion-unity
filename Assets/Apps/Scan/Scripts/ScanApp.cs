@@ -670,7 +670,7 @@ namespace Companion.Apps.Scan
         /// a row each, and the pages they open (ScanApp.TagSheet.cs). Move arms the ray: the Moving page, with Back.</item>
         /// <item>Placing: Cancel.</item>
         /// <item>Place (ScanApp.Place.cs): Back, No Place, More; above them two of the Scan server's Places.</item>
-        /// <item>Help (ScanApp.Help.cs): Back, Next. Main and Settings open it from a Help button in the title band, left
+        /// <item>Help (ScanApp.Help.cs): Done, Previous, Next on the wrist. Main and Settings offer Help in the title band, left
         /// of the badge: neither page's grid has a free place on every headset.</item>
         /// </list>
         /// Phones and tablets get the screen layout instead (<see cref="BuildPhonePanel"/>).
@@ -728,7 +728,7 @@ namespace Companion.Apps.Scan
                 Add(Mode.Status, "Back", "Back", UiIcon.Back, ButtonTone.Normal, theme, 0, 0, 3, () => Show(Mode.Main));
                 _spaceSetup = Add(Mode.Status, "SpaceSetup", "Space Setup", UiIcon.Room, ButtonTone.Normal, theme, 0, 1, 3, OnSpaceSetup);
                 _withdraw = Add(Mode.Status, "Withdraw", "Withdraw", UiIcon.Withdraw, ButtonTone.Caution, theme, 0, 2, 3, OnWithdraw);
-                _status = ScanStatusView.Create(_panel, ButtonsTop(Mode.Status), spacious: true);
+                _status = ScanStatusView.Create(_panel, ButtonsTop(Mode.Status), spacious: true, rightInset: PanelAnchorInset);
                 _wrist = new AuraWrist(_panel, ButtonsTop(Mode.Main), _layout.Gap, _start, _stop, settings, details, _addTag, _detect);
             }
             else
@@ -741,8 +741,9 @@ namespace Companion.Apps.Scan
                 Add(Mode.Main, "Settings", "Settings", UiIcon.Settings, ButtonTone.Normal, theme, 1, 0, 3, () => Show(Mode.Settings));
                 _spaceSetup = Add(Mode.Main, "SpaceSetup", "Space Setup", UiIcon.Room, ButtonTone.Normal, theme, 1, 1, 3, OnSpaceSetup);
                 _withdraw = Add(Mode.Main, "Withdraw", "Withdraw", UiIcon.Withdraw, ButtonTone.Caution, theme, 1, 2, 3, OnWithdraw);
-                _status = ScanStatusView.Create(_panel, ButtonsTop(Mode.Main));
+                _status = ScanStatusView.Create(_panel, ButtonsTop(Mode.Main), rightInset: PanelAnchorInset);
             }
+            if (_anchor != null) AddPanelAnchor(theme);
             AddHelpButton(Mode.Main, theme);
 
             AddConsentPage(theme);
@@ -760,6 +761,40 @@ namespace Companion.Apps.Scan
             AddPlacePage(theme);
             Add(Mode.Placing, "Cancel", "Cancel", UiIcon.Close, ButtonTone.Normal, theme, 0, 0, 3, () => Show(Mode.Main));
             Show(Mode.Main);
+        }
+
+        // One control stays in the same corner across every page, including sign-in, Help and consent.
+        // Its hit area lives in the header, outside the rows reserved for scan actions.
+        private float PanelAnchorSide => Mathf.Min(_layout.Small + 2f, _panel.Style.TitleBand - 1f);
+        private float PanelAnchorInset => _anchor == null ? 0f : PanelAnchorSide + 7f;
+
+        private void AddPanelAnchor(UiTheme theme)
+        {
+            float band = _panel.Style.TitleBand;
+            float side = PanelAnchorSide;
+            Button button = WorldUi.AddButton(_panel.Content, "PanelAnchor", "", theme, _layout.Font, UiIcon.Anchor,
+                                              ButtonTone.Normal, side * 0.72f, _layout.Corner);
+            var rect = (RectTransform)button.transform;
+            rect.anchorMin = rect.anchorMax = Vector2.one;
+            rect.pivot = new Vector2(1f, 0.5f);
+            rect.sizeDelta = new Vector2(side, side);
+            rect.anchoredPosition = new Vector2(0f, band * 0.5f);
+            var visual = button.GetComponent<IconButton>();
+            visual.Layout();
+            Image check = WorldUi.AddIcon(rect, "Anchored", UiIcon.Check, theme.PrimaryText, side * 0.34f);
+            check.rectTransform.anchorMin = check.rectTransform.anchorMax = Vector2.one;
+            check.rectTransform.anchoredPosition = new Vector2(-side * 0.19f, -side * 0.20f);
+            check.enabled = false;
+            button.onClick.AddListener(() => _anchor.SetPinned(!_anchor.Pinned));
+            _anchor.PinChanged += pinned =>
+            {
+                ButtonTone tone = pinned ? ButtonTone.Primary : ButtonTone.Normal;
+                button.colors = WorldUi.Colors(theme.FillFor(tone));
+                visual.Icon.color = theme.InkFor(tone);
+                check.enabled = pinned;
+                bool disarmed = DisarmWithdraw();
+                if (disarmed || _mode == Mode.Help || _mode == Mode.Main) Refresh();
+            };
         }
 
         /// The detection service's address and Clear, beside the tagging service while that is /detect (LayoutSettings).
@@ -1048,6 +1083,7 @@ namespace Companion.Apps.Scan
             if (mode != Mode.Consent) _consentExpanded = false;
             _wrist?.HideSharing();
             _panel.Body.gameObject.SetActive(!rows && mode != Mode.Account);
+            ShowHandHelp(mode == Mode.Help);
             // Every page's text is the panel's body size, and wraps at it. The consent page and the tag pages were a size
             // smaller: the words a person agrees to, and a tag's fields, in 8 mm text on the hand panel, whose body text is
             // 9 mm (GAP-09, 2026-12-05).
@@ -1069,6 +1105,8 @@ namespace Companion.Apps.Scan
             _panel.Body.resizeTextMinSize = _dock != null ? Mathf.Min(_panel.Body.fontSize, MinBodySizeOnScreen)
                                                           : Mathf.Max(1, _panel.Body.fontSize - 3);
             _panel.SetTitleIcon(TitleIcon(mode));
+            // Give the product name one line beside the wrist controls. Other pages keep their larger headings.
+            if (_wrist != null) _panel.Title.resizeTextMaxSize = mode == Mode.Main ? 9 : _panel.Style.TitleSize;
             // The title stops short of the Help button where the page has one in the title band.
             if (_status != null) _status.KeepTitleClear(_helpInTitle.Contains(mode) ? _helpWidth + _layout.Gap : 0f);
             // A tag the ray moves stays where it was when its page closes any other way than a drop, Back or a grip (G21): the
@@ -2895,7 +2933,9 @@ namespace Companion.Apps.Scan
             string fallback = TrackingFallbackLine();
             if (fallback != null && latest != fallback) sb.AppendLine(fallback);
             if (!posesOnly && phase != ScanCapture.Phase.Recording) sb.AppendLine(TagRule);
-            if (_anchor != null && _anchor.Toggles == 0)
+            if (_anchor != null && _anchor.Pinned)
+                sb.AppendLine("Menu anchored. Tap the anchor to return it to your hand.");
+            else if (_anchor != null && _anchor.Toggles == 0)
                 sb.AppendLine("Touch a button, or point and pinch. Squeeze a grip to move this panel, again to hide it; hands: palm up, then pinch.");
             return sb.ToString().TrimEnd();
         }

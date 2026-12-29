@@ -266,7 +266,14 @@ hand, which Compass and Avatar keep. It is still 30 by 26 cm with 9 mm text. The
 | A fingertip of the other hand, or the other controller's tip, touching a button | Presses it, as on a touch screen: push through the button's face and back |
 | The trigger, or a pinch, with the other hand's ray | Presses a button; while that hand's fingertip is within 10 cm of a panel its ray stands down |
 
-The panel holds still while a ray is on it or the other hand reaches for it. The hand holding the panel cannot touch
+**Anchor the menu.** Touch the anchor at the top right, or point and pinch or pull the trigger. A mint
+button with a check means the menu stays at that position and angle in the room, even when you lower
+your hands or open a different page. Either hand can press it. Select the anchor again to return to
+the hand it followed. If tracking has dropped, the menu waits in front until that hand returns.
+A controller grip or the Quest menu gesture recalls an anchored menu to the hand that requested it.
+The lock lasts for this session and does not set a scan alignment point.
+
+While following a hand, the panel holds still while a ray is on it or the other hand reaches for it. The hand holding the panel cannot touch
 it (its fingertip sits just below the bottom row). When its hand is not tracked the panel waits out of sight and comes
 back with it. Selecting a pin (by ray or by touching its card) shows the panel again if it was hidden. Every press
 clicks and pulses the pressing controller; showing and hiding have their own sounds.
@@ -275,8 +282,8 @@ clicks and pulses the pressing controller; showing and hiding have their own sou
 Hands' joints): a finger reaching for a button stays visible in front of it. A hand holding a controller shows a small
 ring at the controller's touch point instead.
 
-**Pages.** Every button has an icon (drawn in code by core's `UiIcons`: filled shapes on Meta's 24 dp grid) and a
-label, and a tag's type shows its own (perception's `TagIcons`) on its chip, in the tag's title and on its pin; buttons
+**Pages.** The anchor is an icon-only toggle. Page actions pair icons with labels. A tag's type has its own
+icon on its chip, title and pin. Buttons
 are 30 mm tall (26 mm for the tag pages' rows and chips), 12 mm apart, in a grid along the bottom of the panel, with a
 way back in the bottom-left corner. The bottom row, which holds the page's main action (Start scan, Allow, Done), is
 33 mm tall: Meta's 60 dp for a headset's primary controls where the hand panel is read, 55 cm away (1 dp is 1 mm seen
@@ -298,16 +305,14 @@ is 36 dp with a 48 dp hit area (G5 of the Scan parity review, 2026-12-04):
 | Placing | Cancel |
 | Moving (headsets) | Back: the tag stays where it was. The ray drags the tag's pin; the trigger or a pinch puts it there |
 | Place | Back (to Settings, or a phone's Status page), No Place, More (the next Places); above them a row per Place, two at a time, the chosen one ticked |
-| Help | Back (to the page it came from), Next: the next topic. Opened by Help in the title band of Main and Settings, left of the badge; on a phone or tablet by Help in Settings' title band and on the Status page (the bar keeps its four buttons) |
+| Help | On a headset, open Help from Main or Settings. Use Previous and Next to switch topics. Done returns to the page you came from. On phones, open Help from Settings or Status and use Back to return. |
 
-Help (since 2026-12-06; there was none) has three topics, in this device's own words: signing in by code, what Start,
-Stop, Add tag, Detect, Withdraw and (on Quest) Space Setup do, and the gestures: on headsets touch, ray and trigger or
-pinch, the grips and the left menu button, and on Quest a palm-up pinch; on a phone taps, the chip, and holding a pin to
-move it. Each topic is whole on the hand panel and on a phone in portrait and landscape; on a phone Settings' title has
-no icon, so "Settings" keeps its full size beside Help and the badge (`ScanHelpTests`, `ScanPanelPhoneTouchTests`). A
-PICO 4 Pro sends nothing, so its topics say what it does instead: a scan records where the headset goes and keeps that,
-with the scan's tags, on the headset; there is no Detect line, and Withdraw deletes that recording on the headset, as
-the armed Withdraw's line then says too.
+Help opens at **Menu** from the idle wrist, **Scanning** while recording and **Sign in** from Settings.
+Use Previous and Next to browse all four pages without affecting a scan. **Menu** shows whether the panel is anchored and how to place it.
+**Sign in** covers the Portal QR on supported headsets and entering a code by hand. **Scanning** covers
+sharing, room coverage and saving. **Tags & data** covers moving pins, automatic tagging and withdrawal.
+The PICO 4 Pro instructions cover the local recording and its tags. Phone Help covers sign-in, scanning
+and touch controls, including holding a pin to move it.
 
 **Moving a tag with a ray** (G21, since 2026-12-06). A finger holds a phone's pin to move it (`DetectionPinner.holdToMove`);
 a headset's ray cannot hold one, so on Quest and the Aura the tag's sheet has Move. It arms the ray: the tag's pin

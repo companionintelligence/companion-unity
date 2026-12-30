@@ -925,7 +925,7 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             string givenUp = "a scan from last time (session " + session + ") could not be finalized (waited too long, or failed too often); given up";
             StringAssert.Contains(givenUp, app.Panel.Body.text);
             StringAssert.Contains("the Scan server is set", app.Panel.Body.text);
-            ScanTestScene.AssertAllShown(app.Panel.Body);
+            ScanTestScene.AssertSettingsShown(app);
             ScanTestScene.FindButton("Back").onClick.Invoke();
             yield return null;
             string said = app.Dock != null ? app.Dock.MessageText : app.Status.Notice;
@@ -965,7 +965,7 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             yield return null;
 
             StringAssert.Contains("uses plain http://", app.Panel.Body.text);
-            ScanTestScene.AssertAllShown(app.Panel.Body);
+            ScanTestScene.AssertSettingsShown(app);
             // Last on the page: were it still too long, it is the give-up that would be cut.
             StringAssert.EndsWith("and the 12 keyframes it kept on this device are deleted", app.Panel.Body.text.TrimEnd());
         }

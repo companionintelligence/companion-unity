@@ -78,10 +78,11 @@ namespace Companion.Apps.Scan
 
         private static IHttpTransport s_portalTransport;
 
-        /// The hand panel, in millimetres: about 31 by 27 degrees at 55 cm, where it was read while it sat 8 cm beyond the hand
-        /// (before that it was 260 by 215 at 45 cm: the same angular size, grown with the distance). PanelOutward since
-        /// brought it nearer, and it kept this size.
-        public static readonly Vector2 HandPanelSize = new Vector2(300f, 260f);
+        /// On Quest and Aura the panel grows upwards from the same wrist clearance.
+        /// Keep the existing size on other headsets with the compact controls.
+        public static readonly Vector2 HandPanelSize = new Vector2(300f, 312f);
+        private static readonly Vector2 CompactPanelSize = new Vector2(300f, 260f);
+        private bool _tallWrist;
 
         /// Metres between the grip and the hand panel's lower edge on headsets. Core's anchor puts it 7 cm up; the owner
         /// found that "too high" and asked for it closer to the hand (2026-12-05), so Scan sets 2 cm, as Scan for Quest does.
@@ -704,7 +705,9 @@ namespace Companion.Apps.Scan
             }
             _layout = handheld ? Layout.Handheld : Layout.Wide;
             bool aura = handheld && _profile?.DeviceId == "aura";
-            _panel = WorldPanel.Create("Companion Scan", handheld ? HandPanelSize : WidePanelSize, _traits.Display, _rig.Camera,
+            _tallWrist = aura || (handheld && _profile?.DeviceId == "quest3");
+            Vector2 size = _tallWrist ? HandPanelSize : handheld ? CompactPanelSize : WidePanelSize;
+            _panel = WorldPanel.Create("Companion Scan", size, _traits.Display, _rig.Camera,
                                        aura ? AuraWrist.Style : handheld ? PanelStyle.Handheld : PanelStyle.Wide);
             if (aura)
             {
@@ -765,7 +768,7 @@ namespace Companion.Apps.Scan
                 Add(Mode.Main, "Settings", "Settings", UiIcon.Settings, ButtonTone.Normal, theme, 1, 0, 3, () => Show(Mode.Settings));
                 _spaceSetup = Add(Mode.Main, "SpaceSetup", "Space Setup", UiIcon.Room, ButtonTone.Normal, theme, 1, 1, 3, OnSpaceSetup);
                 _withdraw = Add(Mode.Main, "Withdraw", "Withdraw", UiIcon.Withdraw, ButtonTone.Caution, theme, 1, 2, 3, OnWithdraw);
-                _status = ScanStatusView.Create(_panel, ButtonsTop(Mode.Main), rightInset: PanelAnchorInset);
+                _status = ScanStatusView.Create(_panel, ButtonsTop(Mode.Main), spacious: _tallWrist, rightInset: PanelAnchorInset);
             }
             if (_anchor != null) AddPanelAnchor(theme);
             if (_wrist != null) AddHandSwitch(theme);
@@ -782,7 +785,7 @@ namespace Companion.Apps.Scan
             BuildCompanion(theme);
             // Settings' top row: Companion Account over two columns, and Place, where the scans go (G20).
             AddPlaceEntry(Mode.Settings, 2, 2);
-            if (_wrist != null && _chooseModel != null) BuildWristSettings(theme);
+            if (_tallWrist && _chooseModel != null) BuildWristSettings(theme);
             AddTagPage(theme);
             AddHelpPage(theme);
             AddPlacePage(theme);
@@ -1177,7 +1180,7 @@ namespace Companion.Apps.Scan
             // rather than lose its last lines. Best fit keeps the full size whenever the page holds the text. The consent page
             // needs it on a phone held sideways, where the line cut off would be the server it asks about; on a phone it never
             // goes under MinBodySizeOnScreen (G5 of the Scan parity review, 2026-12-04).
-            _panel.Body.resizeTextForBestFit = _dock != null || mode == Mode.Settings || _wrist != null;
+            _panel.Body.resizeTextForBestFit = _dock != null || mode == Mode.Settings || mode == Mode.Connection || _wrist != null;
             _panel.Body.resizeTextMaxSize = _panel.Body.fontSize;
             _panel.Body.resizeTextMinSize = _dock != null ? Mathf.Min(_panel.Body.fontSize, MinBodySizeOnScreen)
                                                           : Mathf.Max(1, _panel.Body.fontSize - 3);
@@ -1211,6 +1214,7 @@ namespace Companion.Apps.Scan
                 // A phone's title band also holds the Help button and the badge: held upright, "Settings" keeps its full
                 // size only without the icon.
                 case Mode.Settings: return _dock != null ? UiIcon.None : UiIcon.Settings;
+                case Mode.Connection: return UiIcon.Server;
                 case Mode.Account: return UiIcon.Account;
                 case Mode.Ask: return UiIcon.Tagging;
                 case Mode.Models: return UiIcon.Server;
@@ -1812,7 +1816,7 @@ namespace Companion.Apps.Scan
             if (_accountServer == null)
             {
                 UseClient(NewScanClient());
-                _notice = _settingsRows != null ? "" : string.IsNullOrWhiteSpace(url) ? "using the build's address" : "the Scan server is set";
+                _notice = _wrist != null ? "" : string.IsNullOrWhiteSpace(url) ? ServerResetNotice : ServerSetNotice;
             }
             else
             {
@@ -1821,6 +1825,11 @@ namespace Companion.Apps.Scan
             }
             Refresh();
         }
+
+        private const string ServerResetNotice = "using the build's address";
+        private const string ServerSetNotice = "the Scan server is set";
+        private const string DetectorClearedNotice = "the typed detection address is cleared";
+        private const string DetectorSetNotice = "the detection address is set";
 
         /// What Settings says when an address is typed, or cleared with "Use build's", while the Companion Account gives the
         /// Scan server.
@@ -1859,7 +1868,7 @@ namespace Companion.Apps.Scan
             }
             ConfigOverrides.SetOverride(ServiceEndpoints.PrefsKey(CompanionService.Detection), url);
             _pinner.SetDetectionClient(NewDetectionClient());
-            _notice = _settingsRows != null ? "" : string.IsNullOrWhiteSpace(url) ? "the typed detection address is cleared" : "the detection address is set";
+            _notice = _wrist != null ? "" : string.IsNullOrWhiteSpace(url) ? DetectorClearedNotice : DetectorSetNotice;
             Refresh();
         }
 
@@ -3189,12 +3198,13 @@ namespace Companion.Apps.Scan
             string withdrawal = _capture.WithdrawalStatus;
             if (withdrawal != null) sb.AppendLine(withdrawal);
             sb.AppendLine("Companion Account: " + AccountLine());
+            if (_mode == Mode.Connection && AskServer != null) sb.AppendLine("AI model: " + (AskSelectedModel ?? "Server default"));
             string memory = MemoryLine();
             if (memory != null) sb.AppendLine(memory);
             string problem = DetectionProblem();
             if (problem != null)
             {
-                sb.AppendLine("Tagging: " + problem + (_settingsRows != null ? ". Use Edit beside Object tags." : ". Set it with Detection address."));
+                sb.AppendLine("Tagging: " + problem + (_settingsRows != null ? ". Use Edit beside Detector." : ". Set it with Detection address."));
                 EndpointCheck detection = _endpoints.Resolve(CompanionService.Detection);
                 if (detection.Status != EndpointStatus.NotConfigured) sb.AppendLine(detection.ToString());
             }

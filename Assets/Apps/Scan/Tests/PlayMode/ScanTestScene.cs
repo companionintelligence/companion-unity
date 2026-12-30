@@ -116,6 +116,34 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             else app.ShowForTests(page);
         }
 
+        // On a wrist, the summary and the full diagnostics are separate views.
+        // Check the text the user actually sees, including the return path.
+        public static void AssertSettingsShown(ScanApp app)
+        {
+            Assert.AreEqual("Settings", app.Page);
+            Transform rows = app.Panel.Content.Find("Settings rows");
+            if (rows == null)
+            {
+                Assert.IsTrue(app.Panel.Body.gameObject.activeInHierarchy);
+                AssertAllShown(app.Panel.Body);
+                return;
+            }
+            Assert.IsTrue(rows.gameObject.activeInHierarchy);
+            Assert.IsFalse(app.Panel.Body.gameObject.activeInHierarchy);
+            foreach (var cell in rows.GetComponentsInChildren<Text>())
+            {
+                Assert.IsNotEmpty(cell.text, cell.transform.parent.name);
+                AssertAllShown(cell);
+            }
+            FindButton("SettingsInfo").onClick.Invoke();
+            Assert.AreEqual("Connection", app.Page);
+            Assert.IsTrue(app.Panel.Body.gameObject.activeInHierarchy);
+            AssertAllShown(app.Panel.Body);
+            FindButton("Back").onClick.Invoke();
+            Assert.AreEqual("Settings", app.Page);
+            Assert.IsTrue(rows.gameObject.activeInHierarchy);
+        }
+
         /// Fails when a text is cut off: some of its characters have no place in its box.
         public static void AssertAllShown(Text text)
         {

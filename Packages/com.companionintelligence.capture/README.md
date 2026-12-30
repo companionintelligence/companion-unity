@@ -351,8 +351,11 @@ a device that sends none is told that nothing is sent.
     first to go, and they have their days and tries again after it. The status says what a retry gives up, and how many
     kept keyframes of an earlier scan were refused or unreadable, and goes on saying it, before what follows, until the
     next Start (a refusal of Start itself comes first); what is given up while a scan runs is said once it has ended.
-    The Scan app says it beside its own notices too (`GivenUp`). At most 8 records are kept: past that,
-    the oldest with nothing waiting on the device goes first, or the oldest of all when something waits for each.
+    The Scan app shows this beside its own notices (`GivenUp`). The queue keeps up to eight pending records.
+    At capacity, a new scan can replace only the oldest record for the same owner with no local model or waiting
+    keyframes. The queue checks the frame files as well as the count, since a write can be interrupted between them.
+    If all slots are protected, Start refuses a new scan. Finish pending uploads on the original accounts and servers first.
+    Existing sessions can still update their records while the queue is full.
     Tests: `PendingFinalizeTests`, in
     `ScanCaptureQueueTests` the `AScanThatWaited…` and `AScanTheServerFails…` ones, `AScanGivenUpAtItsTenthTry_…`,
     `ManyTriesInOneRun_…` and `KeyframesThatGoUp_…`, and in `ScanCaptureLifecycleTests`

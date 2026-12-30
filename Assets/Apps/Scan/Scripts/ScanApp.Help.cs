@@ -42,7 +42,7 @@ namespace Companion.Apps.Scan
         {
             PanelStyle style = _panel.Style;
             float height = Mathf.Min(_layout.Small + 2f, style.TitleBand - 1f);
-            _helpWidth = _switchHand != null ? 30f : Mathf.Max(height, Mathf.Ceil(3.6f * _layout.Font + 1.35f * _layout.Icon));
+            _helpWidth = _wrist != null ? 30f : Mathf.Max(height, Mathf.Ceil(3.6f * _layout.Font + 1.35f * _layout.Icon));
             Button button = WorldUi.AddButton(_panel.Content, "Help", HelpLabel, theme, _layout.Font, UiIcon.Book, ButtonTone.Normal, _layout.Icon, _layout.Corner);
             var rect = (RectTransform)button.transform;
             // Leave room for both the status badge and the hand panel's anchor.
@@ -53,7 +53,7 @@ namespace Companion.Apps.Scan
             if (_switchHand != null)
             {
                 right += SwitchHandWidth + _layout.Gap;
-                button.GetComponent<IconButton>().SetIcon(UiIcon.None);
+                if (_wrist != null) button.GetComponent<IconButton>().SetIcon(UiIcon.None);
             }
             rect.anchoredPosition = new Vector2(-right, style.TitleBand * 0.5f);
             button.GetComponent<IconButton>().Layout();

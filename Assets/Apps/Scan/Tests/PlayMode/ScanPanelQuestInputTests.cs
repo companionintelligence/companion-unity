@@ -150,6 +150,8 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             Assert.IsNotNull(ScanTestScene.FindButton("Start"), "Start shows while no scan records");
             Assert.IsNull(ScanTestScene.FindButton("Stop"), "Stop takes Start's place only while recording");
             StringAssert.Contains("grip", app.Status.Notice, "the panel says how to move and hide it until it has been");
+            StringAssert.Contains("ceiling", app.Status.Notice);
+            StringAssert.DoesNotContain("CPU image", app.Status.Notice);
         }
 
         [UnityTest]

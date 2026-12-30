@@ -78,11 +78,13 @@ namespace Companion.Apps.Scan
 
         private static IHttpTransport s_portalTransport;
 
-        /// On Quest and Aura the panel grows upwards from the same wrist clearance.
-        /// Keep the existing size on other headsets with the compact controls.
+        /// On headsets with two hand rays the panel grows upward from the same wrist clearance.
         public static readonly Vector2 HandPanelSize = new Vector2(300f, 312f);
         private static readonly Vector2 CompactPanelSize = new Vector2(300f, 260f);
         private bool _tallWrist;
+        // Keep Quest's dedicated setup and withdrawal controls in their original places.
+        // Pose-only headsets have neither an upload nor the photo evidence needed by Ask.
+        private bool HasQuestToolsRow => _tallWrist && _profile?.DeviceId == "quest3";
 
         /// Metres between the grip and the hand panel's lower edge on headsets. Core's anchor puts it 7 cm up; the owner
         /// found that "too high" and asked for it closer to the hand (2026-12-05), so Scan sets 2 cm, as Scan for Quest does.
@@ -165,6 +167,8 @@ namespace Companion.Apps.Scan
             switch (mode)
             {
                 case Mode.Main:
+                    return HasQuestToolsRow ? new[] { _layout.Primary, _layout.Button, _layout.Button }
+                                           : new[] { _layout.Primary, _layout.Button };
                 case Mode.Ask:
                     return new[] { _layout.Primary, _layout.Button };
                 case Mode.Consent:
@@ -683,7 +687,8 @@ namespace Companion.Apps.Scan
         /// <list type="bullet">
         /// <item>Main: Start or Stop (the same place), Add tag, Detect; above them Settings, Space Setup, Withdraw. Withdraw
         /// is in the far corner from Settings, with Space Setup between them (an empty place where there is no Space
-        /// Setup): a press meant for Settings must not land on it. It takes two presses as well (OnWithdraw).</item>
+        /// Setup): a press meant for Settings must not land on it. It takes two presses as well (OnWithdraw).
+        /// Quest's third row keeps Ask, AI model and Sync clear of those actions. Aura uses Details.</item>
         /// <item>Consent: Allow, Not now.</item>
         /// <item>Settings: Back, Type address, Use build's; above them the tagging service, across the panel (on /detect,
         /// beside Detection address and Clear); above that Companion Account and Place.</item>
@@ -705,11 +710,11 @@ namespace Companion.Apps.Scan
             }
             _layout = handheld ? Layout.Handheld : Layout.Wide;
             bool aura = handheld && _profile?.DeviceId == "aura";
-            _tallWrist = aura || (handheld && _profile?.DeviceId == "quest3");
+            _tallWrist = handheld && _traits.IsHeadset;
             Vector2 size = _tallWrist ? HandPanelSize : handheld ? CompactPanelSize : WidePanelSize;
             _panel = WorldPanel.Create("Companion Scan", size, _traits.Display, _rig.Camera,
-                                       aura ? AuraWrist.Style : handheld ? PanelStyle.Handheld : PanelStyle.Wide);
-            if (aura)
+                                       _tallWrist ? AuraWrist.Style : handheld ? PanelStyle.Handheld : PanelStyle.Wide);
+            if (_tallWrist)
             {
                 // A translucent fill over a solid mint border blends into pale green on an opaque compositor.
                 // Keep the bright rim for optical displays but draw the interior independently.
@@ -721,7 +726,7 @@ namespace Companion.Apps.Scan
             _panel.distance = _traits.IsHeadset ? 1.2f : 0.8f;
             if (handheld)
             {
-                PanelHand preferred = aura && ConfigOverrides.Store.GetString(MenuHandKey) == "right" ? PanelHand.Right : PanelHand.Left;
+                PanelHand preferred = _tallWrist && ConfigOverrides.Store.GetString(MenuHandKey) == "right" ? PanelHand.Right : PanelHand.Left;
                 _anchor = HandPanelAnchor.Attach(_panel, _rig, preferred, shown: true);
                 // Scan's own placement, closer to the hand than core's default (see PanelLift and PanelOutward). The anchor
                 // reads both every frame, so the panel settles there within its follow time.
@@ -740,7 +745,7 @@ namespace Companion.Apps.Scan
                 }
                 if (DisarmWithdraw() || _switchHand != null) Refresh();
             };
-            UiTheme theme = aura ? AuraWrist.Palette : _panel.Theme;
+            UiTheme theme = _tallWrist ? AuraWrist.Palette : _panel.Theme;
             if (aura)
             {
                 _start = Add(Mode.Main, "Start", "Start scan", UiIcon.Record, ButtonTone.Primary, theme, 0, 0, 3, OnStart);
@@ -751,7 +756,8 @@ namespace Companion.Apps.Scan
                 Button details = Add(Mode.Main, "Details", "Details", UiIcon.Room, ButtonTone.Normal, theme, 1, 2, 3, () => Show(Mode.Status));
                 Add(Mode.Status, "Back", "Back", UiIcon.Back, ButtonTone.Normal, theme, 0, 0, 3, () => Show(Mode.Main));
                 _spaceSetup = Add(Mode.Status, "SpaceSetup", "Space Setup", UiIcon.Room, ButtonTone.Normal, theme, 0, 1, 3, OnSpaceSetup);
-                _withdraw = Add(Mode.Status, "Withdraw", "Withdraw", UiIcon.Withdraw, ButtonTone.Caution, theme, 0, 2, 3, OnWithdraw);
+                // Use the same safety palette on first render, confirmation and disarming.
+                _withdraw = Add(Mode.Status, "Withdraw", "Withdraw", UiIcon.Withdraw, ButtonTone.Caution, _panel.Theme, 0, 2, 3, OnWithdraw);
                 _status = ScanStatusView.Create(_panel, ButtonsTop(Mode.Status), spacious: true, rightInset: PanelAnchorInset);
                 _wrist = new AuraWrist(_panel, ButtonsTop(Mode.Main), _layout.Gap, _start, _stop, settings, details, _addTag, _detect);
                 BuildFloorSync(theme);
@@ -767,11 +773,12 @@ namespace Companion.Apps.Scan
                 // Settings and Withdraw at the row's two ends.
                 Add(Mode.Main, "Settings", "Settings", UiIcon.Settings, ButtonTone.Normal, theme, 1, 0, 3, () => Show(Mode.Settings));
                 _spaceSetup = Add(Mode.Main, "SpaceSetup", "Space Setup", UiIcon.Room, ButtonTone.Normal, theme, 1, 1, 3, OnSpaceSetup);
-                _withdraw = Add(Mode.Main, "Withdraw", "Withdraw", UiIcon.Withdraw, ButtonTone.Caution, theme, 1, 2, 3, OnWithdraw);
-                _status = ScanStatusView.Create(_panel, ButtonsTop(Mode.Main), spacious: _tallWrist, rightInset: PanelAnchorInset);
+                _withdraw = Add(Mode.Main, "Withdraw", "Withdraw", UiIcon.Withdraw, ButtonTone.Caution, _panel.Theme, 1, 2, 3, OnWithdraw);
+                _status = ScanStatusView.Create(_panel, ButtonsTop(Mode.Main), spacious: _tallWrist && !HasQuestToolsRow, rightInset: PanelAnchorInset);
+                if (HasQuestToolsRow) BuildFloorSync(theme);
             }
             if (_anchor != null) AddPanelAnchor(theme);
-            if (_wrist != null) AddHandSwitch(theme);
+            if (_tallWrist) AddHandSwitch(theme);
             AddHelpButton(Mode.Main, theme);
 
             AddConsentPage(theme);
@@ -790,7 +797,7 @@ namespace Companion.Apps.Scan
             AddHelpPage(theme);
             AddPlacePage(theme);
             Add(Mode.Placing, "Cancel", "Cancel", UiIcon.Close, ButtonTone.Normal, theme, 0, 0, 3, () => Show(Mode.Main));
-            if (aura) ScanSurface.Finish(_panel);
+            if (_tallWrist) ScanSurface.Finish(_panel);
             Show(Mode.Main);
         }
 
@@ -2703,7 +2710,7 @@ namespace Companion.Apps.Scan
                 _spaceSetup.interactable = XrPlatform.Extras != null && XrPlatform.Extras.CanRequestSceneCapture && phase == ScanCapture.Phase.Idle;
             }
 
-            _panel.Title.text = _wrist == null ? "Companion Scan" : _anchor.Pinned ? "Locked"
+            _panel.Title.text = !_tallWrist ? "Companion Scan" : _anchor.Pinned ? "Locked"
                 : _anchor.State == HandPanelAnchor.Placement.InFront ? (_anchor.Hand == PanelHand.Right ? "Lift right" : "Lift left")
                 : "Scan";
             _panel.Body.text = "";
@@ -2719,7 +2726,15 @@ namespace Companion.Apps.Scan
                 if (_status.Tone(ScanStatusView.Upload) == StatusTone.Idle)
                     _status.SetRow(ScanStatusView.Upload, "Waiting for upload", StatusTone.Busy);
             }
-            if (_wrist == null) _status.SetNotice(NoticeText(posesOnly, phase));
+            if (_wrist == null)
+            {
+                _status.SetNotice(NoticeText(posesOnly, phase));
+                if (HasQuestToolsRow)
+                {
+                    LayoutFloorSync(recording);
+                    LayoutQuickAsk(recording);
+                }
+            }
             else if (details)
             {
                 string message = LatestMessage();
@@ -3099,14 +3114,20 @@ namespace Companion.Apps.Scan
         {
             var sb = new StringBuilder();
             string latest = LatestMessage();
-            if (!string.IsNullOrEmpty(latest)) sb.AppendLine(latest);
+            // Keep runtime notices and permission failures intact. The hardware source
+            // belongs in diagnostics, while the idle wrist should suggest a first action.
+            bool firstWalk = HasQuestToolsRow && phase == ScanCapture.Phase.Idle && latest == _profile.Summary;
+            if (firstWalk) sb.AppendLine("Start a scan. Look at the floor, each wall and the ceiling. Use Sync to align visits.");
+            else if (!string.IsNullOrEmpty(latest)) sb.AppendLine(latest);
             string fallback = TrackingFallbackLine();
             if (fallback != null && latest != fallback) sb.AppendLine(fallback);
-            if (!posesOnly && phase != ScanCapture.Phase.Recording) sb.AppendLine(TagRule);
+            if (!firstWalk && !posesOnly && phase != ScanCapture.Phase.Recording) sb.AppendLine(TagRule);
             if (_anchor != null && _anchor.Pinned)
                 sb.AppendLine("Menu anchored. Tap the anchor to return it to your hand.");
             else if (_anchor != null && _anchor.Toggles == 0)
-                sb.AppendLine("Touch a button, or point and pinch. Squeeze a grip to move this panel, again to hide it; hands: palm up, then pinch.");
+                sb.AppendLine(!_traits.Has(InputKinds.Hands) ? "Point and press the trigger. Use the grip to move or hide the menu."
+                    : firstWalk || posesOnly ? "Touch or pinch to select. Use the grip to move or hide the menu."
+                    : "Touch a button, or point and pinch. Squeeze a grip to move this panel, again to hide it; hands: palm up, then pinch.");
             return sb.ToString().TrimEnd();
         }
 
@@ -3121,7 +3142,8 @@ namespace Companion.Apps.Scan
             if (_scene == null) return "no scene";
             string line = _scene.PlaneCount + " planes, " + _scene.VolumeCount + " volumes, " + _scene.MeshCount + " meshes";
             if (_scene.MeshCount > 0) line += " (" + _scene.MeshVertexCount + " vertices)";
-            if (_wrist == null && _scene.PlaneCount == 0 && _scene.VolumeCount == 0 && XrPlatform.Extras != null) line += " (run Space Setup?)";
+            if (_wrist == null && !PosesOnly && _scene.PlaneCount == 0 && _scene.VolumeCount == 0 &&
+                XrPlatform.Extras != null && XrPlatform.Extras.CanRequestSceneCapture) line += " (run Space Setup?)";
             return line;
         }
 

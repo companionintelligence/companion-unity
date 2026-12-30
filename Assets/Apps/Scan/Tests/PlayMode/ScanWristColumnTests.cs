@@ -18,6 +18,41 @@ namespace Companion.Apps.Scan.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator HeadsetHandSwitchAndFeaturesRespectCaptureSupport(
+            [Values(CompanionDevice.Pico4Pro, CompanionDevice.SteamFrame, CompanionDevice.Quest3)] CompanionDevice device)
+        {
+            yield return ScanTestScene.Load(device, ScanTestScene.TestServer);
+            yield return ScanTestScene.WaitForButton("Settings");
+            var app = ScanTestScene.App();
+            if (device == CompanionDevice.Pico4Pro || device == CompanionDevice.SteamFrame)
+            {
+                // Unity's default placeholder frames are unavailable on this headset.
+                app.Capture.placeholderFrames = false;
+                app.SetPhaseForTests("Idle");
+                Assert.IsNull(ScanTestScene.FindButton("Detect"));
+                StringAssert.DoesNotContain("palm up", app.Status.Notice);
+                if (device == CompanionDevice.SteamFrame) StringAssert.DoesNotContain("pinch", app.Status.Notice);
+                else StringAssert.Contains("pinch", app.Status.Notice);
+                StringAssert.DoesNotContain("Space Setup", app.Status.Value(ScanStatusView.Room));
+            }
+            var previous = app.Anchor.Hand;
+            var swap = ScanTestScene.FindButton("SwitchHand");
+            Assert.NotNull(swap);
+            swap.onClick.Invoke();
+            yield return null;
+            yield return null;
+            Assert.AreNotEqual(previous, app.Anchor.Hand);
+            Assert.AreEqual(ScanApp.HandPanelSize, ((RectTransform)app.Panel.transform).rect.size);
+            yield return ScanAskAccountTests.Picture(app, "hand-switch");
+            var main = app.ButtonsByPage()["Main"];
+            foreach (var name in new[] { "AskQuick", "QuickModel", "FloorSync" })
+            {
+                Assert.AreEqual(device == CompanionDevice.Quest3, main.Any(b => b.name == name), name);
+                Assert.IsNull(ScanTestScene.FindButton(name), name + " must not show on a signed-out, idle headset");
+            }
+        }
+
+        [UnityTest]
         public IEnumerator SameColumnsAndPokeGaps_WithAndWithoutDetector(
             [Values(CompanionDevice.Quest3, CompanionDevice.XrealAura)] CompanionDevice device)
         {

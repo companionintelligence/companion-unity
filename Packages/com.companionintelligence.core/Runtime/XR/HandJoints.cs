@@ -75,11 +75,33 @@ namespace Companion.Core.XR
         public static bool TryGetIndexTip(bool left, out Pose tip)
         {
             tip = Pose.identity;
-            if (!TryGet(left, s_scratchPoses, s_scratchRadii)) return false;
-            tip = s_scratchPoses[IndexTip];
-            Vector3 along = s_scratchPoses[IndexTip].position - s_scratchPoses[IndexDistal].position;
-            if (along.sqrMagnitude > 1e-8f) tip.rotation = Quaternion.LookRotation(along, tip.rotation * Vector3.up);
+            if (OverrideForTests != null)
+            {
+                if (!OverrideForTests.TryGet(left, s_scratchPoses, s_scratchRadii)) return false;
+                tip = s_scratchPoses[IndexTip];
+                OrientTip(ref tip, s_scratchPoses[IndexDistal]);
+                return true;
+            }
+            XRHandSubsystem subsystem = Running();
+            if (subsystem == null) return false;
+            XRHand hand = left ? subsystem.leftHand : subsystem.rightHand;
+            return hand.isTracked && TryIndexPose(hand.GetJoint(XRHandJointID.IndexTip),
+                                                  hand.GetJoint(XRHandJointID.IndexDistal), out tip);
+        }
+
+        // An occluded finger can interrupt the outline without interrupting a touch.
+        // Use the tip's own orientation until the joint behind it is visible again.
+        internal static bool TryIndexPose(XRHandJoint indexTip, XRHandJoint indexDistal, out Pose tip)
+        {
+            if (!indexTip.TryGetPose(out tip)) return false;
+            if (indexDistal.TryGetPose(out Pose distal)) OrientTip(ref tip, distal);
             return true;
+        }
+
+        private static void OrientTip(ref Pose tip, Pose distal)
+        {
+            Vector3 along = tip.position - distal.position;
+            if (along.sqrMagnitude > 1e-8f) tip.rotation = Quaternion.LookRotation(along, tip.rotation * Vector3.up);
         }
     }
 }

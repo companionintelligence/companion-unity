@@ -67,6 +67,51 @@ namespace Companion.Core.Tests
         }
 
         [Test]
+        public void HeadsetReaderShowsOnlyMatchingLettersAndKeepsManualEntry()
+        {
+            var page = HandPanelPage(Account(), out WorldPanel panel);
+            page.HideQr = true;
+            page.Open();
+            Assert.IsNull(page.QrPayload);
+            Assert.IsNull(page.QrTexture2D);
+            Assert.IsFalse(page.QrImage.gameObject.activeSelf);
+            Assert.IsFalse(page.CodeBesideText.gameObject.activeSelf);
+            Assert.AreEqual("WDJB-MJHT", page.CodeText.text);
+            Assert.AreEqual(Server + "/authenticate/device", page.UriText.text);
+            StringAssert.DoesNotContain("scan the QR", page.AddressText.text);
+            var texts = new[] {page.CodeText, page.AddressText, page.UriText, page.CountdownText, page.StatusText};
+            for (int i = 1; i < texts.Length; ++i)
+                Assert.LessOrEqual(RectIn(texts[i].rectTransform, panel.Content).yMax,
+                    RectIn(texts[i-1].rectTransform, panel.Content).yMin + 0.01f);
+            page.HideQr = false;
+            Assert.NotNull(page.QrTexture2D);
+            page.HideQr = true;
+            Assert.IsNull(page.QrTexture2D);
+        }
+
+        [Test]
+        public void ScanOnlyLinksCanonicalTicketToCurrentPortalGrant()
+        {
+            const string ticket = "2b372590-17b4-41ff-a713-6f53fec8828b";
+            string expected = "{\"client_id\":\"companion-unity-scan\",\"ticket\":\"" + ticket + "\",\"user_code\":\"WDJBMJHT\"}";
+            Assert.AreEqual(expected, BrowserPair.LinkBody(ticket, "WDJB-MJHT"));
+            Assert.AreEqual(expected, BrowserPair.LinkBody(ticket, "WDJBMJHT"));
+            foreach (var value in new[] {ticket + " ", "scan-pair:" + ticket, ticket.ToUpperInvariant(), null, "https://example.org/" + ticket})
+                Assert.IsNull(BrowserPair.LinkBody(value, "WDJBMJHT"));
+            foreach (var code in new[] {"WDJB--MJHT", "WDJB-MJH0", "-WDJBMJHT", null, "WDJBMJHT?"})
+                Assert.IsNull(BrowserPair.LinkBody(ticket, code));
+            Assert.IsTrue(BrowserPair.IsPortal("https://hub.ci.computer"));
+            Assert.IsFalse(BrowserPair.IsPortal("https://hub.ci.computer.example.org"));
+            Assert.IsFalse(BrowserPair.IsPortal("http://hub.ci.computer"));
+            var reader = new BrowserPair();
+            reader.Begin("??");
+            Assert.IsFalse(reader.Active);
+            Assert.IsFalse(reader.Linked);
+            reader.Reset();
+            Assert.IsNull(reader.Message);
+        }
+
+        [Test]
         public void TheCode_IsGroupedAndLarge_WithTheQrCodeAndTheCodeBesideIt_InAHandPanel()
         {
             CompanionAccount account = Account();

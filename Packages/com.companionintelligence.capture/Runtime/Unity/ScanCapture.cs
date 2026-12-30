@@ -190,7 +190,7 @@ namespace Companion.Capture
         /// Seconds between two looks at the token while a scan's keyframes are held for a sign-in (HeldForSignIn).
         public const float SignInLookSeconds = 0.5f;
 
-        /// Called with each keyframe as it is taken, before it is uploaded: the frame, its index, and the session id.
+        /// The frame, its index and session for live detection. Aura dispatches the upload first.
         public event Action<CapturedFrame, int, string> KeyframeCaptured;
 
         /// Called when the phase or the status line changes.
@@ -1046,10 +1046,23 @@ namespace Companion.Capture
                 context.DepthMissing = _depth == null ? "no depth reader: " + EnvironmentDepthCapture.WhyNotCreated : _depth.WhyNoFrame;
             }
             byte[] arDepthPng = !withDepth && _profile.SendsArDepth ? ArDepthUpload(frame, ref context) : null;
+            // On Aura a slow detector used to get the only picture before the upload even started.
+            // Give reconstruction priority without waiting for an HTTP reply to start detection.
+            Action dispatched = null;
+            if (_profile.DeviceId == "aura")
+            {
+                dispatched = () =>
+                {
+                    if (index == 0) Debug.Log("[scan] first Aura keyframe upload dispatched");
+                    if (_phase == Phase.Recording && sessionId == _sessionId && !_pause.IsAway &&
+                        !_originChanged && _gate.Epoch == epoch)
+                        KeyframeCaptured?.Invoke(frame, index, sessionId);
+                };
+            }
             StartCoroutine(withDepth
-                ? UploadWithDepth(sessionId, index, frame, epoch, context)
-                : Upload(sessionId, index, frame.Jpeg, Meta(index, frame, epoch, context), arDepthPng));
-            KeyframeCaptured?.Invoke(frame, index, sessionId);
+                ? UploadWithDepth(sessionId, index, frame, epoch, context, dispatched)
+                : Upload(sessionId, index, frame.Jpeg, Meta(index, frame, epoch, context), arDepthPng, dispatched));
+            if (dispatched == null) KeyframeCaptured?.Invoke(frame, index, sessionId);
         }
 
         private static string Meta(int index, CapturedFrame frame, int epoch, KeyframeContext context)
@@ -1060,23 +1073,32 @@ namespace Companion.Capture
 
         /// Reads the depth map of the moment (a frame or two later than the image, at its own pose, which the record
         /// says), then uploads the keyframe with it. A capture that gives no depth sends the keyframe as before.
-        private IEnumerator UploadWithDepth(string sessionId, int index, CapturedFrame frame, int epoch, KeyframeContext context)
+        private IEnumerator UploadWithDepth(string sessionId, int index, CapturedFrame frame, int epoch, KeyframeContext context, Action dispatched)
         {
             byte[] png = null;
             KeyframeDepthRecord record = null;
-            yield return _depth.Capture((p, r) =>
+            string unavailable = null;
+            IEnumerator read = _depth.Capture((p, r) =>
             {
                 png = p;
                 record = r;
             });
-            if (record != null && record.IsValid && png != null && png.Length > 0 && epoch == _gate.Epoch && !_originChanged)
+            yield return _profile.DeviceId == "aura"
+                ? EnvironmentDepthCapture.BoundedReadback(read, () => Time.realtimeSinceStartupAsDouble, why => unavailable = why)
+                : read;
+            if (sessionId != _sessionId)
+            {
+                _uploadInFlight = false;
+                yield break;
+            }
+            if (unavailable == null && record != null && record.IsValid && png != null && png.Length > 0 && epoch == _gate.Epoch && !_originChanged)
                 context.Depth = record;
             else
             {
-                context.DepthMissing = _depth.Problem ?? "no valid depth view for this tracking epoch";
+                context.DepthMissing = unavailable ?? _depth.Problem ?? "no valid depth view for this tracking epoch";
                 Debug.LogWarning("[scan] keyframe " + index + " goes without depth: " + context.DepthMissing);
             }
-            yield return Upload(sessionId, index, frame.Jpeg, Meta(index, frame, epoch, context), context.Depth != null ? png : null);
+            yield return Upload(sessionId, index, frame.Jpeg, Meta(index, frame, epoch, context), context.Depth != null ? png : null, dispatched);
         }
 
         /// The depth map an iPhone or iPad with LiDAR sends with its keyframe (CaptureProfile.SendsArDepth): ARKit's scene
@@ -1127,7 +1149,7 @@ namespace Companion.Capture
             return DeviceStatus.Apply(context);
         }
 
-        private IEnumerator Upload(string sessionId, int index, byte[] jpeg, string meta, byte[] depthPng = null)
+        private IEnumerator Upload(string sessionId, int index, byte[] jpeg, string meta, byte[] depthPng = null, Action dispatched = null)
         {
             // Withdrawn since the picture was taken (UploadWithDepth reads the depth map first): neither sent nor kept.
             if (sessionId != _sessionId)
@@ -1146,7 +1168,7 @@ namespace Companion.Capture
             }
             ApiResult result = default;
             int stamp = client.TokenStamp;
-            yield return client.UploadKeyframe(sessionId, index, jpeg, meta, r => result = r, depthPng);
+            yield return client.UploadKeyframe(sessionId, index, jpeg, meta, r => result = r, depthPng, dispatched);
             _uploadInFlight = false;
             NoteSignIn(client, stamp, result);
             // Withdrawn while this was in flight: nothing of it is kept. (Stop keeps the session until this has ended.)

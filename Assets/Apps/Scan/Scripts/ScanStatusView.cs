@@ -66,13 +66,13 @@ namespace Companion.Apps.Scan
 
         /// Builds the view on <paramref name="panel"/>: the badge in its title band, the rows and the notice in its content,
         /// from the top down to <paramref name="bottom"/> (canvas units above the content's lower edge, where the buttons end).
-        public static ScanStatusView Create(WorldPanel panel, float bottom)
+        public static ScanStatusView Create(WorldPanel panel, float bottom, bool spacious = false, float rightInset = 0f)
         {
             var view = new ScanStatusView();
             PanelStyle style = panel.Style;
             UiTheme theme = panel.Theme;
             int size = style.BodySize;
-            float rowHeight = size * 1.65f;
+            float rowHeight = size * (spacious ? 2.45f : 1.65f);
             float icon = size * 1.15f;
             float labelLeft = icon + size * 0.6f;
             float labelWidth = size * 5.6f;
@@ -83,17 +83,24 @@ namespace Companion.Apps.Scan
             badgeRect.anchorMin = badgeRect.anchorMax = new Vector2(1f, 1f);
             badgeRect.pivot = new Vector2(1f, 0.5f);
             float badgeHeight = Mathf.Max(size * 1.6f, style.TitleBand - style.TitleInset * 2f);
-            float badgeWidth = size * 9.5f;
+            float badgeWidth = size * (rightInset > 0f ? 8f : 9.5f);
             badgeRect.sizeDelta = new Vector2(badgeWidth, badgeHeight);
-            badgeRect.anchoredPosition = new Vector2(-style.Padding, -(style.TitleInset + style.TitleBand - style.TitleGap) * 0.5f);
+            badgeRect.anchoredPosition = new Vector2(-style.Padding - rightInset, -(style.TitleInset + style.TitleBand - style.TitleGap) * 0.5f);
             WorldUi.MakeRounded(view._badge, badgeHeight * 0.5f);
             view._badge.raycastTarget = false;
             view._badgeText = WorldUi.AddText(view._badge.transform, "Text", "READY", size, UiTheme.Hex(0x06201c), TextAnchor.MiddleCenter, FontStyle.Bold);
+            if (rightInset > 0f)
+            {
+                // A headset shares this row with the anchor. Keep longer status messages readable.
+                view._badgeText.resizeTextForBestFit = true;
+                view._badgeText.resizeTextMinSize = size - 2;
+                view._badgeText.resizeTextMaxSize = size;
+            }
             // The title stops short of the badge, and a long one (the consent question, an object's name) gets smaller.
             RectTransform title = panel.Title.rectTransform;
             view.BadgeWidth = badgeWidth;
             view._title = title;
-            view._titleClear = style.Padding + badgeWidth + size;
+            view._titleClear = style.Padding + rightInset + badgeWidth + size;
             title.offsetMax = new Vector2(-view._titleClear, title.offsetMax.y);
             panel.Title.resizeTextForBestFit = true;
             panel.Title.resizeTextMinSize = Mathf.Max(1, Mathf.RoundToInt(style.TitleSize * 0.65f));
@@ -132,6 +139,7 @@ namespace Companion.Apps.Scan
             view._notice = WorldUi.AddText(view._root.transform, "Notice", "", Mathf.Max(1, size - 1), noticeColor, TextAnchor.UpperLeft);
             WorldUi.Stretch(view._notice.rectTransform, Vector2.zero, Vector2.one, new Vector2(0f, 0f), new Vector2(0f, -Labels.Length * rowHeight - size * 0.5f));
             // A long notice gets a little smaller rather than losing its last line.
+            if (spacious) view._notice.lineSpacing = 1.24f;
             view._notice.resizeTextForBestFit = true;
             view._notice.resizeTextMinSize = Mathf.Max(1, size - 2);
             view._notice.resizeTextMaxSize = Mathf.Max(1, size - 1);

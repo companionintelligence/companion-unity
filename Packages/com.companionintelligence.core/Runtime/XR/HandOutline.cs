@@ -1,5 +1,6 @@
 using UnityEngine;
 using UnityEngine.Rendering;
+using Companion.Core.Devices;
 using Companion.Core.UI;
 
 namespace Companion.Core.XR
@@ -180,8 +181,8 @@ namespace Companion.Core.XR
     /// dialog or menu has focus. This draws the same kind of outline in the app: a bright rim around the hand's
     /// silhouette and a faint fill, from XR Hands' joints, on top of everything (panels and pins included), for as long
     /// as the hand is tracked. Nothing else switches it off: not a ray, a press, the panel, or which hand holds it.
-    /// <para>A hand holding a controller has no joints; its touch point (the controller's tip, <see cref="PokePoint"/>)
-    /// gets a small outlined ball instead, so the person sees where a touch lands.</para>
+    /// <para>Controllers and partially tracked Aura hands get a small ball at their active touch point
+    /// (<see cref="PokePoint"/>) when a full outline is unavailable.</para>
     /// <para>It needs <c>Hidden/Companion/HandOutline</c> (in this package's Resources). Where that shader cannot run, the
     /// hand is drawn as a translucent silhouette with the built-in sprite shader instead.</para>
     /// </summary>
@@ -224,7 +225,7 @@ namespace Companion.Core.XR
         /// <summary>Whether the outline of that hand is drawn now (it is whenever the hand is tracked).</summary>
         public bool IsShown(bool left) => _hands[left ? 0 : 1] != null && _hands[left ? 0 : 1].Shown;
 
-        /// <summary>Whether the ball at that hand's controller tip is drawn now.</summary>
+        /// <summary>Whether the ball at that hand's touch point is drawn now.</summary>
         public bool IsTipShown(bool left) => _tips[left ? 0 : 1] != null && _tips[left ? 0 : 1].Shown;
 
         /// <summary>The materials the outline draws with, in drawing order (mask, rim, fill), or the fallback alone.</summary>
@@ -346,7 +347,7 @@ namespace Companion.Core.XR
 
         private void LateUpdate() => Refresh();
 
-        /// <summary>Draws each hand where it is now: its outline while tracked, or its controller's touch point. Public for tests.</summary>
+        /// <summary>Draws each tracked hand or its fallback touch point. Public for tests.</summary>
         public void Refresh()
         {
             for (int h = 0; h < 2; h++)
@@ -363,7 +364,8 @@ namespace Companion.Core.XR
                 Show(hand, tracked);
 
                 PokePoint point = _rig != null ? _rig.PokePointOf(left) : null;
-                bool tip = !tracked && point != null && point.Current == PokePoint.Source.Controller;
+                bool tip = !tracked && point != null && point.Allowed && point.Current != PokePoint.Source.None &&
+                           (point.Current == PokePoint.Source.Controller || _rig.Traits.Device == CompanionDevice.XrealAura);
                 if (tip) _tips[h].Root.transform.SetLocalPositionAndRotation(point.transform.localPosition, Quaternion.identity);
                 Show(_tips[h], tip);
             }

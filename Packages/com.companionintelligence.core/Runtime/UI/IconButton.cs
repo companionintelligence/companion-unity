@@ -34,6 +34,7 @@ namespace Companion.Core.UI
 
         private CanvasGroup _group;
         private float _iconSize;
+        private float _stackedIconSize;
         private float _padding;
         private float _gap;
         private bool _shownInteractable = true;
@@ -80,6 +81,13 @@ namespace Companion.Core.UI
             if (Stacked == stacked) return;
             Stacked = stacked;
             Layout();
+        }
+
+        /// <summary>Prefer a larger symbol on square actions, keeping the original size in a toolbar.</summary>
+        public void SetStackedIconSize(float size)
+        {
+            _stackedIconSize = Mathf.Max(0f, size);
+            if (Stacked) Layout();
         }
 
         /// <summary>Centres the icon and the label as a group: the label as wide as its text, never wider than the button allows.</summary>
@@ -148,7 +156,8 @@ namespace Companion.Core.UI
                 line = Label.fontSize * 1.3f;
                 gap = Mathf.Max(1f, _fontSize * 0.25f);
             }
-            float icon = Mathf.Max(1f, Mathf.Min(_iconSize, height - _padding - line - gap));
+            float desired = _stackedIconSize > 0 ? _stackedIconSize : _iconSize;
+            float icon = Mathf.Max(1f, Mathf.Min(desired, Mathf.Min(room, height - _padding - line - gap)));
             float bottom = (height - (icon + gap + line)) * 0.5f;
             PlaceBottomCentre(Icon.rectTransform, width * 0.5f, bottom + line + gap, icon, icon);
             if (Label != null)

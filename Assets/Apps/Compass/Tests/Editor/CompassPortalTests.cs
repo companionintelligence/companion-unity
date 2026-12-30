@@ -39,7 +39,7 @@ namespace Companion.Apps.Compass.Tests
             Assert.IsNull(BrowserPair.LinkBody(Guid.Empty.ToString(), "WDJBMJHT"));
             Assert.IsNull(BrowserPair.LinkBody(ticket, "invalid!"));
             Assert.AreEqual("{\"ticket\":\"" + ticket + "\",\"user_code\":\"WDJBMJHT\"}",
-                BrowserPair.LinkBody(ticket, "WDJB-MJHT"));
+                BrowserPair.LinkBody(ticket, "WDJB-MJHT", forScan: false));
         }
 
         private const string PortalAddress = "https://portal.example.org";

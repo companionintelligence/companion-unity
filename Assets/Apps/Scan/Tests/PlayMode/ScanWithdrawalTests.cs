@@ -30,9 +30,9 @@ namespace Companion.Apps.Scan.Tests.PlayMode
         {
             // As a run cut off right after Withdraw left it: the server took both deletes (202) and has not confirmed them.
             const string kept =
-                "[{\"kind\":\"scan\",\"name\":\"1764324000_quest-scan.glb\",\"server\":\"" + Other + "\",\"sessionId\":\"sess-1\"," +
+                "[{\"kind\":\"scan\",\"name\":\"1764324000_quest-scan.glb\",\"server\":\"" + Other + "\",\"sessionId\":\"sess-1\",\"owner\":\"public\"," +
                 "\"savedAt\":\"2026-12-02T10:00:00.0000000Z\",\"lastStatus\":202}," +
-                "{\"kind\":\"session\",\"name\":\"sess-1\",\"server\":\"" + Other + "\",\"sessionId\":\"sess-1\"," +
+                "{\"kind\":\"session\",\"name\":\"sess-1\",\"server\":\"" + Other + "\",\"sessionId\":\"sess-1\",\"owner\":\"public\"," +
                 "\"savedAt\":\"2026-12-02T10:00:00.0000000Z\",\"lastStatus\":202}]";
             yield return ScanTestScene.Load(CompanionDevice.Quest3, ScanTestScene.TestServer, settings => settings.SetString(Key, kept));
             yield return ScanTestScene.WaitForButton("Settings");
@@ -45,6 +45,18 @@ namespace Companion.Apps.Scan.Tests.PlayMode
                                   "them once the jobs using them have ended). The app asks again once it is pointed at that server.",
                                   app.Panel.Body.text);
             Assert.AreEqual(kept, ScanTestScene.Settings.GetString(Key), "nothing is sent to a server the settings do not name");
+
+            // A different account's pending deletes and old records with no owner stay private.
+            foreach (string hidden in new[] { kept.Replace("\"public\"", "\"different-owner\""), kept.Replace("\"owner\":\"public\",", "") })
+            {
+                ScanTestScene.Settings.SetString(Key, hidden);
+                yield return new WaitForSecondsRealtime(1f);
+                StringAssert.DoesNotContain(Other, app.Panel.Body.text);
+                Assert.AreEqual(hidden, ScanTestScene.Settings.GetString(Key));
+            }
+            ScanTestScene.Settings.SetString(Key, kept);
+            yield return new WaitForSecondsRealtime(1f);
+            StringAssert.Contains(Other, app.Panel.Body.text);
 
             // Once the server has confirmed both, nothing is left to confirm, and the line goes at the page's next refresh.
             ScanTestScene.Settings.DeleteKey(Key);

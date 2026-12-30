@@ -58,7 +58,7 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             Assert.AreEqual("waiting for the camera permission", app.Status.Value(ScanStatusView.Frames));
             StringAssert.Contains(ScanCapture.CameraWaitingStatusFor(aura), app.Status.Notice);
             StringAssert.Contains("puck's own screen, not in the glasses", app.Status.Notice);
-            ScanTestScene.AssertAllShown(NoticeText());
+            AssertWristGuidance("puck");
 
             _prompts.All[0].Settle(PromptAnswer.Closed);
             yield return Until(() => app.Capture.CurrentPhase == ScanCapture.Phase.Idle, "the start to end");
@@ -67,7 +67,7 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             Assert.IsTrue(ScanTestScene.FindButton("Start").interactable);
             StringAssert.Contains(ScanCapture.CameraUnansweredStatusFor(aura), app.Status.Notice);
             StringAssert.DoesNotContain("refused", app.Status.Notice);
-            ScanTestScene.AssertAllShown(NoticeText());
+            AssertWristGuidance("retry camera");
 
             // Start asks again, without a second consent page.
             ScanTestScene.FindButton("Start").onClick.Invoke();
@@ -90,13 +90,13 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             yield return null;
             StringAssert.Contains("asking for access to the room's layout; " + aura.PromptElsewhere, app.Status.Notice);
             Assert.AreEqual("waiting for the permission", app.Status.Value(ScanStatusView.Room));
-            ScanTestScene.AssertAllShown(NoticeText());
+            AssertWristGuidance("puck");
 
             _prompts.Now += PermissionAsker.WaitSeconds;
             yield return Until(() => app.Status.Notice.Contains(ScanApp.RoomUnansweredNotice), "the wait to run out");
             Assert.AreEqual("permission not answered yet: Start scan asks again", app.Status.Value(ScanStatusView.Room));
             Assert.AreEqual(1, _prompts.All.Count, "nothing queued behind the prompt left open");
-            ScanTestScene.AssertAllShown(NoticeText());
+            AssertWristGuidance("retry room");
 
             yield return StartAndAllow(app);
             yield return Until(() => app.Capture.AwaitingPermission == CaptureProfile.AndroidCamera, "the wait for the camera's prompt");
@@ -171,7 +171,13 @@ namespace Companion.Apps.Scan.Tests.PlayMode
 
         private static string StartLabel() => ScanTestScene.FindButton("Start").GetComponent<IconButton>().Label.text;
 
-        private static Text NoticeText() => GameObject.Find("Notice").GetComponent<Text>();
+        private static void AssertWristGuidance(string message)
+        {
+            var text = ScanTestScene.App().Panel.Content.Find("Walk summary/Next step").GetComponent<Text>();
+            Assert.IsTrue(text.isActiveAndEnabled, "The permission hint must be visible on the wrist");
+            StringAssert.Contains(message, text.text);
+            ScanTestScene.AssertAllShown(text);
+        }
 
         private static IEnumerator Until(Func<bool> condition, string what, float seconds = 10f)
         {

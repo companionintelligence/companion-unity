@@ -6,13 +6,18 @@ using UnityEngine.Networking;
 using UnityEngine.Android;
 #endif
 
-namespace Companion.Apps.Compass
+namespace Companion.Core.Auth
 {
     // A scan only fills in the existing device grant in the signed-in browser.
     // The device keeps polling the same grant. It never follows a scanned URL.
-    internal sealed class BrowserPair
+    public sealed class BrowserPair
     {
-        private const string Plugin = "com.companionintelligence.compass.CompassQrCamera";
+        private const string Portal = "https://hub.ci.computer";
+        private readonly bool _forScan;
+        public BrowserPair(bool forScan = true) => _forScan = forScan;
+        public bool Linked { get; private set; }
+
+        private const string Plugin = "com.companionintelligence.pairing.PortalQrCamera";
         private const string ScanFailed = "Camera unavailable. Enter the letters in your browser.";
         private string _code;
         private bool _camera;
@@ -20,6 +25,22 @@ namespace Companion.Apps.Compass
         private float _deadline;
         public string Message { get; private set; }
         public bool Active => _camera || _request != null || _waiting;
+        public bool Reading { get; private set; }
+        public bool Linking => _request != null;
+        // The native reader scans for 30 seconds. Unity allows two more for the final status.
+        private const int CameraSeconds = 30, PollGrace = 2;
+        public int SecondsToRead => _camera ? Mathf.Max(0, Mathf.CeilToInt(_deadline - PollGrace - Time.realtimeSinceStartup)) : 0;
+#if UNITY_EDITOR
+        // The editor exercises the same timeout and cancellation as the native camera.
+        public Action<string> CameraForTests;
+
+        public void LinkForTests()
+        {
+            if (CameraForTests == null || !Reading) throw new InvalidOperationException();
+            StopCamera();
+            Linked = true;
+        }
+#endif
         private bool _waiting;
         private int _generation;
 
@@ -33,23 +54,44 @@ namespace Companion.Apps.Compass
         }
 
         internal static bool IsPortal(string origin) =>
-            string.Equals(origin?.TrimEnd('/'), CompassPortal.PublicAddress, StringComparison.OrdinalIgnoreCase);
+            string.Equals(origin?.TrimEnd('/'), Portal, StringComparison.OrdinalIgnoreCase);
 
-        internal static string LinkBody(string ticket, string code)
+        internal static string LinkBody(string ticket, string code, bool forScan = true)
         {
-            if (!Guid.TryParseExact(ticket, "D", out var id) || id.ToString("D") != ticket ||
+            if (ticket == null || ticket.Length != 36 || !Guid.TryParseExact(ticket, "D", out var id) || id.ToString("D") != ticket ||
                 ticket[14] != '4' || !"89ab".Contains(ticket[19].ToString())) return null;
-            string letters = code?.Replace("-", "");
+            string letters = Letters(code);
+            if (letters == null) return null;
+            string client = forScan ? "\"client_id\":\"companion-unity-scan\"," : "";
+            return "{" + client + "\"ticket\":\"" + ticket + "\",\"user_code\":\"" + letters + "\"}";
+        }
+
+        private static string Letters(string code)
+        {
+            string letters = code != null && code.Length == 9 && code[4] == '-' ? code.Remove(4, 1) : code;
             if (letters == null || letters.Length != 8) return null;
             foreach (char letter in letters) if ("ABCDEFGHJKMNPQRSTVWXYZ".IndexOf(letter) < 0) return null;
-            return "{\"ticket\":\"" + ticket + "\",\"user_code\":\"" + letters + "\"}";
+            return letters;
         }
 
         public void Begin(string code)
         {
             Reset();
+            if (Letters(code) == null)
+            {
+                Message = "Request a new sign-in code.";
+                return;
+            }
             _code = code;
-#if UNITY_ANDROID && !UNITY_EDITOR
+#if UNITY_EDITOR
+            if (CameraForTests != null)
+            {
+                _camera = true;
+                _deadline = Time.realtimeSinceStartup + CameraSeconds + PollGrace;
+                FirstFrame();
+                CameraForTests(code);
+            }
+#elif UNITY_ANDROID
 #if COMPANION_DEVICE_QUEST3
             const bool quest = true;
             const string permission = "horizonos.permission.HEADSET_CAMERA";
@@ -67,12 +109,17 @@ namespace Companion.Apps.Compass
                     using var player = new AndroidJavaClass("com.unity3d.player.UnityPlayer");
                     using var activity = player.GetStatic<AndroidJavaObject>("currentActivity");
                     using var reader = new AndroidJavaClass(Plugin);
-                    reader.CallStatic("start", activity, quest);
+                    reader.CallStatic("start", activity, quest, _forScan);
                     _camera = true;
-                    _deadline = Time.realtimeSinceStartup + 32;
-                    Message = "Look at the browser QR. Frames stay on this headset.";
+                    _deadline = Time.realtimeSinceStartup + CameraSeconds + PollGrace;
+                    Debug.Log("[Account] Portal QR camera requested.");
+                    Message = "Camera frames stay on this headset.";
                 }
-                catch (AndroidJavaException) { Message = ScanFailed; }
+                catch (AndroidJavaException)
+                {
+                    Debug.LogWarning("[Account] Portal QR camera unavailable.");
+                    Message = ScanFailed;
+                }
             }
             if (Permission.HasUserAuthorizedPermission(permission)) Open(permission);
             else
@@ -95,6 +142,15 @@ namespace Companion.Apps.Compass
             if (_code != null && _code != code) Reset();
         }
 
+        private void FirstFrame()
+        {
+            if (Reading) return;
+            Reading = true;
+            Debug.Log("[Account] Portal QR receiving frames.");
+            Message = _forScan ? "You can lower your hand. Hold still with the full QR in view. Photos stay on this headset." :
+                "Look at the browser QR. Frames stay on this headset.";
+        }
+
         public void Tick()
         {
             if (_request != null)
@@ -104,7 +160,10 @@ namespace Companion.Apps.Compass
                     _request.downloadHandler.text.Trim() == "{\"linked\":true}";
                 _request.Dispose();
                 _request = null;
-                Message = linked ? "Match these letters in your browser. Choose Memory and approve."
+                Linked = linked;
+                Debug.Log(linked ? "[Account] Portal QR linked. Awaiting approval." : "[Account] Portal QR link failed.");
+                Message = linked ? (_forScan ? "Match the letters on your computer. Choose your Scan server and approve." :
+                        "Match these letters in your browser. Choose Memory and approve.")
                     : "QR read. Request a fresh QR or enter the letters manually.";
                 return;
             }
@@ -117,11 +176,20 @@ namespace Companion.Apps.Compass
                 using var reader = new AndroidJavaClass(Plugin);
                 string value = reader.CallStatic<string>("poll");
                 if (value == "waiting") return;
+                if (value == "reading") { FirstFrame(); return; }
+                bool hadFrames = Reading;
                 StopCamera();
-                string body = LinkBody(value, _code);
-                if (body == null) { Message = value == "timeout" ? "No QR found. Move closer and retry." : ScanFailed; return; }
-                Debug.Log("[Compass] Browser pairing QR decoded locally. Camera closed.");
-                _request = new UnityWebRequest(CompassPortal.PublicAddress + "/api/auth/device/qr/link", "POST")
+                string body = LinkBody(value, _code, _forScan);
+                if (body == null)
+                {
+                    Debug.Log(value == "timeout" && hadFrames ? "[Account] Portal QR timed out with frames." :
+                        value == "other" ? "[Account] Portal QR wrong application." : "[Account] Portal QR camera unavailable.");
+                    Message = value == "timeout" && hadFrames ? "No QR found. Choose New QR code on your computer and try again." :
+                        value == "other" && _forScan ? "That QR is for Compass. Choose Scan on your computer." : ScanFailed;
+                    return;
+                }
+                Debug.Log("[Account] Browser pairing QR decoded locally. Camera closed.");
+                _request = new UnityWebRequest(Portal + "/api/auth/device/qr/link", "POST")
                 {
                     uploadHandler = new UploadHandlerRaw(Encoding.UTF8.GetBytes(body)),
                     downloadHandler = new DownloadHandlerBuffer(),
@@ -138,9 +206,10 @@ namespace Companion.Apps.Compass
 
         private void StopCamera()
         {
-#if UNITY_ANDROID && !UNITY_EDITOR
             if (!_camera) return;
             _camera = false;
+            Reading = false;
+#if UNITY_ANDROID && !UNITY_EDITOR
             try { using var reader = new AndroidJavaClass(Plugin); reader.CallStatic("stop"); }
             catch (AndroidJavaException) { /* Native timeout still closes the camera. */ }
 #endif
@@ -156,6 +225,7 @@ namespace Companion.Apps.Compass
         {
             ++_generation;
             _waiting = false;
+            Linked = false;
             StopCamera();
             _request?.Abort();
             _request?.Dispose();

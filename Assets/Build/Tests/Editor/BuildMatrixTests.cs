@@ -11,6 +11,33 @@ namespace Companion.Build.Tests
 {
     public class BuildMatrixTests
     {
+        [Test]
+        public void PortalQrReaderDoesNotLeakWhenGradleProjectIsReused()
+        {
+            var dir = Path.Combine(Path.GetTempPath(), System.Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            try
+            {
+                string gradle = Path.Combine(dir, "build.gradle");
+                string keep = Path.Combine(dir, "proguard-unity.txt");
+                File.WriteAllText(gradle, "// project");
+                File.WriteAllText(keep, "# rules");
+                string plugin = Path.Combine(dir, "src/main/java/com/companionintelligence/pairing/PortalQrCamera.java");
+                PortalQrReader.Install(dir, true);
+                var first = File.ReadAllText(gradle);
+                StringAssert.Contains("com.google.zxing:core:3.5.3", first);
+                PortalQrReader.Install(dir, true);
+                Assert.IsTrue(File.Exists(plugin));
+                Assert.AreEqual(first, File.ReadAllText(gradle));
+                StringAssert.Contains("PortalQrCamera", File.ReadAllText(keep));
+                PortalQrReader.Install(dir, false);
+                Assert.IsFalse(File.Exists(plugin));
+                Assert.AreEqual("// project", File.ReadAllText(gradle));
+                StringAssert.DoesNotContain("PortalQrCamera", File.ReadAllText(keep));
+            }
+            finally { Directory.Delete(dir, true); }
+        }
+
         [TestCase("", false)]
         [TestCase("meta-data: name='pvr.app.id' value='777'", false)]
         [TestCase("meta-data: name='pvr.sdk.version' value=''", false)]

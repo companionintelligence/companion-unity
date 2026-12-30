@@ -263,12 +263,15 @@ and the change is proposed for core (part 1 of the proposals patch).
 Compass and Avatar sign in to the same Portal with their own client ids (`companion-unity-compass`,
 `companion-unity-avatar`), and their tokens go to their own servers, never to Scan's.
 
-## The panel on Quest 3 and XREAL
+## The headset wrist panel
 
-The Unity panel starts above the left hand by default. It measures 30 × 31.2 cm on Quest 3 and XREAL Aura.
+The Unity panel starts above the left hand by default. It measures 30 × 31.2 cm on headsets with both hand rays.
 The extra height extends upward. The lower edge stays 2 cm above the grip and the centre 3 cm beyond the hand
 (`ScanApp.PanelLift` and `PanelOutward`). The Settings controls keep 12 mm gaps even with an external detector.
-Other hand panels retain the compact 30 × 26 cm layout.
+Quest 3 keeps **Space Setup** and **Withdraw** on the main panel. **Ask** and **AI model** appear when
+your account supplies a verified Scan server. The PICO 4 Pro and Steam Frame profiles capture poses
+locally. Their menus keep the hand switch without offering camera-based Ask, model or floor sync
+controls. See `ScanWristColumnTests`, `ScanAskAccountTests` and `CaptureProfile.ForDeviceId`.
 
 | Input | Does |
 | --- | --- |
@@ -278,8 +281,8 @@ Other hand panels retain the compact 30 × 26 cm layout.
 | A fingertip of the other hand, or the other controller's tip, touching a button | Presses it, as on a touch screen: push through the button's face and back |
 | The trigger, or a pinch, with the other hand's ray | Presses a button; while that hand's fingertip is within 10 cm of a panel its ray stands down |
 
-**Move the XREAL menu.** Select **Right hand** or **Left hand** in the header on Main, Settings or Help.
-The menu releases its room lock and remembers that wrist. If the main menu disappears when you lower the
+**Move the menu.** Select **Right hand** or **Left hand** in the header on Main, Settings or Help.
+The menu releases its room lock and remembers that wrist. On XREAL, if the main menu disappears when you lower the
 wrist, open your other hand, pinch for a second, then release to bring the menu to it.
 
 **Anchor the menu.** Touch the anchor at the top right, or point and pinch or pull the trigger. A mint
@@ -294,7 +297,8 @@ it (its fingertip sits just below the bottom row). When its hand is not tracked 
 back with it. Selecting a pin (by ray or by touching its card) shows the panel again if it was hidden. Every press
 clicks and pulses the pressing controller; showing and hiding have their own sounds.
 
-**Align an XREAL walk.** While recording, open **Sync** between **Add tag** and **Detect**.
+**Align a Quest 3 or XREAL walk.** While recording, open **Sync** in the top action row on Quest
+or between **Add tag** and **Detect** on XREAL.
 Raise the hand holding the menu. With the other hand or a tracked controller, point away from the menu at
 a recognizable spot on a measured floor, such as a tile corner. Pinch or pull the trigger when you see
 a mint ring. Release, then repeat at a second spot at least 60 cm away on the same floor. An amber

@@ -94,14 +94,17 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable(folder))) yield break;
             yield return new WaitForSecondsRealtime(0.3f);
             Canvas.ForceUpdateCanvases();
-            PanelPictures.Keep(folder, "aura", name,
+            var device = CompanionRig.Instance.Traits.Device;
+            string profile = device == CompanionDevice.Quest3 ? "quest" : device == CompanionDevice.Pico4Pro ? "pico" : "aura";
+            PanelPictures.Keep(folder, profile, name,
                 PanelPictures.RenderPanel(app.Panel.Canvas, CompanionRig.Instance.Head.position));
         }
 
         [UnityTest]
-        public IEnumerator Aura_ChooseAModelFromSettings_RequiresUseModelAndKeepsChoiceForThisAccount()
+        public IEnumerator ChooseAModelFromSettings_RequiresUseModelAndKeepsChoiceForThisAccount(
+            [Values(CompanionDevice.XrealAura, CompanionDevice.Quest3)] CompanionDevice device)
         {
-            yield return ScanTestScene.Load(CompanionDevice.XrealAura, ScanTestScene.TestServer,
+            yield return ScanTestScene.Load(device, ScanTestScene.TestServer,
                 portal: p => p.Apps.Add(PortalWithScanServers.App(PortalWithScanServers.Server)));
             yield return ScanTestScene.WaitForButton("Settings");
             var app = ScanTestScene.App();
@@ -133,6 +136,7 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             Assert.AreEqual("qwen3.5:9b", app.AskSelectedModel);
             Assert.AreEqual(1, catalog.Calls, "Selecting a model alone never sends scan facts");
             yield return Press(hand, "Back");
+            yield return Picture(app, "quick-actions");
             yield return Press(hand, "QuickModel");
             yield return Press(hand, "ModelOption2");
             yield return Press(hand, "Back");

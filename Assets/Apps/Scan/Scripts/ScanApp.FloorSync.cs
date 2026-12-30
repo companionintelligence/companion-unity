@@ -19,7 +19,7 @@ namespace Companion.Apps.Scan
 
         private void BuildFloorSync(UiTheme theme)
         {
-            _sync = Add(Mode.Main, "FloorSync", "Sync", UiIcon.Pin, ButtonTone.Normal, theme, 0, 1, 3, () =>
+            _sync = Add(Mode.Main, "FloorSync", "Sync", UiIcon.Pin, ButtonTone.Normal, theme, HasQuestToolsRow ? 2 : 0, HasQuestToolsRow ? 2 : 1, 3, () =>
             {
                 if (Recording && _mode == Mode.Main) Show(Mode.FloorSync);
             });
@@ -52,7 +52,7 @@ namespace Companion.Apps.Scan
             _sync.gameObject.SetActive(recording);
             if (_recordingRow != recording)
             {
-                _wrist.SetRecordingActions(_addTag, _sync, _detect, recording);
+                _wrist?.SetRecordingActions(_addTag, _sync, _detect, recording);
                 _recordingRow = recording;
             }
             if (!recording) { _syncLost = false; _shownMarks = 0; return; }

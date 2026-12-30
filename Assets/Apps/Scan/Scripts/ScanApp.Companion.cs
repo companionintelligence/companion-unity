@@ -82,18 +82,21 @@ namespace Companion.Apps.Scan
             }
             var settings = Key(Mode.Settings, "AskCompanion", "Ask AI", UiIcon.Tagging, ButtonTone.Normal, 2, 1, () => OpenAsk(Mode.Settings));
             SetOrb(settings.GetComponent<IconButton>().Icon);
-            if (_wrist != null)
+            if (_wrist != null || HasQuestToolsRow)
             {
-                _quickAsk = Key(Mode.Main, "AskQuick", "Ask", UiIcon.Tagging, ButtonTone.Normal, 1, 2, () => OpenAsk(Mode.Main));
+                _quickAsk = Key(Mode.Main, "AskQuick", "Ask", UiIcon.Tagging, ButtonTone.Normal, HasQuestToolsRow ? 2 : 1, HasQuestToolsRow ? 0 : 2, () => OpenAsk(Mode.Main));
                 SetOrb(_quickAsk.GetComponent<IconButton>().Icon);
-                _quickModel = Key(Mode.Main, "QuickModel", "AI model", UiIcon.Server, ButtonTone.Normal, 0, 1, () =>
+                _quickModel = Key(Mode.Main, "QuickModel", "AI model", UiIcon.Server, ButtonTone.Normal, HasQuestToolsRow ? 2 : 0, 1, () =>
                 {
                     _askReturn = Mode.Main;
                     OpenModels();
                 });
-                var slot = (RectTransform)_addTag.transform;
-                WorldUi.Stretch((RectTransform)_quickModel.transform, slot.anchorMin, slot.anchorMax, slot.offsetMin, slot.offsetMax);
-                _quickModel.GetComponent<IconButton>().Layout();
+                if (_wrist != null)
+                {
+                    var slot = (RectTransform)_addTag.transform;
+                    WorldUi.Stretch((RectTransform)_quickModel.transform, slot.anchorMin, slot.anchorMax, slot.offsetMin, slot.offsetMax);
+                    _quickModel.GetComponent<IconButton>().Layout();
+                }
             }
 
             _askBack = Key(Mode.Ask, "Back", "Back", UiIcon.Back, ButtonTone.Normal, 0, 0, () => Show(_askReturn));
@@ -162,6 +165,13 @@ namespace Companion.Apps.Scan
         {
             if (_quickAsk == null) return;
             bool signedIn = AskServer != null;
+            if (HasQuestToolsRow)
+            {
+                _quickAsk.gameObject.SetActive(signedIn);
+                _quickModel.gameObject.SetActive(signedIn);
+                _addTag.gameObject.SetActive(!CanReadPortalQr);
+                return;
+            }
             bool shortcut = signedIn && !recording && Phase == Companion.Capture.ScanCapture.Phase.Idle;
             _quickAsk.gameObject.SetActive(signedIn);
             _quickModel.gameObject.SetActive(shortcut);

@@ -60,12 +60,12 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             app.endpoints.devCleartextHosts.Add("127.0.0.1");
         }
 
-        private IEnumerator Load(bool controller = false, bool onRight = false)
+        private IEnumerator Load(bool controller = false, bool onRight = false, CompanionDevice device = CompanionDevice.XrealAura)
         {
             if (_server != null) SceneManager.sceneLoaded += AllowLoopback;
             try
             {
-                yield return ScanTestScene.Load(CompanionDevice.XrealAura, _server?.BaseUrl ?? ScanTestScene.TestServer,
+                yield return ScanTestScene.Load(device, _server?.BaseUrl ?? ScanTestScene.TestServer,
                     settings => settings.SetString(ScanApp.MenuHandKey, onRight ? "right" : "left"));
             }
             finally { SceneManager.sceneLoaded -= AllowLoopback; }
@@ -136,6 +136,19 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             if (string.IsNullOrEmpty(System.Environment.GetEnvironmentVariable(folder))) return;
             Canvas.ForceUpdateCanvases();
             PanelPictures.Keep(folder, "aura", name, PanelPictures.RenderPanel(_app.Panel.Canvas, _rig.Head.position));
+        }
+
+        [UnityTest]
+        public IEnumerator QuestControllerSetsTwoMeasuredMarksAndKeepsMainActionsSeparate()
+        {
+            yield return Load(controller: true, device: CompanionDevice.Quest3);
+            MeasureFloor();
+            yield return Mark(_a);
+            yield return Mark(_b);
+            Assert.AreEqual(2, _app.Pinner.FloorSyncCount);
+            yield return Tap("Back");
+            foreach (string name in new[] { "Stop", "FloorSync", "AddTag", "Settings", "Withdraw", "SwitchHand" })
+                Assert.NotNull(ScanTestScene.FindButton(name), name);
         }
 
         [UnityTest]

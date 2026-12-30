@@ -18,6 +18,30 @@ namespace Companion.Apps.Scan.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator HeadsetHandSwitchAndFeaturesRespectCaptureSupport(
+            [Values(CompanionDevice.Pico4Pro, CompanionDevice.Quest3)] CompanionDevice device)
+        {
+            yield return ScanTestScene.Load(device, ScanTestScene.TestServer);
+            yield return ScanTestScene.WaitForButton("Settings");
+            var app = ScanTestScene.App();
+            var previous = app.Anchor.Hand;
+            var swap = ScanTestScene.FindButton("SwitchHand");
+            Assert.NotNull(swap);
+            swap.onClick.Invoke();
+            yield return null;
+            yield return null;
+            Assert.AreNotEqual(previous, app.Anchor.Hand);
+            Assert.AreEqual(ScanApp.HandPanelSize, ((RectTransform)app.Panel.transform).rect.size);
+            yield return ScanAskAccountTests.Picture(app, "hand-switch");
+            var main = app.ButtonsByPage()["Main"];
+            foreach (var name in new[] { "AskQuick", "QuickModel", "FloorSync" })
+            {
+                Assert.AreEqual(device == CompanionDevice.Quest3, main.Any(b => b.name == name), name);
+                Assert.IsNull(ScanTestScene.FindButton(name), name + " must not show on a signed-out, idle headset");
+            }
+        }
+
+        [UnityTest]
         public IEnumerator SameColumnsAndPokeGaps_WithAndWithoutDetector(
             [Values(CompanionDevice.Quest3, CompanionDevice.XrealAura)] CompanionDevice device)
         {

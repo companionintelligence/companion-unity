@@ -140,11 +140,15 @@ namespace Companion.Core.UI
             Create(name, sizeMm, display, viewer, PanelStyle.Wide);
 
         /// <summary>Makes a panel for the given display and viewer, measured by <paramref name="style"/>.</summary>
-        public static WorldPanel Create(string name, Vector2 sizeMm, DisplayKind display, Camera viewer, PanelStyle style)
+        public static WorldPanel Create(string name, Vector2 sizeMm, DisplayKind display, Camera viewer, PanelStyle style) =>
+            CreateWithTheme(name, sizeMm, UiTheme.For(display), viewer, style);
+
+        /// <summary>Use one app palette for the frame, controls and every page refresh.</summary>
+        public static WorldPanel CreateWithTheme(string name, Vector2 sizeMm, UiTheme theme, Camera viewer, PanelStyle style)
         {
             var canvas = WorldUi.CreateCanvas(name, sizeMm, viewer, null, style.PixelsPerMm);
             var panel = canvas.gameObject.AddComponent<WorldPanel>();
-            panel.Init(canvas, display, viewer, style);
+            panel.Init(canvas, theme, viewer, style);
             panel.Card = (RectTransform)canvas.transform;
             panel.BuildCard(canvas.transform, name);
             return panel;
@@ -157,11 +161,15 @@ namespace Companion.Core.UI
         /// width; the app hides it while no page is open (<see cref="SetCardVisible"/>) and docks its own controls to
         /// <see cref="SafeArea"/>. <paramref name="viewer"/> is the scene's camera (tests draw the screen through it).
         /// </summary>
-        public static WorldPanel CreateOnScreen(string name, DisplayKind display, Camera viewer, PanelStyle style)
+        public static WorldPanel CreateOnScreen(string name, DisplayKind display, Camera viewer, PanelStyle style) =>
+            CreateOnScreenWithTheme(name, UiTheme.For(display), viewer, style);
+
+        /// <summary>Build the safe-area card and its children using an explicit app palette.</summary>
+        public static WorldPanel CreateOnScreenWithTheme(string name, UiTheme theme, Camera viewer, PanelStyle style)
         {
             Canvas canvas = WorldUi.CreateScreenCanvas(name, viewer);
             var panel = canvas.gameObject.AddComponent<WorldPanel>();
-            panel.Init(canvas, display, viewer, style);
+            panel.Init(canvas, theme, viewer, style);
             panel.OnScreen = true;
             panel.autoPlace = false;
             panel.follow = false;
@@ -175,10 +183,10 @@ namespace Companion.Core.UI
             return panel;
         }
 
-        private void Init(Canvas canvas, DisplayKind display, Camera viewer, PanelStyle style)
+        private void Init(Canvas canvas, UiTheme theme, Camera viewer, PanelStyle style)
         {
             Canvas = canvas;
-            Theme = UiTheme.For(display);
+            Theme = theme;
             Style = style;
             _viewer = viewer != null ? viewer.transform : null;
         }

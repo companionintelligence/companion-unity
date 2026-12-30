@@ -59,8 +59,9 @@ namespace Companion.Apps.Scan
 
         private void BuildPortalPair(UiTheme theme)
         {
+            // Every headset reads the code on another screen or uses the eight-letter fallback.
+            if (_traits.IsHeadset) _accountPage.HideQr = true;
             if (_dock != null || (_profile.DeviceId != "aura" && _profile.DeviceId != "quest3")) return;
-            _accountPage.HideQr = true;
             _showDestination = SignedInToPortal;
             if (!ReaderAllowed) return;
             _portalPair = new BrowserPair();

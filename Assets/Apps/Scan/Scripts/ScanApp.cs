@@ -712,13 +712,10 @@ namespace Companion.Apps.Scan
             bool aura = handheld && _profile?.DeviceId == "aura";
             _tallWrist = handheld && _traits.IsHeadset;
             Vector2 size = _tallWrist ? HandPanelSize : handheld ? CompactPanelSize : WidePanelSize;
-            _panel = WorldPanel.Create("Companion Scan", size, _traits.Display, _rig.Camera,
+            _panel = WorldPanel.CreateWithTheme("Companion Scan", size, AuraWrist.Palette, _rig.Camera,
                                        _tallWrist ? AuraWrist.Style : handheld ? PanelStyle.Handheld : PanelStyle.Wide);
             if (_tallWrist)
             {
-                // A translucent fill over a solid mint border blends into pale green on an opaque compositor.
-                // Keep the bright rim for optical displays but draw the interior independently.
-                _panel.Fill.color = AuraWrist.Palette.Panel;
                 _panel.Body.lineSpacing = 1.23f;
                 _layout = new Layout(30f, 26f, 12f, 10, 14f, 6f, 33f);
             }
@@ -745,7 +742,7 @@ namespace Companion.Apps.Scan
                 }
                 if (DisarmWithdraw() || _switchHand != null) Refresh();
             };
-            UiTheme theme = _tallWrist ? AuraWrist.Palette : _panel.Theme;
+            UiTheme theme = _panel.Theme;
             if (aura)
             {
                 _start = Add(Mode.Main, "Start", "Start scan", UiIcon.Record, ButtonTone.Primary, theme, 0, 0, 3, OnStart);
@@ -903,7 +900,9 @@ namespace Companion.Apps.Scan
             _accountEntry = Add(Mode.Settings, "Account", "Companion Account", UiIcon.Account, ButtonTone.Normal, theme, 2, 0, 3, OpenAccount,
                                 _dock != null ? 3 : 2);
             var metrics = AccountPage.Metrics.For(_panel.Style, _layout.Button, _layout.Gap, _layout.Font, _layout.Icon, _layout.Corner);
-            _accountPage = AccountPage.Create(_panel.Content, _wrist != null ? _panel.Theme : theme, metrics, _account);
+            _accountPage = AccountPage.Create(_panel.Content, theme, metrics, _account);
+            // Keep the high-luminance code on an optical display, even with the common Scan palette.
+            if (_traits.Display == DisplayKind.OpticalSeeThrough) _accountPage.CodeText.color = UiTheme.Additive.Accent;
             // "Companion Account" once signed in, "Sign in to Companion" until then, as the page changes.
             _accountPage.TitleTarget = _panel.Title;
             _accountPage.Closed += () =>
@@ -956,7 +955,7 @@ namespace Companion.Apps.Scan
         private void BuildPhonePanel()
         {
             _layout = Layout.Phone;
-            _panel = WorldPanel.CreateOnScreen("Companion Scan", _traits.Display, _rig.Camera, PanelStyle.Screen);
+            _panel = WorldPanel.CreateOnScreenWithTheme("Companion Scan", AuraWrist.Palette, _rig.Camera, PanelStyle.Screen);
             _panel.transform.SetParent(transform, false);
             _dock = ScanPhoneDock.Create(_panel);
             // A turned screen has room for another number of rows: an open tag page is built again for it.

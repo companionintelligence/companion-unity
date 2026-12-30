@@ -83,7 +83,8 @@ namespace Companion.Apps.Scan
             badgeRect.anchorMin = badgeRect.anchorMax = new Vector2(1f, 1f);
             badgeRect.pivot = new Vector2(1f, 0.5f);
             float badgeHeight = Mathf.Max(size * 1.6f, style.TitleBand - style.TitleInset * 2f);
-            float badgeWidth = size * (rightInset > 0f ? 8f : 9.5f);
+            // The compact wrist badge shares its row with Help, hand switch and anchor.
+            float badgeWidth = size * (rightInset > 0f ? 6.4f : 9.5f);
             badgeRect.sizeDelta = new Vector2(badgeWidth, badgeHeight);
             badgeRect.anchoredPosition = new Vector2(-style.Padding - rightInset, -(style.TitleInset + style.TitleBand - style.TitleGap) * 0.5f);
             WorldUi.MakeRounded(view._badge, badgeHeight * 0.5f);

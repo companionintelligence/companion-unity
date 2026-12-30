@@ -1,6 +1,7 @@
 using System.Collections;
 using System.Linq;
 using Companion.Core.Devices;
+using Companion.Core.UI;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.InputSystem;
@@ -15,6 +16,37 @@ namespace Companion.Apps.Scan.Tests.PlayMode
         {
             ScanTestScene.Unload();
             base.TearDown();
+        }
+
+        [UnityTest]
+        public IEnumerator SettingsKeepOnePaletteAcrossRefreshAndPageChanges(
+            [Values(CompanionDevice.Quest3, CompanionDevice.XrealAura)] CompanionDevice device)
+        {
+            yield return ScanTestScene.Load(device, ScanTestScene.TestServer);
+            yield return ScanTestScene.WaitForButton("Settings");
+            var app = ScanTestScene.App();
+            for (var visit = 0; visit < 2; visit++)
+            {
+                ScanTestScene.FindButton("Settings").onClick.Invoke();
+                yield return null;
+                yield return null;
+                Canvas.ForceUpdateCanvases();
+                var palette = AuraWrist.Palette;
+                Assert.AreEqual(UiTheme.Hex(0x041620), app.Panel.Fill.color);
+                Assert.AreEqual(palette.Button, app.Panel.Theme.Button);
+                Assert.AreEqual(palette.Frame, app.Panel.Theme.Frame);
+                Assert.AreEqual(1, app.Panel.Title.cachedTextGenerator.lineCount, "Settings fits beside Help and the hand selector");
+                foreach (var key in new[] { "Back", "Place", "SettingsInfo", "AskCompanion", "Account", "SettingsModel", "EditServer", "ResetServer", "Help" })
+                {
+                    Button b = ScanTestScene.FindButton(key);
+                    Assert.NotNull(b, key);
+                    if (key == "Help") Assert.AreEqual(1, b.GetComponent<IconButton>().Label.cachedTextGenerator.lineCount,
+                        "Help must fit alongside the icon without wrapping");
+                    Assert.AreEqual(key == "Back" ? palette.Accent : palette.Button, b.colors.normalColor, key);
+                }
+                ScanTestScene.FindButton("Back").onClick.Invoke();
+                yield return null;
+            }
         }
 
         [UnityTest]
@@ -35,6 +67,7 @@ namespace Companion.Apps.Scan.Tests.PlayMode
                 else StringAssert.Contains("pinch", app.Status.Notice);
                 StringAssert.DoesNotContain("Space Setup", app.Status.Value(ScanStatusView.Room));
             }
+            Assert.IsTrue(app.AccountPage.HideQr, "never ask a headset user to scan a QR on the headset");
             var previous = app.Anchor.Hand;
             var swap = ScanTestScene.FindButton("SwitchHand");
             Assert.NotNull(swap);

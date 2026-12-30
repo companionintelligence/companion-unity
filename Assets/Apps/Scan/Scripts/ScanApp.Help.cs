@@ -42,19 +42,15 @@ namespace Companion.Apps.Scan
         {
             PanelStyle style = _panel.Style;
             float height = Mathf.Min(_layout.Small + 2f, style.TitleBand - 1f);
-            _helpWidth = _wrist != null ? 30f : Mathf.Max(height, Mathf.Ceil(3.6f * _layout.Font + 1.35f * _layout.Icon));
-            Button button = WorldUi.AddButton(_panel.Content, "Help", HelpLabel, theme, _layout.Font, UiIcon.Book, ButtonTone.Normal, _layout.Icon, _layout.Corner);
+            _helpWidth = _tallWrist ? 46f : Mathf.Max(height, Mathf.Ceil(3.6f * _layout.Font + 1.35f * _layout.Icon));
+            Button button = WorldUi.AddButton(_panel.Content, "Help", HelpLabel, theme, _layout.Font, UiIcon.Book, ButtonTone.Normal, _tallWrist ? 10f : _layout.Icon, _layout.Corner);
             var rect = (RectTransform)button.transform;
             // Leave room for both the status badge and the hand panel's anchor.
             rect.anchorMin = rect.anchorMax = new Vector2(1f, 1f);
             rect.pivot = new Vector2(1f, 0.5f);
             rect.sizeDelta = new Vector2(_helpWidth, height);
             float right = _status.BadgeWidth + _layout.Gap + PanelAnchorInset;
-            if (_switchHand != null)
-            {
-                right += SwitchHandWidth + _layout.Gap;
-                if (_wrist != null) button.GetComponent<IconButton>().SetIcon(UiIcon.None);
-            }
+            if (_switchHand != null) right += SwitchHandWidth + _layout.Gap;
             rect.anchoredPosition = new Vector2(-right, style.TitleBand * 0.5f);
             button.GetComponent<IconButton>().Layout();
             DisarmsWithdraw(button);

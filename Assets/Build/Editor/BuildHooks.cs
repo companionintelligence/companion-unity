@@ -35,6 +35,48 @@ namespace Companion.Build
         internal static List<string> PostBuildProblems { get; } = new List<string>();
     }
 
+    /// <summary>Local-only QR reader for Portal device grants. Unity reuses Gradle output across products.</summary>
+    public sealed class PortalQrReader : IPostGenerateGradleAndroidProject
+    {
+        public int callbackOrder => 55;
+        public void OnPostGenerateGradleAndroidProject(string path)
+        {
+            var profile = BuildContext.Current;
+            Install(path, profile != null &&
+                (profile.Product == CompanionProduct.Scan || profile.Product == CompanionProduct.Compass) &&
+                (profile.Device == CompanionDevice.Quest3 || profile.Device == CompanionDevice.XrealAura));
+        }
+
+        internal static void Install(string path, bool enabled)
+        {
+            string root = Path.Combine(path, "src/main/java/com/companionintelligence");
+            string legacy = Path.Combine(root, "compass/CompassQrCamera.java");
+            if (File.Exists(legacy)) File.Delete(legacy);
+            string dest = Path.Combine(root, "pairing/PortalQrCamera.java");
+            string gradle = Path.Combine(path, "build.gradle");
+            const string dependency = "\ndependencies { implementation 'com.google.zxing:core:3.5.3' } // ";
+            string script = File.ReadAllText(gradle).Replace(dependency + "Compass QR\n", "").Replace(dependency + "Portal QR\n", "");
+            string rules = Path.Combine(path, "proguard-unity.txt");
+            const string keep = "-keep class com.companionintelligence.pairing.PortalQrCamera { public static *; }";
+            if (File.Exists(rules))
+            {
+                string previous = File.ReadAllText(rules);
+                string next = previous.Replace("-keep class com.companionintelligence.compass.CompassQrCamera { public static *; }", "");
+                if (!enabled) next = next.Replace(keep, "");
+                else if (!next.Contains(keep)) next += "\n" + keep + "\n";
+                if (next != previous) File.WriteAllText(rules, next);
+            }
+            if (enabled)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(dest));
+                File.Copy("tools/android/pairing/PortalQrCamera.java", dest, true);
+                script += dependency + "Portal QR\n";
+            }
+            else if (File.Exists(dest)) File.Delete(dest);
+            File.WriteAllText(gradle, script);
+        }
+    }
+
     /// <summary>Keep Valve's BSD notice with the APK that includes its OpenXR utilities.</summary>
     public sealed class ValveOpenXRNotice : IPostGenerateGradleAndroidProject
     {

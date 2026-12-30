@@ -38,11 +38,14 @@ namespace Companion.Core.XR
 
         private HandDeviceSelector _selector;
         private InputAction _aimPosition, _aimRotation, _pokePosition, _pokeRotation;
+        private float _handReach, _controllerReach;
 
-        public void Init(bool left, InputActionMap map, HandDeviceSelector selector, XRPokeInteractor interactor)
+        public void Init(bool left, InputActionMap map, HandDeviceSelector selector, XRPokeInteractor interactor, float? handReach = null)
         {
             Left = left;
             Interactor = interactor;
+            _controllerReach = interactor != null ? interactor.pokeDepth : CompanionRig.PokeReach;
+            _handReach = handReach ?? _controllerReach;
             _selector = selector;
             _aimPosition = map.FindAction(RigInput.HandAction.AimPosition);
             _aimRotation = map.FindAction(RigInput.HandAction.AimRotation);
@@ -69,6 +72,8 @@ namespace Companion.Core.XR
                 else if (TryControllerTip(out pose)) source = Source.Controller;
             }
             if (source != Source.None) transform.SetLocalPositionAndRotation(pose.position, pose.rotation);
+            if (Interactor != null && source != Current && _handReach != _controllerReach)
+                Interactor.pokeDepth = source == Source.HandJoint || source == Source.HandProfile ? _handReach : _controllerReach;
             Current = source;
             if (Interactor != null && Interactor.enabled != (source != Source.None)) Interactor.enabled = source != Source.None;
         }

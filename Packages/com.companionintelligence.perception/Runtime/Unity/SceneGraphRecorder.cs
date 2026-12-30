@@ -157,10 +157,19 @@ namespace Companion.Perception
             var pose = new PoseF(t.position.x, t.position.y, t.position.z, t.rotation.x, t.rotation.y, t.rotation.z, t.rotation.w);
             var boundary = new List<Vec2>();
             foreach (Vector2 p in plane.boundary) boundary.Add(new Vec2(p.x, p.y));
-            ScenePlaneRecord record = ScenePlaneRecord.FromUnity(id, (uint)plane.classifications, Alignment(plane.alignment), pose, boundary);
+            // ARPlane.UpdateBoundary synthesizes an extent rectangle when the subsystem has no boundary vertices.
+            // Four corners alone cannot distinguish it from a measured rectangular floor.
+            bool hasBoundaryVertices = _planes != null && _planes.descriptor?.supportsBoundaryVertices == true;
+            ScenePlaneRecord record = ScenePlaneRecord.FromUnity(id, (uint)plane.classifications, Alignment(plane.alignment),
+                                                                 pose, boundary, hasBoundaryVertices);
             // A runtime may report every plane as updated each frame; a record that has not moved is not a change.
             ScenePlaneRecord known = FindPlane(id);
-            if (known != null && SamePlane(known, record)) return;
+            if (record.SemanticLabel == "floor" && plane.trackingState != TrackingState.Tracking)
+            {
+                if (known != null && known.SemanticLabel == "floor") Graph.Remove(id);
+                return;
+            }
+            if (known != null && !Graph.FloorSync.Stale(known) && SamePlane(known, record)) return;
             Graph.SetPlane(record);
         }
 
@@ -175,7 +184,8 @@ namespace Companion.Perception
 
         private static bool SamePlane(ScenePlaneRecord a, ScenePlaneRecord b)
         {
-            if (a.SemanticLabel != b.SemanticLabel || a.Polygon.Count != b.Polygon.Count) return false;
+            if (a.SemanticLabel != b.SemanticLabel || a.Polygon.Count != b.Polygon.Count ||
+                a.HasMeasuredBoundary != b.HasMeasuredBoundary || a.ExtentBoundary != b.ExtentBoundary || a.Orientation != b.Orientation) return false;
             if (!Near(new Vec3(a.Pose.X, a.Pose.Y, a.Pose.Z), new Vec3(b.Pose.X, b.Pose.Y, b.Pose.Z)) || !Near(a.Pose, b.Pose)) return false;
             for (int i = 0; i < a.Polygon.Count; i++)
             {

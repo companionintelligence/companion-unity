@@ -27,6 +27,9 @@ namespace Companion.Perception.Scene
         /// <summary>The outline in the scan frame.</summary>
         public List<Vec3> Outline { get; } = new List<Vec3>();
         public double AreaM2 { get; set; }
+        /// Only a complete runtime boundary in a valid pose can back a user sync mark.
+        public bool HasMeasuredBoundary { get; private set; }
+        public bool ExtentBoundary { get; private set; }
         public int? Epoch { get; set; }
 
         /// <summary>
@@ -35,7 +38,8 @@ namespace Companion.Perception.Scene
         /// <paramref name="alignment"/> "horizontal-up", "horizontal-down", "vertical" or null (then the normal decides).
         /// A point (x, z) of the outline is (x, -z) in the mirrored plane: the mirror turns the plane's local z over.
         /// </summary>
-        public static ScenePlaneRecord FromUnity(string id, uint classifications, string alignment, PoseF unityPose, IEnumerable<Vec2> boundary)
+        public static ScenePlaneRecord FromUnity(string id, uint classifications, string alignment, PoseF unityPose,
+                                                 IEnumerable<Vec2> boundary, bool hasBoundaryVertices = true)
         {
             string raw = SceneLabels.MetaPlaneLabel(classifications);
             var plane = new ScenePlaneRecord
@@ -44,6 +48,8 @@ namespace Companion.Perception.Scene
                 RawSemanticLabel = raw,
                 SemanticLabel = SceneLabels.Normalize(raw),
                 Pose = ScanCoordinates.Pose(PoseMath.Normalized(unityPose)),
+                ExtentBoundary = !hasBoundaryVertices,
+                HasMeasuredBoundary = hasBoundaryVertices && PoseMath.IsRigid(unityPose),
             };
             Vec3 position = SceneMath.PositionOf(unityPose);
             Quat rotation = SceneMath.Normalized(SceneMath.RotationOf(unityPose));
@@ -51,12 +57,13 @@ namespace Companion.Perception.Scene
             {
                 foreach (Vec2 point in boundary)
                 {
-                    if (!point.IsFinite) continue;
+                    if (!point.IsFinite) { plane.HasMeasuredBoundary = false; continue; }
                     plane.Polygon.Add(new Vec2(point.X, -point.Y));
                     plane.Outline.Add(ScanCoordinates.Point(SceneMath.Transform(position, rotation, new Vec3(point.X, 0, point.Y))));
                 }
             }
             plane.AreaM2 = Math.Abs(PolygonTriangulator.SignedArea(plane.Polygon));
+            plane.HasMeasuredBoundary &= plane.Polygon.Count >= 3 && plane.AreaM2 > 0;
             plane.Orientation = OrientationOf(alignment, SceneMath.Rotate(rotation, new Vec3(0, 1, 0)));
             return plane;
         }
@@ -98,6 +105,7 @@ namespace Companion.Perception.Scene
                 ["areaM2"] = SceneJson.Round(AreaM2, 4),
                 ["source"] = source,
             };
+            if (ExtentBoundary) json["boundary"] = "extent";
             if (Epoch.HasValue) json["epoch"] = Epoch.Value;
             return json;
         }
@@ -280,6 +288,9 @@ namespace Companion.Perception.Scene
         private readonly List<SceneVolumeRecord> _volumes = new List<SceneVolumeRecord>();
         private readonly List<SceneMeshRecord> _meshes = new List<SceneMeshRecord>();
 
+        public MeasuredFloorSync FloorSync { get; }
+        public SceneGraph() { FloorSync = new MeasuredFloorSync(this); }
+
         public IReadOnlyList<ScenePlaneRecord> Planes => _planes;
         public IReadOnlyList<SceneVolumeRecord> Volumes => _volumes;
         public IReadOnlyList<SceneMeshRecord> Meshes => _meshes;
@@ -289,6 +300,10 @@ namespace Companion.Perception.Scene
 
         public void SetPlane(ScenePlaneRecord plane)
         {
+            if (plane == null) return;
+            ScenePlaneRecord previous = _planes.Find(p => p.Id == plane.Id);
+            if (previous != null && previous != plane) FloorSync.Forget(previous);
+            FloorSync.Observe(plane);
             Replace(_planes, plane, p => p.Id == plane.Id);
         }
 
@@ -305,6 +320,8 @@ namespace Companion.Perception.Scene
         /// <summary>Removes a plane, volume or mesh the runtime no longer reports (Space Setup was run again).</summary>
         public bool Remove(string id)
         {
+            foreach (var plane in _planes)
+                if (plane.Id == id) FloorSync.Forget(plane, removed: true);
             int removed = _planes.RemoveAll(p => p.Id == id) + _volumes.RemoveAll(v => v.Id == id) + _meshes.RemoveAll(m => m.Id == id);
             if (removed > 0) Version++;
             return removed > 0;
@@ -327,7 +344,7 @@ namespace Companion.Perception.Scene
         /// The volumes named in <paramref name="leaveOutVolumeIds"/> (the ones a person deleted) are left out.
         /// </summary>
         public JObject SummaryJson(IEnumerable<string> enabledFeatures, bool roomSetupOffered, bool roomSetupStarted,
-                                   IEnumerable<string> leaveOutVolumeIds = null)
+                                   IEnumerable<string> leaveOutVolumeIds = null, bool includeFloorSync = true)
         {
             var planes = new JArray();
             foreach (ScenePlaneRecord plane in _planes) planes.Add(plane.ToJson(Source));
@@ -351,6 +368,7 @@ namespace Companion.Perception.Scene
             json["planes"] = planes;
             json["meshes"] = meshes;
             json["volumes"] = volumes;
+            if (includeFloorSync) FloorSync.WriteTo(json);
             json["roomSetup"] = new JObject { ["offered"] = roomSetupOffered, ["started"] = roomSetupStarted };
             return json;
         }

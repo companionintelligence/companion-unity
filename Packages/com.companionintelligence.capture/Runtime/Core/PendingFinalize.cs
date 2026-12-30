@@ -94,8 +94,8 @@ namespace Companion.Capture
     /// the store keeps no copy of it.
     public sealed class PendingFinalizeStore
     {
-        /// The most sessions kept: past it, the one written longest ago with nothing waiting on the device (no model, no
-        /// keyframes) is dropped; the one written longest ago, when each of the others has something waiting.
+        /// At capacity only the oldest record of the same owner with no local model or keyframes may make room.
+        /// Otherwise refuse the new walk until one of the pending records clears.
         public const int MaxScans = 8;
         /// Finalizes the server may fail (TryAgain) before a session is given up. Launches away from the server, or before
         /// a sign-in, use up none. As many failed sends of an owed model give up the model alone (SettleModel), and as many
@@ -117,13 +117,16 @@ namespace Companion.Capture
 
         private readonly Func<string> _read;
         private readonly Action<string> _write;
+        private readonly Func<string, string, bool> _hasFrameFiles;
 
         /// A store that reads its text from <paramref name="read"/> and writes it to <paramref name="write"/>, which gets
         /// the empty text when nothing is pending.
-        public PendingFinalizeStore(Func<string> read, Action<string> write)
+        /// The optional disk check covers an interruption after a frame was saved but before its count was updated.
+        public PendingFinalizeStore(Func<string> read, Action<string> write, Func<string, string, bool> hasFrameFiles = null)
         {
             _read = read ?? throw new ArgumentNullException(nameof(read));
             _write = write ?? throw new ArgumentNullException(nameof(write));
+            _hasFrameFiles = hasFrameFiles;
         }
 
         /// Every pending session, the one written longest ago first.
@@ -132,34 +135,37 @@ namespace Companion.Capture
         /// The pending session <paramref name="sessionId"/>, or null.
         public PendingFinalize Find(string sessionId) => All().Find(s => s.SessionId == sessionId);
 
+        private bool Replaceable(PendingFinalize scan, string owner) =>
+            scan.Owner == owner && string.IsNullOrEmpty(scan.ModelFile) && scan.QueuedFrames == 0 &&
+            _hasFrameFiles?.Invoke(scan.Server, scan.SessionId) != true;
+
         /// Never take a different account's pending slot, even if the server reuses a session id.
         public bool CanBegin(string owner, string sessionId = null)
         {
             if (string.IsNullOrEmpty(owner)) return false;
             List<PendingFinalize> scans = All();
             return !scans.Exists(s => s.SessionId == sessionId) &&
-                   (scans.Count < MaxScans || scans.Exists(s => s.Owner == owner));
+                   (scans.Count < MaxScans || scans.Exists(s => Replaceable(s, owner)));
         }
 
-        /// Keeps <paramref name="scan"/> as the newest, in place of an earlier record of the same session. One without a
-        /// session id or a server is not kept.
-        public void Put(PendingFinalize scan)
+        /// Keeps an update to the same session even when no new session may start.
+        public void Put(PendingFinalize scan) => TryPut(scan);
+
+        public bool TryPut(PendingFinalize scan)
         {
-            if (scan == null || string.IsNullOrEmpty(scan.SessionId) || string.IsNullOrEmpty(scan.Server)) return;
+            if (scan == null || string.IsNullOrEmpty(scan.SessionId) || string.IsNullOrEmpty(scan.Server)) return false;
             List<PendingFinalize> scans = All();
-            if (scans.Exists(s => s.SessionId == scan.SessionId && (s.Server != scan.Server || s.Owner != scan.Owner))) return;
+            if (scans.Exists(s => s.SessionId == scan.SessionId && (s.Server != scan.Server || s.Owner != scan.Owner))) return false;
             scans.RemoveAll(s => s.SessionId == scan.SessionId);
             scans.Add(scan);
             while (scans.Count > MaxScans)
             {
-                // A record with something still waiting on the device (its model, or keyframes) outlives one with nothing:
-                // without it, that is never sent. The one just put, the last, stays.
-                int at = scans.FindIndex(0, scans.Count - 1, s => s.Owner == scan.Owner && string.IsNullOrEmpty(s.ModelFile) && s.QueuedFrames == 0);
-                if (at < 0) at = scans.FindIndex(0, scans.Count - 1, s => s.Owner == scan.Owner);
-                if (at < 0) return;
+                int at = scans.FindIndex(0, scans.Count - 1, s => Replaceable(s, scan.Owner));
+                if (at < 0) return false;
                 scans.RemoveAt(at);
             }
             Write(scans);
+            return true;
         }
 
         /// Forgets <paramref name="sessionId"/>; given <paramref name="server"/>, only its record on that server (another

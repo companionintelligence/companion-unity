@@ -6,3 +6,4 @@ using System.Runtime.CompilerServices;
 [assembly: InternalsVisibleTo("Companion.Apps.Scan.Tests.PlayMode")]
 [assembly: InternalsVisibleTo("Companion.Apps.Compass.Tests.PlayMode")]
 [assembly: InternalsVisibleTo("Companion.Avatar.Tests.PlayMode")]
+[assembly: InternalsVisibleTo("Companion.Apps.Compass.Tests")]

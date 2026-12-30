@@ -85,7 +85,7 @@ namespace Companion.Core.XR
 
         private void OnPointerClick(GameObject target, PointerEventData data)
         {
-            if (_rig == null) return;
+            if (_rig == null || target == null) return;
             if (_rig.Sounds != null) _rig.Sounds.Play(UiSound.Click);
             bool? left = data is TrackedDeviceEventData tracked ? HandOf(tracked.interactor) : null;
             if (left.HasValue && _rig.Haptics != null) _rig.Haptics.Pulse(left.Value, pressAmplitude, pressSeconds);

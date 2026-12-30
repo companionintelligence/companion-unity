@@ -1,0 +1,104 @@
+using System.Collections;
+using System.Linq;
+using Companion.Core.Devices;
+using NUnit.Framework;
+using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.TestTools;
+using UnityEngine.UI;
+
+namespace Companion.Apps.Scan.Tests.PlayMode
+{
+    public sealed class ScanWristColumnTests : InputTestFixture
+    {
+        public override void TearDown()
+        {
+            ScanTestScene.Unload();
+            base.TearDown();
+        }
+
+        [UnityTest]
+        public IEnumerator SameColumnsAndPokeGaps_WithAndWithoutDetector(
+            [Values(CompanionDevice.Quest3, CompanionDevice.XrealAura)] CompanionDevice device)
+        {
+            yield return ScanTestScene.Load(device, "https://www.long-room-scanner-host.example.org:18443");
+            yield return ScanTestScene.WaitForButton("Settings");
+            var app = ScanTestScene.App();
+            ScanTestScene.FindButton("Settings").onClick.Invoke();
+            yield return null;
+            Assert.AreEqual(new Vector2(300, 312), ((RectTransform)app.Panel.transform).rect.size);
+            Assert.AreEqual(.312f, app.Anchor.PanelHeight, .0001f);
+            var content = app.Panel.Content;
+            var rows = content.Find("Settings rows");
+            Assert.IsNotNull(rows);
+            var labels = new[] { "Account", "AI model", "Scan server", "Object tags", "Detector" };
+            var actions = new[] { "Account", "SettingsModel", "EditServer", "Backend", "EditDetection" };
+
+            // Compare the panel's millimetres even on a tilted hand.
+            Rect Box(Transform t)
+            {
+                var r = (RectTransform)t;
+                Vector2 a = content.InverseTransformPoint(r.TransformPoint(r.rect.min));
+                Vector2 b = content.InverseTransformPoint(r.TransformPoint(r.rect.max));
+                return Rect.MinMaxRect(a.x, a.y, b.x, b.y);
+            }
+
+            void Check(bool expanded)
+            {
+                Canvas.ForceUpdateCanvases();
+                Assert.AreEqual(expanded, rows.Find("Detector").gameObject.activeInHierarchy);
+                Assert.AreEqual(expanded, ScanTestScene.FindButton("ClearDetection") != null);
+                var column = Box(rows.Find("Columns/Action"));
+                var setting = Box(rows.Find("Columns/Setting"));
+                var current = Box(rows.Find("Columns/Current"));
+                for (int i = 0; i < (expanded ? 5 : 4); ++i)
+                {
+                    var line = rows.Find(labels[i]);
+                    var name = Box(line.Find("Name"));
+                    var value = Box(line.Find("Value"));
+                    var action = Box(ScanTestScene.FindButton(actions[i]).transform);
+                    var right = i == 2 ? "ResetServer" : i == 4 ? "ClearDetection" : actions[i];
+                    Assert.IsNotNull(line.Find("Icon").GetComponent<Image>().sprite, labels[i]);
+                    Assert.AreEqual(setting.xMin, name.xMin, .1f);
+                    Assert.AreEqual(current.xMin, value.xMin, .1f);
+                    Assert.AreEqual(column.xMin, action.xMin, .1f);
+                    Assert.AreEqual(column.xMax, Box(ScanTestScene.FindButton(right).transform).xMax, .1f);
+                    Assert.AreEqual(name.center.y, value.center.y, .1f);
+                    Assert.AreEqual(name.center.y, action.center.y, .1f);
+                    Assert.Less(name.xMax, value.xMin);
+                    Assert.Less(value.xMax, action.xMin);
+                }
+                var keys = content.GetComponentsInChildren<Button>().Where(b => b.isActiveAndEnabled).ToArray();
+                for (int i = 0; i < keys.Length; i++)
+                {
+                    Rect a = Box(keys[i].transform);
+                    Assert.GreaterOrEqual(Mathf.Min(a.width, a.height), 21.99f, keys[i].name);
+                    for (int j = 0; j < i; j++)
+                    {
+                        Rect b = Box(keys[j].transform);
+                        float gap = Mathf.Max(a.xMin - b.xMax, b.xMin - a.xMax, a.yMin - b.yMax, b.yMin - a.yMax);
+                        Assert.GreaterOrEqual(gap, 11.99f, keys[i].name + " / " + keys[j].name);
+                    }
+                }
+                foreach (Text t in content.GetComponentsInChildren<Text>())
+                    if (t.isActiveAndEnabled && !string.IsNullOrWhiteSpace(t.text)) ScanTestScene.AssertAllShown(t);
+            }
+
+            Check(false);
+            ScanTestScene.FindButton("Backend").onClick.Invoke();
+            yield return null;
+            Check(true);
+            var address = rows.Find("Detector/Value").GetComponent<Text>();
+            Assert.AreEqual("Set address", address.text);
+            app.KeyboardStandInForTests = true;
+            ScanTestScene.FindButton("EditDetection").onClick.Invoke();
+            app.TypeForTests("https://detector.long-room-scanner-host.example.org:18443");
+            yield return null;
+            Check(true);
+            StringAssert.Contains("18443", address.text);
+            ScanTestScene.FindButton("Backend").onClick.Invoke();
+            yield return null;
+            Check(false);
+        }
+    }
+}

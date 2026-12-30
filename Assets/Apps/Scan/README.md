@@ -61,18 +61,20 @@ deleted or `SESSION_SECRET` changed, which ends every session) or when its accou
 the server has no device keys, and whether to build them is the owners' decision (Companion-Scan's README, "A pasted
 session token"; review of the iOS clients, 2026-12-02, C-07).
 
-**Setting the Scan server.** On a phone or headset: Settings > Type address, which is kept in PlayerPrefs. For a test
-build (Android, iOS or macOS): `-scanServerUrl` (below). For the Editor, or a macOS app built without it (it has no
+**Setting the Scan server.** On Quest 3 and XREAL Aura, choose **Settings → Scan server → Edit**.
+On a phone choose **Settings → Type address**. The app stores the address in PlayerPrefs. Test builds
+on Android, iOS and macOS can use `-scanServerUrl` (below). For the Editor, or a macOS app built without it (it has no
 Settings page): `COMPANION_SCAN_SERVER_URL` in the environment. Signed in to a Companion Account, the server the account
 lists comes first, and the address set here is the fallback (Companion Account, below). Until one is set, a device that
 sends keyframes reads OFFLINE, and Start says where to set one, or to sign in, instead of asking consent.
 
-**Setting the detection service.** Only Tagging on `/detect` needs it. On a phone or headset: in Settings, switch Tagging
-to `/detect`, then Detection address, which is kept in PlayerPrefs; Clear removes it. In the Editor, also
+**Setting the detection service.** On Quest 3 and XREAL Aura, select **Use external** beside **Object tags**,
+then **Edit** beside **Detector**. On a phone, switch Tagging to `/detect` and select **Detection address**.
+The app stores the address in PlayerPrefs. **Clear** removes it. In the Editor, also
 `COMPANION_DETECTION_URL`. No build flag sets it. With none, Settings and the status row say that `/detect` has no
 address, and a scan runs without tags. Tagging changes only while no scan runs, and each launch starts on `/infer`. On
 `/detect` the photos go to the detection service too, so Start asks for consent every time, in words that say so, and
-the page names the service under the Scan server; the scan's extras record the yes as version `3+detect`.
+the page names the service under the Scan server; the scan's extras record the yes as version `4+detect`.
 
 **A test build's server.** `Companion.Build.CLI.Build ... -scanServerUrl https://<host>:<port>` (or the builder's
 environment variable `COMPANION_BUILD_SCAN_SERVER_URL`) writes the address into the player's streaming assets (the
@@ -83,24 +85,48 @@ committed file changes, a release build still refuses plain http, and the build 
 A development build's own plain-http address counts as allow-listed when it is on the local network (a test server on
 the same Wi-Fi, or `127.0.0.1` through `adb reverse`); before, the build refused the very address it was made for.
 
-**Settings, on every device.** Settings shows where the Scan server's address comes from ("your Companion Account" with
-the device's name, "typed in this app", "this build"); "Type address" opens the
-system keyboard (Quest builds declare `oculus.software.overlay_keyboard`) and stores the address as the PlayerPrefs
-override, "Use build's" clears it. With no usable address it says "not set", or "not usable (see below)" followed by
-the reason, and never the stand-in address a missing server gets; nor does the consent page, which says "not set" or
-"not usable (Settings says why)". Tagging goes to the Scan server's vision model
-(`POST /infer`, as the web scanner) by default; Settings can switch to the Grounding DINO service (`POST /detect`), and
-then shows Detection address and Clear beside the switch.
+**Wrist settings on XREAL Aura and Quest 3**
 
-## Companion Account (sign in with a code)
+Each row shows the setting, its current value and the action to change it. **Info** shows the full
+addresses, their source, connection status and pending upload or deletion notices. Long names in
+the table are shortened only for display.
 
-Settings > Companion Account opens core's sign-in page, "Sign in to Companion" (`AccountPage`; the core package's README
+| Setting | What to do |
+| --- | --- |
+| Account | Choose **Sign in** to connect or **Manage** to review an existing sign-in. |
+| AI model | Choose a model and select **Use model**. **Back** leaves the previous choice in place. The picker needs a verified account server. |
+| Scan server | **Edit** opens the keyboard. **Reset** clears the typed override. While the account supplies a server, both buttons apply to the fallback address only. |
+| Object tags | **Use external** switches from the Scan server's vision model (`/infer`) to a separate detector (`/detect`). **Use Scan** switches back. |
+| Detector | Only visible for external tags. **Edit** and **Clear** manage the detector address. |
+
+The upload and tag destinations stay locked while scanning. Check the full addresses on the sharing
+screen before allowing an upload. The phone keeps its existing **Type address** and **Use build's** controls.
+
+## Companion Account
+
+**XREAL Aura and Quest 3**
+
+1. On your computer, open [Scan device sign-in](https://hub.ci.computer/device?app=scan) and sign in.
+2. On the idle headset, select **Sign in** and allow camera access. Look at the QR on your computer.
+   For manual sign-in, select **Use code** and enter the headset's eight letters on the computer.
+3. Match the letters on both screens, select your Scan server and approve on the computer.
+4. Check the destination in **Settings** before starting the scan. A typed or built-in server can be the fallback
+   when your account server is unreachable.
+
+`ScanApp.PortalPair.cs` starts the reader only on request. It reads tickets locally and links the pending device code
+to the browser. The Portal still requires approval. The reader is unavailable during capture or saving, on other
+Portal origins and on builds without camera support. Manual sign-in remains available. Select **Use code** to
+continue manually, **New code** to replace the code or **Cancel** to leave sign-in.
+
+**Device grant**
+
+The Account control in Settings opens core's sign-in page, "Sign in to Companion" (`AccountPage`; the core package's README
 has the details): in the hand panel on headsets, full screen on phones. Since 2026-12-05 it signs in to the CI Portal, as
 Compass and Avatar do, with Scan's own client id `companion-unity-scan` (LOGIN-01): the device grant of RFC 8628, through
 core's `PortalSignIn`, asks for a code (`POST /api/auth/device/code`) and polls for the tokens
-(`POST /api/auth/device/token`). The page shows the code grouped `XXXX-XXXX` in large letters, the QR code of the
-Portal's approval address with the code in it (`verification_uri_complete`) and the code again beside it, the short
-address (the Portal's `/device`), the time left, and "Approve this code on your phone". On the Portal's page the person
+(`POST /api/auth/device/token`). The page shows the code grouped `XXXX-XXXX` in large letters, the Portal's address
+and the time left. Phones and tablets also show a QR with the Portal's approval address and the code
+(`verification_uri_complete`). On the Portal's page the person
 approves the code and picks the Scan server the sign-in is for. The polls then bring an access token of about an hour,
 addressed to that server's device (`urn:ci:device:<id>` in its `aud`), and a refresh token that renews it before it runs
 out; the page shows the account and Sign out. Cancel stops it and goes back to Settings; New code asks for another; Sign
@@ -122,11 +148,6 @@ back to the account signed in (review of the iOS clients, 2026-12-02, U-06; `Acc
 iOS and "Open link" on Android until 2026-12-05. In the page's third column it takes two lines on a phone held upright,
 its words whole. The page has no Copy code button yet: that, and a row of its own for the open button, are core's page,
 and the change is proposed for core (part 1 of the proposals patch).
-
-Two more changes to core's page are proposed there (2026-12-06). Back in the app with a code on screen, the page now
-waits out the rest of the poll interval; it would poll at once when the wait is over (G13 of the Scan parity review).
-On headsets it shows a QR code that is inside the person's own display; it would show none, and the code and the short
-address large instead (G10).
 
 - **Which Scan server:** signed in, Scan asks the Portal for the person's Scan servers
   (`GET /api/users/me/apps?slug=ci-web-xr-scan&include=self-hosted`, with the access token; `ScanServerFinder`) and
@@ -242,14 +263,12 @@ address large instead (G10).
 Compass and Avatar sign in to the same Portal with their own client ids (`companion-unity-compass`,
 `companion-unity-avatar`), and their tokens go to their own servers, never to Scan's.
 
-## The panel on Quest 3
+## The panel on Quest 3 and XREAL
 
-The panel hovers above the left hand instead of floating in front, so it never stands in the way while the person walks
-the room. Since 2026-12-05 its lower edge sits 2 cm above the grip and its centre 3 cm beyond the hand, away from the
-body (`ScanApp.PanelLift` and `PanelOutward`, the values Scan for Quest uses), because the owner found it too high and
-asked for it closer to the hand. From 2026-11-29 it had core's own placement, 7 cm above the grip and 8 cm beyond the
-hand, which Compass and Avatar keep. It is still 30 by 26 cm with 9 mm text. The XREAL Aura has the same panel. Core's
-`HandPanelAnchor` places it:
+The Unity panel starts above the left hand by default. It measures 30 × 31.2 cm on Quest 3 and XREAL Aura.
+The extra height extends upward. The lower edge stays 2 cm above the grip and the centre 3 cm beyond the hand
+(`ScanApp.PanelLift` and `PanelOutward`). The Settings controls keep 12 mm gaps even with an external detector.
+Other hand panels retain the compact 30 × 26 cm layout.
 
 | Input | Does |
 | --- | --- |
@@ -259,17 +278,43 @@ hand, which Compass and Avatar keep. It is still 30 by 26 cm with 9 mm text. The
 | A fingertip of the other hand, or the other controller's tip, touching a button | Presses it, as on a touch screen: push through the button's face and back |
 | The trigger, or a pinch, with the other hand's ray | Presses a button; while that hand's fingertip is within 10 cm of a panel its ray stands down |
 
-The panel holds still while a ray is on it or the other hand reaches for it. The hand holding the panel cannot touch
+**Move the XREAL menu.** Select **Right hand** or **Left hand** in the header on Main, Settings or Help.
+The menu releases its room lock and remembers that wrist. If the main menu disappears when you lower the
+wrist, open your other hand, pinch for a second, then release to bring the menu to it.
+
+**Anchor the menu.** Touch the anchor at the top right, or point and pinch or pull the trigger. A mint
+button with a check means the menu stays at that position and angle in the room, even when you lower
+your hands or open a different page. Either hand can press it. Select the anchor again to return to
+the hand it followed. If tracking has dropped, the menu waits in front until that hand returns.
+A controller grip or the Quest menu gesture recalls an anchored menu to the hand that requested it.
+The lock lasts for this session and does not set a scan alignment point.
+
+While following a hand, the panel holds still while a ray is on it or the other hand reaches for it. The hand holding the panel cannot touch
 it (its fingertip sits just below the bottom row). When its hand is not tracked the panel waits out of sight and comes
 back with it. Selecting a pin (by ray or by touching its card) shows the panel again if it was hidden. Every press
 clicks and pulses the pressing controller; showing and hiding have their own sounds.
+
+**Align an XREAL walk.** While recording, open **Sync** between **Add tag** and **Detect**.
+Raise the hand holding the menu. With the other hand or a tracked controller, point away from the menu at
+a recognizable spot on a measured floor, such as a tile corner. Pinch or pull the trigger when you see
+a mint ring. Release, then repeat at a second spot at least 60 cm away on the same floor. An amber
+ring means the points are too close. Check the arrow from the first point toward the second.
+
+- Choose **Undo** to replace the last mark, **Retake** to clear both, or **Done** to return to the walk.
+- **Stop** saves the walk. Only a complete pair in the current tracking frame can align it. If tracking resets,
+  measure the floor again and mark both points before stopping.
+- On another device, mark the same two spots in the same order. Verify alignment in the editor.
+
+`Tests/PlayMode/ScanFloorSyncTests.cs` exercises the Unity wrist and input paths with a synthetic measured
+floor and checks both points in the GLB upload metadata sent to a local test server after **Stop**.
+Hardware checks still need a headset reporting a classified floor with a valid boundary.
 
 **Hands.** While a hand is tracked, its outline is drawn over everything, panels included (core's `HandOutline`, from XR
 Hands' joints): a finger reaching for a button stays visible in front of it. A hand holding a controller shows a small
 ring at the controller's touch point instead.
 
-**Pages.** Every button has an icon (drawn in code by core's `UiIcons`: filled shapes on Meta's 24 dp grid) and a
-label, and a tag's type shows its own (perception's `TagIcons`) on its chip, in the tag's title and on its pin; buttons
+**Pages.** The anchor is an icon-only toggle. Page actions pair icons with labels. A tag's type has its own
+icon on its chip, title and pin. Buttons
 are 30 mm tall (26 mm for the tag pages' rows and chips), 12 mm apart, in a grid along the bottom of the panel, with a
 way back in the bottom-left corner. The bottom row, which holds the page's main action (Start scan, Allow, Done), is
 33 mm tall: Meta's 60 dp for a headset's primary controls where the hand panel is read, 55 cm away (1 dp is 1 mm seen
@@ -278,29 +323,28 @@ is 36 dp with a 48 dp hit area (G5 of the Scan parity review, 2026-12-04):
 
 | Page | Buttons, bottom row first |
 | --- | --- |
-| Main | Start scan / Stop scan, Add tag, Detect; Settings, Space Setup, Withdraw (Settings and Withdraw at the row's two ends, an empty place between them where there is no Space Setup) |
+| Main | Start scan / Stop scan, Add tag (Scan Portal QR on supported headsets while idle and signed out), Detect; Settings, Space Setup, Withdraw (Settings and Withdraw at the row's two ends, an empty place between them where there is no Space Setup) |
 | Consent | Allow, Not now |
 | Settings | Back, Type address, Use build's; Tagging: /infer or /detect (on /detect with Detection address and Clear beside it); Companion Account and, on headsets, Place |
-| Companion Account | Cancel (Back when nothing is under way), New code, Sign out; on a phone or tablet, Open sign-in page in Sign out's place while a code shows |
+| Companion Account | Cancel (Back when nothing is under way), New code, Sign out. While a code shows, supported headsets offer Scan Portal QR and phones and tablets offer Open sign-in page |
 | Tag (the tag's sheet) | Done, Move (on headsets), Confirm, Delete; above them a row per field: Type, Name, Colour, Size, Memory's other fields and the person's own once they have a value, and + Add field (More fields when they need another page) |
 | Tag: type (all the groups) | Back, Other; the groups (Architecture, Furniture, Decor, Devices, Appliances, Stuff), above them the tag's own type and the vision model's, to keep with one tap. The type row opens the tag's own group (next row) instead, and its Back comes here; a type in no group opens here |
 | Tag: a type's group | Back (to the groups), (‹, ›,) Other; the group's types as chips with their icons (`TagGroups.Choices`), the tag's type lit and on the page shown, four across, or three where four would break one of the group's words in two (on a phone held upright, "nightstand" would be); a type of two words may take two lines |
 | Tag: a field | Back, Clear (Remove for an own field), Type, Done; above them the field's editor (see below) |
 | Tag: add a field | Back, (‹, ›,) Own field; the person's own fields this device remembers, then Memory's not yet set |
 | Tag: a new field | Back; Text, Number, Whole number, Date, Yes / no |
+| Floor sync (XREAL, recording) | Back or Done, Undo, Retake, Stop |
 | Placing | Cancel |
 | Moving (headsets) | Back: the tag stays where it was. The ray drags the tag's pin; the trigger or a pinch puts it there |
 | Place | Back (to Settings, or a phone's Status page), No Place, More (the next Places); above them a row per Place, two at a time, the chosen one ticked |
-| Help | Back (to the page it came from), Next: the next topic. Opened by Help in the title band of Main and Settings, left of the badge; on a phone or tablet by Help in Settings' title band and on the Status page (the bar keeps its four buttons) |
+| Help | On a headset, open Help from Main or Settings. Use Previous and Next to switch topics. Done returns to the page you came from. On phones, open Help from Settings or Status and use Back to return. |
 
-Help (since 2026-12-06; there was none) has three topics, in this device's own words: signing in by code, what Start,
-Stop, Add tag, Detect, Withdraw and (on Quest) Space Setup do, and the gestures: on headsets touch, ray and trigger or
-pinch, the grips and the left menu button, and on Quest a palm-up pinch; on a phone taps, the chip, and holding a pin to
-move it. Each topic is whole on the hand panel and on a phone in portrait and landscape; on a phone Settings' title has
-no icon, so "Settings" keeps its full size beside Help and the badge (`ScanHelpTests`, `ScanPanelPhoneTouchTests`). A
-PICO 4 Pro sends nothing, so its topics say what it does instead: a scan records where the headset goes and keeps that,
-with the scan's tags, on the headset; there is no Detect line, and Withdraw deletes that recording on the headset, as
-the armed Withdraw's line then says too.
+Help opens at **Menu** from the idle wrist, **Scanning** while recording and **Sign in** from Settings.
+Use Previous and Next to browse all four pages without affecting a scan. **Menu** shows whether the panel is anchored and how to place it.
+**Sign in** covers the Portal QR on supported headsets and entering a code by hand. **Scanning** covers
+sharing, room coverage and saving. **Tags & data** covers moving pins, automatic tagging and withdrawal.
+The PICO 4 Pro instructions cover the local recording and its tags. Phone Help covers sign-in, scanning
+and touch controls, including holding a pin to move it.
 
 **Moving a tag with a ray** (G21, since 2026-12-06). A finger holds a phone's pin to move it (`DetectionPinner.holdToMove`);
 a headset's ray cannot hold one, so on Quest and the Aura the tag's sheet has Move. It arms the ray: the tag's pin

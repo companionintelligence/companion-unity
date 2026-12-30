@@ -172,14 +172,14 @@ namespace Companion.Capture
         /// when UploadPolicy allows it, with the web client's back-off. Calls back once, with the last attempt's result: Ok
         /// only when the reply is the server's own for this keyframe (ScanServer.IsKeyframeReply), whatever the status.
         public IEnumerator UploadKeyframe(string sessionId, int index, byte[] jpeg, string metaJson, Action<ApiResult> done,
-                                          byte[] depthPng = null)
+                                          byte[] depthPng = null, Action onDispatched = null)
         {
             // Bind synchronously, before a coroutine can be delayed by the frame scheduler.
-            return UploadBound(sessionId, index, jpeg, metaJson, done, depthPng, _bearerToken() ?? "", _cancelGeneration);
+            return UploadBound(sessionId, index, jpeg, metaJson, done, depthPng, _bearerToken() ?? "", _cancelGeneration, onDispatched);
         }
 
         private IEnumerator UploadBound(string sessionId, int index, byte[] jpeg, string metaJson,
-                                        Action<ApiResult> done, byte[] depthPng, string token, int generation)
+                                        Action<ApiResult> done, byte[] depthPng, string token, int generation, Action onDispatched)
         {
             if (!TryUrl(ScanServer.KeyframesPath(sessionId), out string url, out ApiResult refused))
             {
@@ -208,7 +208,15 @@ namespace Companion.Capture
                     if (token.Length > 0) request.SetRequestHeader("Authorization", "Bearer " + token);
                     int stamp = StampOf(token);
                     _inflight = request;
-                    yield return Send(request);
+                    UnityWebRequestAsyncOperation sending = Send(request);
+                    // Detection may run concurrently, only once and only after dispatch. A failed
+                    // listener must never interrupt the upload, its retries or the queue handoff.
+                    if (attempt == 0 && onDispatched != null)
+                    {
+                        try { onDispatched(); }
+                        catch (Exception e) { Debug.LogWarning("[scan] keyframe listener failed: " + e.GetType().Name); }
+                    }
+                    yield return sending;
                     _inflight = null;
                     if (token != (_bearerToken() ?? ""))
                     {

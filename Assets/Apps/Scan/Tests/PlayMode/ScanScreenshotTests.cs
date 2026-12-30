@@ -257,7 +257,7 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             app.SetPhaseForTests(null);
 
             // Withdraw's first press. No scan ran, so the button is greyed: its handler runs, as ScanNoticeTests run it.
-            yield return Page(app, "Main");
+            yield return Page(app, device == "aura" ? "Status" : "Main");
             ScanTestScene.FindButton("Withdraw").onClick.Invoke();
             Assert.IsTrue(app.WithdrawArmedForTests, "the first press arms Withdraw");
             yield return Capture(device, "15-main-withdraw-armed", app);

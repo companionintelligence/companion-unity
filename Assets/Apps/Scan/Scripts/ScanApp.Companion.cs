@@ -183,7 +183,7 @@ namespace Companion.Apps.Scan
 
         private void Tone(Button button, ButtonTone tone)
         {
-            var theme = _wrist != null ? AuraWrist.Palette : _panel.Theme;
+            var theme = _panel.Theme;
             button.colors = WorldUi.Colors(theme.FillFor(tone));
             var visual = button.GetComponent<IconButton>();
             visual.Icon.color = visual.Label.color = theme.InkFor(tone);

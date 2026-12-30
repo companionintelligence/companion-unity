@@ -10,7 +10,7 @@ namespace Companion.Apps.Scan
     {
         internal static PanelStyle Style => new PanelStyle(1f, 11f, 35f, 7f, 7f, 11f, 13, 9, WorldUi.PixelsPerMm(PanelStyle.HandheldDistance),
             cornerRadius: 11f, titleIcon: 13f, readingDistance: PanelStyle.HandheldDistance);
-        internal static UiTheme Palette => new UiTheme(UiTheme.Hex(0x041620), UiTheme.Hex(0x4fd1b5), UiTheme.Sage,
+        internal static UiTheme Palette => new UiTheme(UiTheme.Hex(0x041620), UiTheme.Additive.Frame, UiTheme.Sage,
             UiTheme.Hex(0xe8f2f4), UiTheme.Hex(0x74e6cd), UiTheme.Hex(0x0c323c), UiTheme.Hex(0xe8f2f4));
 
         private readonly GameObject _root;

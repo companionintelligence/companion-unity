@@ -230,7 +230,10 @@ namespace Companion.Apps.Scan.Tests.PlayMode
 
             Assert.AreEqual(DetectionPinner.Backend.Infer, app.Pinner.backend, "still /infer");
             StringAssert.Contains("stop the scan before changing the tagging service", app.Panel.Body.text);
-            Assert.AreEqual("Tagging: /infer (vision model)", ScanTestScene.FindButton("Backend").GetComponent<IconButton>().Label.text);
+            var backend = ScanTestScene.FindButton("Backend");
+            Assert.IsFalse(backend.IsInteractable());
+            Assert.AreEqual("Use external", backend.GetComponent<IconButton>().Label.text);
+            Assert.AreEqual("Scan server", app.Panel.Content.Find("Settings rows/Object tags/Value").GetComponent<UnityEngine.UI.Text>().text);
 
             app.SetPhaseForTests(null);
             ScanTestScene.FindButton("Backend").onClick.Invoke();

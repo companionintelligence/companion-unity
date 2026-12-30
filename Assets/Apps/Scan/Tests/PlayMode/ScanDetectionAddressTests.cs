@@ -51,7 +51,7 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             yield return null;
             StringAssert.Contains("/detect has no address", app.Panel.Body.text);
             Assert.IsFalse(app.Pinner.BackendUsable);
-            ScanTestScene.AssertAllShown(app.Panel.Body);
+            ScanTestScene.AssertSettingsShown(app);
 
             Press("EditDetection");
             StringAssert.Contains("detection service", app.KeyboardPromptForTests);
@@ -88,13 +88,13 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             Press("Backend");
             yield return null;
             StringAssert.Contains("/detect has no address", app.Panel.Body.text);
-            ScanTestScene.AssertAllShown(app.Panel.Body);
+            ScanTestScene.AssertSettingsShown(app);
 
             Press("EditDetection");
             app.TypeForTests("detect.example.org");
             yield return null;
             StringAssert.Contains("not a server address", app.Panel.Body.text);
-            ScanTestScene.AssertAllShown(app.Panel.Body);
+            ScanTestScene.AssertSettingsShown(app);
         }
 
         [UnityTest]

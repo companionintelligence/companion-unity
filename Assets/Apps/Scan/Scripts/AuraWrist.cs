@@ -82,7 +82,7 @@ namespace Companion.Apps.Scan
             ScanSurface.Inset(map);
             WorldUi.Stretch(map.rectTransform, Vector2.zero, Vector2.up, Vector2.zero, new Vector2(102, 0));
             for (int i = -3; i <= 3; i++)
-                for (int j = -3; j <= 3; j++) Dot(map.transform, "Grid", 1.2f, UiTheme.Hex(0x396b71), i * 12, j * 12 + 6);
+                for (int j = -5; j <= 5; j++) Dot(map.transform, "Grid", 1.2f, UiTheme.Hex(0x396b71), i * 12, j * 12 + 6);
             for (int i = 0; i < _trail.Length; i++)
             {
                 _trail[i] = Dot(map.transform, "Path", 3.6f, Palette.Accent, 0, 0);
@@ -94,9 +94,9 @@ namespace Companion.Apps.Scan
             WorldUi.Stretch(_mapNote.rectTransform, Vector2.zero, Vector2.right, new Vector2(0, 2), new Vector2(0, 17));
             _guide = WorldUi.AddText(root, "Next step", "", 11, UiTheme.Hex(0x65e0c6), TextAnchor.UpperLeft, FontStyle.Bold);
             _guide.lineSpacing = 1.16f;
-            WorldUi.Stretch(_guide.rectTransform, Vector2.zero, Vector2.one, new Vector2(113, 68), Vector2.zero);
-            _photos = Row(root, "Photos", UiIcon.Upload, 46);
-            _room = Row(root, "Room", UiIcon.Room, 23);
+            WorldUi.Stretch(_guide.rectTransform, Vector2.zero, Vector2.one, new Vector2(113, 96), Vector2.zero);
+            _photos = Row(root, "Photos", UiIcon.Upload, 68);
+            _room = Row(root, "Room", UiIcon.Room, 34);
             _tags = Row(root, "Tags", UiIcon.Tagging, 0);
         }
 
@@ -152,9 +152,9 @@ namespace Companion.Apps.Scan
         private static Text Row(Transform parent, string name, UiIcon symbol, float y)
         {
             Image icon = WorldUi.AddIcon(parent, name + " icon", symbol, Palette.Accent, 11f);
-            WorldUi.Stretch(icon.rectTransform, Vector2.zero, Vector2.zero, new Vector2(113, y + 4), new Vector2(124, y + 15));
+            WorldUi.Stretch(icon.rectTransform, Vector2.zero, Vector2.zero, new Vector2(113, y + 7), new Vector2(124, y + 18));
             var value = WorldUi.AddText(parent, name, "", 10, Palette.Body, TextAnchor.MiddleLeft);
-            WorldUi.Stretch(value.rectTransform, Vector2.zero, Vector2.right, new Vector2(130, y), new Vector2(0, y + 19));
+            WorldUi.Stretch(value.rectTransform, Vector2.zero, Vector2.right, new Vector2(130, y), new Vector2(0, y + 25));
             return value;
         }
 
@@ -261,11 +261,12 @@ namespace Companion.Apps.Scan
                 return;
             }
             var origin = path[_pathStart];
+            // Scale the two axes equally. The taller grid can show more forward travel.
             int total = Mathf.Min(n, _trail.Length);
             for (int i = 0; i < total; i++)
             {
                 var step = path[_pathStart + i * (n - 1) / Mathf.Max(1, total - 1)];
-                _radius = Mathf.Max(_radius, Mathf.Max(Mathf.Abs(step.X - origin.X), Mathf.Abs(step.Z - origin.Z)));
+                _radius = Mathf.Max(_radius, Mathf.Max(Mathf.Abs(step.X - origin.X), Mathf.Abs(step.Z - origin.Z) * (36f / 60f)));
             }
             for (int i = 0; i < _trail.Length; i++)
             {

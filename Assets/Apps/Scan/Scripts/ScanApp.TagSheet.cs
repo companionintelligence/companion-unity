@@ -246,12 +246,12 @@ namespace Companion.Apps.Scan
         /// page is built (BuildTagPage), before the sheet is fitted to what it shows, so a refresh pages the rows the same way.
         private int RowsThatFit() => _rowsThatFit;
 
-        /// The rows that fit in the panel's content now, with about three lines of text kept above them (what just happened,
-        /// and where the tag came from).
+        /// Reserve room for feedback and attribution before adding fields. On the taller wrist panels
+        /// wrapped edit and movement instructions also need space at the full body size.
         private int MeasureRowsThatFit()
         {
             float content = _panel.Content.rect.height;
-            float text = _panel.Style.BodySize * 3.6f;
+            float text = _panel.Style.BodySize * (_tallWrist ? 7.2f : 3.6f);
             float room = content - _layout.Primary - _layout.Gap - text;
             return Mathf.Clamp(Mathf.FloorToInt((room + 0.5f) / (_layout.Small + _layout.Gap)), 2, 7);
         }

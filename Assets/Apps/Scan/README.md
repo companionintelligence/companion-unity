@@ -61,18 +61,20 @@ deleted or `SESSION_SECRET` changed, which ends every session) or when its accou
 the server has no device keys, and whether to build them is the owners' decision (Companion-Scan's README, "A pasted
 session token"; review of the iOS clients, 2026-12-02, C-07).
 
-**Setting the Scan server.** On a phone or headset: Settings > Type address, which is kept in PlayerPrefs. For a test
-build (Android, iOS or macOS): `-scanServerUrl` (below). For the Editor, or a macOS app built without it (it has no
+**Setting the Scan server.** On Quest 3 and XREAL Aura, choose **Settings → Scan server → Edit**.
+On a phone choose **Settings → Type address**. The app stores the address in PlayerPrefs. Test builds
+on Android, iOS and macOS can use `-scanServerUrl` (below). For the Editor, or a macOS app built without it (it has no
 Settings page): `COMPANION_SCAN_SERVER_URL` in the environment. Signed in to a Companion Account, the server the account
 lists comes first, and the address set here is the fallback (Companion Account, below). Until one is set, a device that
 sends keyframes reads OFFLINE, and Start says where to set one, or to sign in, instead of asking consent.
 
-**Setting the detection service.** Only Tagging on `/detect` needs it. On a phone or headset: in Settings, switch Tagging
-to `/detect`, then Detection address, which is kept in PlayerPrefs; Clear removes it. In the Editor, also
+**Setting the detection service.** On Quest 3 and XREAL Aura, select **Use external** beside **Object tags**,
+then **Edit** beside **Detector**. On a phone, switch Tagging to `/detect` and select **Detection address**.
+The app stores the address in PlayerPrefs. **Clear** removes it. In the Editor, also
 `COMPANION_DETECTION_URL`. No build flag sets it. With none, Settings and the status row say that `/detect` has no
 address, and a scan runs without tags. Tagging changes only while no scan runs, and each launch starts on `/infer`. On
 `/detect` the photos go to the detection service too, so Start asks for consent every time, in words that say so, and
-the page names the service under the Scan server; the scan's extras record the yes as version `3+detect`.
+the page names the service under the Scan server; the scan's extras record the yes as version `4+detect`.
 
 **A test build's server.** `Companion.Build.CLI.Build ... -scanServerUrl https://<host>:<port>` (or the builder's
 environment variable `COMPANION_BUILD_SCAN_SERVER_URL`) writes the address into the player's streaming assets (the
@@ -83,34 +85,42 @@ committed file changes, a release build still refuses plain http, and the build 
 A development build's own plain-http address counts as allow-listed when it is on the local network (a test server on
 the same Wi-Fi, or `127.0.0.1` through `adb reverse`); before, the build refused the very address it was made for.
 
-**Settings, on every device.** Settings shows where the Scan server's address comes from ("your Companion Account" with
-the device's name, "typed in this app", "this build"); "Type address" opens the
-system keyboard (Quest builds declare `oculus.software.overlay_keyboard`) and stores the address as the PlayerPrefs
-override, "Use build's" clears it. With no usable address it says "not set", or "not usable (see below)" followed by
-the reason, and never the stand-in address a missing server gets; nor does the consent page, which says "not set" or
-"not usable (Settings says why)". Tagging goes to the Scan server's vision model
-(`POST /infer`, as the web scanner) by default; Settings can switch to the Grounding DINO service (`POST /detect`), and
-then shows Detection address and Clear beside the switch.
+**Wrist settings on XREAL Aura and Quest 3**
+
+Each row shows the setting, its current value and the action to change it. **Info** shows the full
+addresses, their source, connection status and pending upload or deletion notices. Long names in
+the table are shortened only for display.
+
+| Setting | What to do |
+| --- | --- |
+| Account | Choose **Sign in** to connect or **Manage** to review an existing sign-in. |
+| AI model | Choose a model and select **Use model**. **Back** leaves the previous choice in place. The picker needs a verified account server. |
+| Scan server | **Edit** opens the keyboard. **Reset** clears the typed override. While the account supplies a server, both buttons apply to the fallback address only. |
+| Object tags | **Use external** switches from the Scan server's vision model (`/infer`) to a separate detector (`/detect`). **Use Scan** switches back. |
+| Detector | Only visible for external tags. **Edit** and **Clear** manage the detector address. |
+
+The upload and tag destinations stay locked while scanning. Check the full addresses on the sharing
+screen before allowing an upload. The phone keeps its existing **Type address** and **Use build's** controls.
 
 ## Companion Account
 
 **XREAL Aura and Quest 3**
 
 1. On your computer, open [Scan device sign-in](https://hub.ci.computer/device?app=scan) and sign in.
-2. On the idle headset, select **Scan Portal QR** and allow camera access. Look at the QR on your computer.
-   For manual sign-in, go to **Settings → Companion Account** and enter the headset's eight letters on the computer.
+2. On the idle headset, select **Sign in** and allow camera access. Look at the QR on your computer.
+   For manual sign-in, select **Use code** and enter the headset's eight letters on the computer.
 3. Match the letters on both screens, select your Scan server and approve on the computer.
 4. Check the destination in **Settings** before starting the scan. A typed or built-in server can be the fallback
    when your account server is unreachable.
 
 `ScanApp.PortalPair.cs` starts the reader only on request. It reads tickets locally and links the pending device code
 to the browser. The Portal still requires approval. The reader is unavailable during capture or saving, on other
-Portal origins and on builds without camera support. Manual sign-in remains available. Select **Stop camera** to
+Portal origins and on builds without camera support. Manual sign-in remains available. Select **Use code** to
 continue manually, **New code** to replace the code or **Cancel** to leave sign-in.
 
 **Device grant**
 
-Settings > Companion Account opens core's sign-in page, "Sign in to Companion" (`AccountPage`; the core package's README
+The Account control in Settings opens core's sign-in page, "Sign in to Companion" (`AccountPage`; the core package's README
 has the details): in the hand panel on headsets, full screen on phones. Since 2026-12-05 it signs in to the CI Portal, as
 Compass and Avatar do, with Scan's own client id `companion-unity-scan` (LOGIN-01): the device grant of RFC 8628, through
 core's `PortalSignIn`, asks for a code (`POST /api/auth/device/code`) and polls for the tokens
@@ -255,12 +265,10 @@ Compass and Avatar sign in to the same Portal with their own client ids (`compan
 
 ## The panel on Quest 3 and XREAL
 
-The panel starts above the left hand by default, so it never stands in the way while the person walks
-the room. Since 2026-12-05 its lower edge sits 2 cm above the grip and its centre 3 cm beyond the hand, away from the
-body (`ScanApp.PanelLift` and `PanelOutward`, the values Scan for Quest uses), because the owner found it too high and
-asked for it closer to the hand. From 2026-11-29 it had core's own placement, 7 cm above the grip and 8 cm beyond the
-hand, which Compass and Avatar keep. It is still 30 by 26 cm with 9 mm text. The XREAL Aura has the same panel. Core's
-`HandPanelAnchor` places it:
+The Unity panel starts above the left hand by default. It measures 30 × 31.2 cm on Quest 3 and XREAL Aura.
+The extra height extends upward. The lower edge stays 2 cm above the grip and the centre 3 cm beyond the hand
+(`ScanApp.PanelLift` and `PanelOutward`). The Settings controls keep 12 mm gaps even with an external detector.
+Other hand panels retain the compact 30 × 26 cm layout.
 
 | Input | Does |
 | --- | --- |

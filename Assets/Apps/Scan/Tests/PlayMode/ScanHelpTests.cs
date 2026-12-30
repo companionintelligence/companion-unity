@@ -65,7 +65,7 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             Press("Back");
             yield return null;
             Assert.AreEqual("Settings", app.Page, "and to Settings from there");
-            Assert.IsTrue(app.Panel.Body.gameObject.activeInHierarchy, "the settings text returns");
+            ScanTestScene.AssertSettingsShown(app);
             Assert.IsFalse(app.Panel.Content.Find("Hand help").gameObject.activeSelf);
         }
 

@@ -3125,7 +3125,8 @@ namespace Companion.Apps.Scan
             if (_anchor != null && _anchor.Pinned)
                 sb.AppendLine("Menu anchored. Tap the anchor to return it to your hand.");
             else if (_anchor != null && _anchor.Toggles == 0)
-                sb.AppendLine(firstWalk ? "Touch or pinch to select. Use the grip to move or hide the menu."
+                sb.AppendLine(!_traits.Has(InputKinds.Hands) ? "Point and press the trigger. Use the grip to move or hide the menu."
+                    : firstWalk ? "Touch or pinch to select. Use the grip to move or hide the menu."
                     : "Touch a button, or point and pinch. Squeeze a grip to move this panel, again to hide it; hands: palm up, then pinch.");
             return sb.ToString().TrimEnd();
         }
@@ -3141,7 +3142,8 @@ namespace Companion.Apps.Scan
             if (_scene == null) return "no scene";
             string line = _scene.PlaneCount + " planes, " + _scene.VolumeCount + " volumes, " + _scene.MeshCount + " meshes";
             if (_scene.MeshCount > 0) line += " (" + _scene.MeshVertexCount + " vertices)";
-            if (_wrist == null && _scene.PlaneCount == 0 && _scene.VolumeCount == 0 && XrPlatform.Extras != null) line += " (run Space Setup?)";
+            if (_wrist == null && !PosesOnly && _scene.PlaneCount == 0 && _scene.VolumeCount == 0 &&
+                XrPlatform.Extras != null && XrPlatform.Extras.CanRequestSceneCapture) line += " (run Space Setup?)";
             return line;
         }
 

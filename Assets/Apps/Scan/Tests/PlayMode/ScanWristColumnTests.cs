@@ -24,6 +24,15 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             yield return ScanTestScene.Load(device, ScanTestScene.TestServer);
             yield return ScanTestScene.WaitForButton("Settings");
             var app = ScanTestScene.App();
+            if (device == CompanionDevice.Pico4Pro)
+            {
+                // Unity's default placeholder frames are unavailable on this headset.
+                app.Capture.placeholderFrames = false;
+                app.SetPhaseForTests("Idle");
+                Assert.IsNull(ScanTestScene.FindButton("Detect"));
+                StringAssert.DoesNotContain("pinch", app.Status.Notice);
+                StringAssert.DoesNotContain("Space Setup", app.Status.Value(ScanStatusView.Room));
+            }
             var previous = app.Anchor.Hand;
             var swap = ScanTestScene.FindButton("SwitchHand");
             Assert.NotNull(swap);

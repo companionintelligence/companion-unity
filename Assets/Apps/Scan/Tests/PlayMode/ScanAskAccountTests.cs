@@ -95,7 +95,8 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             yield return new WaitForSecondsRealtime(0.3f);
             Canvas.ForceUpdateCanvases();
             var device = CompanionRig.Instance.Traits.Device;
-            string profile = device == CompanionDevice.Quest3 ? "quest" : device == CompanionDevice.Pico4Pro ? "pico" : "aura";
+            string profile = device == CompanionDevice.Quest3 ? "quest" : device == CompanionDevice.Pico4Pro ? "pico" :
+                device == CompanionDevice.SteamFrame ? "steamframe" : "aura";
             PanelPictures.Keep(folder, profile, name,
                 PanelPictures.RenderPanel(app.Panel.Canvas, CompanionRig.Instance.Head.position));
         }

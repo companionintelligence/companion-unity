@@ -3126,7 +3126,7 @@ namespace Companion.Apps.Scan
                 sb.AppendLine("Menu anchored. Tap the anchor to return it to your hand.");
             else if (_anchor != null && _anchor.Toggles == 0)
                 sb.AppendLine(!_traits.Has(InputKinds.Hands) ? "Point and press the trigger. Use the grip to move or hide the menu."
-                    : firstWalk ? "Touch or pinch to select. Use the grip to move or hide the menu."
+                    : firstWalk || posesOnly ? "Touch or pinch to select. Use the grip to move or hide the menu."
                     : "Touch a button, or point and pinch. Squeeze a grip to move this panel, again to hide it; hands: palm up, then pinch.");
             return sb.ToString().TrimEnd();
         }

@@ -198,6 +198,27 @@ namespace Companion.Avatar.Tests.PlayMode
             Assert.IsTrue(_app.Dock.Visible);
         }
 
+        [UnityTest]
+        public IEnumerator AServerThatDoesNotAnswer_IsNotCalledOk_AndItsLateAnswerIsNotTheNextOnes()
+        {
+            const string other = "https://other.example.invalid:11443";
+            yield return Load(ScreenTestSurface.Phone(true));
+            var late = new TaskCompletionSource<HttpReply>();
+            _transport.Answer = call => call.Url.StartsWith(Llm) && call.Url.EndsWith("/api/tags") ? late.Task : null;
+            yield return Tap(_app.Dock.Settings, "Settings");
+            StringAssert.Contains("not answered yet", LlmServerDetail());
+
+            yield return TypeServer(SettingId.LlmEndpoint, other, null);
+            StringAssert.StartsWith("Not working:", LlmServerDetail(), "nothing answers at the new address");
+            late.SetResult(new HttpReply { Status = 200, Text = "{\"models\":[{\"name\":\"llava:7b\"}]}" });
+            yield return null;
+            yield return null;
+            StringAssert.StartsWith("Not working:", LlmServerDetail(), "the answer came from the server before");
+        }
+
+        private string LlmServerDetail() =>
+            _app.SettingsPanel.Scroll.content.Find(SettingId.LlmEndpoint.ToString()).Find("Detail").GetComponent<Text>().text;
+
         // On the 6.4 inch phone, upright, the rows all fit: the two screens where the list has to scroll.
         [UnityTest]
         public IEnumerator Settings_ScrollsUnderAFinger_AndEveryButtonCanBeReached_SmallPhone() => EveryButtonCanBeReached(SmallPhone(), "settings-small-end");
@@ -610,15 +631,19 @@ namespace Companion.Avatar.Tests.PlayMode
             Object.Destroy(picture);
         }
 
-        /// <summary>Records what the language model's client would send, and answers that nothing is there.</summary>
+        /// <summary>
+        /// Records what the language model's client would send, and answers that nothing is there, unless the test has an
+        /// answer of its own.
+        /// </summary>
         private sealed class RecordingTransport : IHttpTransport
         {
             public readonly List<string> Urls = new List<string>();
+            public System.Func<HttpCall, Task<HttpReply>> Answer;
 
             public Task<HttpReply> SendAsync(HttpCall call, CancellationToken cancellationToken = default)
             {
                 Urls.Add(call.Url);
-                return Task.FromResult(HttpReply.Refused("offline in this test"));
+                return Answer?.Invoke(call) ?? Task.FromResult(HttpReply.Refused("offline in this test"));
             }
         }
     }

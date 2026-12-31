@@ -42,6 +42,34 @@ namespace Companion.AI.Tests
         }
 
         [Test]
+        public void AnLlmServerRow_SaysOnlyWhatTheServerHasShown()
+        {
+            var model = Release();
+            Assert.IsTrue(model.TrySetEndpoint(SettingId.LlmEndpoint, "https://llm.example.lan", out _));
+            Assert.AreEqual("Address set. The server has not answered yet.", Row(model, SettingId.LlmEndpoint).Detail);
+
+            model.SetServerModelsProblem("Cannot connect to destination host");
+            Assert.AreEqual("Not working: Cannot connect to destination host.", Row(model, SettingId.LlmEndpoint).Detail);
+            Assert.IsTrue(Row(model, SettingId.LlmEndpoint).IsWarning);
+
+            model.SetServerModels(new[] { "llava:7b" });
+            Assert.AreEqual("The server answered.", Row(model, SettingId.LlmEndpoint).Detail);
+            Assert.IsFalse(Row(model, SettingId.LlmEndpoint).IsWarning);
+
+            Assert.IsTrue(model.TrySetEndpoint(SettingId.LlmEndpoint, "https://other.example.lan", out _));
+            Assert.AreEqual("Address set. The server has not answered yet.", Row(model, SettingId.LlmEndpoint).Detail, "another server");
+        }
+
+        [Test]
+        public void ASpeechServerRow_DoesNotCallAnUntriedServerWorking()
+        {
+            var model = Release();
+            Assert.IsTrue(model.TrySetEndpoint(SettingId.SpeechServer, "https://speech.example.lan", out _));
+            StringAssert.DoesNotContain("OK", Row(model, SettingId.SpeechServer).Detail);
+            StringAssert.Contains("not tried", Row(model, SettingId.SpeechServer).Detail);
+        }
+
+        [Test]
         public void SetEndpoint_RejectsCleartextInReleaseBuilds()
         {
             Assert.IsFalse(Release().TrySetEndpoint(SettingId.LlmEndpoint, "http://192.168.1.20:11434", out var message));

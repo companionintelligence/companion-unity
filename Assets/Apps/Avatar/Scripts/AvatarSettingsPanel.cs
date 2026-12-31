@@ -69,7 +69,7 @@ namespace Companion.Avatar
         private Text _notice;
         private InputField _editor;
         private SettingId _editing;
-        private bool _listing;
+        private int _listAsked; // counts the requests for a model list: only the latest one's answer counts
         private bool _editingAvatarUrl;
         private CompanionAccount _account;
         private AccountPage _accountPage;
@@ -934,14 +934,17 @@ namespace Companion.Avatar
             Layout();
         }
 
-        /// <summary>Asks the LLM server which models it has, for the model row; nothing is sent while the endpoint is unusable.</summary>
+        /// <summary>
+        /// Asks the LLM server which models it has, for its row and the model's; nothing is sent while the endpoint is
+        /// unusable. A late answer from the server before says nothing about the one set now, and is dropped.
+        /// </summary>
         private void ListServerModels()
         {
-            if (_listing || languageModel == null || Model == null) return;
-            _listing = true;
+            if (languageModel == null || Model == null) return;
+            int asked = ++_listAsked;
             languageModel.ListModels(result =>
             {
-                _listing = false;
+                if (asked != _listAsked) return;
                 if (result.Models != null) Model.SetServerModels(result.Models);
                 else Model.SetServerModelsProblem(result.Problem);
                 RefreshIfOpen();

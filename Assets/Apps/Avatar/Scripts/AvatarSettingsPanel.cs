@@ -71,6 +71,7 @@ namespace Companion.Avatar
         private SettingId _editing;
         private int _listAsked; // counts the requests for a model list: only the latest one's answer counts
         private bool _editingAvatarUrl;
+        private string _modelProblem; // why the chosen model does not stand there; null while it loads and once it does
         private CompanionAccount _account;
         private AccountPage _accountPage;
         // The OAuth session is runtime-only. Signing in again after an app restart avoids storing tokens in plain-text PlayerPrefs.
@@ -581,10 +582,10 @@ namespace Companion.Avatar
             string label = CurrentAvatarLabel(style);
             string detail = style == AvatarStyle.GreenOrb
                 ? "Animated Green Orb. Use the arrows to choose another avatar."
-                : string.IsNullOrWhiteSpace(AvatarModelSourcePreference.Url)
+                : _modelProblem ?? (string.IsNullOrWhiteSpace(AvatarModelSourcePreference.Url)
                     ? "Bundled model. The arrows also offer " + AvatarModels.Length + " models to download. Links must use HTTPS; files stay under 64 MB."
-                    : "Downloaded avatar, from the public avatar server or your own link.";
-            var line = AddLine("AvatarStyle", "Avatar:  " + label, detail, false);
+                    : "Downloaded avatar, from the public avatar server or your own link.");
+            var line = AddLine("AvatarStyle", "Avatar:  " + label, detail, style != AvatarStyle.GreenOrb && _modelProblem != null);
             AddButton(line, "<", WorldButtonsFrom, 0.86f, () => ChangeAvatar(-1));
             AddButton(line, ">", 0.88f, 1f, () => ChangeAvatar(1));
             AddButton(line, "URL", WorldButtonsFrom, 1f, BeginAvatarUrlEdit, lower: true);
@@ -843,10 +844,24 @@ namespace Companion.Avatar
 
         // ── Changes ──────────────────────────────────────────────────────────────────────────────────────────────────
 
-        /// <summary>Says how loading the chosen model ended, in place of "Loading …"; nothing while the panel is closed.</summary>
-        internal void ModelLoadEnded(string message)
+        /// <summary>Another model loads, or the bundled one is back: the reason why the last one failed no longer holds.</summary>
+        internal void ModelLoadStarted()
         {
-            if (IsOpen) SetNotice(message);
+            if (_modelProblem == null) return;
+            _modelProblem = null;
+            RefreshRowsIfOpen();
+        }
+
+        /// <summary>
+        /// Says how loading the chosen model ended, in place of "Loading …", unless an address is being typed: the notice then
+        /// says how. The avatar's row keeps the reason of a failure, also for a panel that opens later.
+        /// </summary>
+        internal void ModelLoadEnded(string message, bool failed)
+        {
+            _modelProblem = failed ? message : null;
+            if (!IsOpen) return;
+            if (!_editor.gameObject.activeSelf) SetNotice(message);
+            RefreshRowsIfOpen();
         }
 
         private void SetNotice(string message)

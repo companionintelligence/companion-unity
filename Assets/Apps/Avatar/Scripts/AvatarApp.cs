@@ -238,6 +238,7 @@ namespace Companion.Avatar
         private void LoadAvatarSource(string url)
         {
             if (avatar == null) return;
+            if (settings != null) settings.ModelLoadStarted();
             if (string.IsNullOrWhiteSpace(url))
             {
                 _avatarModelLoader?.CancelPending();
@@ -259,29 +260,29 @@ namespace Companion.Avatar
             if (avatar == null || !avatar.UseRuntimeAvatar(model))
             {
                 Destroy(model);
-                TellOfTheModel("The avatar loaded, but the scene has no avatar rig to display it.");
+                TellOfTheModel("The avatar loaded, but the scene has no avatar rig to display it.", true);
                 return;
             }
 
             AvatarStylePreference.Current = AvatarStyle.Model;
             BindAvatar();
             if (bodyMotion != null && bodyMotion.isActiveAndEnabled) bodyMotion.TriggerGreeting();
-            TellOfTheModel(model.name + " ready. " + avatar.Status);
+            TellOfTheModel(model.name + " ready. " + avatar.Status, false);
         }
 
         private void OnAvatarModelLoadFailed(string message)
         {
-            TellOfTheModel(message + " The current avatar is still active.");
+            TellOfTheModel(message + " The current avatar is still active.", true);
         }
 
         /// <summary>
-        /// Says how loading a model ended: in the status line and, while Settings is open, there too. It covers the whole
-        /// screen on a phone, and its own line would go on saying that the model is loading.
+        /// Says how loading a model ended: in the status line, and in Settings. That covers the whole screen on a phone, and
+        /// its own line would go on saying that the model is loading; its avatar row keeps the reason of a failure.
         /// </summary>
-        private void TellOfTheModel(string message)
+        private void TellOfTheModel(string message, bool failed)
         {
             OnNotice(message);
-            if (settings != null) settings.ModelLoadEnded(message);
+            if (settings != null) settings.ModelLoadEnded(message, failed);
         }
 
         /// <summary>

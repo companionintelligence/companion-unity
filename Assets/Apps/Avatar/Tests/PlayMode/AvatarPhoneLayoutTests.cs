@@ -281,14 +281,49 @@ namespace Companion.Avatar.Tests.PlayMode
         {
             yield return Load(ScreenTestSurface.Phone(true));
             yield return Tap(_app.Dock.Settings, "Settings");
-            // The Editor also takes a file on this computer, so the test needs no network.
-            string gone = new System.Uri(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "companion-no-such-avatar.vrm")).AbsoluteUri;
             LogAssert.ignoreFailingMessages = true; // Unity's web request may log the missing file itself
-            Assert.IsTrue(AvatarModelSourcePreference.TrySetUrl(gone, out string message), message);
+            Assert.IsTrue(AvatarModelSourcePreference.TrySetUrl(GoneAvatar(), out string message), message);
             yield return Until(() => _app.SettingsPanel.NoticeShown.StartsWith("This avatar is not available"), "the notice in Settings");
             StringAssert.EndsWith("The current avatar is still active.", _app.SettingsPanel.NoticeShown);
             Assert.IsTrue(Object.FindAnyObjectByType<AvatarRig>().AvatarRoot.gameObject.activeInHierarchy, "the bundled model stays");
+            Assert.IsTrue(AvatarModelSourcePreference.TrySetUrl(string.Empty, out _));
+            StringAssert.StartsWith("Bundled model.", AvatarDetail(), "the reason goes with the next choice");
         }
+
+        [UnityTest]
+        public IEnumerator AnAvatarThatFailedWhileSettingsWasClosed_HasItsReasonInItsRow()
+        {
+            yield return Load(ScreenTestSurface.Phone(true));
+            Assert.IsFalse(_app.SettingsPanel.IsOpen);
+            LogAssert.ignoreFailingMessages = true;
+            Assert.IsTrue(AvatarModelSourcePreference.TrySetUrl(GoneAvatar(), out string message), message);
+            yield return Until(() => _app.StatusShown.StartsWith("This avatar is not available"), "the reason in the status line");
+            yield return Tap(_app.Dock.Settings, "Settings");
+            StringAssert.StartsWith("This avatar is not available", AvatarDetail());
+        }
+
+        [UnityTest]
+        public IEnumerator ADownloadThatEndsWhileAnAddressIsTyped_LeavesTheHint()
+        {
+            yield return Load(ScreenTestSurface.Phone(true));
+            yield return Tap(_app.Dock.Settings, "Settings");
+            AvatarSettingsPanel settings = _app.SettingsPanel;
+            yield return Tap(settings.Scroll.content.Find("AvatarStyle/URL").GetComponent<Button>(), "URL");
+            Assert.IsTrue(settings.Editor.gameObject.activeSelf);
+            string hint = settings.NoticeShown;
+            LogAssert.ignoreFailingMessages = true;
+            Assert.IsTrue(AvatarModelSourcePreference.TrySetUrl(GoneAvatar(), out string message), message);
+            yield return Until(() => AvatarDetail().StartsWith("This avatar is not available"), "the reason in the avatar's row");
+            Assert.AreEqual(hint, settings.NoticeShown);
+            Assert.IsTrue(settings.Editor.gameObject.activeSelf, "the address can still be typed");
+        }
+
+        /// <summary>An address without a file. The Editor also takes a file on this computer, so the tests need no network.</summary>
+        private static string GoneAvatar() =>
+            new System.Uri(Path.Combine(Path.GetTempPath(), "companion-no-such-avatar.vrm")).AbsoluteUri;
+
+        private string AvatarDetail() => _app.SettingsPanel.Scroll.content.GetComponentsInChildren<Text>()
+            .Last(t => t.name == "Detail" && t.transform.parent.name == "AvatarStyle").text;
 
         [UnityTest]
         public IEnumerator ComputerMuseum_VisitAndReturnFromPhoneSettings()

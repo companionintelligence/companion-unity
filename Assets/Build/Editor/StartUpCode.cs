@@ -1,6 +1,5 @@
 using System;
 using System.IO;
-using System.IO.Compression;
 using System.Linq;
 using System.Text;
 using UnityEngine;
@@ -51,7 +50,7 @@ namespace Companion.Build
         /// </summary>
         internal static Method[] OwnMethods(string package)
         {
-            byte[] list = Read(package, ListFile);
+            byte[] list = PackageData.Read(package, ListFile);
             if (list == null) return new Method[0];
             Method[] methods;
             try
@@ -68,29 +67,6 @@ namespace Companion.Build
         }
 
         /// <summary>The names of the compiled code; null when the package has none.</summary>
-        internal static byte[] Names(string package) => Read(package, NamesFile);
-
-        /// <summary>The file with this name in an APK or app bundle (a zip) or in an Xcode project's <c>Data</c>; null without one.</summary>
-        static byte[] Read(string package, string name)
-        {
-            if (Directory.Exists(package))
-            {
-                string data = Path.Combine(package, "Data");
-                string file = Directory.Exists(data) ? Directory.EnumerateFiles(data, name, SearchOption.AllDirectories).FirstOrDefault() : null;
-                return file == null ? null : File.ReadAllBytes(file);
-            }
-            using (var stream = File.OpenRead(package))
-            using (var zip = new ZipArchive(stream, ZipArchiveMode.Read))
-            {
-                var entry = zip.Entries.FirstOrDefault(e => e.Name == name);
-                if (entry == null) return null;
-                using (var content = entry.Open())
-                using (var bytes = new MemoryStream())
-                {
-                    content.CopyTo(bytes);
-                    return bytes.ToArray();
-                }
-            }
-        }
+        internal static byte[] Names(string package) => PackageData.Read(package, NamesFile);
     }
 }

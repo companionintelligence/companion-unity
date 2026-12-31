@@ -46,8 +46,9 @@ step uses 1 only in a build made without the core builder and without the variab
   headset the status line names the control in hand: the grip for controllers, Hold to talk for tracked hands, which
   have no grip button. On the Aura, which comes without controllers, it names Hold to talk from the start. The transcript
   shows a reply only beside the question it answers; a question that got none keeps a line that says why.
-- **Avatar:** Settings' first row cycles the bundled CI Companion, the 24 GLB/VRM models shared with the web app and the
-  **Green Orb**, which glows and sends rings as it speaks. Its URL action accepts a custom HTTPS `.glb` or `.vrm`; remote
+- **Avatar:** Settings' first row cycles the bundled CI Companion, three VRM models that it downloads from the public
+  avatar server, and the **Green Orb**, which glows and sends rings as it speaks. An avatar whose file is gone is reported
+  as not available, and the current one stays; the row goes on saying why. Its URL action accepts a custom HTTPS `.glb` or `.vrm`; remote
   downloads are capped at 64 MB and contain no external texture or animation dependencies. The selected avatar source
   stays in PlayerPrefs and Reset clears it. `-companionAvatar orb` chooses the orb at launch. GLB uses glTFast; VRM 0.x/1.0
   uses UniVRM. VRM visemes and blink use expression adapters, while audio playback drives the active face/lip-sync path.

@@ -71,6 +71,7 @@ namespace Companion.Avatar
         private SettingId _editing;
         private int _listAsked; // counts the requests for a model list: only the latest one's answer counts
         private bool _editingAvatarUrl;
+        private string _modelProblem; // why the chosen model does not stand there; null while it loads and once it does
         private CompanionAccount _account;
         private AccountPage _accountPage;
         // The OAuth session is runtime-only. Signing in again after an app restart avoids storing tokens in plain-text PlayerPrefs.
@@ -89,32 +90,13 @@ namespace Companion.Avatar
             "alloy", "ash", "coral", "echo", "fable", "nova", "onyx", "sage", "shimmer", "bf_emma", "af_heart"
         };
 
+        // Only files that the public avatar server really has: each was asked for on 2026-12-31. Their names there can change
+        // with a new version of the web app, so ask again before a release.
         private static readonly AvatarModelChoice[] AvatarModels =
         {
-            new AvatarModelChoice("RPM Mixamo T-Pose", "rpm-mixamo-t-posed.glb"),
-            new AvatarModelChoice("Aria", "humgen-aria-02.vrm"),
-            new AvatarModelChoice("Ash", "25-1-3_CI_model_female_Ash.glb"),
-            new AvatarModelChoice("Cara", "25-1-3_CI_model_female_Cara.glb"),
-            new AvatarModelChoice("Greg", "25-1-3_CI_model_male_Greg.glb"),
-            new AvatarModelChoice("Brit", "25-1-3_CI_model_female_Brit.glb"),
-            new AvatarModelChoice("Jack", "25-1-3_CI_model_male_Jack.glb"),
-            new AvatarModelChoice("Courtney", "25-1-3_CI_model_female_Courtney.glb"),
-            new AvatarModelChoice("Liam", "LiamCES2.glb"),
-            new AvatarModelChoice("Glasses Short Hair", "25-1-3_CI_model_female_glasses_short_hair.glb"),
-            new AvatarModelChoice("Liam CES", "LiamCES.glb"),
-            new AvatarModelChoice("Shanee", "25-1-3_CI_model_female_Shanee.glb"),
-            new AvatarModelChoice("Brad", "25-1-3_CI_model_male_Brad.glb"),
-            new AvatarModelChoice("Unbranded Woman Short Hair", "unbranded-woman-short-hair.glb"),
-            new AvatarModelChoice("Work Boy", "vrm/workboy.vrm"),
             new AvatarModelChoice("Casual Person", "vrm/casualperson.vrm"),
-            new AvatarModelChoice("Erik", "vrm/erik.vrm"),
-            new AvatarModelChoice("Yuki", "vrm/yuki.vrm"),
             new AvatarModelChoice("Sport Woman", "vrm/sportwoman.vrm"),
-            new AvatarModelChoice("Casual Man", "vrm/casualman.vrm"),
-            new AvatarModelChoice("Scout", "vrm/scout.vrm"),
-            new AvatarModelChoice("Maya", "vrm/maya.vrm"),
             new AvatarModelChoice("Sport Boy", "vrm/sportboy.vrm"),
-            new AvatarModelChoice("Kenji", "vrm/kenji.vrm"),
         };
 
         public readonly struct AvatarModelChoice
@@ -124,7 +106,7 @@ namespace Companion.Avatar
             public string Path { get; }
         }
 
-        /// <summary>The 24 unique model files offered by the web and native settings catalog.</summary>
+        /// <summary>The models that Settings offers for download from the public avatar server.</summary>
         public static IReadOnlyList<AvatarModelChoice> SharedAvatarCatalog => AvatarModels;
 
         /// <summary>Common OpenAI-compatible TTS voice IDs exposed in the web/native settings.</summary>
@@ -593,17 +575,17 @@ namespace Companion.Avatar
         // A world canvas draws its text at the panel's density, but says so only from its first frame on.
         private float TextHeight(Text text, float width) => AvatarScreenUi.TextHeight(text, width, _panel.Style.PixelsPerMm);
 
-        /// <summary>The shared web GLB/VRM catalog, bundled CI Companion, or Green Orb.</summary>
+        /// <summary>The bundled CI Companion, the models to download, or the Green Orb.</summary>
         private void AddAvatarRow()
         {
             var style = AvatarStylePreference.Current;
             string label = CurrentAvatarLabel(style);
             string detail = style == AvatarStyle.GreenOrb
-                ? "Animated Green Orb. Use arrows to select one of the 24 shared GLB/VRM models."
-                : string.IsNullOrWhiteSpace(AvatarModelSourcePreference.Url)
-                    ? "Bundled model or 24 shared GLB/VRM models. URL imports must use HTTPS and stay under 64 MB."
-                    : "Shared catalog or custom URL avatar. File downloads from the configured public avatar host.";
-            var line = AddLine("AvatarStyle", "Avatar:  " + label, detail, false);
+                ? "Animated Green Orb. Use the arrows to choose another avatar."
+                : _modelProblem ?? (string.IsNullOrWhiteSpace(AvatarModelSourcePreference.Url)
+                    ? "Bundled model. The arrows also offer " + AvatarModels.Length + " models to download. Links must use HTTPS; files stay under 64 MB."
+                    : "Downloaded avatar, from the public avatar server or your own link.");
+            var line = AddLine("AvatarStyle", "Avatar:  " + label, detail, style != AvatarStyle.GreenOrb && _modelProblem != null);
             AddButton(line, "<", WorldButtonsFrom, 0.86f, () => ChangeAvatar(-1));
             AddButton(line, ">", 0.88f, 1f, () => ChangeAvatar(1));
             AddButton(line, "URL", WorldButtonsFrom, 1f, BeginAvatarUrlEdit, lower: true);
@@ -642,7 +624,7 @@ namespace Companion.Avatar
             return -1;
         }
 
-        private static string CatalogUrl(string path) => "https://avatar.ci.computer/assets/avatars/" + path;
+        internal static string CatalogUrl(string path) => "https://avatar.ci.computer/assets/avatars/" + path;
 
         private static string CurrentAvatarLabel(AvatarStyle style)
         {
@@ -861,6 +843,26 @@ namespace Companion.Avatar
         }
 
         // ── Changes ──────────────────────────────────────────────────────────────────────────────────────────────────
+
+        /// <summary>Another model loads, or the bundled one is back: the reason why the last one failed no longer holds.</summary>
+        internal void ModelLoadStarted()
+        {
+            if (_modelProblem == null) return;
+            _modelProblem = null;
+            RefreshRowsIfOpen();
+        }
+
+        /// <summary>
+        /// Says how loading the chosen model ended, in place of "Loading …", unless an address is being typed: the notice then
+        /// says how. The avatar's row keeps the reason of a failure, also for a panel that opens later.
+        /// </summary>
+        internal void ModelLoadEnded(string message, bool failed)
+        {
+            _modelProblem = failed ? message : null;
+            if (!IsOpen) return;
+            if (!_editor.gameObject.activeSelf) SetNotice(message);
+            RefreshRowsIfOpen();
+        }
 
         private void SetNotice(string message)
         {

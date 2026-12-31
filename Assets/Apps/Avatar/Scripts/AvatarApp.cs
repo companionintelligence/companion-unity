@@ -38,6 +38,8 @@ namespace Companion.Avatar
         [SerializeField] private AvatarBodyMotion bodyMotion;
         [Tooltip("The Green Orb, shown in place of the model when it is chosen in Settings.")]
         [SerializeField] private OrbAvatar orb;
+        [Tooltip("Keeps the shaders of downloaded avatars in the build. Nothing draws these materials.")]
+        [SerializeField] private AvatarImportMaterials importMaterials;
         [Tooltip("Metres in front of the user the avatar stands.")]
         [SerializeField] private float avatarDistance = 1.6f;
 
@@ -236,6 +238,7 @@ namespace Companion.Avatar
         private void LoadAvatarSource(string url)
         {
             if (avatar == null) return;
+            if (settings != null) settings.ModelLoadStarted();
             if (string.IsNullOrWhiteSpace(url))
             {
                 _avatarModelLoader?.CancelPending();
@@ -257,19 +260,29 @@ namespace Companion.Avatar
             if (avatar == null || !avatar.UseRuntimeAvatar(model))
             {
                 Destroy(model);
-                OnNotice("The avatar loaded, but the scene has no avatar rig to display it.");
+                TellOfTheModel("The avatar loaded, but the scene has no avatar rig to display it.", true);
                 return;
             }
 
             AvatarStylePreference.Current = AvatarStyle.Model;
             BindAvatar();
             if (bodyMotion != null && bodyMotion.isActiveAndEnabled) bodyMotion.TriggerGreeting();
-            OnNotice(model.name + " ready. " + avatar.Status);
+            TellOfTheModel(model.name + " ready. " + avatar.Status, false);
         }
 
         private void OnAvatarModelLoadFailed(string message)
         {
-            OnNotice(message + " The current avatar is still active.");
+            TellOfTheModel(message + " The current avatar is still active.", true);
+        }
+
+        /// <summary>
+        /// Says how loading a model ended: in the status line, and in Settings. That covers the whole screen on a phone, and
+        /// its own line would go on saying that the model is loading; its avatar row keeps the reason of a failure.
+        /// </summary>
+        private void TellOfTheModel(string message, bool failed)
+        {
+            OnNotice(message);
+            if (settings != null) settings.ModelLoadEnded(message, failed);
         }
 
         /// <summary>

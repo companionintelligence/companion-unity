@@ -225,6 +225,16 @@ Space Setup button that way (2026-12-30). Such an assembly needs `[assembly: Alw
 project, records our start-up methods in `startUp`, and fails the build when one is gone or the package cannot be
 read (`StartUpCodeTests`).
 
+**The shader check.** Avatar loads VRM and GLB files at run time, and UniVRM and glTFast look their shaders up by name.
+Unity leaves out a shader that nothing in the build uses, and in the Editor nothing is missing. The avatar's scene
+therefore refers to `Assets/Apps/Avatar/Config/AvatarImportMaterials.asset`: one material for each shader and set of
+keywords that a VRM, or a GLB with metallic-roughness or unlit materials, can need, written by
+`AvatarImportMaterialsWriter`. Three things a GLB can have are left out. In a release, one of the older
+specular-glossiness materials is drawn without its textures, clear coat looks like a normal surface, and glass
+(transmission) may look opaque on a Mac. The other apps do not refer to the asset. The builder looks for the shaders'
+names in every finished Avatar package, records them in `importShaders`, and fails the build when one is missing
+(`ImportShadersTests`).
+
 **The manifest check.**
 - Every Android build records the APK's SDK levels and features beside its permissions (`aapt2 dump badging`):
   `minSdk`, `targetSdk`, `requiredFeatures`, `optionalFeatures`.
@@ -324,10 +334,10 @@ kept out of the others' builds:
   Unity merges it into `UnityFramework/PrivacyInfo.xcprivacy` rather than naming it in the Xcode project.
 - **Licence notices.** Every package carries `third-party-notices.txt` in its streaming assets: the notices of the code
   and content by others that the product has on that device, each read from the code's own file or package
-  (`ThirdPartyNoticesWriter.All`). Settings > Licences shows it in Compass and Avatar (core's `LicencesPage`); Scan has
-  the file and no page yet. The build fails when a notice is missing or the package holds other notices than its own
-  (`notices` in the record, `ThirdPartyNoticesTests`). Add an entry there and to `THIRD_PARTY_NOTICES.md` with each new
-  piece of third-party code or content.
+  (`ThirdPartyNoticesWriter.All`). All three apps show it on a page (core's `LicencesPage`): Compass and Avatar from
+  Settings, Scan from Help on a phone and from Settings on a headset. The build fails when a notice is missing or the
+  package holds other notices than its own (`notices` in the record, `ThirdPartyNoticesTests`). Add an entry there and to
+  `THIRD_PARTY_NOTICES.md` with each new piece of third-party code or content.
 - **Purpose strings and permissions.** iOS: the location text is Compass's only and the microphone text the avatar's
   only (`UsageText`). Android: Compass's build hooks add the location permissions, and `ProductPermissionPatcher`
   removes RECORD_AUDIO from Scan and Compass.

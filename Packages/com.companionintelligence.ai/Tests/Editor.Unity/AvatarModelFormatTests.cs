@@ -24,6 +24,13 @@ namespace Companion.AI.Tests.Unity
             Assert.IsFalse(AvatarModelSourcePreference.TryValidateUrl(url, false, out _, out _));
         }
 
+        [TestCase(404, "This avatar is not available: its file is no longer on the server.")]
+        [TestCase(410, "This avatar is not available: its file is no longer on the server.")]
+        [TestCase(503, "This avatar is not available: the server refused its file (error 503).")]
+        [TestCase(0, "This avatar is not available right now: its file could not be downloaded. Check the connection and the link, then try again.")]
+        public void AFailedDownload_SaysThatTheAvatarIsNotAvailable(long status, string expected) =>
+            Assert.AreEqual(expected, AvatarModelUrlLoader.DownloadProblem(status));
+
         [Test]
         public void AllowsLocalFixturePathsOnlyInTheEditor()
         {

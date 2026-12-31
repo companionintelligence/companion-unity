@@ -457,6 +457,8 @@ namespace Companion.Build
             public bool overridesInPackage;
             /// <summary>Android and iOS builds: our start-up methods that the package lists and its compiled code has (<see cref="CheckStartUp"/>).</summary>
             public string[] startUp = new string[0];
+            /// <summary>Avatar: the shaders for downloaded avatars that the package has (<see cref="ImportShaders"/>).</summary>
+            public string[] importShaders = new string[0];
             /// <summary>Android builds: the manifest's SDK levels (0 when unknown) and features (aapt2 dump badging).</summary>
             public int minSdk;
             public int targetSdk;
@@ -583,6 +585,7 @@ namespace Companion.Build
                     CheckOverrides(profile.Target, location, given);
                     // The macOS app is Mono's, which strips no code.
                     if (profile.Target != BuildTarget.StandaloneOSX) CheckStartUp(location);
+                    CheckImportShaders(profile.Product, location);
                 }
                 // A step logs its problem as an error too, which Read may already have taken from the build report.
                 foreach (var problem in postBuildProblems ?? Enumerable.Empty<string>())
@@ -690,6 +693,32 @@ namespace Companion.Build
                     Fail("Code stripping removed " + method + ", which should run at start-up. If nothing else uses " + method.assemblyName +
                          ", add [assembly: AlwaysLinkAssembly] to it.");
                 }
+            }
+
+            /// <summary>
+            /// Records which of the shaders for downloaded avatars the package has, and fails Avatar's build for each one it
+            /// lacks (<see cref="ImportShaders"/>): the Editor has every shader, so only a person with the release would see
+            /// that no such avatar loads.
+            /// </summary>
+            public void CheckImportShaders(CompanionProduct buildProduct, string package)
+            {
+                string[] wanted = ImportShaders.For(buildProduct);
+                if (wanted.Length == 0) return;
+                byte[] list;
+                try { list = PackageData.Read(package, ImportShaders.ListFile); }
+                catch (Exception problem)
+                {
+                    Fail("The package's shaders could not be checked: " + problem.Message);
+                    return;
+                }
+                if (list == null)
+                {
+                    Fail("The package's shaders could not be checked: no " + ImportShaders.ListFile + ".");
+                    return;
+                }
+                importShaders = wanted.Where(s => ImportShaders.IsIn(list, s)).ToArray();
+                foreach (string shader in wanted.Except(importShaders))
+                    Fail("The package lacks the shader " + shader + ", so avatars that need it cannot load. Does the avatar's scene still refer to AvatarImportMaterials.asset?");
             }
 
             /// <summary>

@@ -8,6 +8,7 @@
 #   GATE_BUILD=0 tools/gate.sh         # tests only
 #   GATE_PLAYMODE=all tools/gate.sh    # every PlayMode test, not only the iPhone category
 #   GATE_PLAYMODE=0 tools/gate.sh      # no PlayMode tests
+# The build is for tests: Android's debug key signs it.
 # Run one heavy Unity, Gradle or Xcode job at a time on a shared machine.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -69,7 +70,7 @@ fi
 
 if [ "${GATE_BUILD:-1}" != "0" ]; then
   echo "== Build $product on $device"
-  if ! "$root/tools/build.sh" "$product" "$device" "$out"; then status=1; fi
+  if ! "$root/tools/build.sh" "$product" "$device" "$out" -debugSigning; then status=1; fi
   after=$(cd "$root" && git status --porcelain -- $tracked)
   if [ "$after" != "$before" ]; then
     echo "The tests or the build changed tracked settings:"

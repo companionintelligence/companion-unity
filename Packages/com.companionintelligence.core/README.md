@@ -9,7 +9,7 @@ Account's sign-in with a code and a world-space UI kit. Owned by the core sessio
 | --- | --- | --- |
 | `Companion.Core.Shared` | `Runtime/Shared/` | Engine-free (`noEngineReferences`), so a plain .NET harness can compile it: `ConfigOverrides`, `ISettingsStore`, `MemorySettingsStore`, `CompanionSetting`; `EndpointUrl`, `EndpointCheck`, `CleartextPolicy`; the HTTP seam `IHttpTransport`, `HttpCall`, `HttpReply`; `Pkce`, `SignInReturn`, `ShellSignIn`; the sign-in with a code, `DeviceSignIn`, `DeviceSignInEndpoints` and `SettingsSignInStore`; the CI Portal sign-in for Companion Memory, `PortalSignIn` and `IBearerTokenSource`; where the tokens are kept, `SignInStores`, `KeychainSignInStore` and the `IKeychain` seam (`IosKeychain`, `AndroidKeystore`, `MemoryKeychain`, `CachedKeychain`); the QR encoder `QrCode`; `DeviceCatalog`. |
 | `Companion.Core` | `Runtime/` | The engine side: `PlayerPrefsSettingsStore`, `ServiceEndpoints`, `HttpsRequests`, `UnityHttpTransport`, `BuildIdentity`, `CompanionAccount` (an app's Companion Account on Scan or CI Portal), and `CoreRuntime`, which at start makes PlayerPrefs the settings store and `Debug.isDebugBuild` the development flag, and in an iPhone or Android player sets the iOS Keychain or the Android Keystore as where sign-in sessions are kept; `AndroidKeystorePlugin`, the Keystore's JNI call. |
-| `Companion.Core.UI` | `Runtime/UI/` | World-space uGUI: `WorldUi`, `WorldPanel` (with `PanelStyle.Wide` and `.Handheld`), `UiTheme`, `UiSounds`; the sign-in page `AccountPage` and `QrTexture`. |
+| `Companion.Core.UI` | `Runtime/UI/` | World-space uGUI: `WorldUi`, `WorldPanel` (with `PanelStyle.Wide` and `.Handheld`), `UiTheme`, `UiSounds`; the sign-in page `AccountPage`, `QrTexture`, and `LicencesPage`, the notices of the code by others that the builder puts in each package (`ThirdPartyNotices`). |
 | `Companion.Core.XR` | `Runtime/XR/` | `CompanionRig`, `RigInput`, `HandDeviceSelector`, `HandPanelAnchor`, `RigHaptics`, `UiFeedback`, `XrInputDiagnostics`, `PhoneTrackingFallback`, `DesktopLook`, `XrRuntimeInfo`, `ProductInfoPanel`. |
 | `Companion.Core.XrOperator` | `Runtime/XrOperator/` | Quest development builds only (compiles when the Meta XR Core SDK is installed): Meta XR Operator's Unity scene tools plus `Companion_InputState`, `Companion_Buttons` and `Companion_Panel`, for agents and `tools/quest/quest-ui-test.ps1`. |
 | (native: every product's iOS builds, no define constraint) | `Plugins/iOS/` | `CompanionKeychain.mm`: the Keychain items `IosKeychain` reads, writes and deletes, where an iPhone keeps the sign-in tokens; links Security. `CompanionKeychain.xcprivacy`: its privacy manifest (it reads NSUserDefaults, reason CA92.1), which Unity merges into `UnityFramework/PrivacyInfo.xcprivacy`. |
@@ -249,8 +249,8 @@ is kept nowhere.
 
 - **Why.** PlayerPrefs is NSUserDefaults on iOS: a plain-text plist in the app's Library, which device and iCloud
   backups carry to other phones (review 2026-12-02, U-05). On Android it is SharedPreferences: plain text in the app's
-  private storage, which Android's backup carries off the device unless the app opts out (`android:allowBackup`, which
-  nothing in this project sets).
+  private storage, which Android's backup carried off the device until the builder turned backups off on 2026-12-30
+  (`BackupManifestPatcher`).
 - **The Keychain item.** One generic-password item per app and server origin: `kSecAttrService` is the app's bundle id
   (`Application.identifier`, such as `com.companionintelligence.scan.unity`), `kSecAttrAccount` the PlayerPrefs key the
   session had (`Companion.Account.<client id>.<escaped origin>.Session`), and the data the same JSON. It is

@@ -32,7 +32,11 @@ namespace Companion.Build
         /// project). So Scan and Avatar carry no location purpose string.
         /// </summary>
         public static string Location(CompanionProduct product) =>
-            product == CompanionProduct.Compass ? "Companion Compass uses your location to place your places and memories around you." : string.Empty;
+            product == CompanionProduct.Compass
+                ? "Companion Compass uses your location to label the places and memories around you. It sends a rounded position to Wikipedia " +
+                  "and OpenStreetMap to find places, and your position to your own Memory if you connect one. If you ask for a walking " +
+                  "route, it sends your position and the destination to a routing service."
+                : string.Empty;
 
         /// <summary>
         /// The avatar's only. The other apps leave the microphone out of their players (see ProductAssemblyFilter), so
@@ -49,8 +53,9 @@ namespace Companion.Build
         /// <summary>The Apple team that signs iOS builds, from the environment. Without it Xcode asks for one.</summary>
         public const string AppleTeamVariable = "COMPANION_IOS_TEAM_ID";
 
-        public static void Apply(BuildProfile profile, bool development)
+        public static void Apply(BuildProfile profile, bool development, ReleaseOptions release = null)
         {
+            if (release?.VersionName != null) PlayerSettings.bundleVersion = release.VersionName;
             PlayerSettings.companyName = "Companion Intelligence";
             PlayerSettings.productName = profile.ProductName;
             PlayerSettings.SetApplicationIdentifier(profile.NamedTarget, profile.ApplicationId);
@@ -69,7 +74,7 @@ namespace Companion.Build
 
             switch (profile.Target)
             {
-                case BuildTarget.Android: ApplyAndroid(profile); break;
+                case BuildTarget.Android: ApplyAndroid(profile, release?.VersionCode); break;
                 case BuildTarget.iOS: ApplyIos(profile, development); break;
                 case BuildTarget.StandaloneOSX: ApplyMac(profile); break;
             }
@@ -87,13 +92,13 @@ namespace Companion.Build
                 ? AndroidApplicationEntry.GameActivity
                 : AndroidApplicationEntry.Activity;
 
-        // The previous Compass store candidate used code 2. Keep a higher caller-supplied code.
-        internal static int AndroidVersionCode(BuildProfile profile, int current) =>
-            profile.Product == CompanionProduct.Compass && profile.Route == XrRoute.PicoIntegration
+        // The previous Compass store candidate used code 2. Keep a higher code of the project's, and take -versionCode as given.
+        internal static int AndroidVersionCode(BuildProfile profile, int current, int? given = null) =>
+            given ?? (profile.Product == CompanionProduct.Compass && profile.Route == XrRoute.PicoIntegration
                 ? Math.Max(current, 3)
-                : current;
+                : current);
 
-        static void ApplyAndroid(BuildProfile profile)
+        static void ApplyAndroid(BuildProfile profile, int? versionCode)
         {
             var target = NamedBuildTarget.Android;
             var traits = profile.Traits;
@@ -101,7 +106,7 @@ namespace Companion.Build
             PlayerSettings.Android.targetArchitectures = AndroidArchitecture.ARM64;
             PlayerSettings.Android.forceInternetPermission = true;
             PlayerSettings.Android.applicationEntry = AndroidEntry(profile);
-            PlayerSettings.Android.bundleVersionCode = AndroidVersionCode(profile, PlayerSettings.Android.bundleVersionCode);
+            PlayerSettings.Android.bundleVersionCode = AndroidVersionCode(profile, PlayerSettings.Android.bundleVersionCode, versionCode);
             PlayerSettings.Android.preferredInstallLocation = InstallLocation(profile, PlayerSettings.Android.preferredInstallLocation);
             PlayerSettings.SetUseDefaultGraphicsAPIs(BuildTarget.Android, false);
 

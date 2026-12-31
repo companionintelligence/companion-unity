@@ -5,21 +5,58 @@
 ```
 Unity -batchmode -quit -projectPath . -buildTarget <Android|iOS|StandaloneOSX> \
   -executeMethod Companion.Build.CLI.Build -product <scan|avatar|compass> \
-  -device <quest3|pico4pro|aura|steamframe|android|ios|macos> -out <dir> [-development]
+  -device <quest3|pico4pro|aura|steamframe|android|ios|macos> -out <dir> \
+  [-development | -debugSigning] [-versionName 0.2.4] [-versionCode 32] [-appBundle]
 ```
 
-`tools/build.sh <product> <device> <out>` runs the same command with the right `-buildTarget`, and runs it a second
-time when the first run changed the package set (exit code 3, see below).
+`tools/build.sh <product> <device> <out> [options]` runs the same command with the right `-buildTarget`, and runs it a
+second time when the first run changed the package set (exit code 3, see below). An Android build needs either its
+release key and version ([A release](#a-release)) or, for a test, `-debugSigning` or `-development`.
 
 | Exit code | Meaning |
 | --- | --- |
 | 0 | Built. |
 | 1 | The build failed. `<out>/companion-<product>-<device>.build.json` says why. |
-| 2 | Bad arguments. |
+| 2 | Bad arguments, or a release for Android without its key or its version. |
 | 3 | This device needs a vendor package the manifest does not hold (or must not hold). The manifest was changed; run again. |
 
 Every run writes `<out>/companion-<product>-<device>.build.json`: the result, the artifact, its size and sha256, the
-first errors, the XR set-up, the OpenXR validation lines and what the build is known to lack.
+commit it was built from (with `+changes` when the project differed from it), the package's version and number, who
+signed it, the first errors, the XR set-up, the OpenXR validation lines and what the build is known to lack.
+
+## A release
+
+**The key.** A release for Android is signed with the app's own key, which the builder takes from its environment only
+(`ReleaseOptions`, `AndroidReleaseTests`):
+
+| Variable | Value |
+| --- | --- |
+| `COMPANION_ANDROID_KEYSTORE` | The keystore file. Keep it outside the repository. |
+| `COMPANION_ANDROID_KEYSTORE_PASSWORD` | The keystore's password. |
+| `COMPANION_ANDROID_KEY_ALIAS` | The key's name in the keystore. |
+| `COMPANION_ANDROID_KEY_PASSWORD` | The key's password, only when it is not the keystore's. |
+
+Without them the builder stops before it builds and names what is missing. For a test, `-debugSigning` has Android's
+debug key sign instead: stores refuse that, and it cannot replace an installed release, which Android updates only with
+the same key. A `-development` build always has the debug key.
+
+The builder signs the finished package with Unity's own Android tools (`AndroidSigner`: apksigner for an APK, jarsigner
+for an app bundle), which read the passwords from the environment. Unity's own signing stays off, because it writes them,
+readable, into the Gradle project it keeps in `Library`.
+
+**The version.** `-versionName 0.2.4 -versionCode 32` set the package's version for one build. The project keeps its
+0.1.0 (1), which is no release's, so a signed release without numbers of its own stops. A `ProjectSettings.asset` staged
+for a release (companion-compass's `scripts/compass-release.mjs --unity`) counts as its own. A store takes each version
+code once, and a device installs none lower than the one it has. An iPhone build takes `-versionName` and
+`-buildNumber`.
+
+**Google Play.** `-appBundle` makes the `.aab` that Google Play asks for, with `-device android` or `-device aura`. It
+gets an APK's checks, on the APK that bundletool makes from it. A build replaces what the same product and device have in
+`-out`, an APK an app bundle too and the other way round: give each its own folder to keep both.
+
+**The record.** `version` and `buildNumber` are read from the package, `signing` is `release` or `debug`, and
+`signerSha256` is the certificate's fingerprint, to compare with the store's. The build fails when the package's version
+is not the one given, or when a release has another signer than one release key.
 
 ## What a build sets
 
@@ -32,10 +69,18 @@ writes the two layers to `Assets/Build/Icons/Generated/`, which Git ignores. The
 through `extraScriptingDefines`.
 `SettingsSnapshot` puts `ProjectSettings.asset` and `Assets/XR` back after every build, so `git status` stays clean.
 
+**Backups.** Every Android build sets `android:allowBackup="false"` and names extraction rules that leave out every file
+(`BackupManifestPatcher`), so that neither a cloud backup nor a transfer to a new phone copies what an app keeps, such as
+scans that wait for their upload and Compass's positions. The builder reads the finished package and fails one that
+allows either (`backup` in the record, `BackupTests`). Meta's Cloud Backup builds on Android's and is on for every app;
+[its page](https://developers.meta.com/horizon/documentation/unity/ps-cloud-backup/) does not say whether it respects the
+manifest, so switch off **Enable Automatic Cloud Backup** for each Quest app as well (Developer Dashboard > Development >
+Cloud Storage).
+
 | Device | Route | Loader | Notes |
 | --- | --- | --- | --- |
 | quest3 | Meta OpenXR | OpenXR | Meta Quest feature group: session and passthrough only; Touch, Touch Plus, hands. minSdk 32, target 34. |
-| pico4pro | Khronos OpenXR (default) | OpenXR | Local testing only. The builder adds the immersive-HMD category and `pvr.app.type`. PICO Store also checks the SDK version. |
+| pico4pro | Khronos OpenXR (default) | OpenXR | Local testing only. The builder adds the immersive-HMD category, `pvr.app.type` and hands. PICO Store also checks the SDK version. |
 | pico4pro | PICO Integration | PXR_Loader | `COMPANION_PICO_ROUTE=integration`: PICO's Integration SDK 3.4.0 is installed for this build only. |
 | aura | Android XR | OpenXR | Android XR feature group: support and session; hand interaction, XR Hands joints, Meta hand aim; the project's see-through feature. Resizeable activity, Run Without Focus. minSdk 30. |
 | steamframe | Khronos OpenXR (default) | OpenXR | Lepton Android APK with Touch fallback. Compass adds the Steam Frame Controller profile and Lepton Validation. API 29 minimum, automatic target, IL2CPP, ARM64, Vulkan. |
@@ -46,7 +91,10 @@ through `extraScriptingDefines`.
 **Quest hands.** The Quest profile enables XR Hands' joint subsystem, `com.unity.openxr.feature.input.handtrackingsubsystem`.
 Since OpenXR 1.19 the old id `com.unity.openxr.feature.input.handtracking` is the OpenXR package's Microsoft Hand
 Interaction profile, so the list got no hand joints, no Meta hand aim and no HAND_TRACKING permission. The Aura's list
-uses the joint subsystem since 2026-11-30. The Khronos (PICO) list still names the old id and needs its own check.
+uses the joint subsystem since 2026-11-30, and the Khronos (PICO) list since 2026-12-30. On that route the builder also
+declares hands beside controllers in the manifest, as
+[PICO's own OpenXR plug-in](https://github.com/Pico-Developer/PICO-Unity-OpenXR-SDK/blob/main/Editor/PICOModifyAndroidManifest.cs)
+does. Hands on a PICO 4 Pro are still to be checked on the headset.
 Compass on Quest sets `android:installLocation="auto"` for Horizon Store validation. Check the signed APK
 with `aapt2 dump xmltree --file AndroidManifest.xml <apk>` and look for `installLocation` with value 0.
 
@@ -113,7 +161,7 @@ The APK includes the package licence at `assets/Valve-OpenXR-LICENSE.txt`. No ha
 See [Compass on Steam Frame](../Apps/Compass/README.md#steam-frame) for the in-headset setup and remaining checks.
 Scan and Avatar retain the generic Touch route without Valve's package.
 
-To prepare a local Compass preview with Android SDK build-tools on PATH, run
+To prepare a local Compass preview with Android SDK build-tools on PATH, build it with `-debugSigning` and run
 `python3 tools/stage-compass-frame.py ./out/frame ./out/frame-preview --preview`.
 This checks the build record, APK digest, manifest, ARM64 runtime, Valve notice and signature. It writes just
 the APK to a new directory in [SteamPipe layout](https://partner.steamgames.com/doc/steamhardware/steamframe/apk_upload).
@@ -129,10 +177,12 @@ build made without the builder.
 
 **Compass for PICO Store**
 
-Run `COMPANION_PICO_ROUTE=integration tools/build.sh compass pico4pro <out-dir>` in a clean checkout.
+With the publisher's key in the environment ([A release](#a-release)), run
+`COMPANION_PICO_ROUTE=integration tools/build.sh compass pico4pro <out-dir> -versionName <version> -versionCode <number>`
+in a clean checkout.
 This route requires Git. The builder stages PICO Integration 3.4.0 under `.utmp` without its optional
 SpatialAudio module, whose editor calls an API removed in Unity 6.6. It uses the SDK's PXR loader and
-classic Activity. The Compass version code is at least 3. The [PICO package rules](https://developer.picoxr.com/document/distribute/app-publish-first-version/)
+classic Activity. Without `-versionCode`, the Compass version code is at least 3. The [PICO package rules](https://developer.picoxr.com/document/distribute/app-publish-first-version/)
 require SDK metadata for immersive OpenXR builds. The PICO Integration check reads the built APK for
 `pvr.sdk.version` or `pxr.sdk.version_code` and a minimum API level no higher than 29.
 Compass retains the PXR launcher intent and strips audio recording, system settings writes and
@@ -142,7 +192,7 @@ Activity. Unity may otherwise retain the previous entry point's Java source.
 See `BuildMatrixTests.PicoStore_RequiresAnSdkVersionFromTheIntegrationBuild`.
 
 Before uploading, put the Android build tools on PATH and run this check against the signed APK.
-Keep its matching `.build.json` with the signed SHA-256 beside it. Supply the expected certificate
+Keep its `.build.json`, which holds the signed APK's SHA-256, beside it. Supply the expected certificate
 fingerprint from the publisher's signing record. A successful local Khronos test build lacks the
 PICO SDK version required by the store, even when it carries a valid release signature.
 
@@ -165,8 +215,17 @@ controller input and tracking on a PICO 4 Pro before submitting.
   - the highest minSdk its device installs (the Aura's puck runs API 34).
 - A miss fails the build and is listed in `manifestProblems`.
 
-On Windows, `tools/build.ps1 -Product <p> -Device <d> -Out <dir> [-Development] [-ScanServerUrl <url>]` does what
-`tools/build.sh` does.
+On Windows, `tools/build.ps1` does what `tools/build.sh` does, in the PowerShell 5.1 that every Windows PC has. The
+builder's other options go in `-ExtraArgs`:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/build.ps1 -Product <p> -Device <d> -Out <dir> `
+  [-Development] [-ScanServerUrl <url>] [-ExtraArgs "-versionName 0.2.4 -versionCode 32"]
+```
+
+`tools/test_windows_scripts.py` runs the PowerShell scripts, and the two release checks that start Android's tools,
+against stand-ins for Unity, adb and those tools. It needs Windows; elsewhere it checks only that Git gives the shell
+scripts the line endings Bash needs.
 
 **iPhone builds** (`IosProject`, review 2026-12-02 U-16: every iPhone build until then said iOS 16.0, build 0, no
 `arkit`, and had no ARKit):
@@ -184,8 +243,8 @@ On Windows, `tools/build.ps1 -Product <p> -Device <d> -Out <dir> [-Development] 
   iOS 11.0 whatever the project says, which gave 566 "no longer supported by libc++" warnings, so `IosProjectPatcher`
   gives IL2CPP's compile step `--compiler-flags="-mios-version-min=17.0"` and raises every target of the Xcode project
   (GameAssembly's stays at 15.0 otherwise).
-- **Version and build number** (`IosProject.TryVersionAndNumber`). The version is Player Settings' (`0.1.0`, the three
-  apps alike). The build number is `-buildNumber <n>` on the command line (the Unity workflow passes the commit count
+- **Version and build number** (`IosProject.TryVersionAndNumber`). The version is `-versionName`'s, else Player Settings'
+  (`0.1.0`, the three apps alike). The build number is `-buildNumber <n>` on the command line (the Unity workflow passes the commit count
   it takes on the runner), else `COMPANION_BUILD_NUMBER` from the builder's environment, else the project's commit
   count (`git rev-list --count HEAD`). There is no count without git, in a shallow clone (its count is its depth, the
   same for every build) or when git refuses the checkout, and git gets 10 seconds before the builder ends it. With no
@@ -213,7 +272,7 @@ the package carries the file (`overridesInPackage`). It fails the build when the
 given, holds another, or carries a file the build was not given. Only a build Unity finished is checked, and on
 Android only an APK; an exported Gradle project is not.
 
-A macOS app is signed again with Unity's own signer. A Mac editor always has it; a Windows or Linux editor only when it
+Every macOS app gets the licence notices the same way and is signed again, with Unity's own signer. A Mac editor always has it; a Windows or Linux editor only when it
 starts with `-buildTarget StandaloneOSX`, as `tools/build.ps1` does. When the signing fails, the app's signature no
 longer covers its files and macOS calls a downloaded copy damaged, so the build fails. Unity only logs an exception
 from a post-build step and still reports the build as built, so the builder fails the record for such a problem itself
@@ -244,6 +303,12 @@ kept out of the others' builds:
   an iOS build whose Xcode project lacks it fails. Its privacy manifest, `CompanionKeychain.xcprivacy` (it reads
   NSUserDefaults: UserDefaults, CA92.1), is listed there too: the guard checks its import settings the same way, and
   Unity merges it into `UnityFramework/PrivacyInfo.xcprivacy` rather than naming it in the Xcode project.
+- **Licence notices.** Every package carries `third-party-notices.txt` in its streaming assets: the notices of the code
+  and content by others that the product has on that device, each read from the code's own file or package
+  (`ThirdPartyNoticesWriter.All`). Settings > Licences shows it in Compass and Avatar (core's `LicencesPage`); Scan has
+  the file and no page yet. The build fails when a notice is missing or the package holds other notices than its own
+  (`notices` in the record, `ThirdPartyNoticesTests`). Add an entry there and to `THIRD_PARTY_NOTICES.md` with each new
+  piece of third-party code or content.
 - **Purpose strings and permissions.** iOS: the location text is Compass's only and the microphone text the avatar's
   only (`UsageText`). Android: Compass's build hooks add the location permissions, and `ProductPermissionPatcher`
   removes RECORD_AUDIO from Scan and Compass.
@@ -260,7 +325,8 @@ and no `NSAllowsArbitraryLoads` in a release build. `tools/build-matrix.sh` runs
 ## The gate and the tests
 
 `tools/gate.sh` runs the EditMode tests, then `tools/test_check_isolation.py`, then the PlayMode tests in the `iPhone`
-category, then one build (Scan on quest3 unless `GATE_PRODUCT` and `GATE_DEVICE` say otherwise) with the checks above.
+category, then one build (Scan on quest3 unless `GATE_PRODUCT` and `GATE_DEVICE` say otherwise) with the checks above,
+signed with Android's debug key.
 The EditMode run has every EditMode test, the iPhone's build checks among them (`IosProjectTests`: a generated
 Info.plist and Xcode project). The `iPhone` category is what runs as on an iPhone in the Editor: the phone panel and
 dock tests as on an iPhone 15 without LiDAR, and one with LiDAR's depth (`ScanPanelPhoneTouchTests` runs for the

@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
+using System.Text.RegularExpressions;
 using Companion.Core.Devices;
 using UnityEditor;
 using UnityEditor.Build.Reporting;
@@ -17,8 +18,10 @@ namespace Companion.Build
     /// <code>
     /// Unity -batchmode -quit -projectPath . -buildTarget &lt;Android|iOS|StandaloneOSX&gt; \
     ///   -executeMethod Companion.Build.CLI.Build -product &lt;scan|avatar|compass&gt; \
-    ///   -device &lt;quest3|pico4pro|aura|steamframe|android|ios|macos&gt; -out &lt;dir&gt; [-development]
+    ///   -device &lt;quest3|pico4pro|aura|steamframe|android|ios|macos&gt; -out &lt;dir&gt; [-development] \
+    ///   [-versionName 0.2.4] [-versionCode 32] [-appBundle] [-debugSigning]
     /// </code>
+    /// A release build for Android is signed with the key the environment names (<see cref="ReleaseOptions"/>).
     /// Exit codes: 0 built; 1 the build failed; 2 bad arguments; 3 the package set was changed for this device's
     /// vendor SDK, so run the same command again (<c>tools/build.sh</c> does). Each run writes
     /// <c>&lt;out&gt;/&lt;artifact&gt;.build.json</c>: the result, the artifact, its size and sha256, and what is missing.
@@ -100,7 +103,13 @@ namespace Companion.Build
             }
 
             var profile = BuildMatrix.Get(product, device, development);
-            Debug.Log("[Companion.Build] Building " + profile + " into " + outDir + (development ? " (development)" : ""));
+            if (!ReleaseOptions.TryParse(args, Environment.GetEnvironmentVariable, File.Exists, profile, development, PlayerSettings.bundleVersion,
+                                         PlayerSettings.Android.bundleVersionCode, out var release, out var releaseError))
+            {
+                Debug.LogError("[Companion.Build] " + releaseError);
+                return ExitUsage;
+            }
+            Debug.Log("[Companion.Build] Building " + profile + " into " + outDir + (development ? " (development)" : "") + ": " + release.Describe());
             foreach (var pair in overrides)
                 Debug.Log("[Companion.Build] This build's " + pair.Key + ": " + Companion.Core.Settings.BuildOverrides.DescribeWithoutHost(pair.Value) +
                           " (written into the player's streaming assets)");
@@ -137,10 +146,12 @@ namespace Companion.Build
             ProjectSetup.EnsureAssets(overwrite: false);
             var record = new BuildRecord(profile, development);
             record.overrides = overrides.Select(p => p.Key + ": " + Companion.Core.Settings.BuildOverrides.DescribeWithoutHost(p.Value)).ToArray();
+            record.commit = RecordedCommit(CommitOf(ProjectRoot), VendorPackages.CommitBefore());
             var snapshot = SettingsSnapshot.Take();
             // -buildNumber, and PlayerConfigurator for the avatar's own build step, set the iOS build number's variable for
             // this run: put back afterwards.
             var buildNumberBefore = new VariableSnapshot(IosProject.BuildNumberVariable);
+            bool appBundleBefore = EditorUserBuildSettings.buildAppBundle;
             var clock = Stopwatch.StartNew();
             bool registeredPicoSettings = false;
             try
@@ -152,7 +163,8 @@ namespace Companion.Build
                 string preflight = IosProject.PreflightProblem(profile.Target, IosProject.ArkitStepsCompiled);
                 if (preflight != null) throw new InvalidOperationException(preflight);
                 ApplyBuildNumberArgument(args, Environment.SetEnvironmentVariable);
-                PlayerConfigurator.Apply(profile, development);
+                PlayerConfigurator.Apply(profile, development, release);
+                EditorUserBuildSettings.buildAppBundle = release.AppBundle;
                 record.xrSetup = XrConfigurator.Apply(profile);
                 if (profile.Product == CompanionProduct.Compass && profile.Route == XrRoute.PicoIntegration)
                     registeredPicoSettings = XrConfigurator.RegisterPicoSettings();
@@ -185,6 +197,11 @@ namespace Companion.Build
                 Directory.CreateDirectory(outDir);
                 var location = Path.Combine(outDir, profile.ArtifactName);
                 DeleteArtifact(location);
+                if (profile.Target == BuildTarget.Android)
+                {
+                    DeleteArtifact(Path.ChangeExtension(location, ".aab"));
+                    if (release.AppBundle) location = Path.ChangeExtension(location, ".aab");
+                }
                 var options = new BuildPlayerOptions
                 {
                     scenes = scenes,
@@ -195,16 +212,25 @@ namespace Companion.Build
                     extraScriptingDefines = profile.Defines,
                 };
                 var report = BuildPipeline.BuildPlayer(options);
+                if (release.Keystore != null && report.summary.result == BuildResult.Succeeded && File.Exists(location))
+                    AndroidSigner.Sign(location, release);
                 record.Read(report, location);
                 if (profile.Target == BuildTarget.Android && File.Exists(location))
                 {
-                    record.CheckXrOperator(location, development);
-                    record.CheckKeystorePlugin(location);
-                    record.permissions = ApkContents.Permissions(location).ToArray();
+                    record.CheckSigner(Certificate(location, release.Keystore != null, out string signer), signer, release.Keystore != null);
+                    string apk = release.AppBundle ? AndroidSigner.UniversalApk(location) : location;
+                    record.CheckXrOperator(apk, development);
+                    record.CheckKeystorePlugin(apk);
+                    record.CheckBackup(ApkContents.ManifestTree(apk));
+                    record.permissions = ApkContents.Permissions(apk).ToArray();
                     var expectations = ManifestExpectations.For(profile);
-                    record.CheckManifest(ApkContents.Manifest(location, expectations.RequirePicoSdkVersion), expectations);
+                    var manifest = ApkContents.Manifest(apk, expectations.RequirePicoSdkVersion);
+                    record.CheckManifest(manifest, expectations);
+                    record.CheckVersion(manifest, release);
+                    if (release.AppBundle) Directory.Delete(Path.GetDirectoryName(apk), true);
                 }
                 record.CheckPackage(profile, report.summary.result, location, overrides, BuildContext.PostBuildProblems);
+                if (report.summary.result == BuildResult.Succeeded) record.CheckNotices(profile, location);
                 if (profile.Target == BuildTarget.iOS && report.summary.result == BuildResult.Succeeded && Directory.Exists(location))
                     record.CheckIosProject(profile, location);
             }
@@ -221,6 +247,7 @@ namespace Companion.Build
                 BuildContext.Overrides = new Dictionary<string, string>();
                 BuildContext.PostBuildProblems.Clear();
                 buildNumberBefore.Restore();
+                EditorUserBuildSettings.buildAppBundle = appBundleBefore;
                 if (registeredPicoSettings) EditorBuildSettings.RemoveConfigObject(XrConfigurator.PicoSettingsKey);
                 try { snapshot.Restore(); }
                 catch (Exception e) { Debug.LogWarning("[Companion.Build] Restoring the settings failed: " + e.Message); }
@@ -243,7 +270,8 @@ namespace Companion.Build
             outDir = null;
             development = args.Any(a => string.Equals(a, "-development", StringComparison.OrdinalIgnoreCase));
             usage = "Usage: -executeMethod Companion.Build.CLI.Build -product <scan|avatar|compass> " +
-                    "-device <quest3|pico4pro|aura|steamframe|android|ios|macos> -out <dir> [-development]";
+                    "-device <quest3|pico4pro|aura|steamframe|android|ios|macos> -out <dir> [-development] " +
+                    "[-versionName <1.2.3>] [-versionCode <number>] [-appBundle] [-debugSigning]";
 
             string productArg = Value(args, "-product"), deviceArg = Value(args, "-device");
             outDir = Value(args, "-out");
@@ -292,7 +320,9 @@ namespace Companion.Build
             if (!string.IsNullOrWhiteSpace(number)) setVariable(IosProject.BuildNumberVariable, number.Trim());
         }
 
-        static string Value(string[] args, string name)
+        internal static bool Has(string[] args, string name) => args.Any(a => string.Equals(a, name, StringComparison.OrdinalIgnoreCase));
+
+        internal static string Value(string[] args, string name)
         {
             for (int i = 0; i < args.Length - 1; i++)
             {
@@ -302,6 +332,52 @@ namespace Companion.Build
         }
 
         static string ProjectRoot => Directory.GetParent(Application.dataPath)?.FullName ?? Directory.GetCurrentDirectory();
+
+        const string Changes = "+changes";
+
+        /// <summary>The checked-out commit, with "+changes" when what is built differs from it; empty without git.</summary>
+        internal static string CommitOf(string root)
+        {
+            string commit = IosProject.Run("git", "rev-parse HEAD", root, 10000, out _);
+            if (commit == null) return string.Empty;
+            return commit.Trim() + (ChangedFiles(root)?.Length == 0 ? "" : Changes);
+        }
+
+        /// <summary>The files in which what is built differs from the commit (<see cref="FilesIn"/>); null when git does not answer.</summary>
+        internal static string[] ChangedFiles(string root) =>
+            FilesIn(IosProject.Run("git", "status --porcelain -z --no-renames --untracked-files=all", root, 60000, out _));
+
+        /// <summary>The files that <c>git status -z</c> calls changed, and the new ones where Unity builds them in.</summary>
+        internal static string[] FilesIn(string status) =>
+            status?.Split(new[] { '\0' }, StringSplitOptions.RemoveEmptyEntries)
+                .Where(l => !l.StartsWith("??", StringComparison.Ordinal) || Regex.IsMatch(l, "^\\?\\? (Assets|Packages|ProjectSettings)/"))
+                .Select(l => l.Substring(3)).ToArray();
+
+        /// <summary>
+        /// The commit for the record. A build with a vendor SDK runs with the SDK in the manifest: that change is the builder's
+        /// own, so what git said before it counts (<see cref="VendorPackages.CommitBefore"/>), as long as the same commit is
+        /// checked out.
+        /// </summary>
+        internal static string RecordedCommit(string now, string beforeVendorSdk) =>
+            beforeVendorSdk != null && beforeVendorSdk.Replace(Changes, "") == now.Replace(Changes, "") ? beforeVendorSdk : now;
+
+        /// <summary>
+        /// Who signed the package (<see cref="AndroidSigner.Certificate"/>). Only a release must say: a test build is not
+        /// failed because the signer's tools are missing.
+        /// </summary>
+        static string Certificate(string package, bool releaseKey, out string owner)
+        {
+            try
+            {
+                return AndroidSigner.Certificate(package, out owner);
+            }
+            catch (Exception e) when (!releaseKey)
+            {
+                Debug.LogWarning("[Companion.Build] The package's signer could not be read: " + e.Message);
+                owner = null;
+                return null;
+            }
+        }
 
         static void DeleteArtifact(string location)
         {
@@ -328,6 +404,8 @@ namespace Companion.Build
             public string productName;
             public string buildTarget;
             public string unityVersion;
+            /// <summary>The commit the build was made from, with "+changes" when what was built differed from it (<see cref="CommitOf"/>).</summary>
+            public string commit = string.Empty;
             public bool development;
             public string[] scenes = new string[0];
             public string[] defines = new string[0];
@@ -351,6 +429,19 @@ namespace Companion.Build
             /// product keeps its sign-in tokens on Android. An APK without it fails (<see cref="CheckKeystorePlugin"/>).
             /// </summary>
             public string keystorePlugin = string.Empty;
+            /// <summary>
+            /// Android builds: "off" when neither a cloud backup nor a transfer to a new phone takes the app's files, else
+            /// "allowed". An APK that allows either fails (<see cref="CheckBackup"/>).
+            /// </summary>
+            public string backup = string.Empty;
+            /// <summary>
+            /// Android builds: "release" when the key the environment names signed the package, "debug" for Android's debug key,
+            /// which stores refuse; and the SHA-256 of the signer's certificate, as stores list it.
+            /// </summary>
+            public string signing = string.Empty;
+            public string signerSha256 = string.Empty;
+            /// <summary>The code and content by others whose licence notices the package carries (<see cref="ThirdPartyNoticesWriter"/>).</summary>
+            public string[] notices = new string[0];
             /// <summary>Android builds: the permissions the APK asks for (aapt2 dump permissions).</summary>
             public string[] permissions = new string[0];
             /// <summary>iOS builds: the product-only native plug-ins (<see cref="ProductPlugins"/>) the Xcode project names.</summary>
@@ -372,9 +463,10 @@ namespace Companion.Build
             public string[] optionalFeatures = new string[0];
             /// <summary>Android builds: what the manifest misses of the profile's <see cref="ManifestExpectations"/>.</summary>
             public string[] manifestProblems = new string[0];
-            /// <summary>iOS builds: Info.plist's version and build number, and the oldest iOS a target of the Xcode project builds for.</summary>
+            /// <summary>The package's version and build number: Info.plist's on iOS, versionName and versionCode on Android.</summary>
             public string version;
             public string buildNumber;
+            /// <summary>iOS builds: the oldest iOS a target of the Xcode project builds for.</summary>
             public string minimumOs;
             public string finishedUtc;
 
@@ -428,6 +520,47 @@ namespace Companion.Build
             }
 
             /// <summary>
+            /// Fails an APK whose files Android may copy off the device: the consent says a scan's pictures go only to the Scan
+            /// server, and Compass keeps positions. Takes the manifest as <see cref="ApkContents.ManifestTree"/> gives it.
+            /// </summary>
+            public void CheckBackup(string manifestTree)
+            {
+                string problem = ApkManifest.BackupProblem(manifestTree);
+                backup = problem == null ? "off" : "allowed";
+                if (problem != null) Fail("Backup: " + problem + ".");
+            }
+
+            /// <summary>
+            /// Records who signed the package (<see cref="AndroidSigner.Certificate"/>). Fails a release whose one signer cannot be
+            /// read, or is Android's debug key after all: a store would refuse it.
+            /// </summary>
+            public void CheckSigner(string certificate, string owner, bool releaseKey)
+            {
+                signing = releaseKey ? "release" : "debug";
+                signerSha256 = certificate ?? string.Empty;
+                if (!releaseKey)
+                {
+                    if (!development)
+                        missing = missing.Concat(new[] { "Signed with Android's debug key, for tests only: stores refuse it and it cannot update an installed release." }).ToArray();
+                    return;
+                }
+                if (certificate == null) Fail("The signed package's certificate could not be read, or it has several signers.");
+                else if ((owner ?? string.Empty).Contains("CN=Android Debug"))
+                    Fail(ReleaseOptions.KeystoreVariable + " holds an Android debug key, which stores refuse.");
+            }
+
+            /// <summary>Records the package's version, and fails the build when it is not the one the build was given.</summary>
+            public void CheckVersion(ApkManifest manifest, ReleaseOptions given)
+            {
+                version = manifest?.VersionName;
+                buildNumber = manifest?.VersionCode;
+                if (given.VersionName != null && version != given.VersionName)
+                    Fail("The package's version is " + (version ?? "unknown") + ", not the " + given.VersionName + " of " + ReleaseOptions.VersionNameArgument + ".");
+                if (given.VersionCode != null && buildNumber != given.VersionCode.ToString())
+                    Fail("The package's version code is " + (buildNumber ?? "unknown") + ", not the " + given.VersionCode + " of " + ReleaseOptions.VersionCodeArgument + ".");
+            }
+
+            /// <summary>
             /// The checks every target's build gets once <see cref="Read"/> has its result, after an APK's own: an iOS Xcode
             /// project's product plug-ins (<see cref="CheckProductPlugins"/>), the package's addresses
             /// (<see cref="CheckOverrides"/>), and the post-build steps' problems (<see cref="BuildContext.PostBuildProblems"/>),
@@ -462,32 +595,48 @@ namespace Companion.Build
             public void CheckOverrides(BuildTarget target, string artifact, IReadOnlyDictionary<string, string> given)
             {
                 bool expected = given != null && given.Count > 0;
-                string name = Companion.Core.Settings.BuildOverrides.FileName;
-                string package, entry, text = null;
-                if (target == BuildTarget.Android)
+                if (BuildOverridesWriter.StreamingAssetsFolder(target) == null)
                 {
-                    package = "the APK";
-                    entry = "assets/" + name;
-                    text = ApkContents.ReadEntryContaining(artifact, entry);
+                    overridesInPackage = false;
+                    if (expected) Fail("The build was given its addresses but the builder writes none into a " + target + " build.");
+                    return;
                 }
-                else
-                {
-                    string folder = BuildOverridesWriter.StreamingAssetsFolder(target);
-                    if (folder == null)
-                    {
-                        overridesInPackage = false;
-                        if (expected) Fail("The build was given its addresses but the builder writes none into a " + target + " build.");
-                        return;
-                    }
-                    package = target == BuildTarget.iOS ? "the Xcode project" : "the app";
-                    entry = Path.Combine(folder, name);
-                    string file = Path.Combine(artifact, entry);
-                    if (File.Exists(file)) text = File.ReadAllText(file);
-                }
+                string text = StreamingAsset(target, artifact, Companion.Core.Settings.BuildOverrides.FileName, out string package, out string entry);
                 overridesInPackage = text != null;
                 if (expected && text == null) Fail("The build was given its addresses but " + package + " has no " + entry + ".");
                 else if (!expected && text != null) Fail("The build was given no addresses but " + package + " carries " + entry + " (an earlier build's file?).");
                 else if (expected && !Holds(text, given)) Fail("The build was given other addresses than " + package + "'s " + entry + " holds (an earlier build's file?).");
+            }
+
+            /// <summary>
+            /// The text of a file in the package's streaming assets, or null; <paramref name="package"/> and
+            /// <paramref name="entry"/> say in words where it is looked for.
+            /// </summary>
+            static string StreamingAsset(BuildTarget target, string artifact, string name, out string package, out string entry)
+            {
+                if (target == BuildTarget.Android)
+                {
+                    package = "the APK";
+                    entry = "assets/" + name;
+                    return ApkContents.ReadEntryContaining(artifact, entry);
+                }
+                package = target == BuildTarget.iOS ? "the Xcode project" : "the app";
+                entry = Path.Combine(BuildOverridesWriter.StreamingAssetsFolder(target), name);
+                string file = Path.Combine(artifact, entry);
+                return File.Exists(file) ? File.ReadAllText(file) : null;
+            }
+
+            /// <summary>
+            /// Records whose licence notices the package carries, and fails the build when they are not this build's: the
+            /// licences ask that the notices go with every copy.
+            /// </summary>
+            public void CheckNotices(BuildProfile profile, string location)
+            {
+                if (profile.Target == BuildTarget.Android ? !File.Exists(location) : !Directory.Exists(location)) return;
+                string text = StreamingAsset(profile.Target, location, Companion.Core.Settings.ThirdPartyNotices.FileName, out string package, out string entry);
+                notices = Companion.Core.Settings.ThirdPartyNotices.Parse(text).Select(n => n.Key).ToArray();
+                if (text == null) Fail("There are no licence notices in " + package + ": " + entry + " is missing.");
+                else if (text != ThirdPartyNoticesWriter.TextFor(profile)) Fail("The licence notices in " + package + "'s " + entry + " are not this build's.");
             }
 
             /// <summary>True when the file's text names exactly the <paramref name="given"/> addresses.</summary>
@@ -645,6 +794,10 @@ namespace Companion.Build
             ApkManifest.ParseBadging(RunAapt2("dump badging " + (includeMetadata ? "--include-meta-data " : "") +
                                              "\"" + apkPath + "\"", "manifest") ?? string.Empty);
 
+        /// <summary>The APK's whole manifest as <c>aapt2 dump xmltree</c> prints it; null when aapt2 is not found.</summary>
+        public static string ManifestTree(string apkPath) =>
+            RunAapt2("dump xmltree --file AndroidManifest.xml \"" + apkPath + "\"", "manifest");
+
         static string RunAapt2(string arguments, string what)
         {
             string aapt2 = FindAapt2();
@@ -672,13 +825,15 @@ namespace Companion.Build
             }
         }
 
-        static string FindAapt2()
+        static string FindAapt2() => FindBuildTool(Aapt2FileName(Application.platform == RuntimePlatform.WindowsEditor));
+
+        /// <summary>A file of the newest build tools in the Android SDK that Unity uses, or null.</summary>
+        internal static string FindBuildTool(string name)
         {
             var sdk = UnityEditor.Android.AndroidExternalToolsSettings.sdkRootPath;
             if (string.IsNullOrEmpty(sdk)) return null;
             var tools = Path.Combine(sdk, "build-tools");
             if (!Directory.Exists(tools)) return null;
-            string name = Aapt2FileName(Application.platform == RuntimePlatform.WindowsEditor);
             return Directory.GetDirectories(tools)
                 .OrderByDescending(d => d, StringComparer.Ordinal)
                 .Select(d => Path.Combine(d, name))

@@ -73,6 +73,9 @@ Unity -batchmode -quit -projectPath . -buildTarget <Android|iOS|StandaloneOSX> \
   -device <quest3|pico4pro|aura|steamframe|android|ios|macos> -out <dir>
 ```
 
+An Android build also needs its release key and version, or `-debugSigning` or `-development` for a test:
+[A release](Assets/Build/README.md#a-release).
+
 The app ids are provisional: `com.companionintelligence.<product>.unity`, one per product. That lets a Unity build
 sit beside today's apps on the same device.
 

@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
 using Companion.Core.Devices;
+using UnityEditor;
 using UnityEditor.PackageManager;
 using UnityEngine;
 
@@ -30,6 +31,7 @@ namespace Companion.Build
         /// </summary>
         static readonly string[] InventoryRoots = { "Assets", "ProjectSettings" };
         const string InventoryName = "inventory.txt";
+        const string CommitName = "commit.txt";
 
         /// <summary>True when the manifest holds the profile's vendor packages and no other vendor's.</summary>
         public static bool IsReady(BuildProfile profile, out string[] add, out string[] remove)
@@ -50,6 +52,7 @@ namespace Companion.Build
         {
             Directory.CreateDirectory(BackupDir);
             var backup = Path.Combine(BackupDir, "manifest.json");
+            string commit = null;
             // A backup is good only while the manifest still holds the vendor package it was taken for. With none there, a
             // backup found here is left over from a run that never cleaned up: take a fresh one.
             if (!File.Exists(backup) || !HoldsVendorPackage(File.ReadAllText(ManifestPath)))
@@ -57,6 +60,7 @@ namespace Companion.Build
                 File.Copy(ManifestPath, backup, true);
                 if (File.Exists(LockPath)) File.Copy(LockPath, Path.Combine(BackupDir, "packages-lock.json"), true);
                 File.WriteAllLines(Path.Combine(BackupDir, InventoryName), Inventory());
+                commit = CLI.CommitOf(Directory.GetCurrentDirectory());
             }
 
             var manifest = File.ReadAllText(ManifestPath);
@@ -74,6 +78,8 @@ namespace Companion.Build
                 manifest = AddDependency(manifest, package.Name, source);
             }
             File.WriteAllText(ManifestPath, manifest);
+            // Last: a manifest younger than this file was changed by somebody else.
+            if (commit != null) File.WriteAllText(Path.Combine(BackupDir, CommitName), commit);
         }
 
         // The optional SpatialAudio editor in PICO 3.4 calls GetInstanceID(), removed in Unity 6.6.
@@ -126,6 +132,30 @@ namespace Companion.Build
             Directory.Delete(BackupDir, true);
             Debug.Log("[Companion.Build] Put Packages/manifest.json back; Unity resolves the committed package set when it next starts.");
             return true;
+        }
+
+        /// <summary>
+        /// What <see cref="CLI.CommitOf"/> said before the builder put a vendor SDK into the manifest. Null when it holds none,
+        /// or when the project was changed after that: an interrupted build leaves the SDK in the manifest for the next one.
+        /// </summary>
+        internal static string CommitBefore()
+        {
+            var file = Path.Combine(BackupDir, CommitName);
+            if (!File.Exists(file) || !HoldsVendorPackage(File.ReadAllText(ManifestPath))) return null;
+            DateTime prepared = File.GetLastWriteTimeUtc(file), editorStarted = DateTime.UtcNow.AddSeconds(-EditorApplication.timeSinceStartup);
+            var changed = CLI.ChangedFiles(Directory.GetCurrentDirectory());
+            return changed == null || changed.Any(f => !IsTheBuilders(f, prepared, editorStarted)) ? null : File.ReadAllText(file);
+        }
+
+        /// <summary>
+        /// Whether a changed file is the vendor build's own work: the manifest as <see cref="Prepare"/> left it, its lock file, and
+        /// what the SDK writes as this editor imports it. A deleted file never is.
+        /// </summary>
+        internal static bool IsTheBuilders(string file, DateTime prepared, DateTime editorStarted)
+        {
+            if (file == LockPath) return true;
+            DateTime written = File.GetLastWriteTimeUtc(file);
+            return written >= editorStarted || (file == ManifestPath && written <= prepared);
         }
 
         static bool HoldsVendorPackage(string manifestJson) =>

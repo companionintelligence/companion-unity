@@ -185,7 +185,7 @@ namespace Companion.Build
             "com.unity.openxr.feature.input.khrsimpleprofile",
             "com.unity.openxr.feature.input.oculustouch",
             "com.unity.openxr.feature.input.handinteraction",
-            "com.unity.openxr.feature.input.handtracking",
+            HandTrackingSubsystemFeature,
         };
 
         // Valve OpenXR Utilities 1.1.0 is resolved only for Compass on Steam Frame. Keep the Touch fallback

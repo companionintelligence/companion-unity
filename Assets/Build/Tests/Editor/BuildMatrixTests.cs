@@ -828,7 +828,7 @@ namespace Companion.Build.Tests
     public class PicoManifestTests
     {
         [Test]
-        public void Patch_AddsTheImmersiveCategoryAndVrFlagOnce()
+        public void Patch_AddsTheImmersiveCategoryTheVrFlagAndHandsOnce()
         {
             var path = Path.Combine(Path.GetTempPath(), "companion-manifest-" + System.Guid.NewGuid().ToString("N") + ".xml");
             File.WriteAllText(path,
@@ -849,6 +849,9 @@ namespace Companion.Build.Tests
                 var text = File.ReadAllText(path);
                 StringAssert.Contains(PicoManifestPatcher.ImmersiveHmd, text);
                 StringAssert.Contains("pvr.app.type", text);
+                StringAssert.Contains("<uses-permission android:name=\"com.picovr.permission.HAND_TRACKING\" />", text);
+                StringAssert.Contains("<meta-data android:name=\"handtracking\" android:value=\"1\" />", text);
+                StringAssert.Contains("<meta-data android:name=\"controller\" android:value=\"1\" />", text, "PICO's plug-in leaves this out for hands only");
                 Assert.IsFalse(PicoManifestPatcher.Patch(path), "a second patch changes nothing");
             }
             finally
@@ -1038,6 +1041,17 @@ namespace Companion.Build.Tests
             CollectionAssert.DoesNotContain(quest.Features, BuildMatrix.MicrosoftHandInteractionFeature,
                                             "in OpenXR 1.19 that id is the Microsoft Hand Interaction profile");
             Assert.AreEqual(UnityEngine.XR.Hands.OpenXR.HandTracking.featureId2, BuildMatrix.HandTrackingSubsystemFeature);
+        }
+
+        [Test]
+        public void ThePicosHands_AreXrHandsJointSubsystemToo()
+        {
+            foreach (CompanionProduct product in System.Enum.GetValues(typeof(CompanionProduct)))
+            {
+                var pico = BuildMatrix.Create(product, CompanionDevice.Pico4Pro, XrRoute.KhronosOpenXR);
+                CollectionAssert.Contains(pico.Features, BuildMatrix.HandTrackingSubsystemFeature, pico.Id);
+                CollectionAssert.DoesNotContain(pico.Features, BuildMatrix.MicrosoftHandInteractionFeature, pico.Id);
+            }
         }
 
         [Test]
@@ -1578,6 +1592,7 @@ namespace Companion.Build.Tests
         public void OnlyCompassHasALocationText()
         {
             StringAssert.StartsWith("Companion Compass", UsageText.Location(CompanionProduct.Compass));
+            StringAssert.Contains("walking route, it sends your position", UsageText.Location(CompanionProduct.Compass));
             Assert.IsEmpty(UsageText.Location(CompanionProduct.Scan));
             Assert.IsEmpty(UsageText.Location(CompanionProduct.Avatar));
         }

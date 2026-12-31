@@ -81,8 +81,9 @@ sit beside today's apps on the same device.
 
 ## Servers the apps call
 
-Release builds refuse plain HTTP. The avatar and the scanner ship with no server address: each one's servers are
-typed in its Settings.
+Release builds refuse plain HTTP. The avatar and the scanner ship with no address of a server you run: each one's
+servers are typed in its Settings. The avatar also holds the public addresses of OpenAI's speech service, which it calls
+only after cloud speech is chosen and confirmed in Settings and a key is set (see `Assets/Apps/Avatar/README.md`).
 
 | What | Address |
 | --- | --- |

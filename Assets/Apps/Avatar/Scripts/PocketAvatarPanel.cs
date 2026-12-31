@@ -38,6 +38,30 @@ namespace Companion.Avatar
         Button _chat, _reset, _ask, _take, _speak, _forget, _stop, _go, _back, _next, _choose;
         Button _intro, _followUp, _device, _voiceChoice;
         Text _voiceLabel;
+#if UNITY_ANDROID && !UNITY_EDITOR && COMPANION_POCKET_DEVICE
+        const string PrepareKey = "Companion.Avatar.Pocket.PrepareOnOpen";
+        Button _preload;
+        bool _prepareOnOpen;
+        string PreloadLabel => _prepareOnOpen ? "Preload on open · On" : "Preload on open · Off";
+
+        void PrepareVisit()
+        {
+            PocketDevice.PrepareAndroid();
+#if COMPANION_POCKET_EARS
+            PrepareDictation(); // Warm the recognizer only. Capture still requires Dictate.
+#endif
+        }
+
+        void TogglePreload()
+        {
+            _prepareOnOpen = !_prepareOnOpen;
+            PlayerPrefs.SetInt(PrepareKey, _prepareOnOpen ? 1 : 0);
+            PlayerPrefs.Save();
+            _preload.GetComponentInChildren<Text>().text = PreloadLabel;
+            if (_prepareOnOpen) PrepareVisit();
+            else DiscardDictation();
+        }
+#endif
 #if UNITY_ANDROID && !UNITY_EDITOR && COMPANION_POCKET_EARS
         PocketDictation _dictation;
         Button _dictate;
@@ -128,7 +152,16 @@ namespace Companion.Avatar
             _forget = Action("Discard", 224, 366, 224, Clear);
             if (PocketDevice.Available)
             {
-                _device = Action("Start on this device", 0, 366, 448, StartDevice, true);
+                int startWidth = 448;
+#if UNITY_ANDROID && !UNITY_EDITOR && COMPANION_POCKET_DEVICE
+                if (returnToMuseum != null)
+                {
+                    _prepareOnOpen = PlayerPrefs.GetInt(PrepareKey, 0) == 1;
+                    _preload = Action(PreloadLabel, 224, 366, 224, TogglePreload);
+                    startWidth = 214;
+                }
+#endif
+                _device = Action("Start on this device", 0, 366, startWidth, StartDevice, true);
                 _voiceChoice = Action("Voice", 0, 366, 448, () => _client.SetVoice(1 - _client.VoiceIndex));
                 _voiceLabel = _voiceChoice.GetComponentInChildren<Text>();
                 _voiceChoice.gameObject.SetActive(false);
@@ -153,12 +186,17 @@ namespace Companion.Avatar
             Clear();
             if (!_client.ConnectDevice()) { _hint = "The installed Pocket pack could not open."; return; }
 #if UNITY_ANDROID && !UNITY_EDITOR && COMPANION_POCKET_EARS
-            try { _dictation = new PocketDictation(); }
-            catch (Exception) { _hint = "Offline dictation unavailable. Type a question."; }
+            PrepareDictation();
 #endif
         }
 
 #if UNITY_ANDROID && !UNITY_EDITOR && COMPANION_POCKET_EARS
+        void PrepareDictation()
+        {
+            try { _dictation ??= new PocketDictation(); }
+            catch (Exception) { _hint = "Offline dictation unavailable. Type a question."; }
+        }
+
         void ToggleDictation()
         {
             if (_dictation == null || !_client.CanAskLocal) return;
@@ -319,6 +357,9 @@ namespace Companion.Avatar
             if (_device)
             {
                 _device.gameObject.SetActive(showDevice);
+#if UNITY_ANDROID && !UNITY_EDITOR && COMPANION_POCKET_DEVICE
+                if (_preload) _preload.gameObject.SetActive(showDevice);
+#endif
                 _voiceChoice.gameObject.SetActive(_client.BundledVoice);
                 _voiceChoice.interactable = _client.CanAskLocal;
                 _voiceLabel.text = _client.VoiceIndex == 0 ? "Voice 1 · Switch to voice 2" : "Voice 2 · Switch to voice 1";
@@ -338,6 +379,10 @@ namespace Companion.Avatar
                     returnToMuseum != null ? "Museum · On-device chat" : "Choose on-device chat or a local bridge.";
                 _caption.text = showDevice ? "Chat with a still portrait and a local voice. No server required." :
                     _client.Transcript;
+#if UNITY_ANDROID && !UNITY_EDITOR && COMPANION_POCKET_DEVICE
+                if (showDevice && _preload && _prepareOnOpen)
+                    _caption.text = "Pocket prepares local chat each time you open this panel. Press Start to chat.";
+#endif
                 _notice.text = _hint != "" ? _hint : "On-device AI can make mistakes. Camera and microphone off.";
                 return;
             }
@@ -356,7 +401,13 @@ namespace Companion.Avatar
                 "Take one photo for review. Send it only to a local bridge you trust.";
         }
 
-        void OnEnable() { if (_canvas) _canvas.enabled = true; }
+        void OnEnable()
+        {
+            if (_canvas) _canvas.enabled = true;
+#if UNITY_ANDROID && !UNITY_EDITOR && COMPANION_POCKET_DEVICE
+            if (_preload && _prepareOnOpen && !_client.Connected) PrepareVisit();
+#endif
+        }
         void OnDisable() { if (_canvas) { Close(); _canvas.enabled = false; } }
         void OnApplicationPause(bool paused) { if (paused && _canvas) Close(); }
 

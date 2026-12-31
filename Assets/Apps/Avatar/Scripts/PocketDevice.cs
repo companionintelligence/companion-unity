@@ -41,6 +41,19 @@ namespace Companion.Avatar
         [DllImport("__Internal")] static extern void PocketVoiceStop(IntPtr voice);
         [DllImport("__Internal")] static extern void PocketVoiceClose(IntPtr voice);
 #endif
+#if UNITY_ANDROID && !UNITY_EDITOR && COMPANION_POCKET_DEVICE
+        // Called only after the visitor opts into preparing future museum visits.
+        internal static void PrepareAndroid()
+        {
+            int threads = PocketDeviceBrain.ThreadBudget(SystemInfo.processorCount, SystemInfo.deviceModel);
+            try
+            {
+                using var loader = new AndroidJavaClass("computer.ci.avatar.PocketDevice");
+                loader.CallStatic("prepare", UnityEngine.Android.AndroidApplication.currentContext, threads);
+            }
+            catch (AndroidJavaException) { } // An older pack can still open on demand.
+        }
+#endif
         public void Open(string name)
         {
             try

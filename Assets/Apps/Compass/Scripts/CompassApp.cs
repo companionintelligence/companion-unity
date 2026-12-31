@@ -607,9 +607,8 @@ namespace Companion.Apps.Compass
         }
 
         /// <summary>
-        /// Android's Back, by key or by gesture: what the page's own Back or Cancel does, so one step at a time to Home. A
-        /// page that was put away comes back first. From Home, and from the page before it on the first start, it leaves
-        /// the app.
+        /// Android's Back: what the page's own Back or Cancel does, so one step at a time to Home. A page that was put away
+        /// comes back first. From Home, and from the page before it on the first start, it leaves the app.
         /// </summary>
         internal void GoBack()
         {
@@ -641,7 +640,7 @@ namespace Companion.Apps.Compass
             if (!_isHeadset && !_isDesktop) _ui.FitScreen(_rig.Camera, _keyboard.IsOpen);
             _search.UpdateGuideHint();
             GeoPoint? here = _session.DevicePosition;
-            if (here.HasValue && (_feed.NeedsRefresh(here.Value) || RetryDue())) _ = _feed.RefreshAsync(here.Value);
+            if (here.HasValue && _feed.NeedsRefresh(here.Value)) _ = _feed.RefreshAsync(here.Value);
 
             if (Time.unscaledTime >= _nextLayout && here.HasValue)
             {
@@ -652,6 +651,7 @@ namespace Companion.Apps.Compass
             if (Time.unscaledTime >= _nextStatus)
             {
                 _nextStatus = Time.unscaledTime + 0.5f;
+                if (here.HasValue && RetryDue()) _ = _feed.RefreshAsync(here.Value);
                 // Coalesce partial answers on the status tick. One slow map layer must not hold up an open search.
                 if (_feed.IsRefreshing && _shownResultsVersion != _feed.ResultsVersion) RefreshPlaceViews();
                 ShowStatus();
@@ -682,7 +682,7 @@ namespace Companion.Apps.Compass
         /// <summary>
         /// Whether to ask the place sources again because one failed: at once when the network is back, else after a wait
         /// that doubles. The feed counts a failed refresh as done, so a start without a network left the world empty for
-        /// 15 minutes.
+        /// 15 minutes. Asked with the status, not in every frame: it reads the system's network state and the feed's text.
         /// </summary>
         private bool RetryDue()
         {
@@ -990,7 +990,8 @@ namespace Companion.Apps.Compass
                 Service("OpenStreetMap", "an OpenStreetMap service (overpass-api.de)", CompassFilters.Source.OsmNature,
                     CompassFilters.Source.OsmInfrastructure, CompassFilters.Source.OsmBuildings);
             screen.Body = "To find places, Compass sends your position, rounded to about 100 m, to " + string.Join(" and ", names) +
-                          ". It sends it again after 500 m or 15 minutes. Turn off what you don't want here, or later in Filters > Sources.";
+                          ". It sends it again after 500 m or 15 minutes, and sooner when a service did not answer. " +
+                          "Turn off what you don't want here, or later in Filters > Sources.";
             screen.Actions.Add(("Continue", () =>
             {
                 _placesTold = true;

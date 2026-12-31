@@ -274,6 +274,7 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             Assert.IsEmpty(web.Asked, "nothing is sent before the notice is answered");
             string notice = _app.Ui.Panel.Body.text;
             StringAssert.Contains("sends your position, rounded to about 100 m, to Wikipedia and an OpenStreetMap service (overpass-api.de)", notice);
+            StringAssert.Contains("again after 500 m or 15 minutes, and sooner when a service did not answer.", notice, "a failed source is asked again before that");
             StringAssert.Contains("Filters > Sources", notice);
             AssertClearAndOnScreen("the places notice");
             Text body = _app.Ui.Panel.Body;

@@ -311,7 +311,8 @@ class WindowsScriptTests(unittest.TestCase):
         for name in ('ANDROID_AVD_HOME', 'ANDROID_USER_HOME'):
             env.pop(name, None)
         return subprocess.run([POWERSHELL, '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', command],
-                              env={**env, **environment}, capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
+                              env={**env, **environment}, cwd=self.folder, capture_output=True, text=True, timeout=120,
+                              stdin=subprocess.DEVNULL)
 
     def test_the_emulators_device_is_found_where_androids_tools_keep_it(self):
         result = self.emulator(home='devices', ANDROID_AVD_HOME=str(self.folder / 'devices'))

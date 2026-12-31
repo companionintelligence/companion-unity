@@ -49,7 +49,7 @@ namespace Companion.Capture.Tests
         }
 
         [Test]
-        public void WithCompanionScanDir_TheCopyIsTheCheckoutsOwn_ByteForByte()
+        public void WithCompanionScanDir_TheCopyIsTheCheckoutsOwn_ButForLineEndings()
         {
             string checkout = ScanContract.ScanCheckout;
             if (checkout == null) Assert.Ignore("COMPANION_SCAN_DIR is not set");
@@ -57,9 +57,11 @@ namespace Companion.Capture.Tests
             Assert.IsTrue(System.IO.Directory.Exists(theirs), theirs + " is not there: is COMPANION_SCAN_DIR a Companion-Scan checkout?");
             List<string> ours = Names(ScanContract.Directory);
             CollectionAssert.AreEqual(Names(theirs), ours, "the copy holds the checkout's files: run tools/sync-scan-contract.sh " + checkout);
+            // This repository keeps the copy with LF, and Git for Windows checks Companion-Scan's files out with CRLF.
+            byte[] Lf(string path) => File.ReadAllBytes(path).Where(b => b != '\r').ToArray();
             foreach (string name in ours)
             {
-                Assert.IsTrue(File.ReadAllBytes(Path.Combine(theirs, name)).SequenceEqual(File.ReadAllBytes(Path.Combine(ScanContract.Directory, name))),
+                Assert.IsTrue(Lf(Path.Combine(theirs, name)).SequenceEqual(Lf(Path.Combine(ScanContract.Directory, name))),
                               name + " differs from the checkout's: run tools/sync-scan-contract.sh " + checkout);
             }
         }

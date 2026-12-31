@@ -599,7 +599,7 @@ code and hold it to `Tests/Fixtures~/scan-contract`, a copy of Companion-Scan's 
 field; they read the contract's replies with the app's parsers. Companion-Scan tests its server against the same files.
 After a change there, `tools/sync-scan-contract.sh <Companion-Scan checkout>` copies the folder and prints what changed.
 With `COMPANION_SCAN_DIR` set to a Companion-Scan checkout, the capture tests also check that the copy is the checkout's,
-byte for byte. To check from the other direction, run the following from the Unity root with the same variable set.
+byte for byte but for line endings: the copy has LF, and Git for Windows gives the checkout CRLF. To check from the other direction, run the following from the Unity root with the same variable set.
 
 ```sh
 export COMPANION_UNITY_DIR="$PWD"

@@ -1,5 +1,6 @@
 using Companion.AI.Net;
 using Companion.Core;
+using Companion.Core.Auth;
 using Companion.Core.Net;
 using Companion.Core.Settings;
 using UnityEngine;
@@ -23,6 +24,11 @@ namespace Companion.AI.Unity
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         private static void OnLoad() => Install();
+
+        // After the first scene, because core sets the keychain just before it: the speech key and token that an older build
+        // kept in PlayerPrefs, plain text on a phone or headset, move there.
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        private static void MoveSecrets() => SecretSettings.MoveFromSettings(AiKeys.Secrets);
 
 #if UNITY_EDITOR
         [UnityEditor.InitializeOnLoadMethod]

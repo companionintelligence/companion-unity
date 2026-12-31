@@ -170,13 +170,16 @@ namespace Companion.Core.Auth
             settings.Save();
         }
 
-        private void Warn(string call, string message)
+        private void Warn(string call, string message) => WarnOnce(call + " " + Account, Prefix + message);
+
+        /// <summary>Logs a keychain problem, once a run for <paramref name="what"/>: the call and the account.</summary>
+        internal static void WarnOnce(string what, string message)
         {
             lock (s_logged)
             {
-                if (!s_logged.Add(call + " " + Account)) return;
+                if (!s_logged.Add(what)) return;
             }
-            CoreLog.Warning(Prefix + message);
+            CoreLog.Warning(message);
         }
     }
 
@@ -194,6 +197,12 @@ namespace Companion.Core.Auth
         /// (Android deletes its Keystore key and files with the app, so there the delete finds nothing).
         /// </summary>
         public const string InstalledKey = "Companion.Keychain.Installed";
+
+        /// <summary>
+        /// What the account of every item of ours in the keychain starts with: the sign-ins
+        /// (<see cref="SettingsSignInStore.KeyPrefix"/>) and the settings that are secrets (<see cref="SecretSettings"/>).
+        /// </summary>
+        public const string ItemPrefix = "Companion.";
 
         private static IKeychain s_keychain;
 
@@ -219,12 +228,13 @@ namespace Companion.Core.Auth
         /// sessions are kept this run and moves into it the sessions the settings store keeps under
         /// <paramref name="sessionKeys"/> (<see cref="MoveAllFromSettings"/>); returns how many moved.
         /// <para>iOS Keychain items outlive the app, so at the first start of an install (no <see cref="InstalledKey"/> on the
-        /// settings store) it first deletes every session an earlier install left in the keychain, then sets the key, and
-        /// only then moves: deleting and reinstalling the app signs out, and an update from a build without the keychain
-        /// keeps its sign-in. Setting the key before moving means a start cut short after it never deletes a session it
-        /// moved. When the keychain refuses that delete, nothing is marked or moved, and this run keeps the sessions on the
-        /// settings store, as without a keychain (the log says why); the next start tries again. Android deletes the app's
-        /// Keystore key and files with the app, so there the delete finds nothing, and the start runs the same way.</para>
+        /// settings store) it first deletes every item an earlier install left in the keychain (<see cref="ItemPrefix"/>),
+        /// then sets the key, and only then moves: deleting and reinstalling the app signs out, and an update from a build
+        /// without the keychain keeps its sign-in. Setting the key before moving means a start cut short after it never
+        /// deletes a session it moved. When the keychain refuses that delete, nothing is marked or moved, and this run keeps
+        /// the sessions on the settings store, as without a keychain (the log says why); the next start tries again. Android
+        /// deletes the app's Keystore key and files with the app, so there the delete finds nothing, and the start runs the
+        /// same way.</para>
         /// <para>A keychain already set is kept, with what it remembers and the problems already logged: the start-up runs
         /// once a run.</para>
         /// </summary>
@@ -234,7 +244,7 @@ namespace Companion.Core.Auth
             ISettingsStore settings = ConfigOverrides.Store;
             if (settings.GetString(InstalledKey) == null)
             {
-                if (!keychain.TryDeleteAll(SettingsSignInStore.KeyPrefix, out string problem))
+                if (!keychain.TryDeleteAll(ItemPrefix, out string problem))
                 {
                     CoreLog.Warning("[sign-in] couldn't delete the sign-ins an earlier install of this app left in " + keychain.Name + " (" + problem +
                                     "); sign-ins stay in PlayerPrefs this run, and the next start tries again");

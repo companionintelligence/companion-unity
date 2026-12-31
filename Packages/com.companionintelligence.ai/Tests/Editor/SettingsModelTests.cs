@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 using Companion.AI.Net;
+using Companion.Core.Auth;
 using Companion.Core.Net;
 using Companion.Core.Settings;
 using NUnit.Framework;
@@ -146,6 +147,25 @@ namespace Companion.AI.Tests
             _sandbox.Store.SetString("XRScan.SpeechToken", "placeholder-old-token");
             model.Activate(SettingId.ResetAll);
             Assert.AreEqual(0, _sandbox.Store.Count, string.Join(", ", _sandbox.Store.Keys));
+        }
+
+        [Test]
+        public void ResetAll_RemovesTheCredentialsInTheKeychainToo()
+        {
+            // The row says so: "Removes every change made here (and any stored key or token)."
+            var keychain = new MemoryKeychain();
+            SignInStores.Keychain = keychain;
+            try
+            {
+                foreach (var key in AiKeys.Secrets) keychain.TryWrite(key.PrefsKey, "placeholder", out _);
+                keychain.TryWrite("Companion.Account.companion-unity-avatar.x.Session", "a sign-in", out _);
+                Release().Activate(SettingId.ResetAll);
+                CollectionAssert.AreEqual(new[] { "Companion.Account.companion-unity-avatar.x.Session" }, keychain.Items.Keys, "signing out is the account's");
+            }
+            finally
+            {
+                SignInStores.Keychain = null;
+            }
         }
 
         [Test]

@@ -82,6 +82,9 @@ asset (`ConfigOverrides`, ported from companion-agent-unity). Server addresses l
 an app references from its scene (not from `Resources`, which would put every app's asset in every build). Keys:
 `Companion.Url.<Service>` and `COMPANION_<SERVICE>_URL`, such as `COMPANION_SCAN_SERVER_URL`.
 
+A setting that is a secret, such as a speech server's token, does not stay in PlayerPrefs on a phone or headset:
+`SecretSettings` keeps it with the sign-ins (see "Where the sign-in tokens are kept").
+
 ## Networking
 
 `CleartextPolicy` (ported from companion-agent-unity) allows https always, and plain http only to an allow-listed LAN
@@ -275,9 +278,13 @@ is kept nowhere.
   changes (`KeychainSignInStore.MoveFromSettings`). Nobody is signed out by the update. `TokenFor` only reads.
   Installing core again (`CoreRuntime.Install`, which the avatar's Awake calls through `AiRuntime.Install`) leaves the
   keychain and the problems already logged as they are.
+- **Settings that are secrets** (`SecretSettings`): the avatar's speech key and token, in plain text in PlayerPrefs
+  until 2026-12-30. At start the app writes each to the Keychain or the Keystore under its PlayerPrefs key, reads it
+  back, and only then deletes it from PlayerPrefs. One that is refused stays there and is read from there, the log says
+  why without the value, and the next start tries again. The avatar's Reset deletes them.
 - **A new install.** Keychain items outlive the app on iOS, and PlayerPrefs does not. So the first start of an install,
-  before it moves anything, deletes the sign-ins an earlier install of the app left in the Keychain (the items under the
-  bundle id whose account starts `Companion.Account.`; `CompanionKeychain_DeleteAll`), then marks the install in
+  before it moves anything, deletes what an earlier install of the app left in the Keychain (the items under the bundle
+  id whose account starts `Companion.`; `CompanionKeychain_DeleteAll`), then marks the install in
   PlayerPrefs (`Companion.Keychain.Installed`). Deleting and reinstalling the app signs out; an update keeps
   PlayerPrefs, the mark with it, and the sign-in. If the Keychain refuses the delete, the install is not marked, the
   sign-ins stay in PlayerPrefs for that run (nothing is written to the Keychain that a later delete would take), and the

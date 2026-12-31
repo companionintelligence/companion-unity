@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using Companion.AI.Net;
+using Companion.Core.Auth;
 using Companion.Core.Net;
 using Companion.Core.Settings;
 
@@ -300,6 +301,7 @@ namespace Companion.AI
         public void ResetAll()
         {
             ConfigOverrides.ClearOverrides(AiKeys.PanelKeys);
+            SecretSettings.Clear(AiKeys.Secrets);
             CancelPending();
             ForgetServerModels(); // the LLM server may have changed back to the configured one
         }

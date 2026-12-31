@@ -54,6 +54,11 @@ namespace Companion.Avatar.Tests
             Assert.IsEmpty(PocketDeviceBrain.LabelAnswer("What did it look like?", ""));
             Assert.IsEmpty(PocketDeviceBrain.LabelAnswer("How can I preserve a floppy disk?", disk));
             Assert.IsEmpty(PocketDeviceBrain.LabelAnswer("Tell me about a computer.", disk));
+            string card = PocketDeviceBrain.ExhibitNote("What are punch cards?");
+            StringAssert.Contains("patterns of holes", PocketDeviceBrain.LabelAnswer("Did punch cards use holes or ink?", card));
+            StringAssert.Contains("numbers", PocketDeviceBrain.LabelAnswer("What could those holes represent?", card));
+            Assert.IsEmpty(PocketDeviceBrain.LabelAnswer("What could those holes represent?", disk));
+            Assert.IsEmpty(PocketDeviceBrain.LabelAnswer("Did punch cards use ink to record music?", card));
         }
 
         [Test]

@@ -83,6 +83,13 @@ namespace Companion.Avatar
         {
             if (exhibit.Length == 0) return "";
             var line = question.ToLowerInvariant().Trim().TrimEnd('.', '?', '!');
+            if (exhibit.StartsWith("Holes in the columns", StringComparison.Ordinal))
+            {
+                if (Regex.IsMatch(line, @"^did (the )?punch(ed)? cards? use (holes( or ink)?|ink or holes)$"))
+                    return "Punch cards stored information in patterns of holes. Some cards also had printed labels.";
+                if (Regex.IsMatch(line, @"^what (did|could|do|can) (those |these |the )?holes (represent|mean|encode)$"))
+                    return "The holes could represent numbers, letters or instructions.";
+            }
             if (exhibit.StartsWith("A floppy disk", StringComparison.Ordinal))
             {
                 if (Regex.IsMatch(line, @"^what (does|did) (it|(the |a )?(floppy disk|diskette)) look like$"))
@@ -135,7 +142,8 @@ namespace Companion.Avatar
         }
 
         public void Ask(string name, string question) => _requests.Add((_version, name, question));
-        public void Clear() => _requests.Add((Interlocked.Increment(ref _version), null, null));
+        public void Clear(string nextName = null) =>
+            _requests.Add((Interlocked.Increment(ref _version), nextName, null));
         public void Dispose()
         {
             if (_closed) return;
@@ -152,6 +160,16 @@ namespace Companion.Avatar
         }
 
 #if POCKET_NATIVE_ABI
+        // A portrait change starts a fresh conversation. Warm the selected persona while
+        // the user reads the panel, skipping stale work during rapid gallery navigation.
+        void Prepare(IntPtr ctx, string name, int version)
+        {
+            if (string.IsNullOrEmpty(name) || _requests.Count != 0 || Volatile.Read(ref _version) != version)
+                return;
+            try { if (pocket_prepare(ctx, Prompt(name, "")) != 0) Forget(ctx); }
+            catch (EntryPointNotFoundException) { } // Optional for older plugins.
+        }
+
         void Run(string path, int threads, string initialName)
         {
             IntPtr ctx = IntPtr.Zero;
@@ -160,16 +178,15 @@ namespace Companion.Avatar
                 ctx = pocket_open(path, threads);
                 if (ctx == IntPtr.Zero) throw new InvalidOperationException();
                 _results.Enqueue(new Result(Kind.Ready, -1));
-                if (!string.IsNullOrEmpty(initialName) && _requests.Count == 0 && Volatile.Read(ref _version) == 0)
-                {
-                    // Optional optimization, older plugins still support normal generation.
-                    try { if (pocket_prepare(ctx, Prompt(initialName, "")) != 0) Forget(ctx); }
-                    catch (EntryPointNotFoundException) { }
-                }
+                Prepare(ctx, initialName, 0);
                 foreach (var job in _requests.GetConsumingEnumerable())
                 {
                     if (Volatile.Read(ref _version) != job.version) continue;
-                    if (job.question == null) Forget(ctx);
+                    if (job.question == null)
+                    {
+                        Forget(ctx);
+                        Prepare(ctx, job.name, job.version);
+                    }
                     else if (!Generate(ctx, job.version, job.name, job.question))
                     {
                         Forget(ctx);

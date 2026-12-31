@@ -318,7 +318,8 @@ namespace Companion.Avatar
                     _voice.clip = null;
                 }
                 if (!Ready) return;
-                if (reset || _generating) _device.Brain.Clear();
+                if (reset || _generating)
+                    _device.Brain.Clear(Array.Find(Characters, person => person.id == CurrentId)?.name);
                 _generating = false;
                 if (reset) Transcript = "";
                 Phase = "idle";

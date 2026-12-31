@@ -176,7 +176,7 @@ namespace Companion.Apps.Scan
                 case Mode.Models:
                     return new[] { _layout.Primary, _layout.Button, _layout.Button, _layout.Button };
                 case Mode.Settings:
-                    return new[] { _layout.Button, _layout.Button, _layout.Button };
+                    return _localSettings ? new[] { _layout.Button, _layout.Button } : new[] { _layout.Button, _layout.Button, _layout.Button };
                 case Mode.Place:
                     // Back, No Place and More; above them a Place a row (ScanApp.Place.cs).
                     return new[] { _layout.Button, _layout.Small, _layout.Small };
@@ -801,17 +801,22 @@ namespace Companion.Apps.Scan
             AddHelpButton(Mode.Main, theme);
 
             AddConsentPage(theme);
-            Add(Mode.Settings, "Back", "Back", UiIcon.Back, ButtonTone.Normal, theme, 0, 0, 3, () => Show(Mode.Main));
-            Add(Mode.Settings, "EditServer", aura ? "Edit server" : "Type address", UiIcon.Keyboard, ButtonTone.Normal, theme, 0, 1, 3, OnEditServer);
-            _resetServer = Add(Mode.Settings, "ResetServer", aura ? "Default" : "Use build's", UiIcon.Reset, ButtonTone.Normal, theme, 0, 2, 3, OnResetServer);
-            _backend = Add(Mode.Settings, "Backend", "Tagging: /infer", UiIcon.Swap, ButtonTone.Normal, theme, 1, 0, 3, ToggleBackend, 3);
-            AddDetectionButtons(theme);
-            AddHelpButton(Mode.Settings, theme);
-            AddAccountPage(theme);
-            BuildCompanion(theme);
-            // Settings' top row: Companion Account over two columns, and Place, where the scans go (G20).
-            AddPlaceEntry(Mode.Settings, 2, 2);
-            if (_tallWrist && _chooseModel != null) BuildWristSettings(theme);
+            _localSettings = _tallWrist && PosesOnly;
+            if (_localSettings) AddLocalSettings(theme);
+            else
+            {
+                Add(Mode.Settings, "Back", "Back", UiIcon.Back, ButtonTone.Normal, theme, 0, 0, 3, () => Show(Mode.Main));
+                Add(Mode.Settings, "EditServer", aura ? "Edit server" : "Type address", UiIcon.Keyboard, ButtonTone.Normal, theme, 0, 1, 3, OnEditServer);
+                _resetServer = Add(Mode.Settings, "ResetServer", aura ? "Default" : "Use build's", UiIcon.Reset, ButtonTone.Normal, theme, 0, 2, 3, OnResetServer);
+                _backend = Add(Mode.Settings, "Backend", "Tagging: /infer", UiIcon.Swap, ButtonTone.Normal, theme, 1, 0, 3, ToggleBackend, 3);
+                AddDetectionButtons(theme);
+                AddHelpButton(Mode.Settings, theme);
+                AddAccountPage(theme);
+                BuildCompanion(theme);
+                // Settings' top row: Companion Account over two columns, and Place, where the scans go (G20).
+                AddPlaceEntry(Mode.Settings, 2, 2);
+                if (_tallWrist && _chooseModel != null) BuildWristSettings(theme);
+            }
             AddTagPage(theme);
             AddHelpPage(theme);
             AddPlacePage(theme);
@@ -902,6 +907,7 @@ namespace Companion.Apps.Scan
         /// take the page's text from the hand panel and from a phone held sideways.
         private void LayoutSettings()
         {
+            if (_localSettings) return;
             bool detect = _pinner.backend == DetectionPinner.Backend.Detect;
             bool phone = _dock != null;
             _editDetection.gameObject.SetActive(detect);
@@ -1544,7 +1550,7 @@ namespace Companion.Apps.Scan
         private void RefreshDeleteHeld()
         {
             Mode page = _settingsRows != null ? Mode.Connection : Mode.Settings;
-            if (_mode != page) return;
+            if (_mode != page || _localSettings) return;
             bool show = !_findingServer && _capture.DeletableHeldScans > 0;
             if (_deleteHeld != null ? _deleteHeld.gameObject.activeSelf == show : !show) return;
             if (_deleteHeld == null)
@@ -3160,7 +3166,8 @@ namespace Companion.Apps.Scan
         {
             if (posesOnly)
             {
-                _status.SetRow(ScanStatusView.Upload, "kept on the headset", StatusTone.Idle);
+                int kept = KeptNow().Count;
+                _status.SetRow(ScanStatusView.Upload, kept == 0 ? "no scans on this headset" : Scans(kept) + " on this headset (Settings deletes)", StatusTone.Idle);
                 return;
             }
             if (_capture.LastFinalizeFailed && phase == ScanCapture.Phase.Idle)
@@ -3341,6 +3348,11 @@ namespace Companion.Apps.Scan
 
         private void RefreshSettings()
         {
+            if (_localSettings)
+            {
+                RefreshLocalSettings();
+                return;
+            }
             var sb = new StringBuilder();
             _panel.Title.text = _mode == Mode.Connection ? "Connection info" : "Settings";
             // The server the scans go to now (NewScanClient): the Companion Account's, else the typed or built-in one.

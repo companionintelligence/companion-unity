@@ -79,6 +79,90 @@ namespace Companion.Apps.Scan.Tests.PlayMode
         private static string LabelOf(string name) => ScanTestScene.FindButton(name).GetComponent<IconButton>().Label.text;
 
         [UnityTest]
+        public IEnumerator Settings_CountsTheScansKeptFromEarlierRuns_AndDeletesThemOnASecondPress(
+            [Values(CompanionDevice.Pico4Pro, CompanionDevice.SteamFrame)] CompanionDevice device)
+        {
+            string oldest = Keep("local-20261201-101500"), middle = Keep("local-20261202-101500"), latest = Keep("local-20261203-101500");
+            string other = Keep("20261203-101500-abcd"); // not a scan of this kind
+            yield return LoadAsOnTheDevice(device);
+            ScanApp app = ScanTestScene.App();
+            StringAssert.StartsWith("3 scans on this headset", app.Status.Value(ScanStatusView.Upload));
+            ScanTestScene.AssertAllShown(app.Panel.Content.GetComponentsInChildren<Text>().First(t => t.text == app.Status.Value(ScanStatusView.Upload)));
+
+            Press("Settings");
+            StringAssert.Contains("Kept on this headset: 3 scans", app.Panel.Body.text);
+            CollectionAssert.AreEquivalent(new[] { "Back", "DeleteLatest", "DeleteAllKept", "Account", "Place", LicencesPage.Title, "Help" },
+                                           app.ButtonsByPage()["Settings"].Select(b => b.name), "no server or tagging settings where nothing is sent");
+            foreach (string word in new[] { "Scan server", "Tagging", "/infer", _root }) StringAssert.DoesNotContain(word, app.Panel.Body.text);
+            ScanTestScene.AssertSettingsShown(app);
+            foreach (Button button in app.ButtonsByPage()["Settings"]) ScanTestScene.AssertAllShown(button.GetComponent<IconButton>().Label);
+
+            Press("DeleteLatest");
+            Assert.IsTrue(Directory.Exists(latest), "the first press only asks");
+            Assert.AreEqual(ScanApp.ConfirmLabel, LabelOf("DeleteLatest"));
+            StringAssert.Contains("There is no other copy", app.Panel.Body.text);
+            ScanTestScene.AssertSettingsShown(app);
+            Press("DeleteAllKept");
+            Assert.AreEqual("Delete latest", LabelOf("DeleteLatest"), "another button puts it back");
+            Assert.IsTrue(Directory.Exists(latest) && Directory.Exists(oldest), "and only asks itself");
+            StringAssert.Contains("all 3 scans", app.Panel.Body.text);
+            ScanTestScene.AssertSettingsShown(app);
+            Press("Back");
+            Press("Settings");
+            Assert.AreEqual("Delete all", LabelOf("DeleteAllKept"), "another page puts it back");
+
+            Press("DeleteLatest");
+            Press("DeleteLatest");
+            Assert.IsFalse(Directory.Exists(latest), "deleted");
+            Assert.IsTrue(Directory.Exists(middle) && Directory.Exists(oldest), "the others stay");
+            StringAssert.Contains("Kept on this headset: 2 scans", app.Panel.Body.text);
+
+            Press("DeleteAllKept");
+            string during = Keep("local-20261204-101500");
+            Press("DeleteAllKept");
+            Assert.IsTrue(Directory.Exists(middle) && Directory.Exists(during), "more are kept than it asked about: it asks again");
+            Press("DeleteAllKept");
+            Assert.IsFalse(Directory.Exists(oldest) || Directory.Exists(middle) || Directory.Exists(during));
+            Assert.IsTrue(Directory.Exists(other), "nothing else is touched");
+            StringAssert.Contains("Kept on this headset: no scans", app.Panel.Body.text);
+            Assert.IsFalse(ScanTestScene.FindButton("DeleteLatest").interactable);
+            Assert.IsFalse(ScanTestScene.FindButton("DeleteAllKept").interactable);
+        }
+
+        [UnityTest]
+        public IEnumerator AScanOfThisRun_IsNotDeletedWhileItRecords_AndIsGoneForWithdrawTooAfterwards()
+        {
+            string earlier = Keep("local-20261201-101500");
+            yield return LoadAsOnTheDevice(CompanionDevice.Pico4Pro);
+            ScanApp app = ScanTestScene.App();
+            app.Capture.StartScan();
+            float until = Time.realtimeSinceStartup + 10f;
+            while (app.Capture.CurrentPhase != ScanCapture.Phase.Recording && Time.realtimeSinceStartup < until) yield return null;
+            Assert.AreEqual(ScanCapture.Phase.Recording, app.Capture.CurrentPhase, app.Capture.Status);
+            string folder = ScanCapture.SessionFolder(app.Capture.SessionId);
+            StringAssert.DoesNotContain(_root, app.Capture.Status, "no folder names on the panel");
+            Press("Settings");
+            StringAssert.Contains("Kept on this headset: 1 scan", app.Panel.Body.text, "the one recording is not among them");
+            Assert.IsFalse(ScanTestScene.FindButton("DeleteAllKept").interactable);
+
+            app.Capture.StopScan();
+            until = Time.realtimeSinceStartup + 10f;
+            while (app.Capture.CurrentPhase != ScanCapture.Phase.Idle && Time.realtimeSinceStartup < until) yield return null;
+            StringAssert.DoesNotContain(_root, app.Capture.Status);
+            Press("Back");
+            Press("Settings");
+            yield return new WaitForSecondsRealtime(0.6f);
+            Assert.IsTrue(Directory.Exists(folder), "kept at Stop");
+            Assert.IsTrue(app.Capture.CanWithdraw);
+            Press("DeleteLatest");
+            Press("DeleteLatest");
+            yield return null;
+            Assert.IsFalse(Directory.Exists(folder));
+            Assert.IsTrue(Directory.Exists(earlier));
+            Assert.IsFalse(app.Capture.CanWithdraw, "Withdraw does not offer a scan that is gone");
+        }
+
+        [UnityTest]
         public IEnumerator Licences_OpenOnEveryDevice_AndBackReturns(
             [Values(CompanionDevice.AndroidPhone, CompanionDevice.Quest3, CompanionDevice.XrealAura, CompanionDevice.Pico4Pro)] CompanionDevice device)
         {

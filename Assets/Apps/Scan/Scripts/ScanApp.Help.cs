@@ -232,7 +232,7 @@ namespace Companion.Apps.Scan
                         : aura ? "Scan floor, walls and ceiling. For repeat visits, use Sync on two floor marks at least 60 cm apart."
                                : "Look down at the floor, sweep along the walls, then look up at the ceiling.");
                     HelpRow(3, UiIcon.Stop, aura ? "Stop & save" : "Stop scan", local
-                        ? "This saves your path and tags on the headset. Nothing is sent."
+                        ? "This saves your path and tags on the headset. Settings shows every scan kept here."
                         : aura ? "Check Details for uploads. Keep Scan open while photos are queued."
                                : "Keep Scan open until SAVING changes to SAVED.");
                     break;
@@ -248,7 +248,10 @@ namespace Companion.Apps.Scan
                     HelpRow(2, local ? UiIcon.Tag : UiIcon.Detect, local ? "Edit a tag" : "Check automatic tags", local
                         ? "Select its pin to edit, confirm or delete it before you stop."
                         : "Detect turns tagging on or off. Select a pin to edit, confirm or delete it.");
-                    HelpRow(3, UiIcon.Withdraw, local ? "Delete this local scan" : "Delete this scan from the server",
+                    if (local)
+                        HelpRow(3, UiIcon.Withdraw, "Delete this local scan", "Choose Withdraw, then " + ConfirmWithdrawLabel +
+                            ". Settings deletes the scans before it, also after a restart.");
+                    else HelpRow(3, UiIcon.Withdraw, "Delete this scan from the server",
                         (aura ? "In Details, choose " : "Choose ") + "Withdraw, then " + ConfirmWithdrawLabel + " within " +
                         WithdrawConfirmSeconds.ToString(CultureInfo.InvariantCulture) + " seconds.");
                     break;
@@ -299,7 +302,7 @@ namespace Companion.Apps.Scan
                                   "), then records where the headset goes: the badge reads REC and the time.");
                     sb.AppendLine("Stop scan ends it, and keeps where the headset went and the scan's tags on this headset. Nothing is sent: this headset gives apps no camera frames.");
                     sb.AppendLine(addTag + "; then choose what it is. Select a tag's pin to change, confirm or delete it while the scan records.");
-                    sb.AppendLine("Withdraw deletes this scan's recording on this headset: " + confirmWithdraw);
+                    sb.AppendLine("Withdraw deletes this scan's recording on this headset: " + confirmWithdraw + " Settings deletes the scans before it.");
                     if (XrPlatform.Extras != null) sb.AppendLine("Space Setup maps your room's layout. Stop the scan first.");
                     break;
                 case 1:

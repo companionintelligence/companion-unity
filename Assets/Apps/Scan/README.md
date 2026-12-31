@@ -339,6 +339,7 @@ is 36 dp with a 48 dp hit area (G5 of the Scan parity review, 2026-12-04):
 | Main | Start scan / Stop scan, Add tag (Scan Portal QR on supported headsets while idle and signed out), Detect; Settings, Space Setup, Withdraw (Settings and Withdraw at the row's two ends, an empty place between them where there is no Space Setup) |
 | Consent | Allow, Not now |
 | Settings | Back, Type address, Use build's; Tagging: /infer or /detect (on /detect with Detection address and Clear beside it); Companion Account and, on headsets, Place. Delete held while scans are held (Held uploads, above): on a headset on Settings' Info page. Use build's and Clear ask first when they would remove a typed address: a second press within four seconds removes it |
+| Settings on a headset that sends nothing (PICO 4 Pro, Steam Frame) | Back, Delete latest, Delete all; Account, Place, Licences. The page says how many scans the headset keeps and from when, also after a restart. Both deletes take a second press |
 | Licences | Back. The notices of the code and content by others in the app. Opened from Help on a phone, from Settings' Info page on Quest and the Aura, and from Settings on the other headsets |
 | Companion Account | Cancel (Back when nothing is under way), New code, Sign out. While a code shows, supported headsets offer Scan Portal QR and phones and tablets offer Open sign-in page |
 | Tag (the tag's sheet) | Done, Move (on headsets), Confirm, Delete; above them a row per field: Type, Name, Colour, Size, Memory's other fields and the person's own once they have a value, and + Add field (More fields when they need another page) |
@@ -568,7 +569,8 @@ the Scan server's own (a network's sign-in page, another machine that has its ad
 goes on waiting. A proxy in front of a Scan server that answers is the exception: its 413 gives up the model, or a
 camera frame that waits, and its 5xx counts as one of the model's tries. Withdrawing the scan removes its
 folder, and so does Delete held; otherwise nothing in the app removes a folder still marked, so pull it off the device. A
-PICO's recordings (`local-…`) were never uploaded, so they stay too, until Withdraw in the same run of the app. If the
+PICO's recordings (`local-…`) were never uploaded, so they stay too, until Withdraw in the same run of the app, or
+Delete latest or Delete all in Settings at any time. If the
 storage fills up during one, the scan ends and says so. On an iPhone the folders and files of scans the server has are kept out of iCloud and
 computer backups (iOS's no-backup flag), and a scan not yet sent stays in them.
 

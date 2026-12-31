@@ -231,6 +231,9 @@ a device that sends none is told that nothing is sent.
     `scan-sessions` are in the app's internal storage instead (`ScanFolders`), as other apps can read
     `persistentDataPath` there on Android 9 and older. The first start after an update moves what an earlier version
     left there, all of it or, without the room for it, nothing (`FolderMove`), before anything is counted or sent.
+    The move first copies missing files into a sibling `.part` folder, then renames it to `.ready`. On restart,
+    only files still in that batch are moved into use. The empty `.ready` folder stays until the external originals
+    are renamed for deletion, so a failed cleanup cannot put withdrawn or sent scans back in the queue.
     Tests: `FolderMoveTests`, and the perception package's `ScanFoldersTests`. The meta is kept as written, so a kept
     keyframe goes up with the same record (`intrinsics.source`, `perFrame`, `depth`) as it would have the first time
     (`ScanCaptureArDepthTests.AKeptKeyframe_GoesUpAsItWasToGo_WithItsIntrinsicsAndDepth`). It waits until the server has

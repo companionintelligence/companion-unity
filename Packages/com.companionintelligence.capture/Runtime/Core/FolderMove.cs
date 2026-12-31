@@ -8,15 +8,18 @@ namespace Companion.Capture
     /// external app folder and its internal storage are, and a folder cannot be renamed from one to the other. Its files are
     /// copied, and the old ones deleted once every copy is in place.
     ///
-    /// The app may end at any moment of it. The copies are made under a name of their own (PartSuffix) and take the new name
-    /// together, so the new folder is there whole or not at all, and nothing of the old one goes before that. The next Run
-    /// starts again, or deletes what is left of the old folder (OldSuffix). Engine-free: ScanFolders moves the scans'
-    /// folders with it.
+    /// A restart discards unfinished copies (.part) and resumes publication of complete ones (.ready).
+    /// Only files still in .ready can enter the queue. The external originals never come back after a
+    /// withdrawal or upload, even if the phone cannot rename the old folder for cleanup.
     public static class FolderMove
     {
         /// The end of the new folder's name while the copies are made. They are beside the new folder, not in it:
         /// KeyframeQueue deletes what it does not know in its folder.
         public const string PartSuffix = ".part";
+
+        // Keep this directory until the external originals have been retired, even when it is empty.
+        public const string ReadySuffix = ".ready";
+        public const string Payload = "files";
 
         /// The end of the old folder's name while it is deleted. What is left of it is only ever deleted: were it moved again,
         /// what has been sent or deleted since would wait once more.
@@ -38,23 +41,27 @@ namespace Companion.Capture
         {
             problem = null;
             string part = to + PartSuffix;
+            string ready = to + ReadySuffix;
             string old = from + OldSuffix;
             try
             {
                 Delete(part);
-                Delete(old);
-                if (!Directory.Exists(from)) return to;
-                if (!Directory.Exists(to))
+                if (!Directory.Exists(ready))
                 {
-                    Copy(from, part);
-                    Directory.Move(part, to);
+                    Delete(old);
+                    if (!Directory.Exists(from)) return to;
+                    string copies = Path.Combine(part, Payload);
+                    Directory.CreateDirectory(part);
+                    if (Directory.Exists(to)) StageMissing(from, to, copies);
+                    else Copy(from, copies);
+                    // Commit the entire batch on the destination file system before anything can see a file.
+                    Directory.Move(part, ready);
                 }
-                else
-                {
-                    CopyTheRest(from, to, part);
-                    Delete(part);
-                }
-                Directory.Move(from, old);
+                string pending = Path.Combine(ready, Payload);
+                if (Directory.Exists(pending)) Publish(pending, to);
+                // A missing source could be unmounted. Only the rename (or its result) proves retirement.
+                if (!Directory.Exists(old)) Directory.Move(from, old);
+                Delete(ready);
                 Delete(old);
             }
             catch (Exception e)
@@ -69,32 +76,53 @@ namespace Companion.Capture
                     // Deleted by the next call.
                 }
             }
-            return Directory.Exists(to) || !Directory.Exists(from) ? to : from;
+            return Directory.Exists(ready) || Directory.Exists(to) || !Directory.Exists(from) ? to : from;
         }
 
-        /// Copies what <paramref name="from"/> has and <paramref name="to"/> has not, each by way of <paramref name="part"/>, so
-        /// a file is there whole or not at all.
-        private static void CopyTheRest(string from, string to, string part)
+        private static void StageMissing(string from, string to, string part)
         {
             var missing = new List<string>();
             foreach (string entry in Directory.GetFileSystemEntries(from))
             {
                 string name = Path.GetFileName(entry);
                 string place = Path.Combine(to, name);
-                if (Directory.Exists(entry) && Directory.Exists(place)) CopyTheRest(entry, place, part);
+                if (Directory.Exists(entry) && Directory.Exists(place)) StageMissing(entry, place, Path.Combine(part, name));
                 else if (Directory.Exists(place) || File.Exists(place)) continue;
-                else if (name == NotUploadedMarker) missing.Insert(0, name); // first, as when a scan's copy is written
                 else missing.Add(name);
             }
             if (missing.Count == 1 && missing[0] == NotUploadedMarker) return;
             foreach (string name in missing)
             {
-                string copy = Path.Combine(part, name);
                 Directory.CreateDirectory(part);
-                Copy(Path.Combine(from, name), copy);
-                if (Directory.Exists(copy)) Directory.Move(copy, Path.Combine(to, name));
-                else File.Move(copy, Path.Combine(to, name));
+                Copy(Path.Combine(from, name), Path.Combine(part, name));
             }
+        }
+
+        // Each rename both publishes a copy and takes it out of the retry set.
+        private static void Publish(string pending, string to)
+        {
+            if (!Directory.Exists(to))
+            {
+                Directory.Move(pending, to);
+                return;
+            }
+            string marker = Path.Combine(pending, NotUploadedMarker);
+            if (File.Exists(marker) && !File.Exists(Path.Combine(to, NotUploadedMarker)))
+                File.Move(marker, Path.Combine(to, NotUploadedMarker));
+            foreach (string entry in Directory.GetFileSystemEntries(pending))
+            {
+                string place = Path.Combine(to, Path.GetFileName(entry));
+                if (File.Exists(place) || (!Directory.Exists(entry) && Directory.Exists(place)))
+                {
+                    // A newer copy appeared between launches. It wins and its old counterpart cannot retry.
+                    if (Directory.Exists(entry)) Delete(entry);
+                    else File.Delete(entry);
+                    continue;
+                }
+                if (Directory.Exists(entry)) Publish(entry, place);
+                else File.Move(entry, place);
+            }
+            Directory.Delete(pending);
         }
 
         private static void Copy(string from, string to)

@@ -145,6 +145,64 @@ namespace Companion.Capture.Tests
             AssertOnlyTheNewFolder();
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public void FailedRetirement_DoesNotBringBackAWithdrawnScan(bool merge)
+        {
+            if (merge) Keep(_new, "sess-new", 0);
+            TwoScansWait();
+            // A file at the retirement path blocks the rename on every platform.
+            string blocker = _old + FolderMove.OldSuffix;
+            File.WriteAllText(blocker, "busy");
+            string active = FolderMove.Run(_old, _new, out string problem);
+            Assert.IsNotEmpty(problem);
+            Assert.AreEqual(3, new KeyframeQueue(active).RemoveSession(Server, "sess-a"));
+            Dictionary<string, string> left = Files(active);
+
+            Assert.AreEqual(active, FolderMove.Run(_old, _new, out problem));
+            CollectionAssert.AreEquivalent(left, Files(active), "still blocked");
+            File.Delete(blocker);
+            Assert.AreEqual(_new, FolderMove.Run(_old, _new, out problem), problem);
+            Assert.IsNull(problem);
+            CollectionAssert.AreEquivalent(left, Files(_new), "cleanup now succeeds");
+            AssertOnlyTheNewFolder();
+        }
+
+        [Test]
+        public void EndedDuringPublication_ResumesOnlyWhatHasNotBeenSeen()
+        {
+            TwoScansWait();
+            Keep(_new, "sess-new", 0);
+            string pending = Path.Combine(_new + FolderMove.ReadySuffix, FolderMove.Payload);
+            CopyFiles(_old, pending, Files(_old).Keys);
+            string first = Directory.GetDirectories(pending, "*sess-a").Single();
+            Directory.Move(first, Path.Combine(_new, Path.GetFileName(first)));
+            Assert.AreEqual(3, new KeyframeQueue(_new).RemoveSession(Server, "sess-a"));
+
+            Assert.AreEqual(_new, FolderMove.Run(_old, _new, out string problem), problem);
+            Assert.IsNull(problem);
+            var queue = new KeyframeQueue(_new);
+            Assert.IsEmpty(queue.Keyframes(Server, "sess-a"));
+            Assert.AreEqual(1, queue.Keyframes(Server, "sess-b").Count);
+            Assert.AreEqual(1, queue.Keyframes(Server, "sess-new").Count);
+            AssertOnlyTheNewFolder();
+        }
+
+        [Test]
+        public void EndedAfterRetirement_DoesNotBlockAnotherMigration()
+        {
+            TwoScansWait();
+            Directory.CreateDirectory(_new + FolderMove.ReadySuffix);
+            Directory.Move(_old, _old + FolderMove.OldSuffix);
+            Keep(_new, "sess-new", 0);
+            Dictionary<string, string> left = Files(_new);
+
+            Assert.AreEqual(_new, FolderMove.Run(_old, _new, out string problem), problem);
+            Assert.IsNull(problem);
+            CollectionAssert.AreEquivalent(left, Files(_new));
+            AssertOnlyTheNewFolder();
+        }
+
         [Test]
         public void AScanWithPhotosInBothFolders_KeepsThemAll()
         {
@@ -180,6 +238,8 @@ namespace Companion.Capture.Tests
                 Assert.AreEqual(_new, FolderMove.Run(_old, _new, out string problem));
                 Assert.IsNotEmpty(problem ?? "", "the log says why");
                 Assert.IsTrue(File.Exists(last), "nothing of the old folder goes before all of it is copied");
+                Assert.AreEqual(1, new KeyframeQueue(_new).Keyframes(Server, "sess-a").Count,
+                    "nothing of a failed merge is published");
             }
             Assert.IsFalse(Directory.Exists(_new + FolderMove.PartSuffix));
 

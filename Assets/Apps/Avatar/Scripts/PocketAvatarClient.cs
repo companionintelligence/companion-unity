@@ -34,7 +34,9 @@ namespace Companion.Avatar
         public string Phase { get; private set; }
         public string Transcript { get; private set; }
         public string Notice { get; private set; }
-        public bool Connected => _transport != null;
+        public bool Connected => _transport != null || OnDevice;
+        public bool OnDevice => _device != null;
+        PocketDevice _device;
         public bool ReadOnly { get; private set; }
         public bool Ready => Connected && _lastAudio >= 0 && !_stopping && Phase != "offline";
         public bool CommandPending => _command != null;
@@ -50,6 +52,87 @@ namespace Companion.Avatar
         int _lastAudio, _availableAudio;
         bool _stopping, _resetting;
         double _nextFrame, _nextState, _nextCatalog;
+
+        // Explicit opt-in. No HTTP requests or bridge failover in this session.
+        public bool ConnectDevice()
+        {
+            if (!isActiveAndEnabled || Connected || !PocketDevice.Available) return false;
+            var catalog = Parse<Catalog>(Resources.Load<TextAsset>(PocketDevice.Data + "catalog").text);
+            if (catalog?.characters == null || catalog.characters.Length == 0) return false;
+            Characters = catalog.characters;
+            ReadOnly = false;
+            _lastAudio = -1;
+            _device = new PocketDevice();
+            Phase = "Preparing on this device…";
+            Portrait = new Texture2D(2, 2, TextureFormat.RGB24, false);
+            if (!ShowDevicePortrait(Characters[0].id)) { Disconnect(); return false; }
+            _device.Open();
+            return true;
+        }
+
+        bool ShowDevicePortrait(string id)
+        {
+            var asset = Resources.Load<TextAsset>(PocketDevice.Data + id);
+            if (!asset || !Portrait.LoadImage(asset.bytes, false)) return false;
+            CurrentId = id;
+            FramesReceived++;
+            Sequence++;
+            return true;
+        }
+
+        bool SpeakDevice(string text)
+        {
+            int index = Array.FindIndex(Characters, item => item.id == CurrentId);
+            if (index >= 0 && _device.Speak(text, index)) return true;
+            Notice = "No installed offline voice. Captions only.";
+            return false;
+        }
+
+        void DeviceError()
+        {
+            Phase = "offline";
+            Notice = "Device model unavailable. Disconnect and retry.";
+            LocalChat = false;
+        }
+
+        void PollDevice()
+        {
+            if (Phase == "offline") return;
+            _device.Poll();
+            if (_device.Failure != null) { DeviceError(); return; }
+            var brain = _device.Brain;
+            if (brain == null) return;
+            while (brain.Read(out var update))
+            {
+                switch (update.kind)
+                {
+                    case PocketDeviceBrain.Kind.Ready:
+                        _lastAudio = 0;
+                        LocalChat = true;
+                        Phase = "idle";
+                        break;
+                    case PocketDeviceBrain.Kind.Exhibit:
+                        Transcript = "Museum label · " + update.text;
+                        SpeakDevice(update.text);
+                        break;
+                    case PocketDeviceBrain.Kind.Sentence:
+                        Transcript = string.IsNullOrEmpty(Transcript) ? update.text : Transcript + " " + update.text;
+                        Phase = "speaking";
+                        SpeakDevice(update.text);
+                        break;
+                    case PocketDeviceBrain.Kind.Complete:
+                        Phase = "idle";
+                        break;
+                    case PocketDeviceBrain.Kind.Failed:
+                        Phase = "error";
+                        Notice = "Could not answer locally. Please try again.";
+                        break;
+                    case PocketDeviceBrain.Kind.Unavailable:
+                        DeviceError();
+                        return;
+                }
+            }
+        }
 
         public bool Connect(string origin, bool readOnly = false)
         {
@@ -86,6 +169,8 @@ namespace Companion.Avatar
         public void Disconnect()
         {
             DropAudio();
+            _device?.Dispose();
+            _device = null;
             _session?.Cancel();
             _session?.Dispose();
             _session = null;
@@ -107,14 +192,37 @@ namespace Companion.Avatar
         public bool Select(string id)
         {
             if (string.IsNullOrEmpty(id) || !Array.Exists(Characters, c => c.id == id)) return false;
+            if (OnDevice)
+            {
+                if (!CanAskLocal || !ShowDevicePortrait(id)) return false;
+                Interrupt(true);
+                return true;
+            }
             return Send(JsonUtility.ToJson(new SelectBody { id = id }));
         }
 
-        public bool Speak(string text) => ValidText(text) &&
-            Send(JsonUtility.ToJson(new TextBody { op = "speak", text = text.Trim() }));
+        public bool Speak(string text)
+        {
+            if (!ValidText(text)) return false;
+            if (!OnDevice) return Send(JsonUtility.ToJson(new TextBody { op = "speak", text = text.Trim() }));
+            if (!CanAskLocal) return false;
+            _device.Stop();
+            Transcript = text.Trim();
+            return SpeakDevice(Transcript);
+        }
 
-        // A chat turn sends text only. The trusted local bridge owns conversation history.
-        public bool AskLocal(string text) => CanAskLocal && Send(ChatCommand(text));
+        public bool AskLocal(string text)
+        {
+            if (!CanAskLocal || !ValidText(text)) return false;
+            if (!OnDevice) return Send(ChatCommand(text));
+            var person = Array.Find(Characters, item => item.id == CurrentId);
+            if (person == null) return false;
+            _device.Stop();
+            Notice = Transcript = "";
+            Phase = "thinking";
+            _device.Brain.Ask(person.name, text.Trim());
+            return true;
+        }
 
         internal static string ChatCommand(string text) =>
             ValidText(text)
@@ -140,7 +248,7 @@ namespace Companion.Avatar
 
         bool Send(string json)
         {
-            if (json == null || ReadOnly || !Ready || CommandPending) return false;
+            if (OnDevice || json == null || ReadOnly || !Ready || CommandPending) return false;
             Notice = "";
             _command = _transport.Request("command", _session.Token, body: json);
             return true;
@@ -154,6 +262,16 @@ namespace Companion.Avatar
 
         void Interrupt(bool reset)
         {
+            if (OnDevice)
+            {
+                _device.Stop();
+                if (!Ready) return;
+                if (reset || Phase == "thinking" || Phase == "speaking") _device.Brain.Clear();
+                if (reset) Transcript = "";
+                Phase = "idle";
+                Notice = "";
+                return;
+            }
             DropAudio();
             _stopping = true;
             _resetting = reset;
@@ -164,6 +282,7 @@ namespace Companion.Avatar
         void Update()
         {
             if (!Connected) return;
+            if (OnDevice) { PollDevice(); return; }
             double now = Time.realtimeSinceStartupAsDouble;
             if (Take(ref _portrait, out var frame) && frame.status == 200 && frame.sequence > Sequence &&
                 PocketProtocol.Portrait(frame.bytes) && Portrait.LoadImage(frame.bytes, false))

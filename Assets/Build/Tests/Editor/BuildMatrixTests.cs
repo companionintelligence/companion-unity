@@ -12,6 +12,37 @@ namespace Companion.Build.Tests
     public class BuildMatrixTests
     {
         [Test]
+        public void OfflinePocketRequiresACompleteAvatarPackForThisPlatform()
+        {
+            var dir = Path.Combine(Path.GetTempPath(), System.Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            try
+            {
+                void Install(string name)
+                {
+                    string path = Path.Combine(dir, name);
+                    Directory.CreateDirectory(Path.GetDirectoryName(path));
+                    File.WriteAllText(path, "");
+                }
+
+                var avatar = BuildMatrix.Get(CompanionProduct.Avatar, CompanionDevice.Quest3);
+                var scan = BuildMatrix.Get(CompanionProduct.Scan, CompanionDevice.Quest3);
+                var mac = BuildMatrix.Get(CompanionProduct.Avatar, CompanionDevice.MacOS);
+                CollectionAssert.AreEqual(avatar.Defines, CLI.PlayerDefines(avatar, dir));
+                Install("Assets/StreamingAssets/Pocket/model.gguf");
+                Assert.Throws<System.InvalidOperationException>(() => CLI.PlayerDefines(avatar, dir));
+                Install("Assets/Apps/Avatar/Resources/PocketData/catalog.json");
+                Install("Assets/Apps/Avatar/Plugins/Android/PocketDevice.aar");
+                CollectionAssert.Contains(CLI.PlayerDefines(avatar, dir), "COMPANION_POCKET_DEVICE");
+                Assert.Throws<System.InvalidOperationException>(() => CLI.PlayerDefines(scan, dir));
+                Assert.Throws<System.InvalidOperationException>(() => CLI.PlayerDefines(mac, dir));
+                Install("Assets/Apps/Avatar/Plugins/iOS/PocketVoice.mm");
+                Assert.Throws<System.InvalidOperationException>(() => CLI.PlayerDefines(avatar, dir));
+            }
+            finally { Directory.Delete(dir, true); }
+        }
+
+        [Test]
         public void PortalQrReaderDoesNotLeakWhenGradleProjectIsReused()
         {
             var dir = Path.Combine(Path.GetTempPath(), System.Guid.NewGuid().ToString("N"));

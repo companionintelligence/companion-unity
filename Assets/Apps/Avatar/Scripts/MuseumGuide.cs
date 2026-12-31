@@ -295,6 +295,7 @@ namespace Companion.Avatar
         /// <summary>Android's Back: from an exhibit to the room, from the room to Avatar, or out of an app that began here.</summary>
         void GoBack()
         {
+            if (controls && controls.ClosePocket()) return;
             if (MuseumRoute.Loading) return; // a second press while Avatar opens
             if (Selected >= 0)
             {

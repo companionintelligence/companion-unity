@@ -177,6 +177,10 @@ The sixteen exhibits, stories, quizzes and 36 narration clips work offline. The 
 
 The offline capture invokes the app’s button callbacks. The live capture drives its tour and question methods directly. It renders 20 frames per second of simulated time, skips inference waits and animates the jaw from the exported speech samples. Each WAV is named for its first frame. Delay it by that number times 50 milliseconds when assembling the video. Use bridge traces for latency measurements.
 
+## Optional on-device Pocket pack
+
+[Build the offline pack](../../../tools/pocket/README.md) for Android ARM64, Quest 3, XREAL Aura, PICO, iPhone or iPad. In a staged player choose **Settings → Visit → Pocket → Start on this device**. A dedicated worker loads the bundled GGUF. The app offers 38 still portraits, four-turn context and installed English voices with caption fallback. The camera and microphone stay off. The separate portrait bridge below remains available in a dedicated scene for animation and photo questions.
+
 ## Optional local portrait
 
 **Talking avatar by [Steve Darlow](https://darlow.me), [Pocket Avatar](https://github.com/kerpopule/pocket-avatar).** Keep this credit visible if building your own display.

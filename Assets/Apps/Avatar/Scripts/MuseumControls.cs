@@ -12,6 +12,7 @@ namespace Companion.Avatar
         static readonly Color Mint = new Color32(152, 235, 218, 255);
         readonly Button[] years = new Button[4];
         MuseumGuide app;
+        GameObject pocket;
         Button show, quiz, next, prev, ask;
         Text title, status, caption;
         InputField input;
@@ -83,7 +84,9 @@ namespace Companion.Avatar
                     app.Play(0);
                 });
             }
-            title = TextAt(header,"",14,56,336,32,18,Mint);
+            bool hasPocket = PocketDevice.Available;
+            title = TextAt(header,"",14,56,hasPocket ? 252 : 336,32,18,Mint);
+            if (hasPocket) ActionAt(header,"Pocket",274,52,80,OpenPocket);
             title.resizeTextForBestFit = true;
             title.resizeTextMinSize = 13;
             title.resizeTextMaxSize = 18;
@@ -128,6 +131,37 @@ namespace Companion.Avatar
             input.characterLimit = 500;
             input.onSubmit.AddListener(_=>Send());
             ask = ActionAt(footer,"Ask June",width-115,108,103,Send);
+        }
+
+        void OpenPocket()
+        {
+            if (pocket || !PocketDevice.Available) return;
+            app.Stop();
+            pocket = new GameObject("Offline portrait");
+            pocket.SetActive(false);
+            var panel = pocket.AddComponent<PocketAvatarPanel>();
+            panel.returnToMuseum = () => ClosePocket();
+            if (app.InHeadset)
+            {
+                panel.worldCamera = app.Viewer;
+                var head = app.Viewer.transform;
+                var facing = Quaternion.Euler(0, head.eulerAngles.y, 0);
+                pocket.transform.SetPositionAndRotation(
+                    head.position + facing * new Vector3(0, -.12f, 1.15f), facing);
+            }
+            Display.gameObject.SetActive(false);
+            pocket.SetActive(true);
+        }
+
+        internal bool ClosePocket()
+        {
+            if (!pocket) return false;
+            pocket.SetActive(false);
+            Destroy(pocket);
+            pocket = null;
+            Display.gameObject.SetActive(true);
+            if (app.InHeadset) PlaceByHead();
+            return true;
         }
 
         bool placed;
@@ -202,6 +236,7 @@ namespace Companion.Avatar
 
         void OnDestroy()
         {
+            if (pocket) Destroy(pocket);
             if (Display) Destroy(Display.gameObject);
         }
     }

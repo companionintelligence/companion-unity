@@ -8,6 +8,43 @@ namespace Companion.Avatar.Tests
 {
     public class PocketAvatarTests
     {
+        [TestCase("How were FLOPPIES used?", "1.44 MB")]
+        [TestCase("What was a punched card?", "columns")]
+        [TestCase("Can you explain tape?", "sequentially")]
+        [TestCase("Show me the Xerox Alto.", "1973")]
+        public void DeviceGuideKeepsFactsLocal(string question, string expected)
+        {
+            StringAssert.Contains(expected, PocketDeviceBrain.ExhibitNote(question));
+            Assert.IsEmpty(PocketDeviceBrain.ExhibitNote("Show me the taper."));
+        }
+
+        [Test]
+        public void OnlyDirectExhibitQuestionsTakeTheLabelRoute()
+        {
+            string disk = PocketDeviceBrain.ExhibitNote("A floppy disk");
+            StringAssert.Contains("documents", PocketDeviceBrain.LabelAnswer("What was a floppy disk used for?", disk));
+            StringAssert.Contains("magnetic", PocketDeviceBrain.LabelAnswer("What did it look like?", disk));
+            Assert.IsEmpty(PocketDeviceBrain.LabelAnswer("What did it look like?", ""));
+            Assert.IsEmpty(PocketDeviceBrain.LabelAnswer("How can I preserve a floppy disk?", disk));
+            Assert.IsEmpty(PocketDeviceBrain.LabelAnswer("Tell me about a computer.", disk));
+        }
+
+        [Test]
+        public void DeviceChatRequiresAStagedPlayerAndNeverConnectsToABridge()
+        {
+            var host = new GameObject("No model staged");
+            try
+            {
+                var client = host.AddComponent<PocketAvatarClient>();
+                Assert.IsFalse(client.ConnectDevice());
+                Assert.IsFalse(client.Connected);
+                Assert.IsFalse(client.OnDevice);
+                Assert.IsFalse(client.AskLocal("Hello"));
+                Assert.IsFalse(client.Speak("Hello"));
+            }
+            finally { Object.DestroyImmediate(host); }
+        }
+
         [Test]
         public void AskLocalUsesTextOnlyAndNeverTruncates()
         {

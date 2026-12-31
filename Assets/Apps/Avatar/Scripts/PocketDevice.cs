@@ -1,0 +1,110 @@
+using System;
+using System.IO;
+using System.Runtime.InteropServices;
+using UnityEngine;
+
+namespace Companion.Avatar
+{
+    // Optional pack installed by tools/pocket/stage.py. It has no URL configuration,
+    // and an unavailable OS voice never falls back to the connected speech client.
+    internal sealed class PocketDevice : IDisposable
+    {
+        public const string Digest = "1093f1331319199bbcacdbd7ecc9aa6e5678db6b55073948d0f508be90c8ab68";
+        public const long ModelSize = 229313568;
+        public const string Data = "PocketData/";
+        public static bool Available
+        {
+            get
+            {
+#if (UNITY_ANDROID || UNITY_IOS || UNITY_VISIONOS) && !UNITY_EDITOR && COMPANION_POCKET_DEVICE
+                return Resources.Load<TextAsset>(Data + "catalog") != null;
+#else
+                return false;
+#endif
+            }
+        }
+
+        public PocketDeviceBrain Brain { get; private set; }
+        public Exception Failure { get; private set; }
+#if UNITY_ANDROID && !UNITY_EDITOR && COMPANION_POCKET_DEVICE
+        AndroidJavaObject _device;
+#elif (UNITY_IOS || UNITY_VISIONOS) && !UNITY_EDITOR && COMPANION_POCKET_DEVICE
+        IntPtr _voice;
+        [DllImport("__Internal")] static extern IntPtr PocketVoiceCreate();
+        [DllImport("__Internal")] static extern int PocketVoiceSpeak(IntPtr voice,
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string line, int index);
+        [DllImport("__Internal")] static extern void PocketVoiceStop(IntPtr voice);
+        [DllImport("__Internal")] static extern void PocketVoiceClose(IntPtr voice);
+#endif
+        public void Open()
+        {
+            try
+            {
+#if UNITY_ANDROID && !UNITY_EDITOR && COMPANION_POCKET_DEVICE
+                _device = new AndroidJavaObject("computer.ci.avatar.PocketDevice",
+                    UnityEngine.Android.AndroidApplication.currentContext, Digest, ModelSize);
+#elif (UNITY_IOS || UNITY_VISIONOS) && !UNITY_EDITOR && COMPANION_POCKET_DEVICE
+                string path = Path.Combine(Application.streamingAssetsPath, "Pocket", "model.gguf");
+                if (new FileInfo(path).Length != ModelSize) throw new IOException();
+                _voice = PocketVoiceCreate();
+                Brain = new PocketDeviceBrain(path);
+#else
+                throw new PlatformNotSupportedException();
+#endif
+            }
+            catch (Exception ex) { Failure = ex; }
+        }
+
+        public void Poll()
+        {
+#if UNITY_ANDROID && !UNITY_EDITOR && COMPANION_POCKET_DEVICE
+            if (_device == null || Brain != null || Failure != null) return;
+            try
+            {
+                string path = _device.Call<string>("modelPath");
+                if (path == null) return;
+                if (path.Length == 0) throw new IOException();
+                Brain = new PocketDeviceBrain(path);
+            }
+            catch (Exception ex) { Failure = ex; }
+#endif
+        }
+
+        public bool Speak(string line, int index)
+        {
+            try
+            {
+#if UNITY_ANDROID && !UNITY_EDITOR && COMPANION_POCKET_DEVICE
+                return _device != null && _device.Call<bool>("speak", line, index);
+#elif (UNITY_IOS || UNITY_VISIONOS) && !UNITY_EDITOR && COMPANION_POCKET_DEVICE
+                return _voice != IntPtr.Zero && PocketVoiceSpeak(_voice, line, index) == 1;
+#else
+                return false;
+#endif
+            }
+            catch (Exception) { return false; }
+        }
+
+        public void Stop()
+        {
+#if UNITY_ANDROID && !UNITY_EDITOR && COMPANION_POCKET_DEVICE
+            try { _device?.Call("stop"); } catch (AndroidJavaException) { }
+#elif (UNITY_IOS || UNITY_VISIONOS) && !UNITY_EDITOR && COMPANION_POCKET_DEVICE
+            if (_voice != IntPtr.Zero) PocketVoiceStop(_voice);
+#endif
+        }
+
+        public void Dispose()
+        {
+            Brain?.Dispose();
+#if UNITY_ANDROID && !UNITY_EDITOR && COMPANION_POCKET_DEVICE
+            try { _device?.Call("close"); } catch (AndroidJavaException) { }
+            _device?.Dispose();
+            _device = null;
+#elif (UNITY_IOS || UNITY_VISIONOS) && !UNITY_EDITOR && COMPANION_POCKET_DEVICE
+            if (_voice != IntPtr.Zero) PocketVoiceClose(_voice);
+            _voice = IntPtr.Zero;
+#endif
+        }
+    }
+}

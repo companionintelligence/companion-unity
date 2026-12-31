@@ -48,6 +48,25 @@ namespace Companion.Build
         /// </summary>
         public const string BuildNumberArgument = "-buildNumber";
 
+        // StreamingAssets and Resources are shared by every product. A staged offline
+        // model must never silently ship in Scan, Compass, or an unrelated player.
+        internal static string[] PlayerDefines(BuildProfile profile, string root)
+        {
+            bool Has(string file) => File.Exists(Path.Combine(root, file));
+            bool model = Has("Assets/StreamingAssets/Pocket/model.gguf");
+            bool catalog = Has("Assets/Apps/Avatar/Resources/PocketData/catalog.json");
+            const string plugins = "Assets/Apps/Avatar/Plugins/";
+            bool android = Has(plugins + "Android/PocketDevice.aar");
+            bool apple = Has(plugins + "iOS/libpocket_native.a");
+            bool voice = Has(plugins + "iOS/PocketVoice.mm");
+            if (!(model || catalog || android || apple || voice)) return profile.Defines;
+            bool valid = profile.Target == BuildTarget.Android ? android && !apple && !voice :
+                profile.Target == BuildTarget.iOS && apple && voice && !android;
+            if (profile.Product != CompanionProduct.Avatar || !model || !catalog || !valid)
+                throw new InvalidOperationException("The staged Pocket pack does not match this player. Use a clean build checkout.");
+            return profile.Defines.Concat(new[] { "COMPANION_POCKET_DEVICE" }).ToArray();
+        }
+
         /// <summary>Entry point for <c>-executeMethod Companion.Build.CLI.Build</c>.</summary>
         public static void Build() => Exit(Run(Environment.GetCommandLineArgs()));
 
@@ -157,6 +176,7 @@ namespace Companion.Build
             try
             {
                 BuildContext.Current = profile;
+                record.defines = PlayerDefines(profile, ProjectRoot);
                 BuildContext.Development = development;
                 BuildContext.Overrides = overrides;
                 BuildContext.PostBuildProblems.Clear();
@@ -209,7 +229,7 @@ namespace Companion.Build
                     target = profile.Target,
                     targetGroup = profile.Group,
                     options = development ? BuildOptions.Development : BuildOptions.None,
-                    extraScriptingDefines = profile.Defines,
+                    extraScriptingDefines = record.defines,
                 };
                 var report = BuildPipeline.BuildPlayer(options);
                 if (release.Keystore != null && report.summary.result == BuildResult.Succeeded && File.Exists(location))

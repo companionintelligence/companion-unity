@@ -21,6 +21,7 @@ namespace Companion.Avatar
         string localOrigin = "";
         [SerializeField, Tooltip("Optional. Use the Companion rig's XR camera for a world panel at this transform.")]
         internal Camera worldCamera;
+        internal System.Action returnToMuseum;
 
         static readonly Color Ink = new Color32(9, 24, 27, 255);
         static readonly Color Jade = new Color32(145, 237, 211, 255);
@@ -35,7 +36,7 @@ namespace Companion.Avatar
         InputField _message;
         Text _title, _status, _caption, _person, _action, _notice, _credit;
         Button _chat, _reset, _ask, _take, _speak, _forget, _stop, _go, _back, _next, _choose;
-        Button _intro, _followUp;
+        Button _intro, _followUp, _device;
         Font _font;
         int _index;
         bool _selected, _upright, _badAddress;
@@ -83,7 +84,7 @@ namespace Companion.Avatar
             _credit.alignment = TextAnchor.MiddleCenter;
             _tools = Rect(bg.transform, "Controls", 0, 0, 448, 560);
             _title = Label(_tools, "Pocket portrait", 0, 0, 268, 46, 29, Color.white);
-            _go = Action("Connect", 286, 0, 162, Toggle, true);
+            _go = Action(returnToMuseum == null ? "Connect" : "Back to tour", 286, 0, 162, Toggle, true);
             _action = _go.GetComponentInChildren<Text>();
             _status = Label(_tools, "", 0, 49, 448, 30, 17, Muted);
             _back = Action("<", 0, 86, 46, () => Browse(-1));
@@ -112,12 +113,22 @@ namespace Companion.Avatar
             }
             _take = Action("Take one photo", 0, 366, 214, () => { _hint = ""; _camera.Capture(); });
             _forget = Action("Discard", 224, 366, 224, Clear);
+            if (PocketDevice.Available)
+                _device = Action("Start on this device", 0, 366, 448, StartDevice, true);
             _preview = Image<RawImage>(_tools, "Review photo", Color.white);
             Position(_preview.rectTransform, 0, 423, 123, 123);
             _preview.gameObject.AddComponent<AspectRatioFitter>().aspectMode = AspectRatioFitter.AspectMode.WidthControlsHeight;
             _notice = Label(_tools, "", 140, 420, 308, 70, 16, Muted);
             _ask = Action("Send photo + question", 140, 500, 308, Ask, true);
             Layout();
+        }
+
+        void StartDevice()
+        {
+            _badAddress = false;
+            _message.text = "";
+            Clear();
+            if (!_client.ConnectDevice()) _hint = "The installed Pocket pack could not open.";
         }
 
         void Layout()
@@ -140,6 +151,7 @@ namespace Companion.Avatar
 
         void Toggle()
         {
+            if (returnToMuseum != null) { returnToMuseum(); return; }
             if (_client.Connected) Close();
             else _badAddress = !_client.Connect(localOrigin);
         }
@@ -156,7 +168,11 @@ namespace Companion.Avatar
         {
             if (_index >= _client.Characters.Length) return;
             Clear();
-            if (_client.Select(_client.Characters[_index].id)) _selected = false;
+            if (_client.Select(_client.Characters[_index].id))
+            {
+                _selected = false;
+                if (_client.OnDevice) _message.text = "";
+            }
         }
 
         void Ask()
@@ -195,7 +211,7 @@ namespace Companion.Avatar
             }
             if (_scaler && (Screen.height > Screen.width) != _upright) Layout();
             bool open = _client.Connected, ready = _client.Ready && !_client.CommandPending;
-            _action.text = open ? "Disconnect" : "Connect";
+            _action.text = returnToMuseum != null ? "Back to tour" : open ? "Disconnect" : "Connect";
             _status.text = !open ? (_badAddress ? "Set a local HTTP port in the inspector." : "Offline. Camera off.") :
                 !string.IsNullOrEmpty(_client.Notice) ? _client.Notice :
                 !_client.LocalChat && _client.Ready ? _client.Phase + " · Local chat unavailable" :
@@ -211,7 +227,8 @@ namespace Companion.Avatar
             _person.text = options.Length == 0 ? "Characters" :
                 (_index == current ? "" : "Choose ") + options[_index].name + "   " + (_index + 1) + " / " + options.Length;
             _next.interactable = _back.interactable = ready && options.Length > 1;
-            _choose.interactable = ready && options.Length > 0 && _index != current;
+            _choose.interactable = ready && options.Length > 0 && _index != current &&
+                (!_client.OnDevice || _client.CanAskLocal);
             _message.interactable = open;
             _stop.interactable = open;
             bool hasText = PocketAvatarClient.ValidText(_message.text);
@@ -220,6 +237,23 @@ namespace Companion.Avatar
             _chat.interactable = _client.CanAskLocal && hasText;
             _reset.interactable = _client.CanResetChat;
             if (_intro) _intro.interactable = _followUp.interactable = _client.CanAskLocal;
+            bool showDevice = _device && !open;
+            if (_device) _device.gameObject.SetActive(showDevice);
+            bool allowPhoto = !_client.OnDevice && !showDevice;
+            _take.gameObject.SetActive(allowPhoto);
+            _forget.gameObject.SetActive(allowPhoto);
+            _ask.gameObject.SetActive(allowPhoto);
+            if (!allowPhoto)
+            {
+                _preview.enabled = false;
+                _status.text = !string.IsNullOrEmpty(_client.Notice) ? _client.Notice :
+                    !showDevice ? "On this device · " + _client.Phase :
+                    returnToMuseum != null ? "Museum · On-device chat" : "Choose on-device chat or a local bridge.";
+                _caption.text = showDevice ? "Chat with a still portrait and an installed voice. No server required." :
+                    _client.Transcript;
+                _notice.text = _hint != "" ? _hint : "AI replies can be inaccurate. Camera and microphone off.";
+                return;
+            }
             _take.interactable = ready && !_camera.Busy;
             _forget.interactable = _camera.Busy || _camera.Still;
             _preview.enabled = _camera.Still;

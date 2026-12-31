@@ -38,3 +38,12 @@ crashlytics-build.properties
 # Android's adaptive icon layers, made from Assets/Build/Icons by each Android build (Assets/Build/Editor/AdaptiveIcon.cs)
 /Assets/Build/Icons/Generated/
 /Assets/Build/Icons/Generated.meta
+
+# Optional installed Pocket data and binaries are staged only in dedicated Avatar builds.
+/Assets/Apps/Avatar/Resources/PocketData/
+/Assets/Apps/Avatar/Resources/PocketData.meta
+/Assets/Apps/Avatar/Plugins/Android/PocketDevice.aar*
+/Assets/Apps/Avatar/Plugins/iOS/libpocket_native.a*
+/Assets/Apps/Avatar/Plugins/iOS/PocketVoice.mm*
+/Assets/StreamingAssets/Pocket/
+/Assets/StreamingAssets/Pocket.meta

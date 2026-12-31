@@ -323,6 +323,30 @@ namespace Companion.Apps.Compass.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator OnAPhone_StartedWithoutANetwork_HomeSaysSo_AndPlacesLoadWhenItIsBack()
+        {
+            bool online = false;
+            var web = new Recorder { Offline = true, Articles = "[{\"pageid\":7,\"title\":\"Fort Mason\",\"lat\":37.8051,\"lon\":-122.4431}]" };
+            GeoWeb.TransportForTests = web;
+            PhoneSystem.Online = () => online;
+            _settings.SetString("Companion.Compass.Position", "37.804712,-122.443456,20");
+            yield return StartWith(publicServices: true, "Continue");
+            yield return Press("Continue");
+            yield return Until(() => web.Asked.Count > 0 && !_app.Feed.IsRefreshing, 5f, "the refresh that fails");
+            yield return Press("Aim at a place");
+            yield return Press("I face north");
+            yield return Until(() => _app.Ui.Panel.Body.text.Contains("No places: there is no internet connection."), 2f, "why there are none");
+            int before = web.Asked.Count;
+            yield return new WaitForSecondsRealtime(1f);
+            Assert.AreEqual(before, web.Asked.Count, "nothing to ask without a network");
+
+            web.Offline = false;
+            online = true;
+            yield return Until(() => _app.Feed.Places().Any(p => p.Name == "Fort Mason"), 3f, "the places, without a press");
+            yield return Until(() => !_app.Ui.Panel.Body.text.Contains("No places"), 2f, "Home without the reason");
+        }
+
+        [UnityTest]
         public IEnumerator OnAPhone_ARefusedLocation_IsSaidOnHome_AndStartsOnceItIsAllowed()
         {
             yield return StartWith(publicServices: false, "Settings");
@@ -554,10 +578,12 @@ namespace Companion.Apps.Compass.Tests.PlayMode
         {
             public readonly List<string> Asked = new List<string>();
             public string Articles = "[]";
+            public bool Offline;
 
             public Task<HttpReply> SendAsync(HttpCall call, CancellationToken cancellationToken = default)
             {
                 Asked.Add(call.Url + " " + (call.Body != null ? Encoding.UTF8.GetString(call.Body) : string.Empty));
+                if (Offline) return Task.FromResult(new HttpReply { Error = "Cannot resolve destination host" });
                 string text = call.Body != null ? "{\"elements\":[]}" : "{\"query\":{\"geosearch\":" + Articles + "}}";
                 return Task.FromResult(new HttpReply { Status = 200, Text = text });
             }

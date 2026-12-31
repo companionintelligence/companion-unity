@@ -25,6 +25,13 @@ namespace Companion.Apps.Compass.Tests
         [TearDown]
         public void TearDown() => ConfigOverrides.ResetToDefaults();
 
+        [TestCase("Memories 54 · Wikipedia 50 · OpenStreetMap 12", "")]
+        [TestCase("Wikipedia failed (Cannot resolve destination host) · OpenStreetMap failed (no server answered: Request timeout; HTTP 504)", "Wikipedia,OpenStreetMap")]
+        [TestCase("Memories 12; pins failed (HTTP 502) · Wikipedia 50 · OpenStreetMap 12, buildings failed (HTTP 429)", "Memories,OpenStreetMap")]
+        [TestCase("", "")]
+        public void TheSourcesThatFailed_AreReadFromTheFeedsDescription(string described, string failed) =>
+            Assert.AreEqual(failed, string.Join(",", CompassApp.FailedSources(described)));
+
         [Test]
         public void ByDefault_EverythingWithinTheAssetsRadiusIsShown()
         {

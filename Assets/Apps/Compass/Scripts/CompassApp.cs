@@ -138,6 +138,7 @@ namespace Companion.Apps.Compass
         private enum HomeStep { Position, North, Explore, Guide }
         private HomeStep _shownStep;
         private LocationTrouble _shownTrouble;
+        private bool _shownPlacesProblem;
         // The device's own location, until the person has answered the places notice (AddDeviceLocation).
         private ILocationSource _locationToStart;
         private readonly List<ILocationSource> _pausedLocations = new List<ILocationSource>();
@@ -645,7 +646,7 @@ namespace Companion.Apps.Compass
             _arrow.HiddenByPanel = (_isHeadset || _mode == Mode.Position) && !_ui.Minimised;
             _search.UpdateGuideHint();
             GeoPoint? here = _session.DevicePosition;
-            if (here.HasValue && _feed.NeedsRefresh(here.Value)) _ = _feed.RefreshAsync(here.Value);
+            if (here.HasValue && (_feed.NeedsRefresh(here.Value) || RetryDue())) _ = _feed.RefreshAsync(here.Value);
 
             if (Time.unscaledTime >= _nextLayout && here.HasValue)
             {
@@ -668,11 +669,61 @@ namespace Companion.Apps.Compass
                 }
                 // The camera's picture can go while somebody aims (no AR after all, the camera refused).
                 if (_mode == Mode.AimSun || _mode == Mode.PickPlace || _mode == Mode.AimPlace) CanAimHere();
-                if (_mode == Mode.Home && (_shownTrouble != WhyNoPosition() || _shownSurroundings != SeesSurroundings)) ShowHome();
+                if (_mode == Mode.Home && (_shownTrouble != WhyNoPosition() || _shownSurroundings != SeesSurroundings ||
+                    (_isHeadset && !_ui.Minimised && Step == HomeStep.Explore && !_feed.IsRefreshing && _shownPlacesProblem != (PlacesProblem() != null)))) ShowHome();
                 else if (_mode == Mode.Home) _ui.SetBody(HomeBody());
                 else if (_mode == Mode.Diagnostics) _ui.SetBody(PositionDetails());
                 else if (_mode == Mode.Account) _accountPage.Tick();
             }
+        }
+
+        /// <summary>The first wait before the place sources are asked again after one failed; it doubles up to the longest.</summary>
+        internal const float FirstRetryS = 60f;
+        private const float LongestRetryS = 900f;
+        private float _retryWaitS = FirstRetryS;
+        private bool _wasOnline = true;
+
+        /// <summary>
+        /// Whether to ask the place sources again because one failed: at once when the network is back, else after a wait
+        /// that doubles. The feed counts a failed refresh as done, so a start without a network left the world empty for
+        /// 15 minutes.
+        /// </summary>
+        private bool RetryDue()
+        {
+            bool online = PhoneSystem.Online();
+            bool back = online && !_wasOnline;
+            _wasOnline = online;
+            if (_feed.IsRefreshing) return false;
+            if (FailedSources(_feed.DescribeShort(SelectedFeedSource)).Count == 0)
+            {
+                _retryWaitS = FirstRetryS;
+                return false;
+            }
+            if (back)
+            {
+                _retryWaitS = FirstRetryS;
+                return true;
+            }
+            if (!online || (DateTime.UtcNow - _feed.LastRefreshUtc).TotalSeconds < _retryWaitS) return false;
+            _retryWaitS = Mathf.Min(_retryWaitS * 2f, LongestRetryS);
+            return true;
+        }
+
+        /// <summary>The place sources that failed, from the feed's short description ("Wikipedia failed (…) · Memories 54").</summary>
+        internal static List<string> FailedSources(string described) =>
+            new[] { PlaceFeed.MemoriesSource, "Wikipedia", "OpenStreetMap" }
+                .Where(source => (described ?? string.Empty).Split(new[] { " · " }, StringSplitOptions.None)
+                    .Any(part => part.StartsWith(source + " ", StringComparison.Ordinal) && part.Contains("failed ("))).ToList();
+
+        /// <summary>With no label to show: why the places did not load, and that Compass tries again. Null when that is not it.</summary>
+        private string PlacesProblem()
+        {
+            if (_labels.Count > 0 || _feed.IsRefreshing) return null;
+            List<string> failed = FailedSources(_feed.DescribeShort(SelectedFeedSource));
+            if (failed.Count == 0) return null;
+            if (!PhoneSystem.Online()) return "No places: there is no internet connection. Compass tries again when it is back.";
+            string names = failed.Count == 1 ? failed[0] : string.Join(", ", failed.Take(failed.Count - 1)) + " and " + failed[failed.Count - 1];
+            return "No places: " + names + " did not answer. Compass tries again soon, or press Refresh.";
         }
 
         private string StatusLine()
@@ -1041,6 +1092,12 @@ namespace Companion.Apps.Compass
                 screen.Actions.Add(("Search", OpenSearch));
                 screen.Actions.Add(("Filters", OpenFilters));
                 screen.Actions.Add(("History", OpenHistory));
+                _shownPlacesProblem = _shownStep == HomeStep.Explore && PlacesProblem() != null;
+                if (_shownPlacesProblem)
+                {
+                    screen.ListColumns = 2;
+                    screen.List.Add(("Refresh", RefreshPlaces));
+                }
             }
             screen.Actions.Add(("Position", () =>
             {
@@ -1400,7 +1457,7 @@ namespace Companion.Apps.Compass
                     HomeStep.Guide when _arrow.Route != null => "Walking to " + Short(_selected.Name) + ". " + _arrow.Route.Cue,
                     HomeStep.Guide => "Heading to " + Short(_selected.Name) + ". Follow guide shows the bearing and distance.",
                     _ => _labels.Count == 0
-                        ? "No nearby pins yet. Check Filters or open Position for source details."
+                        ? PlacesProblem() ?? "No nearby pins yet. Check Filters or open Position for source details."
                         : _labels.Count + (_labels.Count == 1 ? " place" : " places") + " within " +
                             CompassFilters.RadiusName(_filters.RadiusKm) + ". Point at a pin and press the trigger for details.",
                 };
@@ -1412,6 +1469,7 @@ namespace Companion.Apps.Compass
                 return "Set your position before refreshing places.\n" + next;
             if (next == null && ApproximateLocationOnly())
                 next = "Only approximate location is allowed, so labels can sit off their places. Allow precise location in the system settings.";
+            if (next == null) next = PlacesProblem();
             if (next == null && string.IsNullOrEmpty(_message))
                 next = _shownSurroundings ? "Tap a label to aim at it if the labels sit off their places." : "Tap a label to see what it is.";
             return string.Join("\n", new[] { _message, next, ViewNote() }.Where(line => !string.IsNullOrEmpty(line)));

@@ -257,19 +257,29 @@ namespace Companion.Avatar
             if (avatar == null || !avatar.UseRuntimeAvatar(model))
             {
                 Destroy(model);
-                OnNotice("The avatar loaded, but the scene has no avatar rig to display it.");
+                TellOfTheModel("The avatar loaded, but the scene has no avatar rig to display it.");
                 return;
             }
 
             AvatarStylePreference.Current = AvatarStyle.Model;
             BindAvatar();
             if (bodyMotion != null && bodyMotion.isActiveAndEnabled) bodyMotion.TriggerGreeting();
-            OnNotice(model.name + " ready. " + avatar.Status);
+            TellOfTheModel(model.name + " ready. " + avatar.Status);
         }
 
         private void OnAvatarModelLoadFailed(string message)
         {
-            OnNotice(message + " The current avatar is still active.");
+            TellOfTheModel(message + " The current avatar is still active.");
+        }
+
+        /// <summary>
+        /// Says how loading a model ended: in the status line and, while Settings is open, there too. It covers the whole
+        /// screen on a phone, and its own line would go on saying that the model is loading.
+        /// </summary>
+        private void TellOfTheModel(string message)
+        {
+            OnNotice(message);
+            if (settings != null) settings.ModelLoadEnded(message);
         }
 
         /// <summary>

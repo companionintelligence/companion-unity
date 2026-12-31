@@ -59,7 +59,7 @@ namespace Companion.AI.Avatar
                 _activeRequest = null;
                 if (request.result != UnityWebRequest.Result.Success)
                 {
-                    onError?.Invoke("Avatar download failed. Check the HTTPS link and try again.");
+                    onError?.Invoke(DownloadProblem(request.responseCode));
                     yield break;
                 }
 
@@ -133,6 +133,17 @@ namespace Companion.AI.Avatar
                 root.AddComponent<AvatarGltfImportLifetime>().Configure(importer);
                 onLoaded?.Invoke(root);
             }
+        }
+
+        /// <summary>
+        /// What to tell the person when the file did not come: <paramref name="status"/> is the server's answer, or 0 when
+        /// none came.
+        /// </summary>
+        public static string DownloadProblem(long status)
+        {
+            if (status == 404 || status == 410) return "This avatar is not available: its file is no longer on the server.";
+            if (status >= 400) return "This avatar is not available: the server refused its file (error " + status + ").";
+            return "This avatar is not available right now: its file could not be downloaded. Check the connection and the link, then try again.";
         }
 
         private static string DisplayName(string url)

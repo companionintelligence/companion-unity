@@ -277,6 +277,20 @@ namespace Companion.Avatar.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator AnAvatarWhoseFileIsGone_IsCalledNotAvailable_InSettingsToo()
+        {
+            yield return Load(ScreenTestSurface.Phone(true));
+            yield return Tap(_app.Dock.Settings, "Settings");
+            // The Editor also takes a file on this computer, so the test needs no network.
+            string gone = new System.Uri(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "companion-no-such-avatar.vrm")).AbsoluteUri;
+            LogAssert.ignoreFailingMessages = true; // Unity's web request may log the missing file itself
+            Assert.IsTrue(AvatarModelSourcePreference.TrySetUrl(gone, out string message), message);
+            yield return Until(() => _app.SettingsPanel.NoticeShown.StartsWith("This avatar is not available"), "the notice in Settings");
+            StringAssert.EndsWith("The current avatar is still active.", _app.SettingsPanel.NoticeShown);
+            Assert.IsTrue(Object.FindAnyObjectByType<AvatarRig>().AvatarRoot.gameObject.activeInHierarchy, "the bundled model stays");
+        }
+
+        [UnityTest]
         public IEnumerator ComputerMuseum_VisitAndReturnFromPhoneSettings()
         {
             yield return Load(ScreenTestSurface.Phone(true));

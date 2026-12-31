@@ -523,6 +523,94 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             AssertClearAndOnScreen("Home with an approximate position");
         }
 
+        [UnityTest]
+        public IEnumerator OnAPhone_TheCard_ComesBackIntoTheView_AfterATurnOf30Degrees()
+        {
+            yield return StartOnAPhone(placeCount: 0);
+            Transform head = CompanionRig.Instance.Head;
+            CompanionRig.Instance.Camera.GetComponent<UnityEngine.InputSystem.XR.TrackedPoseDriver>().enabled = false;
+            foreach (float turn in new[] { 30f, 45f, 15f })
+            {
+                head.localRotation = Quaternion.Euler(0f, turn, 0f);
+                yield return Until(() => Mathf.Abs(ScreenRect((RectTransform)_app.Ui.Panel.Canvas.transform).center.x - 540f) < 30f, 4f,
+                                   "the card in the middle, turned to " + turn + "°");
+                AssertClearAndOnScreen("Home, turned to " + turn + "°");
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator OnAPhoneHeldSideways_TheCardFillsTheHeight_SoItsButtonsCanBeTapped()
+        {
+            yield return StartOnAPhone(placeCount: 4);
+            RenderTexture upright = _screen;
+            float before = ScreenRect((RectTransform)Find("Settings").transform).height;
+            _screen = new RenderTexture(2400, 1080, 24) { name = "Phone screen for tests 2400x1080" };
+            _screen.Create();
+            CompanionRig.Instance.Camera.targetTexture = _screen;
+            upright.Release();
+            UnityEngine.Object.DestroyImmediate(upright);
+            yield return null;
+            yield return null;
+            foreach (string page in new[] { null, "Position" })
+            {
+                if (page != null) yield return Press(page);
+                yield return null;
+                Rect card = ScreenRect((RectTransform)_app.Ui.Panel.Canvas.transform);
+                Assert.GreaterOrEqual(card.yMin, 0f, page);
+                Assert.LessOrEqual(card.yMax, 1080f, page);
+                Assert.Greater(card.height, 900f, page);
+            }
+            yield return Press("Back");
+            float after = ScreenRect((RectTransform)Find("Settings").transform).height;
+            Assert.Greater(after, 80f, "a third of an inch or so at 420 dpi was 38 pixels; upright it is " + before);
+        }
+
+        [UnityTest]
+        public IEnumerator OnAPhone_TheGuideArrow_ShowsOnceTheCardIsPutAway()
+        {
+            yield return StartOnAPhone(placeCount: 4);
+            yield return Press("Aim at a place");
+            yield return Press("I face north");
+            _app.TypedSearchForTests("north tower");
+            yield return null;
+            yield return Press(ListButtons()[0]);
+            yield return null;
+            Assert.IsFalse(_app.Arrow.IsShown, "it covered the card's lower buttons");
+            StringAssert.DoesNotContain("arrow below", _app.Ui.Panel.Body.text);
+            AssertClearAndOnScreen("a place's card");
+            yield return Press("Back");
+            yield return Press("Back");
+            Assert.IsFalse(_app.Arrow.IsShown, "nor Home's");
+            StringAssert.Contains("Heading to North Tower. Put this card away to see the arrow.", _app.Ui.Panel.Body.text);
+
+            _app.TypedSearchForTests("north tower");
+            yield return null;
+            yield return Press(ListButtons()[0]);
+            yield return Press("Follow guide");
+            yield return Until(() => _app.Arrow.IsShown, 2f, "the arrow");
+            Rect chip = ScreenRect((RectTransform)_app.Ui.Chip.transform);
+            Rect label = ScreenRect((RectTransform)GameObject.Find("Guide label").transform);
+            Assert.IsTrue(new Rect(0, 0, 1080, 2400).Contains(chip.min) && new Rect(0, 0, 1080, 2400).Contains(chip.max), "the way back is on the screen: " + chip);
+            Assert.IsFalse(chip.Overlaps(label), chip + " is clear of the arrow's label " + label);
+        }
+
+        [UnityTest]
+        public IEnumerator OnAPhone_ALongStatus_IsShortened_AndKeepsTheCredit()
+        {
+            yield return StartOnAPhone(placeCount: 4);
+            StringAssert.DoesNotContain("·\n", _app.Ui.Status.text, "no dot with nothing after it");
+            const string credit = "Places from Wikipedia, © OpenStreetMap contributors and your Memory";
+            string why = " failed (no server answered: Cannot resolve destination host; Request timeout)";
+            _app.Ui.SetStatus("Position ±20 m (set by hand) · north ±20° (aimed) · declination 12.8°E\n0 labels · Memories failed (CI-Server at memory.example.org " +
+                              "did not answer in time: Request timeout) · Wikipedia" + why + " · OpenStreetMap nature" + why + ", infrastructure" + why +
+                              ", buildings" + why, credit);
+            Text status = _app.Ui.Status;
+            StringAssert.EndsWith("…\n" + credit, status.text);
+            StringAssert.Contains("Memories failed", status.text);
+            Assert.LessOrEqual(status.preferredHeight, status.rectTransform.rect.height + 0.5f, "every line fits in the band");
+            AssertClearAndOnScreen("Home with a long status");
+        }
+
         // ---- Helpers -----------------------------------------------------------------------------------------------
 
         /// Places 500 m to 1 km away, each in its own direction, nearest first.

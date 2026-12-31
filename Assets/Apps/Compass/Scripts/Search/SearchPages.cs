@@ -573,7 +573,7 @@ namespace Companion.Apps.Compass
             bool picture = (place.Source == PlaceSource.Wikipedia && _media.UseWikipedia) ||
                            (place.Source == PlaceSource.Memory && CompassFilters.IsEvent(place) && _memory.IsConfigured);
             if (picture) screen.PictureExpected = true;
-            if (_ui.Headset)
+            if (_ui.Headset || _ui.OnPhone)
             {
                 screen.Primary = GuideAction;
                 screen.Actions.Add((GuideAction, () =>
@@ -700,7 +700,7 @@ namespace Companion.Apps.Compass
 
         private string GuideAction => _cardPlaced ? "Follow guide" : "Align on Home";
 
-        private string CardBody() => _ui.Headset && _cardPlaced ? _cardDetails : _cardDetails + (_cardPlaced
+        private string CardBody() => (_ui.Headset || _ui.OnPhone) && _cardPlaced ? _cardDetails : _cardDetails + (_cardPlaced
             ? "\nThe arrow below your view points to it."
             : "\nSet position and north on Home for guidance.");
 
@@ -713,7 +713,7 @@ namespace Companion.Apps.Compass
                 return;
             }
             if (_cardPlaced == _session.Estimate.IsPlaced) return;
-            var guide = _ui.Headset ? _ui.Actions.Find(GuideAction) : null;
+            var guide = _ui.Headset || _ui.OnPhone ? _ui.Actions.Find(GuideAction) : null;
             _cardPlaced = _session.Estimate.IsPlaced;
             if (guide != null)
             {

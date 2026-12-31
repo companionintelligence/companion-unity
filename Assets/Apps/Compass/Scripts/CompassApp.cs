@@ -642,8 +642,9 @@ namespace Companion.Apps.Compass
             if (_mode != Mode.Account && _accountPage != null) _accountPage.StopScan();
             _portal?.Tick();
             if (_mode == Mode.Home && _isHeadset && _shownStep != Step) ShowHome();
-            // Expanded cards and the guide label share the lower field of view.
-            _arrow.HiddenByPanel = (_isHeadset || _mode == Mode.Position) && !_ui.Minimised;
+            // Expanded cards and the guide label share the lower field of view. A desktop's wide window has room for both.
+            _arrow.HiddenByPanel = (!_isDesktop || _mode == Mode.Position) && !_ui.Minimised;
+            if (!_isHeadset && !_isDesktop) _ui.FitScreen(_rig.Camera, _keyboard.IsOpen);
             _search.UpdateGuideHint();
             GeoPoint? here = _session.DevicePosition;
             if (here.HasValue && (_feed.NeedsRefresh(here.Value) || RetryDue())) _ = _feed.RefreshAsync(here.Value);
@@ -659,7 +660,7 @@ namespace Companion.Apps.Compass
                 _nextStatus = Time.unscaledTime + 0.5f;
                 // Coalesce partial answers on the status tick. One slow map layer must not hold up an open search.
                 if (_feed.IsRefreshing && _shownResultsVersion != _feed.ResultsVersion) RefreshPlaceViews();
-                _ui.SetStatus(StatusLine());
+                ShowStatus();
                 foreach (PlaceLabel label in _labels.Values) label.gameObject.SetActive(_session.Estimate.IsPlaced);
                 // Depth runs only while a near pin shows: it costs the device power.
                 if (_depthSource != null && Time.unscaledTime >= _nextDepthCheck)
@@ -726,11 +727,15 @@ namespace Companion.Apps.Compass
             return "No places: " + names + " did not answer. Compass tries again soon, or press Refresh.";
         }
 
-        private string StatusLine()
+        private void ShowStatus()
         {
-            // Keep data credits legible on every card. Provider diagnostics live under Position.
-            string status = _isHeadset ? _filters.Attribution(ShownSources()) : Diagnostics();
-            return _layers?.Conditions == null ? status : "Station · " + _layers.Conditions + "\n" + status;
+            // Provider diagnostics live under Position on a headset.
+            string status = _isHeadset ? null : Diagnostics();
+            string conditions = _layers?.Conditions == null ? null : "Station · " + _layers.Conditions;
+            // ODbL asks for the attribution wherever OpenStreetMap data is shown, and Wikipedia for its own: every source
+            // that is on is credited, and so is every place on show that the filters would hide (the selected place's pin,
+            // Search's results). The status shortens the rest when it is long, never this last line.
+            _ui.SetStatus(string.Join("\n", new[] { conditions, status }.Where(line => !string.IsNullOrEmpty(line))), _filters.Attribution(ShownSources()));
         }
 
         private string Diagnostics()
@@ -748,12 +753,9 @@ namespace Companion.Apps.Compass
                 : string.Empty;
             // Short: a source's count or why it failed, the OpenStreetMap layers as one, and not the selected place's own
             // entry. The full list ran to 346 characters with three failed layers, and the band showed 133 of them.
-            string places = _labels.Count + " labels · " + _feed.DescribeShort(SelectedFeedSource);
-            // ODbL asks for the attribution wherever OpenStreetMap data is shown, and Wikipedia for its own: every source
-            // that is on is credited, and so is every place on show that the filters would hide (the selected place's pin,
-            // Search's results). The status band grows to fit, so this last line shows.
-            return position + " · " + north + (declination.Length > 0 ? " · " + declination : string.Empty) + "\n" + places +
-                   "\n" + _filters.Attribution(ShownSources());
+            string sources = _feed.DescribeShort(SelectedFeedSource);
+            string places = _labels.Count + (_labels.Count == 1 ? " label" : " labels") + (sources.Length > 0 ? " · " + sources : string.Empty);
+            return position + " · " + north + (declination.Length > 0 ? " · " + declination : string.Empty) + "\n" + places;
         }
 
         /// <summary>Where the places on show come from: the pins, the selected place, and Search's results on screen.</summary>
@@ -900,7 +902,7 @@ namespace Companion.Apps.Compass
             else LayOutLabels();
             HighlightSelected();
             _arrow.Point(place);
-            _ui.Chip.Guiding = _isHeadset;
+            _ui.Chip.Guiding = !_isDesktop;
         }
 
         private void ResetDestination()
@@ -1131,7 +1133,7 @@ namespace Companion.Apps.Compass
             if (_isHeadset)
             {
                 _ui.SetBearing(_session.ViewerBearingDeg);
-                _ui.SetStatus(StatusLine());
+                ShowStatus();
             }
         }
 
@@ -1389,7 +1391,7 @@ namespace Companion.Apps.Compass
             // Dismiss cards, photos and rows with closures over the old account. The credential
             // pages refresh themselves so that a user can finish a sign-in or edit their settings.
             if (_mode != Mode.Settings && _mode != Mode.Account) ShowHome();
-            _ui.SetStatus(StatusLine());
+            ShowStatus();
             GeoPoint? here = _session.DevicePosition;
             // A change of filters already scheduled the refresh with the new credentials.
             if (!filtersChanged && here.HasValue && _feed.Memory != null && _memory.IsConfigured)
@@ -1470,6 +1472,8 @@ namespace Companion.Apps.Compass
             if (next == null && ApproximateLocationOnly())
                 next = "Only approximate location is allowed, so labels can sit off their places. Allow precise location in the system settings.";
             if (next == null) next = PlacesProblem();
+            if (next == null && _selected != null && !_isDesktop)
+                next = "Heading to " + Short(_selected.Name) + ". Put this card away to see the arrow.";
             if (next == null && string.IsNullOrEmpty(_message))
                 next = _shownSurroundings ? "Tap a label to aim at it if the labels sit off their places." : "Tap a label to see what it is.";
             return string.Join("\n", new[] { _message, next, ViewNote() }.Where(line => !string.IsNullOrEmpty(line)));

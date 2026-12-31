@@ -144,6 +144,29 @@ namespace Companion.Apps.Compass
             !_session.Estimate.HasYaw ? HomeStep.North : _selected == null ? HomeStep.Explore : HomeStep.Guide;
         private bool IsSteamFrame => _rig.Traits.Device == CompanionDevice.SteamFrame;
         private bool _isDesktop;
+        // What Home was last drawn for: whether the surroundings can be seen, and whether there is AR.
+        private bool _shownSurroundings = true;
+
+        /// <summary>
+        /// Whether the person sees what is around them behind the labels. Aiming at a landmark or the sun and a guided walk
+        /// need that. The PICO and Steam Frame builds draw on black; a phone needs its camera's picture.
+        /// </summary>
+        internal bool SeesSurroundings
+        {
+            get
+            {
+                if (_isHeadset) return !IsSteamFrame && _rig.Traits.Device != CompanionDevice.Pico4Pro;
+                if (_isDesktop) return true;
+                return PhoneSystem.CameraAllowed() && (!WithoutAr || _rig.Fallback.ShowsCamera);
+            }
+        }
+
+        /// <summary>A phone that cannot track: the view turns with it and does not follow the person's steps.</summary>
+        private bool WithoutAr => _rig.Fallback != null && _rig.Fallback.Current == PhoneTrackingFallback.Mode.ThreeDof;
+
+        /// <summary>The headset builds that show no surroundings say so in one sentence.</summary>
+        internal const string NoSurroundings =
+            "This headset does not show your surroundings here, so Compass offers no aiming and no guided walk.";
         private TrailLocationSource _trail;
         private readonly List<XRInputSubsystem> _inputSubsystems = new List<XRInputSubsystem>();
 
@@ -225,8 +248,8 @@ namespace Companion.Apps.Compass
             _layers = new LayerController(_ui, _keyboard, OpenFilters, _rig.Camera, _session);
             _filtersPages = new FiltersPages(_ui, _filters, _memory, ShowHome) { OpenLayers = _layers.Show };
             _search = new SearchPages(_ui, _memory, _session, _feed, _filters, _media, _viewer, _keyboard, ShowHome, Select,
-                ClearSelection, IsSteamFrame ? null : (Action<Place>)StartAimAtPlace, _labels.Values);
-            if (_isHeadset)
+                ClearSelection, StartAimAtPlace, _labels.Values) { CanAim = () => SeesSurroundings };
+            if (_isHeadset && SeesSurroundings)
             {
                 Walks = new WalkingPages(_ui, _session, _arrow, () =>
                 {
@@ -589,7 +612,9 @@ namespace Companion.Apps.Compass
                     _nextDepthCheck = Time.unscaledTime + 1f;
                     _depthSource.Active = _session.Estimate.IsPlaced && _labels.Values.Any(l => l.Band == PinBand.Near);
                 }
-                if (_mode == Mode.Home && _shownLocationOff != LocationOff) ShowHome();
+                // The camera's picture can go while somebody aims (no AR after all, the camera refused).
+                if (_mode == Mode.AimSun || _mode == Mode.PickPlace || _mode == Mode.AimPlace) CanAimHere();
+                if (_mode == Mode.Home && (_shownLocationOff != LocationOff || _shownSurroundings != SeesSurroundings)) ShowHome();
                 else if (_mode == Mode.Home) _ui.SetBody(HomeBody());
                 else if (_mode == Mode.Diagnostics) _ui.SetBody(PositionDetails());
                 else if (_mode == Mode.Account) _accountPage.Tick();
@@ -878,7 +903,7 @@ namespace Companion.Apps.Compass
 
         private void OpenSystemSettings()
         {
-            _message = OpenLocationSettings() ? null : "The system settings did not open. Open them yourself and allow location for Compass.";
+            _message = OpenLocationSettings() ? null : "The system settings did not open. Open them yourself and look for Compass there.";
             ShowHome();
         }
 
@@ -891,6 +916,7 @@ namespace Companion.Apps.Compass
             }
             _mode = Mode.Home;
             _shownLocationOff = LocationOff;
+            _shownSurroundings = SeesSurroundings;
             _ui.ReticleVisible = false;
             var screen = new CompassUi.Screen { Title = "Companion Compass", Body = HomeBody(), Home = _isHeadset };
             if (_isHeadset)
@@ -928,10 +954,15 @@ namespace Companion.Apps.Compass
             {
                 if (_shownLocationOff) screen.Actions.Add(("Location settings", OpenSystemSettings));
                 if (_selected != null) screen.Actions.Add(("Clear destination", ClearDestination));
-                if (!_isDesktop)
+                if (!_isDesktop && _shownSurroundings)
                 {
                     screen.Actions.Add(("Aim at the sun", StartAimAtSun));
                     screen.Actions.Add(("Aim at a place", ChooseLandmark));
+                }
+                else if (!_isDesktop)
+                {
+                    if (!PhoneSystem.CameraAllowed()) screen.Actions.Add(("Allow camera", AllowCamera));
+                    screen.Actions.Add(("I face north", FaceNorth));
                 }
             }
             if (_isHeadset)
@@ -953,7 +984,7 @@ namespace Companion.Apps.Compass
                 screen.Actions.Add(("Filters", OpenFilters));
                 screen.Actions.Add(("Refresh", RefreshPlaces));
             }
-            else if (!IsSteamFrame) screen.Actions.Add(("Aim at a place", ChooseLandmark));
+            else if (_shownSurroundings) screen.Actions.Add(("Aim at a place", ChooseLandmark));
             else if (Step == HomeStep.Explore || Step == HomeStep.Guide)
                 screen.Actions.Add(("I face north", FaceNorth));
             else screen.Actions.Add(("Refresh", RefreshPlaces));
@@ -981,6 +1012,27 @@ namespace Companion.Apps.Compass
             ClearSelection();
             _message = null;
             ShowHome();
+        }
+
+        private float _cameraAskedAt = -1f;
+
+        /// <summary>
+        /// Asks for the camera. Android shows no question once the person has refused it for good, and answers at once: then,
+        /// and when the button is pressed again after a refusal, the system settings open.
+        /// </summary>
+        private void AllowCamera()
+        {
+            if (_cameraAskedAt >= 0f)
+            {
+                OpenSystemSettings();
+                return;
+            }
+            float asked = _cameraAskedAt = Time.realtimeSinceStartup;
+            PhoneSystem.AskForCamera(allowed =>
+            {
+                if (allowed) _cameraAskedAt = -1f;
+                else if (Time.realtimeSinceStartup - asked < 0.4f) OpenSystemSettings();
+            });
         }
 
         private void FaceNorth() => ConfirmAim(AimTarget.At(0, 20), null);
@@ -1271,7 +1323,7 @@ namespace Companion.Apps.Compass
                 {
                     HomeStep.Position when _shownLocationOff => "Location is off for Compass. Allow it in the system settings, or enter latitude and longitude with your controller.",
                     HomeStep.Position => "Set your position to see nearby places. Enter latitude and longitude with your controller.",
-                    HomeStep.North => IsSteamFrame
+                    HomeStep.North => !SeesSurroundings
                         ? "Now find north. Turn to face north, then confirm below."
                         : "Now find north. Face north and confirm, or use Aim at a place to align with a landmark.",
                     HomeStep.Guide when _arrow.Route != null => "Walking to " + Short(_selected.Name) + ". " + _arrow.Route.Cue,
@@ -1281,6 +1333,7 @@ namespace Companion.Apps.Compass
                         : _labels.Count + (_labels.Count == 1 ? " place" : " places") + " within " +
                             CompassFilters.RadiusName(_filters.RadiusKm) + ". Point at a pin and press the trigger for details.",
                 };
+                if (!SeesSurroundings && Step != HomeStep.Position) hint += "\n" + NoSurroundings;
                 return string.IsNullOrEmpty(_message) ? hint : _message + "\n" + hint;
             }
             string next = NextStep();
@@ -1288,8 +1341,20 @@ namespace Companion.Apps.Compass
                 return "Set your position before refreshing places.\n" + next;
             if (next == null && ApproximateLocationOnly())
                 next = "Only approximate location is allowed, so labels can sit off their places. Allow precise location in the system settings.";
-            if (string.IsNullOrEmpty(_message)) return next ?? "Tap a label to aim at it if the labels sit off their places.";
-            return next == null ? _message : _message + "\n" + next;
+            if (next == null && string.IsNullOrEmpty(_message))
+                next = _shownSurroundings ? "Tap a label to aim at it if the labels sit off their places." : "Tap a label to see what it is.";
+            return string.Join("\n", new[] { _message, next, ViewNote() }.Where(line => !string.IsNullOrEmpty(line)));
+        }
+
+        /// <summary>On a phone: what its view cannot do, and what that takes away. Null with AR and the camera's picture.</summary>
+        private string ViewNote()
+        {
+            if (_isHeadset || _isDesktop) return null;
+            string ar = WithoutAr ? "No AR on this phone: labels turn with it, but do not follow your steps." : null;
+            string camera = _shownSurroundings ? null
+                : PhoneSystem.CameraAllowed() ? "There is no camera picture here, so you cannot aim at a place or the sun."
+                : "Without the camera you cannot see your surroundings here, so aiming is not offered.";
+            return ar == null ? camera : camera == null ? ar : ar + " " + camera;
         }
 
         /// <summary>What to do next while the position or north is missing; null once both are known.</summary>
@@ -1301,12 +1366,23 @@ namespace Companion.Apps.Compass
                 return ApproximateLocationOnly()
                     ? "Waiting for your position. Only approximate location is allowed, so this can take 10 minutes. Precise location is in the system settings."
                     : "Waiting for your position.";
-            if (!e.HasYaw) return "Finding north. Hold the phone up and turn slowly, or aim at the sun or a place.";
+            if (!e.HasYaw) return "Finding north. Hold the phone up and turn slowly, or " +
+                                  (_shownSurroundings ? "aim at the sun or a place." : "turn to face north and press I face north.");
             return null;
+        }
+
+        /// <summary>Whether to go on aiming; when the surroundings are out of sight, Home opens and says why.</summary>
+        private bool CanAimHere()
+        {
+            if (SeesSurroundings) return true;
+            _message = null;
+            ShowHome();
+            return false;
         }
 
         private void StartAimAtSun()
         {
+            if (!CanAimHere()) return;
             AimTarget sun = _session.TargetSun();
             if (!sun.Ok)
             {
@@ -1328,6 +1404,7 @@ namespace Companion.Apps.Compass
 
         private void ShowPickPlace()
         {
+            if (!CanAimHere()) return;
             _mode = Mode.PickPlace;
             GeoPoint? here = _session.DevicePosition;
             var screen = new CompassUi.Screen { Title = "Aim at a place", Body = "Choose a landmark you can see or select its pin." };
@@ -1357,6 +1434,7 @@ namespace Companion.Apps.Compass
 
         private void StartAimAtPlace(Place place)
         {
+            if (!CanAimHere()) return;
             AimTarget target = _session.TargetPlace(place);
             if (!target.Ok)
             {

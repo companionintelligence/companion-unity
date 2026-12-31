@@ -533,7 +533,7 @@ namespace Companion.Apps.Compass.Tests.PlayMode
         // Follow actual buttons and wait for the application to resolve the fake Portal and Memory.
 
         private bool FieldStory => WalkFilm && Environment.GetEnvironmentVariable("COMPASS_FIELD_STORY") == "1";
-        private bool WalkFilm => _app.Ui.Headset && Environment.GetEnvironmentVariable("COMPASS_WALK") == "1";
+        private bool WalkFilm => _app.Ui.Headset && _app.SeesSurroundings && Environment.GetEnvironmentVariable("COMPASS_WALK") == "1";
 
         // A synthetic 147 m walk. Only the network reply and the tracking inputs are simulated.
         private IEnumerator WalkStory()

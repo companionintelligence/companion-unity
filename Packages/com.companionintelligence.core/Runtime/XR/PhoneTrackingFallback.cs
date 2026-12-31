@@ -26,6 +26,19 @@ namespace Companion.Core.XR
         public Mode Current { get; private set; } = Mode.Starting;
         public string Reason { get; private set; } = string.Empty;
 
+        /// <summary>Whether the back camera's image is drawn behind the scene (only without AR tracking).</summary>
+        public bool ShowsCamera
+        {
+            get
+            {
+#if COMPANION_DEVICE_ANDROID || COMPANION_DEVICE_IOS || UNITY_EDITOR
+                return _camera != null;
+#else
+                return false;
+#endif
+            }
+        }
+
         private CompanionRig _rig;
 #if COMPANION_DEVICE_ANDROID || COMPANION_DEVICE_IOS || UNITY_EDITOR
         private WebCamTexture _camera;
@@ -87,6 +100,12 @@ namespace Companion.Core.XR
 
             if (AttitudeSensor.current != null) InputSystem.EnableDevice(AttitudeSensor.current);
             StartCameraImage();
+        }
+
+        // Back from the camera question or the system settings, where the person may have allowed the camera.
+        private void OnApplicationFocus(bool focused)
+        {
+            if (focused && Current == Mode.ThreeDof && !ShowsCamera && _rig != null && _rig.Camera != null) StartCameraImage();
         }
 
         private void StartCameraImage()

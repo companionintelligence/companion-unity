@@ -233,6 +233,38 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             yield return PressDistantLabel(CompanionDevice.SteamFrame);
         }
 
+        [UnityTest]
+        public IEnumerator AHeadsetWithoutAViewOfTheSurroundings_OffersNoAimAndNoWalk_AndSaysWhy(
+            [Values(CompanionDevice.Pico4Pro, CompanionDevice.SteamFrame)] CompanionDevice device)
+        {
+            yield return StartCompass(device);
+            StringAssert.Contains(CompassApp.NoSurroundings, _app.Ui.Panel.Body.text);
+            Assert.IsNull(Find("Aim at a place"));
+            Assert.IsNull(Find("Aim at the sun"));
+            Assert.IsNotNull(Find("I face north"), "a known north needs no view");
+
+            _app.Feed.Put("Test", new List<Place> { At("pier", "East Pier", PlaceSource.OpenStreetMap, PlaceCategories.Buildings, 60, 0) });
+            yield return SelectBySearch("east pier");
+            Assert.AreEqual("East Pier", _app.Ui.Panel.Title.text);
+            Assert.IsNull(Find("Walk"));
+            Assert.IsNull(Find("Calibrate"));
+            yield return Press("Details");
+            Assert.IsNull(Find("Walk"));
+            Assert.IsNull(_app.Walks);
+        }
+
+        [UnityTest]
+        public IEnumerator AQuest_StillOffersAimAndWalk()
+        {
+            yield return StartCompass();
+            StringAssert.DoesNotContain(CompassApp.NoSurroundings, _app.Ui.Panel.Body.text);
+            Assert.IsNotNull(Find("Aim at a place"));
+            _app.Feed.Put("Test", new List<Place> { At("pier", "East Pier", PlaceSource.OpenStreetMap, PlaceCategories.Buildings, 60, 0) });
+            yield return SelectBySearch("east pier");
+            Assert.IsNotNull(Find("Walk"));
+            Assert.IsNotNull(Find("Calibrate"));
+        }
+
         private IEnumerator PressDistantLabel(CompanionDevice device)
         {
             yield return StartCompass(device);
@@ -418,7 +450,7 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             _app = _root.AddComponent<CompassApp>();
             _app.settings = _compass;
             yield return Until(() => Find("Settings") != null && _app.Session != null && _app.Session.Estimate.HasPosition, 5f, "Compass's home screen");
-            if (device != CompanionDevice.SteamFrame) yield return Press("Aim at a place");
+            if (_app.SeesSurroundings) yield return Press("Aim at a place");
             yield return Press("I face north");
             Assert.IsTrue(_app.Session.Estimate.IsPlaced);
         }

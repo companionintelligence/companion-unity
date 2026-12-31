@@ -47,6 +47,7 @@ namespace Companion.Apps.Compass.Tests.PlayMode
         {
             base.Setup();
             _approximateOnly = CompassApp.ApproximateLocationOnly;
+            PhoneSystem.Reset();
             _settings = new MemorySettingsStore();
             ConfigOverrides.Store = _settings;
             ConfigOverrides.EnvironmentReader = _ => null;
@@ -78,6 +79,7 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             GeoWeb.TransportForTests = null;
             CompassApp.OpenLocationSettings = LocationSettings.Open;
             CompassApp.PortalTransportForTests = null;
+            PhoneSystem.Reset();
             CompassApp.ApproximateLocationOnly = _approximateOnly;
             ThirdPartyNotices.TextForTests = null;
             ConfigOverrides.ResetToDefaults();
@@ -122,6 +124,65 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             Assert.IsTrue(new Rect(0, 0, _screen.width, _screen.height).Contains(ringOnScreen.center), "the ring is in the middle of the screen");
             // Why the order matters: on a phone the card is over the ring's spot (it hid the ring on the emulator).
             Debug.Log("[CompassOnAPhoneTests] ring " + ringOnScreen + ", card " + cardOnScreen);
+        }
+
+        [UnityTest]
+        public IEnumerator OnAPhoneWithoutACameraPicture_NothingToAimAtIsOffered_AndHomeSaysWhy()
+        {
+            yield return StartOnAPhone(placeCount: 4);
+            Assert.IsNotNull(Find("Aim at the sun"));
+            yield return Press("Aim at a place");
+
+            bool allowed = false;
+            var asked = new List<Action<bool>>();
+            int opened = 0;
+            PhoneSystem.CameraAllowed = () => allowed;
+            PhoneSystem.AskForCamera = asked.Add;
+            CompassApp.OpenLocationSettings = () => { opened++; return true; };
+            yield return Until(() => Find("Allow camera") != null, 2f, "Home, in place of aiming without a view");
+            Assert.AreEqual("Companion Compass", _app.Ui.Panel.Title.text);
+            StringAssert.Contains("Without the camera you cannot see your surroundings here, so aiming is not offered.", _app.Ui.Panel.Body.text);
+            Assert.IsNull(Find("Aim at a place"));
+            Assert.IsNull(Find("Aim at the sun"));
+            AssertClearAndOnScreen("Home without the camera");
+
+            yield return Press("I face north");
+            _app.TypedSearchForTests("north tower");
+            yield return null;
+            yield return Press(ListButtons()[0]);
+            Assert.AreEqual("North Tower", _app.Ui.Panel.Title.text);
+            Assert.IsNull(Find("Aim here"));
+            yield return Press("Back");
+            yield return Press("Back");
+
+            yield return Press("Allow camera");
+            Assert.AreEqual(1, asked.Count, "Android's own question");
+            yield return new WaitForSecondsRealtime(0.5f);
+            asked[0](false);
+            Assert.AreEqual(0, opened, "a refusal is an answer");
+            yield return Press("Allow camera");
+            Assert.AreEqual(1, asked.Count);
+            Assert.AreEqual(1, opened, "Android does not ask for ever: the settings are the other way");
+            allowed = true;
+            yield return Until(() => Find("Aim at a place") != null && Find("Aim at the sun") != null, 2f, "aiming, with the camera");
+            StringAssert.DoesNotContain("camera", _app.Ui.Panel.Body.text);
+        }
+
+        [UnityTest]
+        public IEnumerator OnAPhoneWithoutAr_HomeSaysThatLabelsDoNotFollowSteps()
+        {
+            yield return StartOnAPhone(placeCount: 4);
+            StringAssert.DoesNotContain("AR", _app.Ui.Panel.Body.text);
+            // As the start-up check leaves it on a phone without ARCore. In the Editor it would start this computer's camera.
+            typeof(PhoneTrackingFallback).GetMethod("SetModeForTests", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+                .Invoke(CompanionRig.Instance.Fallback, new object[] { PhoneTrackingFallback.Mode.ThreeDof, "AR tracking unavailable (None)" });
+            yield return Until(() => _app.Ui.Panel.Body.text.Contains("No AR on this phone: labels turn with it, but do not follow your steps."), 2f, "why");
+            StringAssert.Contains("There is no camera picture here, so you cannot aim at a place or the sun.", _app.Ui.Panel.Body.text);
+            Assert.IsNull(Find("Aim at a place"));
+            Assert.IsNull(Find("Allow camera"), "it is allowed");
+            Text body = _app.Ui.Panel.Body;
+            Assert.LessOrEqual(body.preferredHeight, body.rectTransform.rect.height + 1f, "the text is cut off:\n" + body.text);
+            AssertClearAndOnScreen("Home without AR");
         }
 
         [UnityTest]

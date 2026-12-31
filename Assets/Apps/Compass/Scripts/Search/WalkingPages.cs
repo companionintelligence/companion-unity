@@ -72,7 +72,7 @@ namespace Companion.Apps.Compass
             {
                 Title = "Walk to " + SearchPages.Short(place.Name, 26), Primary = label,
                 Body = error + "Send your position and destination to Valhalla at openstreetmap.de for one walking route? " +
-                       "Place names and account details stay here."
+                       "Place names and account details stay here. While you walk, watch your surroundings."
             };
             screen.Actions.Add((label, () => Request(place, back).Forget()));
             screen.Actions.Add(("Back", back));

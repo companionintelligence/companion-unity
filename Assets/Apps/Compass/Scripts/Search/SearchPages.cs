@@ -80,6 +80,9 @@ namespace Companion.Apps.Compass
         private readonly Action _clear;
         private readonly Action<Place> _aim;
 
+        /// <summary>Whether a card may offer to aim at its place: only while the person can see the place itself.</summary>
+        internal Func<bool> CanAim = () => true;
+
         private string _query;
         private uint? _resultsVersion;
         private string _service, _draftBeforeService;
@@ -587,7 +590,7 @@ namespace Companion.Apps.Compass
                 screen.Actions.Add(("Details", () => ShowDetails(place, back)));
             }
             if (picture) screen.Actions.Add(("Photos", () => ShowPhotos(place, () => ShowCard(place, back))));
-            if (_aim != null) screen.Actions.Add((_ui.Headset ? "Calibrate" : "Aim here", () => _aim(place)));
+            if (CanAim()) screen.Actions.Add((_ui.Headset ? "Calibrate" : "Aim here", () => _aim(place)));
             screen.Actions.Add(("Clear", () =>
             {
                 _clear();

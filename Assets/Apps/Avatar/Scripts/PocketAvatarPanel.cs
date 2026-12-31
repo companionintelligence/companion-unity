@@ -1,4 +1,5 @@
 using System;
+using Companion.Core.UI;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.UI;
@@ -9,7 +10,7 @@ using UnityEngine.InputSystem.UI;
 namespace Companion.Avatar
 {
     /// <summary>
-    /// Optional screen panel for a dedicated Pocket scene. Add to an empty GameObject,
+    /// Optional screen or world panel for a dedicated Pocket scene. Add to an empty GameObject,
     /// configure an explicit local HTTP port, and press Connect. No automatic camera access.
     /// </summary>
     [AddComponentMenu("Companion Avatar/Pocket portrait panel")]
@@ -18,6 +19,8 @@ namespace Companion.Avatar
     {
         [SerializeField, Tooltip("For example http://127.0.0.1:61773 on this device. No discovery or external URLs.")]
         string localOrigin = "";
+        [SerializeField, Tooltip("Optional. Use the Companion rig's XR camera for a world panel at this transform.")]
+        internal Camera worldCamera;
 
         static readonly Color Ink = new Color32(9, 24, 27, 255);
         static readonly Color Jade = new Color32(145, 237, 211, 255);
@@ -30,8 +33,9 @@ namespace Companion.Avatar
         RectTransform _stage, _tools;
         RawImage _portrait, _preview;
         InputField _message;
-        Text _title, _status, _caption, _person, _action, _notice;
-        Button _ask, _take, _speak, _forget, _stop, _go, _back, _next, _choose;
+        Text _title, _status, _caption, _person, _action, _notice, _credit;
+        Button _chat, _reset, _ask, _take, _speak, _forget, _stop, _go, _back, _next, _choose;
+        Button _intro, _followUp;
         Font _font;
         int _index;
         bool _selected, _upright, _badAddress;
@@ -42,30 +46,41 @@ namespace Companion.Avatar
             _client = GetComponent<PocketAvatarClient>();
             _camera = GetComponent<PocketStillCamera>();
             _font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-            var screen = new GameObject("Pocket portrait", typeof(RectTransform), typeof(Canvas),
-                typeof(CanvasScaler), typeof(GraphicRaycaster));
-            screen.transform.SetParent(transform, false);
-            _canvas = screen.GetComponent<Canvas>();
-            _canvas.renderMode = RenderMode.ScreenSpaceOverlay;
-            _scaler = screen.GetComponent<CanvasScaler>();
-            _scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-            _scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.Expand;
-            if (!EventSystem.current)
+            if (worldCamera)
             {
-                var events = new GameObject("Portrait input", typeof(EventSystem));
-                events.transform.SetParent(screen.transform, false);
+                // The existing Companion rig owns the XR event system and its interactors.
+                _canvas = WorldUi.CreateCanvas("Pocket portrait", new Vector2(1080, 610), worldCamera,
+                    transform, WorldUi.PixelsPerMm(1.2f));
+            }
+            else
+            {
+                var screen = new GameObject("Pocket portrait", typeof(RectTransform), typeof(Canvas),
+                    typeof(CanvasScaler), typeof(GraphicRaycaster));
+                screen.transform.SetParent(transform, false);
+                _canvas = screen.GetComponent<Canvas>();
+                _canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+                _scaler = screen.GetComponent<CanvasScaler>();
+                _scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+                _scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.Expand;
+                if (!EventSystem.current)
+                {
+                    var events = new GameObject("Portrait input", typeof(EventSystem));
+                    events.transform.SetParent(screen.transform, false);
 #if ENABLE_INPUT_SYSTEM
-                events.AddComponent<InputSystemUIInputModule>();
+                    events.AddComponent<InputSystemUIInputModule>();
 #else
-                events.AddComponent<StandaloneInputModule>();
+                    events.AddComponent<StandaloneInputModule>();
 #endif
+                }
             }
 
-            var bg = Image<Image>(screen.transform, "Gallery", Ink);
+            var bg = Image<Image>(_canvas.transform, "Gallery", Ink);
             Stretch(bg.rectTransform);
             _stage = Rect(bg.transform, "Portrait", 0, 0, 560, 560);
             _portrait = Image<RawImage>(_stage, "Live frame", Color.white);
             Stretch(_portrait.rectTransform);
+            _credit = Label(_stage, "Talking avatar by Steve Darlow · darlow.me", 0, 0, 448, 20, 15, Muted);
+            _credit.alignment = TextAnchor.MiddleCenter;
             _tools = Rect(bg.transform, "Controls", 0, 0, 448, 560);
             _title = Label(_tools, "Pocket portrait", 0, 0, 268, 46, 29, Color.white);
             _go = Action("Connect", 286, 0, 162, Toggle, true);
@@ -76,9 +91,25 @@ namespace Companion.Avatar
             _choose = Action("Choose", 55, 86, 338, Choose);
             _person = _choose.GetComponentInChildren<Text>();
             _caption = Label(_tools, "", 0, 143, 448, 79, 19, Color.white);
+            _caption.resizeTextForBestFit = true;
+            _caption.resizeTextMinSize = 11;
+            _caption.resizeTextMaxSize = 19;
             _message = Field();
-            _speak = Action("Speak", 0, 301, 214, () => _client.Speak(_message.text), true);
-            _stop = Action("Stop", 224, 301, 224, _client.Stop);
+            _chat = Action("Ask local", 0, 301, 120, () => _client.AskLocal(_message.text), true);
+            _speak = Action("Speak", 128, 301, 92, () => _client.Speak(_message.text));
+            _stop = Action("Stop", 228, 301, 82, _client.Stop);
+            _reset = Action("Reset chat", 318, 301, 130, () =>
+            {
+                if (!_client.ResetChat()) return;
+                _message.text = "";
+                Clear();
+            });
+            if (worldCamera)
+            {
+                // A two-turn demo with ray or poke alone. Filling the field never sends a command.
+                _intro = Draft("What can you do?", 0);
+                _followUp = Draft("Give me an example.", 257);
+            }
             _take = Action("Take one photo", 0, 366, 214, () => { _hint = ""; _camera.Capture(); });
             _forget = Action("Discard", 224, 366, 224, Clear);
             _preview = Image<RawImage>(_tools, "Review photo", Color.white);
@@ -91,9 +122,18 @@ namespace Companion.Avatar
 
         void Layout()
         {
+            if (_canvas.renderMode == RenderMode.WorldSpace)
+            {
+                _stage.sizeDelta = new Vector2(502, 502);
+                Position(_credit.rectTransform, 0, 561, 502, 20);
+                _stage.anchoredPosition = new Vector2(-250, 30);
+                _tools.anchoredPosition = new Vector2(292, 0);
+                return;
+            }
             _upright = Screen.height > Screen.width;
             _scaler.referenceResolution = _upright ? new Vector2(480, 1060) : new Vector2(1080, 610);
             _stage.sizeDelta = _upright ? new Vector2(448, 448) : new Vector2(560, 560);
+            Position(_credit.rectTransform, 0, _upright ? 448 : 560, _upright ? 448 : 560, 20);
             _stage.anchoredPosition = _upright ? new Vector2(0, 292) : new Vector2(-250, 0);
             _tools.anchoredPosition = _upright ? new Vector2(0, -234) : new Vector2(292, 0);
         }
@@ -153,11 +193,13 @@ namespace Companion.Avatar
                 if (_client.Connected || _camera.Busy || _camera.Still) Close();
                 return;
             }
-            if ((Screen.height > Screen.width) != _upright) Layout();
+            if (_scaler && (Screen.height > Screen.width) != _upright) Layout();
             bool open = _client.Connected, ready = _client.Ready && !_client.CommandPending;
             _action.text = open ? "Disconnect" : "Connect";
             _status.text = !open ? (_badAddress ? "Set a local HTTP port in the inspector." : "Offline. Camera off.") :
-                !string.IsNullOrEmpty(_client.Notice) ? _client.Notice : _client.Phase ?? "Connecting…";
+                !string.IsNullOrEmpty(_client.Notice) ? _client.Notice :
+                !_client.LocalChat && _client.Ready ? _client.Phase + " · Local chat unavailable" :
+                _client.Phase ?? "Connecting…";
             _portrait.enabled = open && _client.FramesReceived > 0;
             _portrait.texture = _client.Portrait;
             _caption.text = open ? _client.Transcript : "Use a local portrait bridge. Camera access is optional.";
@@ -172,7 +214,12 @@ namespace Companion.Avatar
             _choose.interactable = ready && options.Length > 0 && _index != current;
             _message.interactable = open;
             _stop.interactable = open;
-            _speak.interactable = ready && !string.IsNullOrWhiteSpace(_message.text);
+            bool hasText = PocketAvatarClient.ValidText(_message.text);
+            bool available = ready && (_client.Phase == "idle" || _client.Phase == "error");
+            _speak.interactable = available && hasText;
+            _chat.interactable = _client.CanAskLocal && hasText;
+            _reset.interactable = _client.CanResetChat;
+            if (_intro) _intro.interactable = _followUp.interactable = _client.CanAskLocal;
             _take.interactable = ready && !_camera.Busy;
             _forget.interactable = _camera.Busy || _camera.Still;
             _preview.enabled = _camera.Still;
@@ -198,14 +245,18 @@ namespace Companion.Avatar
             Position(bg.rectTransform, 0, 230, 448, 60);
             var field = bg.gameObject.AddComponent<InputField>();
             field.textComponent = Label(bg.transform, "", 13, 0, 422, 60, 19, Color.white);
-            field.placeholder = Label(bg.transform, "Text to speak or a question about the photo", 13, 0, 422, 60, 17, Muted);
-            field.characterLimit = 400;
+            field.placeholder = Label(bg.transform, "Ask a question or type a line to speak", 13, 0, 422, 60, 17, Muted);
+            field.characterLimit = PocketAvatarClient.TextLimit;
             return field;
         }
 
-        Button Action(string name, int x, int y, int width, UnityEngine.Events.UnityAction pressed, bool primary = false)
+        Button Draft(string question, int x) =>
+            Action(question, x, 514, 245, () => _message.text = question, parent: _stage);
+
+        Button Action(string name, int x, int y, int width, UnityEngine.Events.UnityAction pressed,
+            bool primary = false, Transform parent = null)
         {
-            var bg = Image<Image>(_tools, name, primary ? Jade : Slate);
+            var bg = Image<Image>(parent ? parent : _tools, name, primary ? Jade : Slate);
             Position(bg.rectTransform, x, y, width, 46);
             var button = bg.gameObject.AddComponent<Button>();
             button.targetGraphic = bg;

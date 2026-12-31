@@ -14,11 +14,18 @@ namespace Companion.Avatar
     {
         [Serializable] public class Character { public string id, name, voice; }
         [Serializable] class Catalog { public Character[] characters; }
-        [Serializable] class State { public string character, phase, text; public int audio; public long sequence; }
+        [Serializable] class State
+        {
+            public string character, phase, text;
+            public int audio;
+            public long sequence;
+            public bool localChat;
+        }
         [Serializable] class SelectBody { public string op = "select", id; }
-        [Serializable] class SayBody { public string op = "speak", text; }
+        [Serializable] class TextBody { public string op, text; }
         [Serializable] class AskBody { public string op = "ask", text, jpeg; }
 
+        public const int TextLimit = 320;
         public Texture2D Portrait { get; private set; }
         public long Sequence { get; private set; }
         public int FramesReceived { get; private set; }
@@ -29,15 +36,19 @@ namespace Companion.Avatar
         public string Notice { get; private set; }
         public bool Connected => _transport != null;
         public bool ReadOnly { get; private set; }
-        public bool Ready => Connected && _lastAudio >= 0 && !_stopping;
+        public bool Ready => Connected && _lastAudio >= 0 && !_stopping && Phase != "offline";
         public bool CommandPending => _command != null;
+        public bool LocalChat { get; private set; }
+        public bool CanResetChat => Ready && !ReadOnly && !CommandPending && LocalChat &&
+            (Phase == "idle" || Phase == "error" || Phase == "thinking" || Phase == "speaking");
+        public bool CanAskLocal => CanResetChat && (Phase == "idle" || Phase == "error");
 
         PocketProtocol _transport;
         CancellationTokenSource _session;
         AudioSource _voice;
         Task<PocketProtocol.Reply> _portrait, _state, _catalog, _command, _wav;
         int _lastAudio, _availableAudio;
-        bool _stopping;
+        bool _stopping, _resetting;
         double _nextFrame, _nextState, _nextCatalog;
 
         public bool Connect(string origin, bool readOnly = false)
@@ -81,7 +92,7 @@ namespace Companion.Avatar
             _transport?.Dispose();
             _transport = null;
             _state = _portrait = _catalog = _command = null;
-            _stopping = false;
+            _stopping = _resetting = LocalChat = false;
             if (Portrait) Destroy(Portrait);
             Portrait = null;
             Characters = Array.Empty<Character>();
@@ -99,7 +110,23 @@ namespace Companion.Avatar
             return Send(JsonUtility.ToJson(new SelectBody { id = id }));
         }
 
-        public bool Speak(string text) => ValidText(text) && Send(JsonUtility.ToJson(new SayBody { text = text.Trim() }));
+        public bool Speak(string text) => ValidText(text) &&
+            Send(JsonUtility.ToJson(new TextBody { op = "speak", text = text.Trim() }));
+
+        // A chat turn sends text only. The trusted local bridge owns conversation history.
+        public bool AskLocal(string text) => CanAskLocal && Send(ChatCommand(text));
+
+        internal static string ChatCommand(string text) =>
+            ValidText(text)
+                ? JsonUtility.ToJson(new TextBody { op = "chat", text = text.Trim() })
+                : null;
+
+        public bool ResetChat()
+        {
+            if (!CanResetChat) return false;
+            Interrupt(true);
+            return true;
+        }
 
         // Only the panel's explicit send button should call this after a preview.
         internal bool Ask(string text, byte[] jpeg)
@@ -108,11 +135,12 @@ namespace Companion.Avatar
             return Send(JsonUtility.ToJson(new AskBody { text = text.Trim(), jpeg = Convert.ToBase64String(jpeg) }));
         }
 
-        static bool ValidText(string value) => !string.IsNullOrWhiteSpace(value) && value.Length <= 400;
+        internal static bool ValidText(string value) =>
+            !string.IsNullOrWhiteSpace(value) && value.Length <= TextLimit && value.IndexOf('\0') < 0;
 
         bool Send(string json)
         {
-            if (ReadOnly || !Ready || CommandPending) return false;
+            if (json == null || ReadOnly || !Ready || CommandPending) return false;
             Notice = "";
             _command = _transport.Request("command", _session.Token, body: json);
             return true;
@@ -121,9 +149,16 @@ namespace Companion.Avatar
         public void Stop()
         {
             if (!Connected || ReadOnly || _stopping) return;
+            Interrupt(false);
+        }
+
+        void Interrupt(bool reset)
+        {
             DropAudio();
             _stopping = true;
-            _command = _transport.Request("command", _session.Token, body: "{\"op\":\"stop\"}");
+            _resetting = reset;
+            _command = _transport.Request("command", _session.Token,
+                body: reset ? "{\"op\":\"reset\"}" : "{\"op\":\"stop\"}");
         }
 
         void Update()
@@ -136,11 +171,8 @@ namespace Companion.Avatar
                 Sequence = frame.sequence;
                 FramesReceived++;
             }
-            if (Take(ref _state, out var state))
-            {
-                if (state.status == 200) ApplyState(Parse<State>(state.Text));
-                else Phase = "offline";
-            }
+            if (Take(ref _state, out var state) && !_stopping)
+                ApplyState(state.status == 200 ? state.Text : null);
             if (Take(ref _catalog, out var catalog) && catalog.status == 200)
             {
                 var all = Parse<Catalog>(catalog.Text)?.characters;
@@ -150,14 +182,21 @@ namespace Companion.Avatar
             }
             if (Take(ref _command, out var command))
             {
-                Notice = command.status == 202 ? "" : command.status == 409 ? "Busy. Try again." : "Command declined.";
+                Notice = command.status == 202 ? "" : command.status == 409 ? "Busy. Try again." :
+                    command.status == 0 ? "Bridge did not respond. Check the connection." : "Command declined.";
+                // A pre-command idle snapshot could enable a duplicate turn, or replay
+                // old audio after an interrupt. Wait for a fresh bridge state.
+                if (_stopping || command.status == 202)
+                {
+                    Phase = "updating";
+                    _state = null;
+                    _nextState = 0;
+                }
                 if (_stopping)
                 {
-                    // A pending pre-stop snapshot cannot safely establish a new audio baseline.
-                    _state = null;
-                    _stopping = false;
+                    if (_resetting && command.status == 202) Transcript = "";
+                    _stopping = _resetting = false;
                     _lastAudio = -1;
-                    _nextState = 0;
                 }
             }
             if (_portrait == null && now >= _nextFrame)
@@ -165,7 +204,7 @@ namespace Companion.Avatar
                 _nextFrame = Math.Max(_nextFrame + .04, now + .005);
                 _portrait = _transport.Request("frame.jpg?after=" + Sequence, _session.Token, 2 * 1024 * 1024);
             }
-            if (_state == null && now >= _nextState)
+            if (!_stopping && _state == null && now >= _nextState)
             {
                 _nextState = now + 1.0 / 6;
                 _state = _transport.Request("state", _session.Token);
@@ -178,8 +217,10 @@ namespace Companion.Avatar
             if (!ReadOnly && Ready) PumpVoice();
         }
 
-        void ApplyState(State state)
+        internal void ApplyState(string json)
         {
+            var state = string.IsNullOrEmpty(json) ? null : Parse<State>(json);
+            LocalChat = state?.localChat == true;
             if (state == null) { Phase = "offline"; return; }
             if (state.sequence > 0 && state.sequence < Sequence)
             {

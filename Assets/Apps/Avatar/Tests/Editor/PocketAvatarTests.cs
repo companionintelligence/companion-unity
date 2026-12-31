@@ -8,6 +8,41 @@ namespace Companion.Avatar.Tests
 {
     public class PocketAvatarTests
     {
+        [Test]
+        public void AskLocalUsesTextOnlyAndNeverTruncates()
+        {
+            Assert.IsNull(PocketAvatarClient.ChatCommand(null));
+            Assert.IsNull(PocketAvatarClient.ChatCommand("A\0B"));
+            Assert.IsNull(PocketAvatarClient.ChatCommand(" \r\n "));
+            Assert.IsNull(PocketAvatarClient.ChatCommand(new string('a', 321)));
+            Assert.IsNotNull(PocketAvatarClient.ChatCommand(new string('a', 320)));
+            Assert.AreEqual("{\"op\":\"chat\",\"text\":\"What about \\\"B\\\"?\"}",
+                PocketAvatarClient.ChatCommand(" What about \"B\"? "));
+        }
+
+        [Test]
+        public void LocalChatRequiresExplicitCapabilityOnTheCurrentConnection()
+        {
+            var host = new GameObject("Optional portrait");
+            try
+            {
+                var client = host.AddComponent<PocketAvatarClient>();
+                client.ApplyState("{\"phase\":\"idle\",\"localChat\":true}");
+                Assert.IsTrue(client.LocalChat);
+                Assert.IsFalse(client.CanAskLocal);
+                Assert.IsFalse(client.ResetChat());
+                client.ApplyState("{\"phase\":\"idle\"}");
+                Assert.IsFalse(client.LocalChat);
+                client.ApplyState("{\"phase\":\"idle\",\"localChat\":true}");
+                client.ApplyState(null);
+                Assert.IsFalse(client.LocalChat);
+                client.ApplyState("{\"phase\":\"idle\",\"localChat\":true}");
+                client.Disconnect();
+                Assert.IsFalse(client.LocalChat);
+            }
+            finally { Object.DestroyImmediate(host); }
+        }
+
         [TestCase(null, false)]
         [TestCase("", false)]
         [TestCase("http://localhost:1234", false)]
@@ -82,6 +117,8 @@ namespace Companion.Avatar.Tests
                 var client = host.AddComponent<PocketAvatarClient>();
                 var camera = host.AddComponent<PocketStillCamera>();
                 Assert.IsFalse(client.Connected);
+                Assert.IsFalse(client.AskLocal("test"));
+                Assert.IsFalse(client.ResetChat());
                 Assert.IsFalse(client.Speak("test"));
                 Assert.IsFalse(client.Select("mara"));
                 Assert.IsFalse(client.Ask("question", Array.Empty<byte>()));

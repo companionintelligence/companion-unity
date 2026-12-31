@@ -179,15 +179,32 @@ The offline capture invokes the app’s button callbacks. The live capture drive
 
 ## Optional local portrait
 
+**Talking avatar by [Steve Darlow](https://darlow.me), [Pocket Avatar](https://github.com/kerpopule/pocket-avatar).** Keep this credit visible if building your own display.
+
 Add **Companion Avatar → Pocket portrait panel** to an empty GameObject in a dedicated scene. Set **Local Origin** in the Inspector to the bridge on that device, for example `http://127.0.0.1:61773`. Press **Connect** in the running scene. The default field is empty. The panel does not discover servers or open a camera at launch.
 
 - Browse the bridge’s character list with the arrows. Press the character name to switch. Each character uses its configured voice. The catalog can change without rebuilding Unity.
-- Type a line and press **Speak** for voice playback. **Stop** immediately silences local audio and requests cancellation. Historical audio is skipped on connection and after stopping.
+- Type a question of up to 320 characters and press **Ask local**. Ask a follow-up after the reply. The bridge holds the conversation context. Only the text goes into this command, even if you have a photo in the preview. **Reset chat** interrupts the current answer, clears your draft and photo preview, and asks the bridge to clear the conversation. Switching off the panel only disconnects the client. If you share a bridge, the reset affects everyone using that conversation.
+- Press **Speak** to hear your text verbatim. **Stop** immediately silences local audio and requests cancellation without a chat reset. Historical audio is skipped on connection and after stopping.
 - Press **Take one photo** to request camera permission. The camera closes as soon as it has one frame. Review that still, type your question, then press **Send photo + question**. **Discard**, switching characters or closing the panel clears the preview. On focus loss the app releases the camera and clears the photo. Only use a trusted bridge configured for local processing. Unity cannot control what a separate bridge does after receipt.
 - Configure camera permission declarations and usage descriptions for each platform before shipping. Verify camera orientation, focus, permissions, denial and reentry on that device. This path uses Unity’s standard webcam API. An XR passthrough layer alone does not provide access to camera pixels.
+
+**Native bridge contract.** All three text actions accept up to 320 characters. Enable the local model on a trusted bridge on this device. `GET /v1/state` must advertise `"localChat":true`. Without it, both chat buttons stay disabled and speech and photo questions remain available. `PocketAvatarClient.AskLocal(text)` posts `{"op":"chat","text":"…"}` to `/v1/command` when idle or recovering from an error. `ResetChat()` sends `{"op":"reset"}`, including while thinking or speaking. Both return whether the client queued the command. The bridge replies with HTTP 202 on acceptance. Watch `Phase`, `Transcript` and `Notice` for the outcome. Photo review and explicit sending use the separate `ask` command.
+
+**Headset setup.** In a dedicated scene with an existing Companion XR rig, assign its camera to **World Camera** before the panel activates. Position the panel at unit scale about 1.2 m in front of the viewer with its forward axis pointing away from the viewer. This creates a 1.08 × 0.61 m world canvas with tracked and pointer raycasters. The rig provides the XR event system and hand or controller input. Press **What can you do?**, then **Ask local**, wait for the answer and repeat with **Give me an example.** Both shortcuts only fill the field, so the two-turn flow works without a headset keyboard. Free-form typing still needs keyboard support. Leave **World Camera** empty for the screen layout.
+
+On Quest, Android XR, PICO or a phone, loopback refers to that device. A desktop bridge on the same Wi-Fi is unreachable through this client. Verify availability of a trusted on-device companion service, platform HTTP policy, text entry, headset rendering, input and audio on each target before shipping. This optional native panel does not include a browser client, a visionOS immersive scene or a device-specific passthrough camera provider.
+
+For **private Android development** with USB debugging already authorized, a bridge running on the development computer can be reached through a temporary ADB reverse mapping. Use an unused device port and set the panel’s **Local Origin** to `http://127.0.0.1:61773`. The optional commands below set up and remove a mapping for one selected device. During this test inference runs on the computer. Any questions and explicitly sent images cross the USB connection. Use only generated test inputs, a trusted machine and an isolated session. Other apps on that device can access the forwarded port while it is active.
+
+```sh
+adb -s "$SERIAL" reverse --no-rebind tcp:61773 tcp:61773
+# After disconnecting the panel, remove the mapping you just created.
+adb -s "$SERIAL" reverse --remove tcp:61773
+```
 
 To put the portrait on a museum display instead, add `PocketAvatarClient`, call `Connect(origin, readOnly: true)` and bind `Portrait` to an unlit material after `FramesReceived` becomes positive. The same texture is updated in place. Read-only mode requests frames, state and the catalog, without issuing commands or downloading audio. Disconnect when the display closes. If custom navigation hides a panel without disabling its GameObject, call `PocketAvatarPanel.Close()` first.
 
 The native HTTP transport accepts only the IPv4 loopback literal and an explicit port. It disables redirects, proxies and cookies. It uses one pending request per poll type, requests a new upright 512 × 512 JPEG at most about 25 times per second, and checks state around six times per second. New spoken clips use 24 kHz signed mono PCM WAV. A submitted still has a maximum edge of 512 pixels and a 350 KiB JPEG limit. This integration does not enable remote HTTP access, install the bridge or include model weights. The normal Avatar scenes and their existing speech paths remain unchanged.
 
-Run the Unity Edit Mode tests filtered to `Companion.Avatar.Tests.PocketAvatarTests`. They use generated data and require no microphone or real camera.
+Run Unity Edit Mode tests filtered to `Companion.Avatar.Tests.PocketAvatarTests` and Play Mode tests filtered to `Companion.Avatar.Tests.PlayMode.PocketLocalChatTests`. They use generated data and require no microphone or real camera.

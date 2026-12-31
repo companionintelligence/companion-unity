@@ -65,6 +65,7 @@ step uses 1 only in a build made without the core builder and without the variab
 - **Personality and voice:** choose the same six personality labels as web; each affects the conversation prompt and body
   gesture energy. The voice row cycles nine common OpenAI-compatible TTS voice IDs. The configured speech service decides
   which IDs it supports, and no live voice inventory is queried.
+- **Licences:** the notices of the code and models by others in the app (core's `LicencesPage`), beside Close.
 - **First launch:** the AI notice comes first, whatever the server settings are, and Understood closes it for good.
 - Every reply passes the reply check before it is spoken. A withheld reply is replaced by a fixed line, and the
   settings panel's Reply safety check row says why when the check could not run.

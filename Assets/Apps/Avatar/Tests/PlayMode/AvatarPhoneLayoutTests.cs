@@ -211,6 +211,7 @@ namespace Companion.Avatar.Tests.PlayMode
             ScrollRect scroll = settings.Scroll;
             AssertOnScreen(settings.Panel.Card, "the Settings card");
             AssertFingerSizedOnScreen(CloseButton(), "Close");
+            AssertFingerSizedOnScreen(settings.Panel.Content.Find(LicencesPage.Title).GetComponent<Button>(), LicencesPage.Title);
             Assert.Greater(scroll.content.rect.height, scroll.viewport.rect.height, "more rows than fit: the list scrolls");
 
             // A finger drags the list up, even starting on a row's button, and does not press it.

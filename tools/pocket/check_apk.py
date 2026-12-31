@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 import zipfile
 
-from stage import SHA, SIZE
+from stage import SHA, SIZE, check_recognition_payload, recognition_pack
 
 
 def verify(apk, tools, ears):
@@ -43,9 +43,16 @@ def verify(apk, tools, ears):
             "pocket_speech": ["pocket_unity_speak", "pocket_unity_free"]
         }
         if ears:
-            for name in ("VOSK-LICENSE", "VOSK-NOTICE", "en.zip"):
-                if not package.getinfo("assets/PocketEars/" + name).file_size:
+            prefix = "assets/PocketEars/"
+            pack = recognition_pack({key[len(prefix):] for key in entries if key.startswith(prefix)})
+            for name in ("VOSK-LICENSE", "VOSK-NOTICE", pack):
+                if not package.getinfo(prefix + name).file_size:
                     raise ValueError(f"Empty recognition asset {name}")
+            if pack == "en.voskpack":
+                if package.getinfo(prefix + pack).compress_type != zipfile.ZIP_STORED:
+                    raise ValueError("Android compressed en.voskpack")
+                with package.open(prefix + pack) as payload:
+                    check_recognition_payload(payload)
             libraries.update({"pocket_ears": [], "vosk": []})
         for name, expected in libraries.items():
             library = Path(directory) / ("lib" + name + ".so")

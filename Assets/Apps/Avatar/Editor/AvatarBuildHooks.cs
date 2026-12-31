@@ -156,9 +156,13 @@ namespace Companion.Avatar.EditorTools
 
         public static void KeepUncompressed(string gradle)
         {
-            const string setting = "android { androidResources { noCompress += 'gguf' } }";
-            if (!File.ReadAllText(gradle).Contains(setting))
-                File.AppendAllText(gradle, "\n" + setting + "\n");
+            string current = File.ReadAllText(gradle);
+            foreach (var extension in new[] { "gguf", "voskpack" })
+            {
+                string setting = "android { androidResources { noCompress += '" + extension + "' } }";
+                if (!current.Contains(setting))
+                    File.AppendAllText(gradle, "\n" + setting + "\n");
+            }
         }
     }
 }

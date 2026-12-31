@@ -37,6 +37,20 @@ def build_speech(speech, shared):
             raise ValueError(f"Missing native speech entry point {method}")
 
 
+def recognition_pack(assets):
+    choices = [name for name in ("en.voskpack", "en.zip") if name in assets]
+    if len(choices) != 1:
+        raise ValueError("Stage exactly one English Vosk pack (en.voskpack or legacy en.zip)")
+    return choices[0]
+
+
+def check_recognition_payload(stream):
+    with zipfile.ZipFile(stream) as payload:
+        files = [entry for entry in payload.infolist() if not entry.is_dir()]
+        if not files or any(entry.compress_type != zipfile.ZIP_STORED for entry in files):
+            raise ValueError("en.voskpack must contain uncompressed Vosk assets")
+
+
 def android(args, dest):
     plugin = dest / "Android"
     plugin.mkdir(parents=True)
@@ -61,8 +75,14 @@ def android(args, dest):
                 keep += "-keep class computer.ci.avatar.OfflineEar { *; }\n"
                 for name in ["libpocket_ears.so", "libvosk.so"]:
                     archive.write(args.ears / "jniLibs/arm64-v8a" / name, "jni/arm64-v8a/" + name)
-                for name in ["VOSK-LICENSE", "VOSK-NOTICE", "en.zip"]:
-                    archive.write(args.ears / "assets/PocketEars" / name, "assets/PocketEars/" + name)
+                directory = args.ears / "assets/PocketEars"
+                pack = recognition_pack({entry.name for entry in directory.iterdir() if entry.is_file()})
+                if pack not in args.ear_source.read_text():
+                    raise ValueError(f"OfflineEar.java cannot open {pack}")
+                if pack == "en.voskpack":
+                    check_recognition_payload(directory / pack)
+                for name in ("VOSK-LICENSE", "VOSK-NOTICE", pack):
+                    archive.write(directory / name, "assets/PocketEars/" + name, compress_type=zipfile.ZIP_STORED)
             archive.writestr("proguard.txt", keep)
             archive.write(speech, "jni/arm64-v8a/libpocket_speech.so")
             archive.write(args.library, "jni/arm64-v8a/libpocket_native.so")

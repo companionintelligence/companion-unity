@@ -35,7 +35,7 @@ python3 tools/pocket/stage.py "${common[@]}" --library "$OUT/arm64/libpocket_nat
   --speech "$OUT/speech" "${dictation[@]}"
 ```
 
-The recognition staging script checks the SHA-256 hashes of the English Vosk model, Android AAR and license in EARS_INPUT. Keep the bundled Flite, Vosk and speech model notices. For manual builds with this option, add `COMPANION_POCKET_EARS` together with `COMPANION_POCKET_DEVICE`. The CLI detects the staging marker automatically.
+The recognition staging script checks the SHA-256 hashes of the English Vosk model, Android AAR and license in EARS_INPUT. Stage exactly one matching model in PocketEars. Prefer en.voskpack with uncompressed entries. The Avatar Gradle hook prevents another compression pass in Android packaging so recognition can start without inflating the model. The legacy en.zip remains accepted for older packs. Keep the bundled Flite, Vosk and speech model notices. For manual builds with this option, add `COMPANION_POCKET_EARS` together with `COMPANION_POCKET_DEVICE`. The CLI detects the staging marker automatically.
 
 For an iPhone or iPad use a separate checkout and the iPhone device archive. The plugin source links AVFoundation and uses ARC.
 

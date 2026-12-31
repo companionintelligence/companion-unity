@@ -233,6 +233,20 @@ namespace Companion.Apps.Compass.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator OnAPhone_TheVeryFirstBack_Counts()
+        {
+            yield return StartOnAPhone(placeCount: 0);
+            yield return Press("Settings");
+            // Unity adds Android's keyboard with its first key, and Back goes down and up at once.
+            Keyboard keys = InputSystem.AddDevice<Keyboard>();
+            Press(keys.escapeKey, queueEventOnly: true);
+            Release(keys.escapeKey, queueEventOnly: true);
+            yield return null;
+            yield return null;
+            Assert.AreEqual("Companion Compass", _app.Ui.Panel.Title.text);
+        }
+
+        [UnityTest]
         public IEnumerator OnAPhone_ATrackingOriginChange_SaysNothingAboutARecentre()
         {
             yield return StartOnAPhone(placeCount: 0);
@@ -340,9 +354,10 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             yield return new WaitForSecondsRealtime(1f);
             Assert.AreEqual(before, web.Asked.Count, "nothing to ask without a network");
 
+            online = true; // the network is back a little before addresses resolve
+            yield return Until(() => web.Asked.Count > before && !_app.Feed.IsRefreshing, 3f, "a try at once, without a press");
             web.Offline = false;
-            online = true;
-            yield return Until(() => _app.Feed.Places().Any(p => p.Name == "Fort Mason"), 3f, "the places, without a press");
+            yield return Until(() => _app.Feed.Places().Any(p => p.Name == "Fort Mason"), 8f, "the places, soon after");
             yield return Until(() => !_app.Ui.Panel.Body.text.Contains("No places"), 2f, "Home without the reason");
         }
 

@@ -621,15 +621,31 @@ namespace Companion.Apps.Compass
         }
 
         private float _keyboardSeenAt = float.NegativeInfinity;
+        private bool _backHeld, _backPressed;
 
-        // Unity hands Android's Back to scripts as the Escape key. The system keyboard takes the first one, to close itself.
+        // Unity hands Android's Back to scripts as the Escape key of a keyboard that it adds with the first key. Back goes
+        // down and up at once, so in that first frame the key is already up again and wasPressedThisFrame says no. Hence
+        // the events themselves are read.
+        private void OnInputEvent(UnityEngine.InputSystem.LowLevel.InputEventPtr input, UnityEngine.InputSystem.InputDevice device)
+        {
+            if (!(device is UnityEngine.InputSystem.Keyboard keys)) return;
+            if (!UnityEngine.InputSystem.InputControlExtensions.ReadValueFromEvent(keys.escapeKey, input, out float value)) return;
+            bool held = value >= 0.5f;
+            if (held && !_backHeld) _backPressed = true;
+            _backHeld = held;
+        }
+
+        // The system keyboard takes the first Back, to close itself.
         private void ReadBackKey()
         {
-            if (_rig.Traits.Device != CompanionDevice.AndroidPhone) return;
             if (_keyboard.IsOpen) _keyboardSeenAt = Time.unscaledTime;
-            var keys = UnityEngine.InputSystem.Keyboard.current;
-            if (keys != null && keys.escapeKey.wasPressedThisFrame && Time.unscaledTime - _keyboardSeenAt > 0.3f) GoBack();
+            bool pressed = _backPressed;
+            _backPressed = false;
+            if (pressed && _rig.Traits.Device == CompanionDevice.AndroidPhone && Time.unscaledTime - _keyboardSeenAt > 0.3f) GoBack();
         }
+
+        private void OnEnable() => UnityEngine.InputSystem.InputSystem.onEvent += OnInputEvent;
+        private void OnDisable() => UnityEngine.InputSystem.InputSystem.onEvent -= OnInputEvent;
 
         private void Update()
         {
@@ -681,6 +697,7 @@ namespace Companion.Apps.Compass
         /// <summary>The first wait before the place sources are asked again after one failed; it doubles up to the longest.</summary>
         internal const float FirstRetryS = 60f;
         private const float LongestRetryS = 900f;
+        private const float AfterReturnRetryS = 5f;
         private float _retryWaitS = FirstRetryS;
         private bool _wasOnline = true;
 
@@ -702,7 +719,8 @@ namespace Companion.Apps.Compass
             }
             if (back)
             {
-                _retryWaitS = FirstRetryS;
+                // The network is often back a little before addresses resolve, so the next try after this one is soon.
+                _retryWaitS = AfterReturnRetryS;
                 return true;
             }
             if (!online || (DateTime.UtcNow - _feed.LastRefreshUtc).TotalSeconds < _retryWaitS) return false;

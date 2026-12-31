@@ -422,6 +422,36 @@ namespace Companion.Geo.Tests
         }
 
         [Test]
+        public void ATrackingResetWhereTheUserStayedPut_KeepsTheLastAutomaticPosition_WithItsAge()
+        {
+            var w = new World();
+            var r = new TrackingRegistration();
+            r.AddFix(Fix(w, new Vec3d(4, 1.6, 4), 1, 2000, kind: FixKind.Network));
+            r.AddCompassYaw(30, 5, 1);
+            Assert.IsTrue(r.Solve(1).HasPosition);
+            GeoPoint before = r.TrackingToGeodetic(new Vec3d(4, 1.6, 4));
+
+            r.ResetTracking(new Vec3d(0, 1.6, 0), 3, keepManualHere: true);
+            RegistrationEstimate kept = r.Solve(3);
+            Assert.IsTrue(kept.HasPosition, "with approximate location only, the next one comes after 10 minutes");
+            Assert.AreEqual(FixKind.Network, kept.PositionKind);
+            Assert.IsFalse(kept.HasYaw, "north belongs to the old tracking frame");
+            Assert.Less(Geodesy.HaversineDistanceM(before, r.TrackingToGeodetic(new Vec3d(0, 1.6, 0))), 0.1);
+            Assert.IsTrue(r.Solve(1 + 610).HasPosition, "it lasts until Android's next approximate position");
+            Assert.IsFalse(r.Solve(1 + r.Settings.MaxFixAgeS + 1).HasPosition, "the reset made it no younger");
+        }
+
+        [Test]
+        public void ATrackingResetWhereTheUserMoved_DropsTheAutomaticPosition()
+        {
+            var r = new TrackingRegistration();
+            r.AddFix(Fix(new World(), new Vec3d(0, 1.6, 0), 1, 20));
+            Assert.IsTrue(r.Solve(1).HasPosition);
+            r.ResetTracking(Vec3d.Zero, 3, keepManualHere: false);
+            Assert.IsFalse(r.Solve(3).HasPosition);
+        }
+
+        [Test]
         public void OldFixesAgeOut()
         {
             var w = new World { YawDeg = 0, TrackingOriginEnu = Vec3d.Zero };

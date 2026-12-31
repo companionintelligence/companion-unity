@@ -60,6 +60,9 @@ namespace Companion.Apps.Compass
         public const string MemoryKeyPrefsKey = LaunchOptions.MemoryApiKeyPrefsKey;
         internal const string PausedMemoryPrefsKey = "Companion.Compass.ManualMemoryPaused";
 
+        /// <summary>Whether the person allowed approximate location only (tests put their own in).</summary>
+        internal static Func<bool> ApproximateLocationOnly = () => AndroidLocationSource.ApproximateOnly;
+
         private enum Mode
         {
             Home,
@@ -1188,6 +1191,8 @@ namespace Companion.Apps.Compass
             string next = NextStep();
             if (_refreshNoticeUntil > Time.unscaledTime && !_session.Estimate.HasPosition)
                 return "Set your position before refreshing places.\n" + next;
+            if (next == null && ApproximateLocationOnly())
+                next = "Only approximate location is allowed, so labels can sit off their places. Allow precise location in the system settings.";
             if (string.IsNullOrEmpty(_message)) return next ?? "Tap a label to aim at it if the labels sit off their places.";
             return next == null ? _message : _message + "\n" + next;
         }
@@ -1196,7 +1201,10 @@ namespace Companion.Apps.Compass
         private string NextStep()
         {
             RegistrationEstimate e = _session.Estimate;
-            if (!e.HasPosition) return "Waiting for your position.";
+            if (!e.HasPosition)
+                return ApproximateLocationOnly()
+                    ? "Waiting for your position. Only approximate location is allowed, so this can take 10 minutes. Precise location is in the system settings."
+                    : "Waiting for your position.";
             if (!e.HasYaw) return "Finding north. Hold the phone up and turn slowly, or aim at the sun or a place.";
             return null;
         }

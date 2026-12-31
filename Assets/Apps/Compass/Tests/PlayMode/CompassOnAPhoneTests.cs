@@ -36,10 +36,12 @@ namespace Companion.Apps.Compass.Tests.PlayMode
         private CompassSettings _compass;
         private CompassApp _app;
         private RenderTexture _screen;
+        private Func<bool> _approximateOnly;
 
         public override void Setup()
         {
             base.Setup();
+            _approximateOnly = CompassApp.ApproximateLocationOnly;
             _settings = new MemorySettingsStore();
             ConfigOverrides.Store = _settings;
             ConfigOverrides.EnvironmentReader = _ => null;
@@ -69,6 +71,7 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             }
             QuestInputDriver.DestroyEventSystems();
             CompassApp.PortalTransportForTests = null;
+            CompassApp.ApproximateLocationOnly = _approximateOnly;
             ConfigOverrides.ResetToDefaults();
             base.TearDown();
         }
@@ -150,6 +153,33 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             StringAssert.Contains("Moved 10 m east. GPS is more accurate here, so it is used while it lasts.", page);
             StringAssert.Contains("from Test GPS", page, "the source in use, not \"set by hand\"");
             StringAssert.Contains("The position set by hand is set aside while Test GPS (Test GPS) is better.", page);
+        }
+
+        [UnityTest]
+        public IEnumerator OnAPhone_WithApproximateLocationOnly_HomeSaysSo_AndAResetKeepsThePosition()
+        {
+            CompassApp.ApproximateLocationOnly = () => true;
+            yield return StartOnAPhone(placeCount: 0);
+            _app.Session.Registration.ClearManualPosition();
+            yield return Until(() => !_app.Session.Estimate.HasPosition, 2f, "no position");
+            yield return Until(() => _app.Ui.Panel.Body.text.Contains("Only approximate location is allowed, so this can take 10 minutes."), 2f,
+                               "why it takes long");
+            AssertClearAndOnScreen("Home while it waits for an approximate position");
+
+            var network = new FixedLocationSource("Test network", FixKind.Network);
+            network.Set(Launch, 2000);
+            _app.Session.AddLocationSource(network);
+            yield return Until(() => _app.Session.Estimate.HasPosition, 2f, "the approximate position");
+            _app.RecentredForTests(); // what a phone's AR session does as it starts
+            yield return null;
+            yield return null;
+            Assert.IsTrue(_app.Session.Estimate.HasPosition, "the next approximate position is 10 minutes away");
+
+            yield return Press("Aim at a place");
+            yield return Press("I face north");
+            yield return Until(() => _app.Ui.Panel.Body.text.Contains("labels can sit off their places. Allow precise location in the system settings."), 2f,
+                               "how to get better labels");
+            AssertClearAndOnScreen("Home with an approximate position");
         }
 
         // ---- Helpers -----------------------------------------------------------------------------------------------

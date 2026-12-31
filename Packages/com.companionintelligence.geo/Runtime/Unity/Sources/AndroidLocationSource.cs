@@ -93,6 +93,21 @@ namespace Companion.Geo.Unity
 #endif
         }
 
+        /// <summary>The person allowed approximate location but not precise: a new position every 10 minutes, good to a few
+        /// kilometres. False off Android.</summary>
+        public static bool ApproximateOnly
+        {
+            get
+            {
+#if COMPANION_GEO_ANDROID
+                return Permission.HasUserAuthorizedPermission(Permission.CoarseLocation) &&
+                       !Permission.HasUserAuthorizedPermission(Permission.FineLocation);
+#else
+                return false;
+#endif
+            }
+        }
+
         public void Stop()
         {
 #if COMPANION_GEO_ANDROID

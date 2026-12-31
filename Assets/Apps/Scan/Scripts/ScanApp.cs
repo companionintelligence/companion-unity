@@ -1324,6 +1324,13 @@ namespace Companion.Apps.Scan
 
         private void OnStart()
         {
+            // First, as neither a server nor a consent would help: there would be no photo to send.
+            if (TrackingProblem() is string noTracking)
+            {
+                _notice = noTracking;
+                Refresh();
+                return;
+            }
             // The Companion Account's Scan server is being looked up: the scan waits for it. Until 2026-12-05 a Start in the
             // meantime sent the whole scan to the typed or built-in address, which the person did not pick on the Portal.
             if (!PosesOnly && WaitsForAccountServer())
@@ -1390,6 +1397,13 @@ namespace Companion.Apps.Scan
 
         private void BeginScan()
         {
+            // AR may have been found missing while the consent page was open.
+            if (TrackingProblem() is string noTracking)
+            {
+                _notice = noTracking;
+                Refresh();
+                return;
+            }
             if (ScanConsent.TryGetGrant(_capture.ServerAddress, out string agreedAt))
             {
                 _pinner.SetConsent(ScanConsent.RecordVersion(OnDetect), agreedAt, _capture.ServerAddress);
@@ -2801,7 +2815,8 @@ namespace Companion.Apps.Scan
                 Failed = failed,
                 Objects = _pinner.Book.Listed().Count(),
                 TaggingFailures = _pinner.Failures,
-                Export = _pinner.Export,
+                // A scan without photos is not a success to be heard.
+                Export = LastScanEmpty ? DetectionPinner.ExportStep.Failed : _pinner.Export,
                 FinalizeFailed = _capture.LastFinalizeFailed,
                 ServerReachable = PosesOnly || _health.Current == ScanServerHealth.State.Unknown ? (bool?)null : _health.IsReachable,
                 DepthReady = _capture.DepthStep == DepthStepState.Ready,
@@ -2905,6 +2920,12 @@ namespace Companion.Apps.Scan
                 default:
                     bool lastScan = !posesOnly && (_capture.LastFinalizeFailed || _pinner.Export != DetectionPinner.ExportStep.None);
                     row = lastScan ? ScanStatusView.Upload : ScanStatusView.Server;
+                    if (NoTracking && !lastScan)
+                    {
+                        _dock.SetState(_status.Badge, _status.BadgeTone, "No AR tracking: this phone cannot scan", StatusTone.Bad);
+                        _dock.ShowMessage(MessageAndHeld(), Time.unscaledTime);
+                        return;
+                    }
                     if (row == ScanStatusView.Server && !posesOnly) prefix = "Server ";
                     break;
             }
@@ -2999,11 +3020,13 @@ namespace Companion.Apps.Scan
             }
             if (_capture.IsResaving) _status.SetBadge("SAVING", StatusTone.Busy);
             else if (posesOnly) _status.SetBadge("READY", StatusTone.Idle);
+            else if (NoTracking && _pinner.Export == DetectionPinner.ExportStep.None) _status.SetBadge("NO AR", StatusTone.Bad);
             else if (_health.Current == ScanServerHealth.State.Unreachable || _health.Current == ScanServerHealth.State.Refused ||
                      _health.Current == ScanServerHealth.State.NotConfigured) _status.SetBadge("OFFLINE", StatusTone.Bad);
             else if (_capture.LastFinalizeFailed) _status.SetBadge("NOT FINALIZED", StatusTone.Bad);
             else if (_capture.LastChangesWait) _status.SetBadge("CHANGES WAIT", StatusTone.Busy);
             else if (ChangesNotSent) _status.SetBadge("NOT UPDATED", StatusTone.Bad);
+            else if (LastScanEmpty) _status.SetBadge("NO PHOTOS", StatusTone.Bad);
             else if (_pinner.Export == DetectionPinner.ExportStep.Uploaded) _status.SetBadge("SAVED", StatusTone.Ok);
             else if (_pinner.Export == DetectionPinner.ExportStep.Failed) _status.SetBadge("NOT SAVED", StatusTone.Bad);
             else _status.SetBadge("READY", _health.IsReachable ? StatusTone.Ok : StatusTone.Idle);
@@ -3203,6 +3226,11 @@ namespace Companion.Apps.Scan
                     _status.SetRow(ScanStatusView.Upload, _pinner.ExportStatus + "…", StatusTone.Busy);
                     return;
                 case DetectionPinner.ExportStep.Uploaded:
+                    if (LastScanEmpty && phase == ScanCapture.Phase.Idle)
+                    {
+                        _status.SetRow(ScanStatusView.Upload, "no photos in this scan", StatusTone.Bad);
+                        return;
+                    }
                     _status.SetRow(ScanStatusView.Upload, phase == ScanCapture.Phase.Finalizing
                                        ? "uploaded · finalizing the session…"
                                        : "uploaded: " + _pinner.UploadedFile + " · open it in the server's /editor", phase == ScanCapture.Phase.Finalizing ? StatusTone.Busy : StatusTone.Ok);
@@ -3218,7 +3246,7 @@ namespace Companion.Apps.Scan
         /// capture's wait, which says where the prompt may be, comes first. What the capture has given up is said before the
         /// notice too, which would hide it (ScanCapture.GivenUp). On a phone's 3DoF fallback the capture's first
         /// line names the AR path it would use, which is not running (the Status page said "ARCore's CPU image and camera
-        /// pose through AR Foundation" with ARCore failed, phone emulator 2026-12-01): the fallback's line stands in for it.
+        /// pose through AR Foundation" with ARCore failed, phone emulator 2026-12-01): the fallback's line stands in for it. Of a scan without photos it does not say "finalized".
         private string LatestMessage()
         {
             if (_capture.AwaitingPermission != null) return _capture.Status;
@@ -3227,6 +3255,7 @@ namespace Companion.Apps.Scan
                 string givenUp = _capture.GivenUp;
                 return givenUp.Length == 0 ? _notice : givenUp + "; " + _notice;
             }
+            if (LastScanEmpty && _capture.Status.StartsWith("finalized:", StringComparison.Ordinal)) return EmptyScanMessage;
             string fallback = TrackingFallbackLine();
             if (fallback != null && (string.IsNullOrEmpty(_capture.Status) || (_profile != null && _capture.Status == _profile.Summary))) return fallback;
             return _capture.Status;
@@ -3251,7 +3280,7 @@ namespace Companion.Apps.Scan
         {
             PhoneTrackingFallback fallback = CompanionRig.Instance != null ? CompanionRig.Instance.Fallback : null;
             return fallback != null && fallback.Current == PhoneTrackingFallback.Mode.ThreeDof
-                ? "No AR tracking on this phone: the view only turns with it, and a scan gets no camera frames."
+                ? "No AR tracking on this phone: the view only turns with it, and a scan cannot start."
                 : null;
         }
 

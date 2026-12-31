@@ -163,6 +163,35 @@ namespace Companion.Apps.Scan.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator APhoneWithoutArTracking_DoesNotStart_AndSaysWhy()
+        {
+            yield return LoadAsOnTheDevice(CompanionDevice.AndroidPhone);
+            ScanApp app = ScanTestScene.App();
+            CompanionRig.Instance.Fallback.SetModeForTests(PhoneTrackingFallback.Mode.ThreeDof, "AR tracking unavailable (Unsupported)");
+            app.NoticeForTests(null);
+            Assert.AreEqual("NO AR", app.Status.Badge);
+            Press("Start");
+            yield return null;
+            Assert.AreEqual(ScanCapture.Phase.Idle, app.Capture.CurrentPhase);
+            Assert.AreEqual("Main", app.Page, "it does not ask for consent for a scan it cannot make");
+            StringAssert.Contains(ScanApp.NoTrackingNotice, app.Dock.MessageText);
+        }
+
+        [Test]
+        public void WhetherAPhoneCanScan_FollowsItsArSession()
+        {
+            const PhoneTrackingFallback.Mode six = PhoneTrackingFallback.Mode.SixDof;
+            Assert.IsNull(ScanApp.TrackingProblem(six, ARSessionState.Ready, true));
+            Assert.IsNull(ScanApp.TrackingProblem(six, ARSessionState.SessionInitializing, true));
+            Assert.IsNull(ScanApp.TrackingProblem(six, ARSessionState.SessionTracking, true));
+            Assert.AreEqual(ScanApp.TrackingStartsNotice, ScanApp.TrackingProblem(PhoneTrackingFallback.Mode.Starting, ARSessionState.None, true));
+            Assert.AreEqual(ScanApp.TrackingStartsNotice, ScanApp.TrackingProblem(six, ARSessionState.CheckingAvailability, true));
+            Assert.AreEqual(ScanApp.TrackingInstallNotice, ScanApp.TrackingProblem(six, ARSessionState.NeedsInstall, true));
+            Assert.AreEqual(ScanApp.NoTrackingAndroidNotice, ScanApp.TrackingProblem(six, ARSessionState.Unsupported, true));
+            Assert.AreEqual(ScanApp.NoTrackingNotice, ScanApp.TrackingProblem(PhoneTrackingFallback.Mode.ThreeDof, ARSessionState.None, false));
+        }
+
+        [UnityTest]
         public IEnumerator Licences_OpenOnEveryDevice_AndBackReturns(
             [Values(CompanionDevice.AndroidPhone, CompanionDevice.Quest3, CompanionDevice.XrealAura, CompanionDevice.Pico4Pro)] CompanionDevice device)
         {

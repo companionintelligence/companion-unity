@@ -79,6 +79,29 @@ namespace Companion.Apps.Scan.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator AScanWithoutAPhoto_IsNotCalledSaved()
+        {
+            yield return LoadScanner();
+            ScanApp app = ScanTestScene.App();
+            void StopAtOnce()
+            {
+                if (app.Capture.CurrentPhase == ScanCapture.Phase.Recording) app.Capture.StopScan();
+            }
+            app.Capture.Changed += StopAtOnce;
+            app.Capture.StartScan();
+            yield return Until(() => app.Pinner.Export == DetectionPinner.ExportStep.Uploaded && app.Capture.CurrentPhase == ScanCapture.Phase.Idle,
+                               "the scan to be stopped", 30f);
+            app.Capture.Changed -= StopAtOnce;
+            Assert.AreEqual(0, app.Capture.Gate.Sent, "the scan has no photo");
+            Assert.AreEqual(0, app.Capture.Gate.Waiting);
+            app.NoticeForTests(null);
+            Assert.AreEqual("NO PHOTOS", app.Status.Badge);
+            Assert.AreEqual("no photos in this scan", app.Status.Value(ScanStatusView.Upload));
+            StringAssert.Contains(ScanApp.EmptyScanMessage, app.Status.Notice);
+            CollectionAssert.DoesNotContain(app.Feedback.History, ScanCue.ScanUploaded, "no sound of success");
+        }
+
+        [UnityTest]
         public IEnumerator AllowingAnotherServer_HoldsNothingBack_FromTheFirstOne()
         {
             yield return LoadScanner();

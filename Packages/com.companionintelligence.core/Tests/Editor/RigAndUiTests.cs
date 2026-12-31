@@ -113,6 +113,33 @@ namespace Companion.Core.Tests
         }
 
         [Test]
+        public void PhoneFallback_DoesNotWaitForASessionThatFailedToStart()
+        {
+            // AR Foundation switches off a session whose subsystem did not start; its state stays None.
+            ARSession session = Build(CompanionDevice.AndroidPhone).Session;
+            Assert.IsTrue(PhoneTrackingFallback.IsUndecided(ARSessionState.None, session), "still starting");
+            session.enabled = false;
+            Assert.IsFalse(PhoneTrackingFallback.IsUndecided(ARSessionState.None, session));
+            Assert.IsFalse(PhoneTrackingFallback.IsUndecided(ARSessionState.Unsupported, null));
+        }
+
+        [TestCase(1080, 2400, 1280, 960, 90, Description = "upright: the camera's picture lies on its side")]
+        [TestCase(1080, 2400, 1280, 960, 270)]
+        [TestCase(2400, 1080, 1280, 960, 0)]
+        [TestCase(2400, 1080, 1280, 960, 180)]
+        [TestCase(1536, 2048, 1920, 1080, 90, Description = "a tablet with a wide camera picture")]
+        [TestCase(1080, 1920, 1080, 1920, 0)]
+        public void PhoneFallback_CameraPictureCoversTheScreen_InItsOwnProportions(int width, int height, int cameraWidth, int cameraHeight, int degrees)
+        {
+            Vector2 size = PhoneTrackingFallback.CoveringSize(new Vector2(width, height), new Vector2(cameraWidth, cameraHeight), degrees);
+            Assert.AreEqual((float)cameraWidth / cameraHeight, size.x / size.y, 1e-3f, "not stretched");
+            Vector2 seen = degrees % 180 != 0 ? new Vector2(size.y, size.x) : size;
+            Assert.GreaterOrEqual(seen.x, width - 0.01f);
+            Assert.GreaterOrEqual(seen.y, height - 0.01f);
+            Assert.IsTrue(Mathf.Abs(seen.x - width) < 0.01f || Mathf.Abs(seen.y - height) < 0.01f, "no larger than it has to be");
+        }
+
+        [Test]
         public void PhoneFallback_HeadsetsDoNotGetIt()
         {
             Assert.IsNull(Build(CompanionDevice.Quest3).Fallback);

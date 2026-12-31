@@ -1,4 +1,7 @@
 using Inputs = UnityEngine.InputSystem.InputSystem;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text.RegularExpressions;
 using Companion.Core.Devices;
 using Companion.Core.UI;
 using Companion.Core.XR;
@@ -7,6 +10,7 @@ using Unity.XR.CoreUtils;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.InputSystem.XR;
+using UnityEngine.TestTools;
 using UnityEngine.UI;
 using UnityEngine.XR.ARFoundation;
 using UnityEngine.XR.Interaction.Toolkit.Inputs.Readers;
@@ -137,6 +141,36 @@ namespace Companion.Core.Tests
             Assert.GreaterOrEqual(seen.x, width - 0.01f);
             Assert.GreaterOrEqual(seen.y, height - 0.01f);
             Assert.IsTrue(Mathf.Abs(seen.x - width) < 0.01f || Mathf.Abs(seen.y - height) < 0.01f, "no larger than it has to be");
+        }
+
+        [TestCase(CompanionDevice.XrealAura)]
+        [TestCase(CompanionDevice.Pico4Pro)]
+        public void AHeadsetWhoseXrDidNotStart_SaysSo_AndDoesNotReportARig(CompanionDevice device)
+        {
+            XrStart.StartedForTests = false;
+            try
+            {
+                LogAssert.Expect(LogType.Error, new Regex("OpenXR did not start"));
+                var logged = new List<string>();
+                void Note(string text, string stack, LogType type) => logged.Add(text);
+                Application.logMessageReceived += Note;
+                try { Build(device); }
+                finally { Application.logMessageReceived -= Note; }
+                Assert.IsFalse(logged.Any(l => l.Contains("[CompanionRig] Built")), "no rig is reported where nobody can see one");
+            }
+            finally
+            {
+                XrStart.StartedForTests = null;
+            }
+            StringAssert.Contains("restart the headset", XrStart.Message);
+        }
+
+        [Test]
+        public void APhoneNeedsNoOpenXr()
+        {
+            XrStart.StartedForTests = false;
+            try { Assert.IsFalse(XrStart.Failed(DeviceCatalog.Traits(CompanionDevice.AndroidPhone))); }
+            finally { XrStart.StartedForTests = null; }
         }
 
         [Test]

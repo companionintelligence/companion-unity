@@ -208,7 +208,8 @@ namespace Companion.Core.XR
             Feedback = gameObject.AddComponent<UiFeedback>();
             Feedback.Init(this);
             IsBuilt = true;
-            Debug.Log("[CompanionRig] Built the " + traits.DisplayName + " rig (" + traits.Stack + ", " + traits.Display + ").");
+            if (XrStart.Failed(traits)) XrStart.Tell(traits);
+            else Debug.Log("[CompanionRig] Built the " + traits.DisplayName + " rig (" + traits.Stack + ", " + traits.Display + ").");
         }
 
         private void BuildDesktop()

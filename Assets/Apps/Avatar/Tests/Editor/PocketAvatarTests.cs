@@ -61,6 +61,17 @@ namespace Companion.Avatar.Tests
             Assert.IsEmpty(PocketDeviceBrain.LabelAnswer("Did punch cards use ink to record music?", card));
         }
 
+        [TestCase("nia", 2)]
+        [TestCase("mara", 0)]
+        [TestCase("unknown", 0)]
+        [TestCase(null, 0)]
+        public void PrewarmUsesTheRequestedGuideOrTheFirstCatalogEntry(string id, int expected)
+        {
+            var people = new[] { new PocketAvatarClient.Character { id = "mara" },
+                new PocketAvatarClient.Character { id = "leo" }, new PocketAvatarClient.Character { id = "nia" } };
+            Assert.AreEqual(expected, PocketAvatarClient.GuideIndex(people, id));
+        }
+
         [Test]
         public void DeviceChatRequiresAStagedPlayerAndNeverConnectsToABridge()
         {
@@ -68,6 +79,8 @@ namespace Companion.Avatar.Tests
             try
             {
                 var client = host.AddComponent<PocketAvatarClient>();
+                Assert.IsNull(PocketAvatarClient.PrepareDevice("nia"));
+                Assert.IsFalse(client.PromptReady);
                 Assert.IsFalse(client.ConnectDevice());
                 Assert.IsFalse(client.Connected);
                 Assert.IsFalse(client.OnDevice);

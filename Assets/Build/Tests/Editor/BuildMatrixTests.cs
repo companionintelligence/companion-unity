@@ -29,11 +29,15 @@ namespace Companion.Build.Tests
                 var scan = BuildMatrix.Get(CompanionProduct.Scan, CompanionDevice.Quest3);
                 var mac = BuildMatrix.Get(CompanionProduct.Avatar, CompanionDevice.MacOS);
                 CollectionAssert.AreEqual(avatar.Defines, CLI.PlayerDefines(avatar, dir));
+                Assert.IsFalse(CLI.SkipPocketSplash(avatar, CLI.PlayerDefines(avatar, dir)));
                 Install("Assets/StreamingAssets/Pocket/model.gguf");
                 Assert.Throws<System.InvalidOperationException>(() => CLI.PlayerDefines(avatar, dir));
                 Install("Assets/Apps/Avatar/Resources/PocketData/catalog.json");
                 Install("Assets/Apps/Avatar/Plugins/Android/PocketDevice.aar");
                 CollectionAssert.Contains(CLI.PlayerDefines(avatar, dir), "COMPANION_POCKET_DEVICE");
+                Assert.IsTrue(CLI.SkipPocketSplash(avatar, CLI.PlayerDefines(avatar, dir)));
+                Assert.IsFalse(CLI.SkipPocketSplash(scan, CLI.PlayerDefines(avatar, dir)));
+                Assert.IsFalse(CLI.SkipPocketSplash(mac, CLI.PlayerDefines(avatar, dir)));
                 CollectionAssert.DoesNotContain(CLI.PlayerDefines(avatar, dir), "COMPANION_POCKET_EARS");
                 Install("Assets/Apps/Avatar/Resources/PocketData/offline-ear.txt");
                 CollectionAssert.Contains(CLI.PlayerDefines(avatar, dir), "COMPANION_POCKET_EARS");

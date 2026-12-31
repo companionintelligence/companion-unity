@@ -51,11 +51,12 @@ namespace Companion.Avatar
                 Speech = new PocketSpeech();
                 _device = new AndroidJavaObject("computer.ci.avatar.PocketDevice",
                     UnityEngine.Android.AndroidApplication.currentContext, Digest, ModelSize);
+                Poll();
 #elif (UNITY_IOS || UNITY_VISIONOS) && !UNITY_EDITOR && COMPANION_POCKET_DEVICE
                 string path = Path.Combine(Application.streamingAssetsPath, "Pocket", "model.gguf");
                 if (new FileInfo(path).Length != ModelSize) throw new IOException();
                 _voice = PocketVoiceCreate();
-                Brain = new PocketDeviceBrain(path);
+                Brain = new PocketDeviceBrain(path, 1, name);
 #else
                 throw new PlatformNotSupportedException();
 #endif

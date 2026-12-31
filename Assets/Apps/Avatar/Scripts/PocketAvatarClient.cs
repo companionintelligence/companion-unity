@@ -63,20 +63,62 @@ namespace Companion.Avatar
         double _nextFrame, _nextState, _nextCatalog;
 
         // Explicit opt-in. No HTTP requests or bridge failover in this session.
-        public bool ConnectDevice()
+        // The host may start the local model before creating a camera or canvas.
+        // Dispose the preparation if the user leaves during scene loading.
+        public sealed class DevicePreparation : IDisposable
         {
-            if (!isActiveAndEnabled || Connected || !PocketDevice.Available) return false;
+            internal readonly Character[] characters;
+            internal readonly int selected;
+            internal PocketDevice device;
+
+            internal DevicePreparation(Character[] characters, int selected)
+            {
+                this.characters = characters;
+                this.selected = selected;
+                device = new PocketDevice();
+                device.Open(characters[selected].name);
+            }
+
+            // Advance the asset lookup on the Unity thread while the world loads.
+            public void Poll() => device?.Poll();
+            public bool PromptReady => device?.Brain?.PromptReady == true;
+            public void Dispose()
+            {
+                device?.Dispose();
+                device = null;
+            }
+        }
+
+        internal static int GuideIndex(Character[] characters, string id) =>
+            string.IsNullOrEmpty(id) || characters == null ? 0 :
+                Math.Max(0, Array.FindIndex(characters, person => person?.id == id));
+
+        public static DevicePreparation PrepareDevice(string guideId = null)
+        {
+            if (!PocketDevice.Available) return null;
             var catalog = Parse<Catalog>(Resources.Load<TextAsset>(PocketDevice.Data + "catalog").text);
-            if (catalog?.characters == null || catalog.characters.Length == 0) return false;
-            Characters = catalog.characters;
+            if (catalog?.characters == null || catalog.characters.Length == 0) return null;
+            return new DevicePreparation(catalog.characters, GuideIndex(catalog.characters, guideId));
+        }
+
+        public bool PromptReady => _device?.Brain?.PromptReady == true;
+
+        public bool ConnectDevice() => ConnectDevice(null);
+
+        public bool ConnectDevice(DevicePreparation prepared)
+        {
+            if (!isActiveAndEnabled || Connected) return false;
+            prepared ??= PrepareDevice();
+            if (prepared?.device == null) return false;
+            Characters = prepared.characters;
             ReadOnly = false;
             _lastAudio = -1;
-            _device = new PocketDevice();
+            _device = prepared.device;
+            prepared.device = null;
             Phase = "Preparing on this device…";
             Portrait = new Texture2D(2, 2, TextureFormat.RGB24, false);
-            _device.Open(Characters[0].name);
             if (BundledVoice) EnsureAudio();
-            if (!ShowDevicePortrait(Characters[0].id)) { Disconnect(); return false; }
+            if (!ShowDevicePortrait(Characters[prepared.selected].id)) { Disconnect(); return false; }
             return true;
         }
 

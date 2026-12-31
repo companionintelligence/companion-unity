@@ -48,6 +48,10 @@ namespace Companion.Build
         /// </summary>
         public const string BuildNumberArgument = "-buildNumber";
 
+        internal static bool SkipPocketSplash(BuildProfile profile, string[] defines) =>
+            profile.Product == CompanionProduct.Avatar && profile.Target == BuildTarget.Android &&
+            defines.Contains("COMPANION_POCKET_DEVICE");
+
         // StreamingAssets and Resources are shared by every product. A staged offline
         // model must never silently ship in Scan, Compass, or an unrelated player.
         internal static string[] PlayerDefines(BuildProfile profile, string root)
@@ -234,7 +238,20 @@ namespace Companion.Build
                     options = development ? BuildOptions.Development : BuildOptions.None,
                     extraScriptingDefines = record.defines,
                 };
-                var report = BuildPipeline.BuildPlayer(options);
+                // Unity 6 permits disabling the optional logo. Keep this change scoped to
+                // the staged Pocket player even if packaging fails or another product is built.
+                bool skip = SkipPocketSplash(profile, record.defines);
+                bool splash = PlayerSettings.SplashScreen.show;
+                BuildReport report;
+                try
+                {
+                    if (skip) PlayerSettings.SplashScreen.show = false;
+                    report = BuildPipeline.BuildPlayer(options);
+                }
+                finally
+                {
+                    if (skip) PlayerSettings.SplashScreen.show = splash;
+                }
                 if (release.Keystore != null && report.summary.result == BuildResult.Succeeded && File.Exists(location))
                     AndroidSigner.Sign(location, release);
                 record.Read(report, location);

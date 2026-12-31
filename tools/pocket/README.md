@@ -46,6 +46,27 @@ python3 tools/pocket/stage.py "${common[@]}" --ios --library "$OUT/libpocket-iph
 
 The staging tool writes explicit [Unity plugin import settings](https://docs.unity3d.com/6000.0/Documentation/Manual/plug-in-inspector.html) for each target and limits each plugin to the Avatar product. Build Avatar with the existing Unity CLI builder, the normal platform profile and both scenes in `Assets/Apps/Avatar/build-scenes.txt`. The builder checks that the model, catalog and plugins match the target and adds `COMPANION_POCKET_DEVICE` only for a staged Avatar player. When building manually, add that player define after staging. The ordinary unbundled player has no dependency on these native symbols. A staged install adds a Pocket control to the museum. Avoid changing products or platforms in the staged checkout. The Android builder stores the GGUF uncompressed. On opening Pocket the app resolves its signed base or split APK and passes the asset offset to the worker. This avoids installing a second 229 MB model. If Android cannot provide a direct file descriptor, the worker uses a digest-verified file in the app's private no-backup directory. Allow extra room for this fallback and for extracting the optional speech recognizer on first use. iOS reads the signed file directly.
 
+## Start a local guide
+
+The Unity 6 CLI temporarily disables the optional splash while building Android Avatar players with a complete Pocket pack. The builder restores the editor setting after the build. Other products and non-Pocket builds keep their existing startup behavior.
+
+The museum panel keeps its explicit **Start on this device** action. A custom Unity host can overlap an opted-in model load with scene construction. Call these methods on the Unity thread. Pass the catalog ID for the desired guide so the first portrait and voice use the same profile as the prepared prompt.
+
+```csharp
+// Only after the user has chosen local mode. Dispose on cancellation or scene exit.
+using var pending = PocketAvatarClient.PrepareDevice("nia");
+if (pending == null) yield break; // No pack for this player.
+while (!panelReady()) {
+    pending.Poll();
+    yield return null;
+}
+if (!client.ConnectDevice(pending)) yield break;
+```
+
+The host supplies `panelReady` and an active `PocketAvatarClient`. After binding, the client owns the local model and releases it on disconnect. Use `CanAskLocal` for input availability. `PromptReady` signals that the current generation completed optional prompt preparation. A question may arrive sooner, and older native libraries can answer without reporting this signal. Do not wait for it to enable the UI. Microphone and camera access remain separate actions.
+
+Measure launch, panel rendering, input availability, prompt preparation and first voice separately. Use a device clock for launch and record whether the installation and filesystem caches are cold. A Unity end-of-frame marker indicates rendering work and an AudioSource playback state indicates scheduled sound. Verifying actual display and sound requires independent capture.
+
 ## Verify Android packaging
 
 Run `python3 tools/pocket/check_apk.py /path/to/player.apk --ears` on the final ARM64 APK. Omit `--ears` for a build without dictation. The check verifies the offset and hash of the uncompressed GGUF, required runtime symbols, speech files, notices and alignment of the Pocket ELF libraries. Also use Android's zipalign and apksigner for the whole package. These checks cover packaging only.

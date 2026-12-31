@@ -104,6 +104,7 @@ namespace Companion.Avatar
 #if POCKET_NATIVE_ABI
         void Forget(IntPtr ctx)
         {
+            Volatile.Write(ref _preparedVersion, -1);
             _note = "";
             _turnsSinceExhibit = 0;
             pocket_reset(ctx);
@@ -141,6 +142,9 @@ namespace Companion.Avatar
 #endif
         }
 
+        public bool PromptReady => !_closed && Volatile.Read(ref _preparedVersion) == Volatile.Read(ref _version);
+        int _preparedVersion = -1;
+
         public void Ask(string name, string question) => _requests.Add((_version, name, question));
         public void Clear(string nextName = null) =>
             _requests.Add((Interlocked.Increment(ref _version), nextName, null));
@@ -166,7 +170,11 @@ namespace Companion.Avatar
         {
             if (string.IsNullOrEmpty(name) || _requests.Count != 0 || Volatile.Read(ref _version) != version)
                 return;
-            try { if (pocket_prepare(ctx, Prompt(name, "")) != 0) Forget(ctx); }
+            try
+            {
+                if (pocket_prepare(ctx, Prompt(name, "")) != 0) Forget(ctx);
+                else Volatile.Write(ref _preparedVersion, version);
+            }
             catch (EntryPointNotFoundException) { } // Optional for older plugins.
         }
 

@@ -573,8 +573,21 @@ namespace Companion.Apps.Compass.Tests.PlayMode
                 Rect card = ScreenRect((RectTransform)_app.Ui.Panel.Canvas.transform);
                 Assert.GreaterOrEqual(card.yMin, 0f, page);
                 Assert.LessOrEqual(card.yMax, 1080f, page);
-                Assert.Greater(card.height, 900f, page);
+                Assert.Greater(card.height, 850f, page);
             }
+            Transform head = CompanionRig.Instance.Head;
+            CompanionRig.Instance.Camera.GetComponent<UnityEngine.InputSystem.XR.TrackedPoseDriver>().enabled = false;
+            foreach (float tilt in new[] { 12f, 3f, -10f, 35f })
+            {
+                head.localRotation = Quaternion.Euler(tilt, 0f, 0f);
+                yield return null;
+                yield return null;
+                Rect card = ScreenRect((RectTransform)_app.Ui.Panel.Canvas.transform);
+                Assert.GreaterOrEqual(card.yMin, -1f, "tilted by " + tilt + "°");
+                Assert.LessOrEqual(card.yMax, 1081f, "tilted by " + tilt + "°");
+            }
+            head.localRotation = Quaternion.identity;
+            yield return null;
             yield return Press("Back");
             float after = ScreenRect((RectTransform)Find("Settings").transform).height;
             Assert.Greater(after, 80f, "a third of an inch or so at 420 dpi was 38 pixels; upright it is " + before);

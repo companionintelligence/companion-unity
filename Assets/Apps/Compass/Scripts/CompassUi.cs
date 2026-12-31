@@ -132,14 +132,14 @@ namespace Companion.Apps.Compass
         public bool OnPhone { get; private set; }
         // Half the view's width and height at one metre, while the phone is held sideways; zero when upright.
         private Vector2 _sideways;
-        private const float PhoneDistance = 1.1f, PhoneDrop = 0.25f;
+        private const float PhoneDistance = 1.1f, PhoneDrop = 0.25f, SidewaysFill = 0.86f;
 
         /// <summary>
         /// Keeps the card readable on a phone however it is held, each frame. Upright, the card is as wide as the screen, so
-        /// it comes back to the middle once a turn has moved it by about a third of the view: the headset's 35 degrees left
+        /// it comes back to the middle once a turn has moved it by about a fifth of the view: the headset's 35 degrees left
         /// it out of sight.
-        /// Sideways the same card took a fifth of the screen, so it is drawn larger, up to the screen's height. While the
-        /// system keyboard covers the lower part of an upright screen, the card stands above it.
+        /// Sideways the same card took a fifth of the screen, so it is drawn larger, most of the screen's height. The view
+        /// is so low then that the card also goes up and down with the phone's tilt. While the system keyboard covers the lower part of an upright screen, the card stands above it.
         /// </summary>
         public void FitScreen(Camera viewer, bool typing)
         {
@@ -147,10 +147,14 @@ namespace Companion.Apps.Compass
             if (!(view.m00 > 0f) || !(view.m11 > 0f)) return;
             float halfWidth = 1f / view.m00, halfHeight = 1f / view.m11;
             bool sideways = halfWidth > halfHeight;
-            _panel.followAngle = Mathf.Clamp(Mathf.Atan(halfWidth) * Mathf.Rad2Deg * 0.6f, 6f, 35f);
-            float drop = sideways ? 0f : typing ? -PhoneDrop : PhoneDrop;
+            _panel.followAngle = Mathf.Clamp(Mathf.Atan(halfWidth) * Mathf.Rad2Deg * 0.4f, 6f, 35f);
+            Vector3 ahead = viewer.transform.forward;
+            float tilt = Mathf.Clamp(-ahead.y / Mathf.Max(0.01f, new Vector2(ahead.x, ahead.z).magnitude), -1f, 1f);
+            float drop = sideways ? PhoneDistance * tilt : typing ? -PhoneDrop : PhoneDrop;
+            // Sideways a small tilt leaves the card where it is, as there is this much room above and below it.
+            float room = sideways ? PhoneDistance * halfHeight * (1f - SidewaysFill) * 0.8f : 1e-3f;
             Vector2 half = sideways ? new Vector2(halfWidth, halfHeight) : Vector2.zero;
-            if (OnPhone && Mathf.Approximately(_panel.drop, drop) && (half - _sideways).sqrMagnitude < 2.5e-3f) return;
+            if (OnPhone && Mathf.Abs(_panel.drop - drop) <= room && (half - _sideways).sqrMagnitude < 2.5e-3f) return;
             OnPhone = _chip.OnPhone = true;
             _chip.GuidingOffset = new Vector3(0f, sideways ? -.18f : -.27f, 1f);
             _sideways = half;
@@ -165,7 +169,7 @@ namespace Companion.Apps.Compass
             float scale = WorldUi.MetresPerUnit;
             if (_sideways != Vector2.zero)
             {
-                float fit = Mathf.Min(2f * PhoneDistance * _sideways.y * 0.94f / height, 2f * PhoneDistance * _sideways.x * 0.9f / PanelMm.x);
+                float fit = Mathf.Min(2f * PhoneDistance * _sideways.y * SidewaysFill / height, 2f * PhoneDistance * _sideways.x * 0.9f / PanelMm.x);
                 scale = Mathf.Clamp(fit, WorldUi.MetresPerUnit * 0.6f, WorldUi.MetresPerUnit * 3f);
             }
             _panel.Canvas.transform.localScale = Vector3.one * scale;

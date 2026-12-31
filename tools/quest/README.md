@@ -53,12 +53,14 @@ one wearing the headset; each press showed up as an `[xr-input] click` line.
 | `drive` | Presses buttons with no one wearing the headset. First the hand panel: the other hand's controller is held in front of the head (its grip pose), `Companion_Panel` must report the panel on that hand, and two squeezes of its grip (XR Operator's `Grip` input, or the tool's `toggle` when XR Operator does not take that component) must hide it and show it again; the eye buffers' render scale must be at least 1.2. Then `Companion_Buttons` gives each button's OpenXR position and an aiming pose, `openxr_set_controller_pose` and `openxr_set_controller_input` move the controller and pull the trigger, and the `[xr-input] click` lines confirm the press. | A development build (Meta XR Core SDK with the XR Operator layer) and `-SetupDevice` |
 | `record` / `replay` | Tapedeck records a person's OpenXR input (head, controllers, hands) into a `.vrs` file, then replays it into a fresh launch and checks the same clicks happen. | An APK with the Tapedeck layer: `metavr tapedeck bundle-apk --in <apk> --out <apk>` |
 
-```
-pwsh tools/quest/quest-ui-test.ps1 -Mode observe -Seconds 60
-pwsh tools/quest/quest-ui-test.ps1 -Mode drive -Apk <dev apk> -SetupDevice -Press Settings,Back
-pwsh tools/quest/quest-ui-test.ps1 -Mode drive -NoLaunch -Touch -Press Settings,Back
-pwsh tools/quest/quest-ui-test.ps1 -Mode drive -NoLaunch -Both -PageShots -Press Settings,Back,Start,Not now
-pwsh tools/quest/quest-ui-test.ps1 -UndoSetup
+It runs in Windows PowerShell 5.1, which every Windows PC has, and in PowerShell 7 (`pwsh`):
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/quest/quest-ui-test.ps1 -Mode observe -Seconds 60
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/quest/quest-ui-test.ps1 -Mode drive -Apk <dev apk> -SetupDevice -Press "Settings,Back"
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/quest/quest-ui-test.ps1 -Mode drive -NoLaunch -Touch -Press "Settings,Back"
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/quest/quest-ui-test.ps1 -Mode drive -NoLaunch -Both -PageShots -Press "Settings,Back,Start,Not now"
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/quest/quest-ui-test.ps1 -UndoSetup
 ```
 
 Pressing Start opens the consent page (with its Not now button) only when a Scan server is set: build with

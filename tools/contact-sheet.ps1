@@ -15,7 +15,7 @@
     $env:AVATAR_SCREENSHOT_DIR = "$root\avatar"; unity test . --mode PlayMode --filter AvatarScreenshotTests
 
 .EXAMPLE
-  powershell -NoProfile -File tools/contact-sheet.ps1 -Root C:\screens -Title "Companion apps, main 854d062"
+  powershell -NoProfile -ExecutionPolicy Bypass -File tools/contact-sheet.ps1 -Root C:\screens -Title "Companion apps, main 854d062"
 #>
 param(
   [Parameter(Mandatory = $true)][string]$Root,

@@ -10,19 +10,22 @@ Both are built from one project and one scene, `Assets/Apps/Scan/Scenes/Scan.uni
 ## Build (Windows)
 
 ```powershell
-pwsh tools/build.ps1 -Product scan -Device aura -Out Builds/aura -Development
-pwsh tools/build.ps1 -Product scan -Device android -Out Builds/android -Development
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/build.ps1 -Product scan -Device aura -Out Builds/aura -Development
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/build.ps1 -Product scan -Device android -Out Builds/android -Development
 ```
+
+These scripts run in Windows PowerShell 5.1, which every Windows PC has, and in PowerShell 7 (`pwsh`).
 
 - **Options.**
   - `-ScanServerUrl https://<host>:<port>` sets the Scan server for this build only.
+  - `-ExtraArgs "<options>"` hands the builder's other options on. A build without `-Development` needs the release key and version, or `-debugSigning` ([A release](../../Assets/Build/README.md#a-release)).
   - `$env:COMPANION_HEAVY_GATE` names a gate script. The build then runs inside it.
 - **Requirements.** Unity 6000.6.10f1 with Android Build Support. Its own Android SDK has build-tools 36 and platforms 34, 36 and 37, and the builds use it.
 - **Output.**
   - `Builds/<device>/companion-scan-<device>.apk`.
   - `companion-scan-<device>.build.json`, the build record. It holds the APK's size and sha256, its SDK levels, permissions and features, and what the build is known to lack.
   - The builder checks the manifest against what the scanner needs on that device (`ManifestExpectations`). A miss fails the build, with the reason in the record's `manifestProblems`.
-- **The manifest.** `pwsh tools/android/apk-manifest.ps1 <apk>` prints it and saves it as `<apk>.manifest.txt`.
+- **The manifest.** `powershell -NoProfile -ExecutionPolicy Bypass -File tools/android/apk-manifest.ps1 <apk>` prints it and saves it as `<apk>.manifest.txt`.
 
 ## What each build captures
 
@@ -49,7 +52,7 @@ The Aura build's simulator is therefore the Editor: `Assets/Apps/Scan/Tests/Play
 - A simulated hand (the Hand Interaction profile, as the Aura build enables it) pinches Settings, then Back.
 - Run it with the Scan PlayMode tests.
 
-**The phone build runs in the Android emulator:** `pwsh tools/android/phone-emulator.ps1 -Apk <apk> -Out <dir>`.
+**The phone build runs in the Android emulator:** `powershell -NoProfile -ExecutionPolicy Bypass -File tools/android/phone-emulator.ps1 -Apk <apk> -Out <dir>`.
 - **The AVD.** The script creates one from an installed x86_64 Android 15 Google APIs image. It runs on the host GPU,
   with the virtual room as its back camera.
 - **What the script does.** It boots the emulator, installs and starts the app, and saves the log lines and a

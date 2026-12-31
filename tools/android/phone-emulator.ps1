@@ -22,8 +22,8 @@
   The emulator uses about 5 GB of RAM. Stop it with -Stop.
 
 .EXAMPLE
-  pwsh tools/android/phone-emulator.ps1 -Apk Builds/android/companion-scan-android.apk -Out Builds/android/emulator
-  pwsh tools/android/phone-emulator.ps1 -Stop
+  powershell -NoProfile -ExecutionPolicy Bypass -File tools/android/phone-emulator.ps1 -Apk Builds/android/companion-scan-android.apk -Out Builds/android/emulator
+  powershell -NoProfile -ExecutionPolicy Bypass -File tools/android/phone-emulator.ps1 -Stop
 #>
 param(
   [string]$Apk = '',
@@ -47,7 +47,15 @@ function Get-Adb {
 }
 $adb = Get-Adb
 
+# True once the emulator is up. adb writes an error while it is not, and Windows PowerShell stops a script when a program
+# writes to a redirected error stream, unless it is told to continue.
+function Test-Booted {
+  $ErrorActionPreference = 'Continue'
+  return (& $adb -s $serial shell getprop sys.boot_completed 2>$null) -eq '1'
+}
+
 if ($Stop) {
+  $ErrorActionPreference = 'Continue'
   & $adb -s $serial emu kill 2>&1 | Out-Null
   Write-Output "stopped $serial"
   exit 0
@@ -76,7 +84,7 @@ if (-not (Test-Path (Join-Path $avdDir 'config.ini'))) {
 }
 
 # Boot, unless it is already up.
-$booted = (& $adb -s $serial shell getprop sys.boot_completed 2>$null) -eq '1'
+$booted = Test-Booted
 if (-not $booted) {
   $emulatorArgs = @('-avd', $Avd, '-gpu', 'host', '-no-snapshot', '-no-boot-anim', '-no-audio', '-port', $Port)
   if (-not $Window) { $emulatorArgs += '-no-window' }
@@ -85,7 +93,7 @@ if (-not $booted) {
   $deadline = (Get-Date).AddMinutes(4)
   while ((Get-Date) -lt $deadline) {
     Start-Sleep -Seconds 5
-    if ((& $adb -s $serial shell getprop sys.boot_completed 2>$null) -eq '1') { $booted = $true; break }
+    if (Test-Booted) { $booted = $true; break }
   }
   if (-not $booted) { throw "$serial did not finish booting in 4 minutes" }
 }

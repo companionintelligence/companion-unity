@@ -26,9 +26,9 @@
   hands control back. -Apk installs (with -GrantPermissions, the runtime permissions are granted without prompts).
 
 .EXAMPLE
-  pwsh tools/quest/quest-ui-test.ps1 -Mode observe -Seconds 60
+  powershell -NoProfile -ExecutionPolicy Bypass -File tools/quest/quest-ui-test.ps1 -Mode observe -Seconds 60
 .EXAMPLE
-  pwsh tools/quest/quest-ui-test.ps1 -Mode drive -Apk build/quest3-dev/companion-scan-quest3.apk -SetupDevice -Press Settings,Back
+  powershell -NoProfile -ExecutionPolicy Bypass -File tools/quest/quest-ui-test.ps1 -Mode drive -Apk build/quest3-dev/companion-scan-quest3.apk -SetupDevice -Press Settings,Back
 #>
 param(
   [ValidateSet('observe', 'drive', 'record', 'replay')][string]$Mode = 'observe',
@@ -56,7 +56,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-# `pwsh -File … -Press Settings,Back` passes one string; split it here so both forms work.
+# `powershell -File … -Press Settings,Back` passes one string; split it here so both forms work.
 $Press = @($Press | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 if (-not $Out) { $Out = Join-Path $repo ("build/device-tests/quest3-{0}-{1}" -f $Mode, (Get-Date -Format 'yyyyMMdd-HHmmss')) }
@@ -80,8 +80,10 @@ function Invoke-Metavr {
   $all = @()
   if ($script:Device) { $all += @('--device', $script:Device) }
   $all += $args
-  if ($script:metavrJs) { $output = & node $script:metavrJs @all 2>&1 | Out-String }
-  else { $output = & metavr @all 2>&1 | Out-String }
+  # Windows PowerShell stops a script when a program writes to a redirected error stream, unless it is told to continue.
+  $ErrorActionPreference = 'Continue'
+  if ($script:metavrJs) { $output = & node $script:metavrJs @all 2>&1 | ForEach-Object { "$_" } | Out-String }
+  else { $output = & metavr @all 2>&1 | ForEach-Object { "$_" } | Out-String }
   $code = $LASTEXITCODE
   Add-Content $transcript ("> metavr {0}`n{1}" -f ($args -join ' '), $output.TrimEnd())
   return [pscustomobject]@{ Exit = $code; Text = $output }

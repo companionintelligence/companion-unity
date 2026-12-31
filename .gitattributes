@@ -10,6 +10,9 @@
 *.asmdef   text=auto eol=lf
 *.json     text=auto eol=lf
 *.md       text=auto eol=lf
+# A normal checkout on Windows gives other text files CRLF line endings, and Bash on Linux, in WSL or on a Mac refuses a
+# script that has them.
+*.sh       text eol=lf
 # Binary assets: no diffs, no line-ending changes. No Git LFS, like the other Unity repos.
 *.glb binary
 *.gltf binary

@@ -305,6 +305,9 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             yield return ShowSettings(app);
             ScanTestScene.FindButton("ResetServer").onClick.Invoke();
             yield return null;
+            Assert.IsNotNull(ScanTestScene.Settings.GetString(ServiceEndpoints.PrefsKey(CompanionService.ScanServer)), "the first press only asks");
+            ScanTestScene.FindButton("ResetServer").onClick.Invoke();
+            yield return null;
             Assert.IsNull(ScanTestScene.Settings.GetString(ServiceEndpoints.PrefsKey(CompanionService.ScanServer)), "the typed address is gone");
             StringAssert.Contains(ScanApp.TypedAddressClearedNotice, app.Panel.Body.text, "the build's address is the fallback now");
             StringAssert.DoesNotContain(ScanApp.TypedAddressKeptNotice, app.Panel.Body.text, "no typed address is kept");

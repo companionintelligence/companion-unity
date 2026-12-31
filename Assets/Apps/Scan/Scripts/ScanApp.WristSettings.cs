@@ -165,11 +165,14 @@ namespace Companion.Apps.Scan
             // Portal credentials never follow a manual address. While paired,
             // make the effect of both actions clear before taking input.
             SetLabel(_serverEdit, ClientFromAccount ? "Edit\nfallback" : "Edit");
-            SetLabel(_serverReset, ClientFromAccount ? "Reset\nfallback" : "Reset");
+            SetLabelUnlessAsking(_serverReset, ClientFromAccount ? "Reset\nfallback" : "Reset");
+            // This page shows no notice: the row says what the second press does.
+            if (_askedButton == _serverReset) _wristServer.text = "Remove the typed address?";
             _serverEdit.interactable = _serverReset.interactable = idle && _capture.CanSetClient;
             _wristTags.text = OnDetect ? "External" : _clientServer.IsUsable ? "Scan server" : "No server";
             _wristTags.color = _pinner.BackendUsable ? ValueInk : ScanStatusView.BusyColor;
             _wristDetector.text = problem != null ? "Set address" : OnDetect ? SettingsPreview(_pinner.BackendAddress, 34) : "";
+            if (_askedButton == _clearDetection) _wristDetector.text = "Remove the typed address?";
             _wristDetector.color = problem != null ? ScanStatusView.BusyColor : ValueInk;
             _backend.interactable = _editDetection.interactable = _clearDetection.interactable = idle;
             // The account and current destination stay visible during a warning.
@@ -181,7 +184,8 @@ namespace Companion.Apps.Scan
             bool fallback = _notice == TypedAddressKeptNotice || _notice == TypedAddressClearedNotice;
             // A successfully changed address is already visible in its own row.
             bool applied = _notice == ServerSetNotice || _notice == ServerResetNotice ||
-                           _notice == DetectorSetNotice || _notice == DetectorClearedNotice;
+                           _notice == DetectorSetNotice || _notice == DetectorClearedNotice ||
+                           _notice == ServerRemovedNotice || _askedButton != null;
             bool alert = issue != null || (!fallback && !applied && !string.IsNullOrEmpty(_notice));
             if (alert)
             {

@@ -305,6 +305,7 @@ namespace Companion.Apps.Scan
         private Button _deleteTag;
         // Settings' middle rows, which move to make room for the detection address (LayoutSettings).
         private Button _backend;
+        private Button _resetServer;
         private Button _accountEntry;
         private Button _editDetection;
         private Button _clearDetection;
@@ -760,7 +761,8 @@ namespace Companion.Apps.Scan
                     _anchor.Reveal();
                     return;
                 }
-                if (DisarmWithdraw() || _switchHand != null) Refresh();
+                bool put = DisarmWithdraw();
+                if (StopAsking() || put || _switchHand != null) Refresh();
             };
             UiTheme theme = _panel.Theme;
             if (aura)
@@ -801,7 +803,7 @@ namespace Companion.Apps.Scan
             AddConsentPage(theme);
             Add(Mode.Settings, "Back", "Back", UiIcon.Back, ButtonTone.Normal, theme, 0, 0, 3, () => Show(Mode.Main));
             Add(Mode.Settings, "EditServer", aura ? "Edit server" : "Type address", UiIcon.Keyboard, ButtonTone.Normal, theme, 0, 1, 3, OnEditServer);
-            Add(Mode.Settings, "ResetServer", aura ? "Default" : "Use build's", UiIcon.Reset, ButtonTone.Normal, theme, 0, 2, 3, () => SetServer(null));
+            _resetServer = Add(Mode.Settings, "ResetServer", aura ? "Default" : "Use build's", UiIcon.Reset, ButtonTone.Normal, theme, 0, 2, 3, OnResetServer);
             _backend = Add(Mode.Settings, "Backend", "Tagging: /infer", UiIcon.Swap, ButtonTone.Normal, theme, 1, 0, 3, ToggleBackend, 3);
             AddDetectionButtons(theme);
             AddHelpButton(Mode.Settings, theme);
@@ -892,7 +894,7 @@ namespace Companion.Apps.Scan
         private void AddDetectionButtons(UiTheme theme)
         {
             _editDetection = Add(Mode.Settings, "EditDetection", "Detection address", UiIcon.Keyboard, ButtonTone.Normal, theme, 1, 1, 3, OnEditDetection);
-            _clearDetection = Add(Mode.Settings, "ClearDetection", "Clear", UiIcon.Close, ButtonTone.Normal, theme, 1, 2, 3, () => SetDetection(null));
+            _clearDetection = Add(Mode.Settings, "ClearDetection", "Clear", UiIcon.Close, ButtonTone.Normal, theme, 1, 2, 3, OnClearDetection);
         }
 
         /// Settings' middle rows for the tagging service. On /detect the tagging service shares its row with the detection
@@ -1009,7 +1011,7 @@ namespace Companion.Apps.Scan
             AddConsentPage(theme);
             Add(Mode.Settings, "Back", "Back", UiIcon.Back, ButtonTone.Normal, theme, 0, 0, 3, () => Show(Mode.Main));
             Add(Mode.Settings, "EditServer", "Type address", UiIcon.Keyboard, ButtonTone.Normal, theme, 0, 1, 3, OnEditServer);
-            Add(Mode.Settings, "ResetServer", "Use build's", UiIcon.Reset, ButtonTone.Normal, theme, 0, 2, 3, () => SetServer(null));
+            _resetServer = Add(Mode.Settings, "ResetServer", "Use build's", UiIcon.Reset, ButtonTone.Normal, theme, 0, 2, 3, OnResetServer);
             _backend = Add(Mode.Settings, "Backend", "Tagging: /infer", UiIcon.Swap, ButtonTone.Normal, theme, 1, 0, 3, ToggleBackend, 2);
             _withdraw = Add(Mode.Settings, "Withdraw", "Withdraw", UiIcon.Withdraw, ButtonTone.Caution, theme, 1, 2, 3, OnWithdraw);
             AddDetectionButtons(theme);
@@ -1087,6 +1089,7 @@ namespace Companion.Apps.Scan
             {
                 if (button != _withdraw) DisarmWithdraw();
                 if (button != _deleteHeld) DisarmDeleteHeld();
+                if (button != _askedButton) StopAsking();
             });
         }
 
@@ -1153,6 +1156,7 @@ namespace Companion.Apps.Scan
             // Another page (or the same one anew) is something else than Withdraw's second press.
             DisarmWithdraw();
             DisarmDeleteHeld();
+            StopAsking();
             if (IsTagPage(mode) && !IsTagPage(_mode)) _editsBeforeTagPage = _pinner.EditCount;
             Mode was = _mode;
             if (was == Mode.FloorSync) CloseFloorSync();
@@ -1926,7 +1930,8 @@ namespace Companion.Apps.Scan
             if (_accountServer == null)
             {
                 UseClient(NewScanClient());
-                _notice = _wrist != null ? "" : string.IsNullOrWhiteSpace(url) ? ServerResetNotice : ServerSetNotice;
+                _notice = _wrist != null ? "" : !string.IsNullOrWhiteSpace(url) ? ServerSetNotice
+                    : _clientServer.Status == EndpointStatus.NotConfigured ? ServerRemovedNotice : ServerResetNotice;
             }
             else
             {
@@ -1937,6 +1942,8 @@ namespace Companion.Apps.Scan
         }
 
         private const string ServerResetNotice = "using the build's address";
+        /// Without an address built in, "Use build's" leaves none.
+        internal const string ServerRemovedNotice = "no address is typed, and none is built into this app";
         private const string ServerSetNotice = "the Scan server is set";
         private const string DetectorClearedNotice = "the typed detection address is cleared";
         private const string DetectorSetNotice = "the detection address is set";
@@ -2607,6 +2614,7 @@ namespace Companion.Apps.Scan
             // Withdraw's time for a second press ran out: it is put back.
             if (_withdrawArmedUntil >= 0f && !WithdrawArmed && DisarmWithdraw()) Refresh();
             if (_deleteHeldArmedUntil >= 0f && Time.unscaledTime >= _deleteHeldArmedUntil && DisarmDeleteHeld()) Refresh();
+            if (_askingUntil >= 0f && Time.unscaledTime >= _askingUntil && StopAsking()) Refresh();
             // A change of Scan server waited for the scan to end (FollowScanServer).
             if (_serverChangeWaits && Phase == ScanCapture.Phase.Idle) FollowScanServer();
             // A look-up that found no Scan server for the account is asked again when its wait is over (LookAgainLater).

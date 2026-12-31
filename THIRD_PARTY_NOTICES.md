@@ -1,7 +1,7 @@
 # Third-party code in this repository
 
 Code and content by others that is copied or ported into this repository, or fetched into its builds, with its licence.
-Every app carries the notices of what is in it, which Compass and Avatar show under Settings > Licences:
+Every app carries the notices of what is in it, which the app shows on its page of licences:
 `ThirdPartyNoticesWriter` (`Assets/Build/Editor`) lists them for each build. Add an entry here and there whenever
 third-party code or content is added.
 

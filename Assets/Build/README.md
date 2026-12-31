@@ -331,10 +331,10 @@ kept out of the others' builds:
   Unity merges it into `UnityFramework/PrivacyInfo.xcprivacy` rather than naming it in the Xcode project.
 - **Licence notices.** Every package carries `third-party-notices.txt` in its streaming assets: the notices of the code
   and content by others that the product has on that device, each read from the code's own file or package
-  (`ThirdPartyNoticesWriter.All`). Settings > Licences shows it in Compass and Avatar (core's `LicencesPage`); Scan has
-  the file and no page yet. The build fails when a notice is missing or the package holds other notices than its own
-  (`notices` in the record, `ThirdPartyNoticesTests`). Add an entry there and to `THIRD_PARTY_NOTICES.md` with each new
-  piece of third-party code or content.
+  (`ThirdPartyNoticesWriter.All`). All three apps show it on a page (core's `LicencesPage`): Compass and Avatar from
+  Settings, Scan from Help on a phone and from Settings on a headset. The build fails when a notice is missing or the
+  package holds other notices than its own (`notices` in the record, `ThirdPartyNoticesTests`). Add an entry there and to
+  `THIRD_PARTY_NOTICES.md` with each new piece of third-party code or content.
 - **Purpose strings and permissions.** iOS: the location text is Compass's only and the microphone text the avatar's
   only (`UsageText`). Android: Compass's build hooks add the location permissions, and `ProductPermissionPatcher`
   removes RECORD_AUDIO from Scan and Compass.

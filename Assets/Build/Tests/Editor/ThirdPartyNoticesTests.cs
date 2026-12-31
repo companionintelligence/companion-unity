@@ -28,13 +28,15 @@ namespace Companion.Build.Tests
 
         static string[] Names(string text) => ThirdPartyNotices.Parse(text).Select(n => n.Key).ToArray();
 
-        [TestCase(CompanionProduct.Compass, CompanionDevice.Quest3, "Astronomy Engine|SGP4|IAU Catalog of Star Names|UniVRM|QR Code generator|ZXing|Newtonsoft.Json|OpenXR loader",
-                  "Don Cross|unencumbered|CC BY|ousttrue|Project Nayuki|Apache License|Barcode4J|James Newton-King|OpenXR-SDK-Source")]
+        [TestCase(CompanionProduct.Compass, CompanionDevice.Quest3, "Astronomy Engine|SGP4|IAU Catalog of Star Names|UniVRM|QR Code generator|ZXing|AndroidX and Kotlin|Newtonsoft.Json|OpenXR loader",
+                  "Don Cross|unencumbered|CC BY|ousttrue|Project Nayuki|Apache License|The Android Open Source Project|JetBrains|Barcode4J|James Newton-King|OpenXR-SDK-Source")]
         [TestCase(CompanionProduct.Compass, CompanionDevice.AndroidPhone, "Astronomy Engine|SGP4|IAU Catalog of Star Names|UniVRM|QR Code generator|Newtonsoft.Json|Google ARCore",
                   "Don Cross|Google ARCore Client Library")]
-        [TestCase(CompanionProduct.Scan, CompanionDevice.XrealAura, "UniVRM|QR Code generator|ZXing|Newtonsoft.Json|OpenXR loader", "Project Nayuki|Barcode4J")]
+        [TestCase(CompanionProduct.Scan, CompanionDevice.XrealAura, "UniVRM|QR Code generator|ZXing|AndroidX and Kotlin|Newtonsoft.Json|OpenXR loader", "Project Nayuki|Barcode4J")]
+        [TestCase(CompanionProduct.Compass, CompanionDevice.Pico4Pro, "Astronomy Engine|SGP4|IAU Catalog of Star Names|UniVRM|QR Code generator|AndroidX and Kotlin|Newtonsoft.Json|OpenXR loader",
+                  "The Android Open Source Project|Kotlin Programming Language contributors|END OF TERMS AND CONDITIONS")]
         [TestCase(CompanionProduct.Scan, CompanionDevice.IPhone, "UniVRM|QR Code generator|Newtonsoft.Json", "Project Nayuki")]
-        [TestCase(CompanionProduct.Avatar, CompanionDevice.Quest3, "uLipSync|Microsoft Rocketbox|UniVRM|MToon|Unity glTFast|QR Code generator|OpenXR loader",
+        [TestCase(CompanionProduct.Avatar, CompanionDevice.Quest3, "uLipSync|Microsoft Rocketbox|UniVRM|MToon|Unity glTFast|QR Code generator|AndroidX and Kotlin|OpenXR loader",
                   "hecomi|Copyright (c) 2020 Microsoft|ousttrue|VRM Consortium|Masataka SUMI|Unity glTFast authors|Project Nayuki")]
         public void AProduct_CarriesTheNoticesOfWhatIsInIt(CompanionProduct product, CompanionDevice device, string names, string words)
         {

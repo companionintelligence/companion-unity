@@ -1,0 +1,18 @@
+Android's application screen for headsets (GameActivity) brings these libraries, each under the Apache License,
+Version 2.0, which follows:
+
+AndroidX libraries (androidx.*): Activity, Annotation, AppCompat, Collection, ConstraintLayout, Core, Emoji2, Fragment,
+Games Activity, Lifecycle, Startup and others they use.
+Copyright The Android Open Source Project
+
+Kotlin standard library (org.jetbrains.kotlin).
+Copyright JetBrains s.r.o. and Kotlin Programming Language contributors
+
+Kotlin coroutines (kotlinx.coroutines).
+Copyright JetBrains s.r.o.
+
+JetBrains annotations (org.jetbrains.annotations).
+Copyright JetBrains s.r.o.
+
+ListenableFuture (com.google.common.util.concurrent), part of Guava.
+Copyright The Guava Authors

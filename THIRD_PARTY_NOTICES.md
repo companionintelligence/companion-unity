@@ -36,6 +36,13 @@ Quest 3 and XREAL Aura Scan and Compass builds use [ZXing Core 3.5.3](https://gi
 through Gradle. Copyright ZXing authors. [Apache License 2.0](tools/android/pairing/ZXing-LICENSE.txt), with its
 [notice](tools/android/pairing/ZXing-NOTICE.txt).
 
+## AndroidX and Kotlin
+
+Unity's GameActivity, which the headset builds use, brings AndroidX's libraries through Gradle, and with them Kotlin's
+standard library and coroutines, JetBrains' annotations and Guava's ListenableFuture. All are under the
+[Apache License 2.0](tools/android/java-libraries/Apache-2.0.txt); their copyright lines are in the
+[notice](tools/android/java-libraries/NOTICE.txt). The phone builds use the classic activity and have none of them.
+
 ## QR Code generator (Project Nayuki)
 
 Ported 2026-11-30 for the Companion Account's sign-in page, which shows the QR code of the approval address. The port

@@ -62,6 +62,10 @@ namespace Companion.Build
         static bool IsAvatar(BuildProfile p) => p.Product == CompanionProduct.Avatar;
         static bool IsCompass(BuildProfile p) => p.Product == CompanionProduct.Compass;
 
+        /// <summary>Unity's GameActivity comes with AndroidX's libraries, and those with Kotlin's. The classic activity needs none.</summary>
+        static bool HasGameActivity(BuildProfile p) =>
+            p.Target == BuildTarget.Android && PlayerConfigurator.AndroidEntry(p) == AndroidApplicationEntry.GameActivity;
+
         /// <summary>
         /// In Settings' order. UniVRM is in every product: its shaders are in a Resources folder, which Unity never leaves out.
         /// </summary>
@@ -77,6 +81,7 @@ namespace Companion.Build
             new Notice("Unity glTFast", IsAvatar, "Packages/com.unity.cloud.gltfast/LICENSE.md"),
             new Notice("QR Code generator", _ => true, "Packages/com.companionintelligence.core/Runtime/Shared/Qr/QrCode.cs"),
             new Notice("ZXing", PortalQrReader.IsIn, "tools/android/pairing/ZXing-LICENSE.txt", "tools/android/pairing/ZXing-NOTICE.txt"),
+            new Notice("AndroidX and Kotlin", HasGameActivity, "tools/android/java-libraries/NOTICE.txt", "tools/android/java-libraries/Apache-2.0.txt"),
             new Notice("Newtonsoft.Json", p => !IsAvatar(p), "Packages/com.unity.nuget.newtonsoft-json/Third Party Notices.md"),
             new Notice("OpenXR loader", p => p.Loaders.Contains(BuildMatrix.OpenXRLoader), "Packages/com.unity.xr.openxr/Third Party Notices.md"),
             new Notice("Google ARCore", p => p.Loaders.Contains(BuildMatrix.ARCoreLoader), "Packages/com.unity.xr.arcore/Third Party Notices.md"),

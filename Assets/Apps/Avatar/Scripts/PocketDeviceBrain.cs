@@ -34,6 +34,10 @@ namespace Companion.Avatar
         static extern void pocket_reset(IntPtr ctx);
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
         static extern void pocket_close(IntPtr ctx);
+#if UNITY_ANDROID && !UNITY_EDITOR
+        [DllImport("pocket_launch", CallingConvention = CallingConvention.Cdecl)]
+        static extern IntPtr pocket_launch_take([MarshalAs(UnmanagedType.LPUTF8Str)] string path, int threads);
+#endif
 #endif
 
         internal enum Kind { Ready, Exhibit, Sentence, Complete, Failed, Unavailable }
@@ -183,7 +187,17 @@ namespace Companion.Avatar
             IntPtr ctx = IntPtr.Zero;
             try
             {
-                ctx = pocket_open(path, threads);
+#if UNITY_ANDROID && !UNITY_EDITOR
+                // The Android launcher can open the model while Unity is starting.
+                // Older packs and uncached paths retain the ordinary worker open.
+                try { ctx = pocket_launch_take(path, threads); }
+                catch (DllNotFoundException) { }
+                catch (EntryPointNotFoundException) { }
+#if COMPANION_POCKET_EMULATOR
+                if (ctx != IntPtr.Zero) UnityEngine.Debug.Log("[PocketQA] adopted");
+#endif
+#endif
+                if (ctx == IntPtr.Zero) ctx = pocket_open(path, threads);
                 if (ctx == IntPtr.Zero) throw new InvalidOperationException();
                 _results.Enqueue(new Result(Kind.Ready, -1));
                 Prepare(ctx, initialName, 0);

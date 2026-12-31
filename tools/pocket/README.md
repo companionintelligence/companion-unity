@@ -50,6 +50,15 @@ The staging tool writes explicit [Unity plugin import settings](https://docs.uni
 
 The Unity 6 CLI temporarily disables the optional splash while building Android Avatar players with a complete Pocket pack. The builder restores the editor setting after the build. Other products and non-Pocket builds keep their existing startup behavior.
 
+Android launchers with an explicit local-mode choice can open the model while Unity starts. In the native host, before creating the Unity player, call the following once for the opted-in launch.
+
+```java
+// Use the same CPU budget as PocketDeviceBrain.ThreadBudget.
+computer.ci.avatar.PocketDevice.prepare(applicationContext, threads);
+```
+
+Use one thread on emulators. Other Android builds use half the reported core count rounded down and clamped to one through three threads. This hook starts a worker and returns immediately. It opens only the signed, uncompressed model and does not request camera or microphone access. The Unity chat worker adopts a single empty model with the matching APK path, offset and thread count. An unclaimed model closes 30 seconds after opening. An absent hook, failed preload or incompatible source keeps the normal Unity open path. The staged Android library does not install a startup service or intent handler. Do not infer user consent from an untrusted launch intent.
+
 The museum panel keeps its explicit **Start on this device** action. A custom Unity host can overlap an opted-in model load with scene construction. Call these methods on the Unity thread. Pass the catalog ID for the desired guide so the first portrait and voice use the same profile as the prepared prompt.
 
 ```csharp
@@ -72,6 +81,14 @@ Measure launch, panel rendering, input availability, prompt preparation and firs
 Run `python3 tools/pocket/check_apk.py /path/to/player.apk --ears` on the final ARM64 APK. Omit `--ears` for a build without dictation. The check verifies the offset and hash of the uncompressed GGUF, required runtime symbols, speech files, notices and alignment of the Pocket ELF libraries. Also use Android's zipalign and apksigner for the whole package. These checks cover packaging only.
 
 ## Test locally
+
+Run the Android launch handoff test with a host C compiler and JDK. Select the JDK platform include directory for your system. The test supplies a fake native model to cover concurrent adoption, ownership transfer, expiry, failed open and mismatched path or CPU count. APK timing requires a separate player test.
+
+```bash
+cc -std=c11 -D_DARWIN_C_SOURCE -D_DEFAULT_SOURCE -pthread -I"$JAVA_HOME/include" \
+    -I"$JAVA_HOME/include/$(uname -s | tr '[:upper:]' '[:lower:]')" tools/pocket/test_launch.c -o "$OUT/test_launch"
+"$OUT/test_launch"
+```
 
 1. With networking off, select **Settings → Visit → Pocket → Start on this device**. The guide stops, the panel opens and the model loads on a worker thread. The camera, microphone and bridge start off. Model loading prepares the default guide prompt. Android balances inference against rendering with up to three worker threads. XR users can fill the field with the two prompt buttons and press **Ask local**.
 2. Ask a general question, then ask a related follow-up. Try **Stop** mid-response, **Reset chat**, a different portrait and **Back to tour**. Reset, portrait changes and closing the panel invalidate prior output. Stopping an active generation clears its history.

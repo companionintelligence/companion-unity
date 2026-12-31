@@ -40,6 +40,7 @@ def verify(apk, tools, ears):
         libraries = {
             "pocket_native": ["pocket_open", "pocket_prepare", "pocket_begin", "pocket_next",
                               "pocket_reset", "pocket_close"],
+            "pocket_launch": ["pocket_launch_take", "Java_computer_ci_avatar_PocketDevice_preload"],
             "pocket_speech": ["pocket_unity_speak", "pocket_unity_free"]
         }
         if ears:

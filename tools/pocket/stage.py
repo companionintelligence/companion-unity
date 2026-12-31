@@ -37,6 +37,16 @@ def build_speech(speech, shared):
             raise ValueError(f"Missing native speech entry point {method}")
 
 
+def build_launch(library, shared):
+    ndk = Path(os.environ["ANDROID_NDK_HOME"])
+    tools = next((ndk / "toolchains/llvm/prebuilt").glob("*/bin"))
+    subprocess.run([tools / "aarch64-linux-android26-clang", "-shared",
+                    "-Wl,-soname,libpocket_launch.so", "-Wl,-z,defs",
+                    "-Wl,-z,max-page-size=16384", "-Wl,-z,common-page-size=16384",
+                    "-O2", "-fPIC", HERE / "PocketLaunch.c", library, "-o", shared], check=True)
+    subprocess.run([tools / "llvm-strip", "--strip-unneeded", shared], check=True)
+
+
 def recognition_pack(assets):
     choices = [name for name in ("en.voskpack", "en.zip") if name in assets]
     if len(choices) != 1:
@@ -65,12 +75,14 @@ def android(args, dest):
                 code.write(file, file.relative_to(classes))
         speech = classes / "libpocket_speech.so"
         build_speech(args.speech, speech)
+        launch = classes / "libpocket_launch.so"
+        build_launch(args.library, launch)
         with zipfile.ZipFile(plugin / "PocketDevice.aar", "w", zipfile.ZIP_DEFLATED) as archive:
             archive.writestr("classes.jar", jar.getvalue())
             archive.writestr("AndroidManifest.xml", """<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="computer.ci.avatar.pocket">
   <uses-sdk android:minSdkVersion="26" />
 </manifest>""")
-            keep = "-keep class computer.ci.avatar.PocketDevice { public *; }\n"
+            keep = "-keep class computer.ci.avatar.PocketDevice { *; }\n"
             if args.ears:
                 keep += "-keep class computer.ci.avatar.OfflineEar { *; }\n"
                 for name in ["libpocket_ears.so", "libvosk.so"]:
@@ -84,6 +96,7 @@ def android(args, dest):
                 for name in ("VOSK-LICENSE", "VOSK-NOTICE", pack):
                     archive.write(directory / name, "assets/PocketEars/" + name, compress_type=zipfile.ZIP_STORED)
             archive.writestr("proguard.txt", keep)
+            archive.write(launch, "jni/arm64-v8a/libpocket_launch.so")
             archive.write(speech, "jni/arm64-v8a/libpocket_speech.so")
             archive.write(args.library, "jni/arm64-v8a/libpocket_native.so")
     importer(plugin / "PocketDevice.aar", "a105c221ef3c4a5db458b6b9f205cec6", "Android: Android")

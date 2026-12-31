@@ -553,7 +553,7 @@ namespace Companion.Apps.Compass.Tests.PlayMode
         /// <summary>The viewer's view with the panel out of the way: the guide arrow below the line of sight, the selected pin.</summary>
         private IEnumerator CaptureArrow(string device, string name)
         {
-            _app.Ui.Panel.SetContentVisible(false);
+            _app.Ui.Minimised = true; // the arrow shows once the card is put away
             yield return new WaitForSecondsRealtime(0.25f);
             Transform head = CompanionRig.Instance.Head;
             Vector3 forward = head.forward;
@@ -561,7 +561,7 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             Quaternion look = Quaternion.LookRotation(forward.normalized, Vector3.up) * Quaternion.Euler(18f, 0f, 0f);
             Texture2D picture = Render(device == "phone" ? 1080 : 1600, device == "phone" ? 2400 : 1200, device == "phone" ? 100f : 90f, head.position, look);
             Keep(device, name, picture, 2000);
-            _app.Ui.Panel.SetContentVisible(true);
+            _app.Ui.Minimised = false;
         }
 
         // ---- The walk ----------------------------------------------------------------------------------------------

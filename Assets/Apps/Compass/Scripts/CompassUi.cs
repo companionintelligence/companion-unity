@@ -457,6 +457,7 @@ namespace Companion.Apps.Compass
         /// </summary>
         public void SetPicture(Texture picture)
         {
+            if (_picture == null) return; // it came after Compass was closed
             _picture.texture = picture;
             _picture.enabled = picture != null;
             if (!_pictureShown) return;

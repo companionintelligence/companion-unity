@@ -244,7 +244,7 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             Assert.IsNotNull(Find("I face north"), "a known north needs no view");
 
             _app.Feed.Put("Test", new List<Place> { At("pier", "East Pier", PlaceSource.OpenStreetMap, PlaceCategories.Buildings, 60, 0) });
-            yield return SelectBySearch("east pier");
+            yield return OpenCard("east pier");
             Assert.AreEqual("East Pier", _app.Ui.Panel.Title.text);
             Assert.IsNull(Find("Walk"));
             Assert.IsNull(Find("Calibrate"));
@@ -260,9 +260,17 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             StringAssert.DoesNotContain(CompassApp.NoSurroundings, _app.Ui.Panel.Body.text);
             Assert.IsNotNull(Find("Aim at a place"));
             _app.Feed.Put("Test", new List<Place> { At("pier", "East Pier", PlaceSource.OpenStreetMap, PlaceCategories.Buildings, 60, 0) });
-            yield return SelectBySearch("east pier");
+            yield return OpenCard("east pier");
             Assert.IsNotNull(Find("Walk"));
             Assert.IsNotNull(Find("Calibrate"));
+        }
+
+        private IEnumerator OpenCard(string words)
+        {
+            yield return Press("Search");
+            _app.TypedSearchForTests(words);
+            yield return null;
+            yield return Press(_app.Ui.Panel.Content.GetComponentsInChildren<Button>().First(b => b.name.StartsWith("East Pier", StringComparison.Ordinal)));
         }
 
         private IEnumerator PressDistantLabel(CompanionDevice device)

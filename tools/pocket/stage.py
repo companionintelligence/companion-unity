@@ -38,6 +38,7 @@ def android(args, dest):
 </manifest>""")
             archive.writestr("proguard.txt", "-keep class computer.ci.avatar.PocketDevice { public *; }\n")
             archive.write(args.library, "jni/arm64-v8a/libpocket_native.so")
+    importer(plugin / "PocketDevice.aar", "a105c221ef3c4a5db458b6b9f205cec6", "Android: Android")
 
 
 def ios(args, dest):
@@ -45,25 +46,47 @@ def ios(args, dest):
     plugin.mkdir(parents=True)
     shutil.copyfile(args.library, plugin / "libpocket_native.a")
     shutil.copyfile(HERE / "PocketVoice.mm", plugin / "PocketVoice.mm")
-    (plugin / "PocketVoice.mm.meta").write_text("""fileFormatVersion: 2
-guid: 29c43990bd9d43e785e83492c6da002d
+    importer(plugin / "libpocket_native.a", "efa3fb65cdce4cec93ae45748048eac7", "iPhone: iOS")
+    importer(plugin / "PocketVoice.mm", "29c43990bd9d43e785e83492c6da002d", "iPhone: iOS", True)
+
+
+def importer(file, guid, platform, voice=False):
+    # These plugins sit under the Avatar product, outside the project-wide
+    # Assets/Plugins/iOS folder used for automatic import defaults.
+    settings = """\n        AddToEmbeddedBinaries: false
+        CPU: AnyCPU
+        CompileFlags: -fobjc-arc
+        FrameworkDependencies: AVFoundation;""" if voice else " {}"
+    file.with_name(file.name + ".meta").write_text(f"""fileFormatVersion: 2
+guid: {guid}
 PluginImporter:
+  externalObjects: {{}}
   serializedVersion: 2
+  iconMap: {{}}
+  executionOrder: {{}}
+  defineConstraints:
+  - COMPANION_PRODUCT_AVATAR
+  isPreloaded: 0
+  isOverridable: 0
+  isExplicitlyReferenced: 0
+  validateReferences: 1
   platformData:
   - first:
       Any:
     second:
       enabled: 0
-      settings: {}
+      settings: {{}}
   - first:
-      iPhone: iOS
+      Editor: Editor
+    second:
+      enabled: 0
+      settings:
+        DefaultValueInitialized: true
+  - first:
+      {platform}
     second:
       enabled: 1
-      settings:
-        AddToEmbeddedBinaries: false
-        CPU: AnyCPU
-        CompileFlags: -fobjc-arc
-        FrameworkDependencies: AVFoundation;
+      settings:{settings}
 """)
 
 

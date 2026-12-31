@@ -1,0 +1,4 @@
+Star names and positions are adapted from the IAU Catalog of Star Names of the International Astronomical Union, licensed CC BY.
+https://github.com/mirandadam/iau-starnames/blob/master/catalog_data/IAU-CSN.txt
+
+This app uses a selection of them, with J2000 coordinates.

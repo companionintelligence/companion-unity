@@ -27,7 +27,7 @@ namespace Companion.Capture.Tests
 
         public static string Directory => _directory ?? (_directory = Find());
 
-        /// A Companion-Scan checkout to compare the copy with, byte for byte (COMPANION_SCAN_DIR), or null.
+        /// A Companion-Scan checkout to compare the copy with, but for its line endings (COMPANION_SCAN_DIR), or null.
         public static string ScanCheckout
         {
             get

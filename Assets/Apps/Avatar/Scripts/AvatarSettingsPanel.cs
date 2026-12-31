@@ -69,7 +69,7 @@ namespace Companion.Avatar
         private Text _notice;
         private InputField _editor;
         private SettingId _editing;
-        private bool _listing;
+        private int _listAsked; // counts the requests for a model list: only the latest one's answer counts
         private bool _editingAvatarUrl;
         private CompanionAccount _account;
         private AccountPage _accountPage;
@@ -77,6 +77,8 @@ namespace Companion.Avatar
         private readonly MemorySettingsStore _portalSessionStore = new MemorySettingsStore();
         private GameObject _saveButton;
         private GameObject _closeButton;
+        private GameObject _licencesButton;
+        private LicencesPage _licencesPage;
         private bool _aura;
         private bool _phone;
         private ScrollRect _scroll;
@@ -134,8 +136,9 @@ namespace Companion.Avatar
         public WorldPanel Panel => _panel;
         public AccountPage AccountPage => _accountPage;
 
-        /// <summary>Tests only: the list of rows, the notice and the address field.</summary>
+        /// <summary>Tests only: the list of rows, the notice, the address field and the licences.</summary>
         internal ScrollRect Scroll => _scroll;
+        internal LicencesPage LicencesPage => _licencesPage;
         internal string NoticeShown => _notice != null ? _notice.text : null;
         internal InputField Editor => _editor;
 
@@ -207,8 +210,26 @@ namespace Companion.Avatar
         {
             Model?.CancelPending();
             EndEdit();
-            HideAccountPage();
+            HidePages();
             if (_panel != null) _panel.gameObject.SetActive(false);
+        }
+
+        /// <summary>
+        /// Android's Back: closes the sign-in page or the licences, else the address being typed, else the panel. False when
+        /// the panel is not open. The pages' own buttons are pressed, so a sign-in under way is cancelled as Cancel does.
+        /// </summary>
+        public bool GoBack()
+        {
+            if (!IsOpen) return false;
+            if (_accountPage != null && _accountPage.Visible) _accountPage.CancelButton.onClick.Invoke();
+            else if (_licencesPage != null && _licencesPage.Visible) _licencesPage.BackButton.onClick.Invoke();
+            else if (_editor.gameObject.activeSelf)
+            {
+                EndEdit();
+                SetNotice(string.Empty);
+            }
+            else Close();
+            return true;
         }
 
         private void OnEnable()
@@ -287,11 +308,16 @@ namespace Companion.Avatar
             WorldUi.Stretch((RectTransform)close.transform, new Vector2(closeFrom, 0), new Vector2(1, 0), new Vector2(4, 0), new Vector2(0, WorldButtonHeight));
             close.onClick.AddListener(Close);
             _closeButton = close.gameObject;
+
+            var licences = WorldUi.AddButton(_panel.Content, LicencesPage.Title, LicencesPage.Title, _panel.Theme, 26);
+            WorldUi.Stretch((RectTransform)licences.transform, Vector2.zero, new Vector2(0.2f, 0), Vector2.zero, new Vector2(0, WorldButtonHeight));
+            licences.onClick.AddListener(OpenLicences);
+            _licencesButton = licences.gameObject;
         }
 
         /// <summary>
         /// A phone's or tablet's settings: a card over the whole screen with the rows in a scrolling list, each as tall as
-        /// its text; under the list the notice, the address field with Save while one is being typed, and Close.
+        /// its text; under the list the notice, the address field with Save while one is being typed, Licences and Close.
         /// </summary>
         private void BuildOnScreen(DeviceTraits traits, Camera viewer)
         {
@@ -323,6 +349,10 @@ namespace Companion.Avatar
             var close = WorldUi.AddButton(_panel.Content, "Close", "Close", theme, PhoneButtonSize, UiIcon.Close, ButtonTone.Normal, 20f, 10f);
             close.onClick.AddListener(Close);
             _closeButton = close.gameObject;
+
+            var licences = WorldUi.AddButton(_panel.Content, LicencesPage.Title, LicencesPage.Title, theme, PhoneButtonSize, UiIcon.None, ButtonTone.Normal, 0f, 10f);
+            licences.onClick.AddListener(OpenLicences);
+            _licencesButton = licences.gameObject;
 
             _panel.ScreenArea.Changed += RefreshIfOpen; // the screen turned: the rows are measured again
         }
@@ -379,13 +409,8 @@ namespace Companion.Avatar
             EndEdit();
             if (_accountPage == null)
             {
-                var metrics = _phone
-                    ? AccountPage.Metrics.For(_panel.Style, PhoneButtonHeight, PhoneGap, PhoneButtonSize, 20f, 12f)
-                    : _aura
-                        ? new AccountPage.Metrics(44f, 8f, 18, 26f, 8f, 18, 28, 48)
-                        : new AccountPage.Metrics(64f, 12f, 26, 36f, 12f, 26, 44, 88);
-                _accountPage = AccountPage.Create(_panel.Content, _panel.Theme, metrics, Account);
-                _accountPage.Closed += CloseAccount;
+                _accountPage = AccountPage.Create(_panel.Content, _panel.Theme, PageMetrics(), Account);
+                _accountPage.Closed += ClosePage;
                 // "Companion Account" once signed in, "Sign in to Companion" until then, as the page changes.
                 _accountPage.TitleTarget = _panel.Title;
             }
@@ -395,18 +420,42 @@ namespace Companion.Avatar
             _accountPage.Open();
         }
 
-        /// <summary>Back from the sign-in page to the rows.</summary>
-        private void CloseAccount()
+        private AccountPage.Metrics PageMetrics() => _phone
+            ? AccountPage.Metrics.For(_panel.Style, PhoneButtonHeight, PhoneGap, PhoneButtonSize, 20f, 12f)
+            : _aura
+                ? new AccountPage.Metrics(44f, 8f, 18, 26f, 8f, 18, 28, 48)
+                : new AccountPage.Metrics(64f, 12f, 26, 36f, 12f, 26, 44, 88);
+
+        /// <summary>Shows the licence notices of the code and content by others in the avatar, in place of the rows.</summary>
+        public void OpenLicences()
         {
-            HideAccountPage();
+            if (_panel == null) return;
+            EndEdit();
+            if (_licencesPage == null)
+            {
+                _licencesPage = LicencesPage.Create(_panel.Content, _panel.Theme, PageMetrics());
+                _licencesPage.Closed += ClosePage;
+            }
+            ShowRows(false);
+            _panel.Title.text = LicencesPage.Title;
+            _licencesPage.Open();
+        }
+
+        /// <summary>Back from the sign-in page or the licences to the rows.</summary>
+        private void ClosePage()
+        {
+            HidePages();
             Refresh();
         }
 
-        /// <summary>The rows again in place of the sign-in page (a code shown is still polled for: the account ticks).</summary>
-        private void HideAccountPage()
+        /// <summary>
+        /// The rows again in place of the sign-in page (a code shown is still polled for: the account ticks) or the licences.
+        /// </summary>
+        private void HidePages()
         {
-            if (_accountPage == null || !_accountPage.Visible) return;
-            _accountPage.SetVisible(false);
+            if ((_accountPage == null || !_accountPage.Visible) && (_licencesPage == null || !_licencesPage.Visible)) return;
+            if (_accountPage != null) _accountPage.SetVisible(false);
+            if (_licencesPage != null) _licencesPage.SetVisible(false);
             ShowRows(true);
             _panel.Title.text = "Settings";
             _panel.SetTitleIcon(_phone ? UiIcon.Settings : UiIcon.None);
@@ -417,6 +466,7 @@ namespace Companion.Avatar
             _scroll.gameObject.SetActive(visible);
             _notice.gameObject.SetActive(visible);
             if (_closeButton != null) _closeButton.SetActive(visible);
+            if (_licencesButton != null) _licencesButton.SetActive(visible);
             if (_more != null) _more.SetActive(visible && _scroll.enabled);
         }
 
@@ -489,6 +539,8 @@ namespace Companion.Avatar
         private void LayoutWorld()
         {
             Rect content = _panel.Content.rect;
+            // An address being typed has Licences' place.
+            _licencesButton.SetActive(_closeButton.activeSelf && !_editor.gameObject.activeSelf);
             float notice = Mathf.Ceil(Mathf.Min(TextHeight(_notice, content.width), _notice.fontSize * 1.2f * 4f));
             WorldUi.Stretch(_notice.rectTransform, Vector2.zero, new Vector2(1f, 0f), new Vector2(0f, WorldNoticeBottom), new Vector2(0f, WorldNoticeBottom + notice));
             float bottom = notice > 0f ? WorldNoticeBottom + notice + WorldGap : WorldButtonHeight + WorldGap;
@@ -756,13 +808,14 @@ namespace Companion.Avatar
             return Mathf.Max(1f, width - 2f * style.Frame - 2f * style.Padding);
         }
 
-        /// <summary>Stacks Close, the address field and Save, and the notice from the bottom; the list fills the rest.</summary>
+        /// <summary>Stacks Licences and Close, the address field and Save, and the notice from the bottom; the list fills the rest.</summary>
         private void LayoutPhone()
         {
             float width = PhoneContentWidth();
             var bottom = Vector2.zero;
             float y = 0f;
-            AvatarScreenUi.Place((RectTransform)_closeButton.transform, bottom, 0f, y, width, PhoneButtonHeight);
+            AvatarScreenUi.Place((RectTransform)_licencesButton.transform, bottom, 0f, y, PhoneButtonsWidth, PhoneButtonHeight);
+            AvatarScreenUi.Place((RectTransform)_closeButton.transform, bottom, PhoneButtonsWidth + PhoneGap, y, width - PhoneButtonsWidth - PhoneGap, PhoneButtonHeight);
             y += PhoneButtonHeight + PhoneGap;
             if (_editor.gameObject.activeSelf)
             {
@@ -831,6 +884,7 @@ namespace Companion.Avatar
 
         private void BeginEdit(SettingId id)
         {
+            EndEdit(); // the avatar's link may still be open in the same field, and Save would store this address there
             var entry = Model.BeginTextEntry(id);
             _editing = id;
             _editor.text = entry.InitialText;
@@ -880,14 +934,17 @@ namespace Companion.Avatar
             Layout();
         }
 
-        /// <summary>Asks the LLM server which models it has, for the model row; nothing is sent while the endpoint is unusable.</summary>
+        /// <summary>
+        /// Asks the LLM server which models it has, for its row and the model's; nothing is sent while the endpoint is
+        /// unusable. A late answer from the server before says nothing about the one set now, and is dropped.
+        /// </summary>
         private void ListServerModels()
         {
-            if (_listing || languageModel == null || Model == null) return;
-            _listing = true;
+            if (languageModel == null || Model == null) return;
+            int asked = ++_listAsked;
             languageModel.ListModels(result =>
             {
-                _listing = false;
+                if (asked != _listAsked) return;
                 if (result.Models != null) Model.SetServerModels(result.Models);
                 else Model.SetServerModelsProblem(result.Problem);
                 RefreshIfOpen();

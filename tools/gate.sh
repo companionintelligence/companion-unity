@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
-# The local gate: EditMode tests, the tests of tools/check-isolation.py (tools/test_check_isolation.py, which need no
-# build), the iPhone's PlayMode tests, one target's build, a check that the tests and the build left the tracked
-# settings as they were, and tools/check-isolation.py on that build (only its own product's plug-ins and permissions).
+# The local gate: EditMode tests, the tests of tools/check-isolation.py (tools/test_check_isolation.py) and the check of
+# the start-up code in the sources (tools/test_start_up_assemblies.py), which need no build, the iPhone's PlayMode tests,
+# one target's build, a check that the tests and the build left the tracked settings as they were, and
+# tools/check-isolation.py on that build (only its own product's plug-ins and permissions).
 #   tools/gate.sh                      # tests, then scan on quest3
 #   GATE_PRODUCT=compass GATE_DEVICE=android tools/gate.sh
 #   GATE_DEVICE=ios tools/gate.sh      # the iOS Xcode project: no Compass plug-in or location text in Scan
 #   GATE_BUILD=0 tools/gate.sh         # tests only
 #   GATE_PLAYMODE=all tools/gate.sh    # every PlayMode test, not only the iPhone category
 #   GATE_PLAYMODE=0 tools/gate.sh      # no PlayMode tests
+# The build is for tests: Android's debug key signs it.
 # Run one heavy Unity, Gradle or Xcode job at a time on a shared machine.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -50,6 +52,9 @@ if [ "$tests" -ne 0 ]; then echo "EditMode tests failed (exit $tests); see $out/
 echo "== Isolation checker tests"
 if ! python3 -I -B "$root/tools/test_check_isolation.py"; then status=1; fi
 
+echo "== Start-up code"
+if ! python3 -I -B "$root/tools/test_start_up_assemblies.py"; then status=1; fi
+
 # PlayMode: the iPhone category by default (the phone panel and dock as on an iPhone, its consent page and camera refusal,
 # its camera images' conversion and encoding, a LiDAR iPhone's depth with each keyframe, the app's pauses and
 # relaunches, the scans' folders kept on the phone), every test with GATE_PLAYMODE=all, another category by its name,
@@ -69,7 +74,7 @@ fi
 
 if [ "${GATE_BUILD:-1}" != "0" ]; then
   echo "== Build $product on $device"
-  if ! "$root/tools/build.sh" "$product" "$device" "$out"; then status=1; fi
+  if ! "$root/tools/build.sh" "$product" "$device" "$out" -debugSigning; then status=1; fi
   after=$(cd "$root" && git status --porcelain -- $tracked)
   if [ "$after" != "$before" ]; then
     echo "The tests or the build changed tracked settings:"

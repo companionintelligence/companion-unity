@@ -2,6 +2,7 @@
 # Copies Companion-Scan's contract fixtures (tests/fixtures/scan-contract) into the capture package, where its tests and
 # perception's read them (Tests/Fixtures~/scan-contract), and prints what changed:
 #   tools/sync-scan-contract.sh <Companion-Scan checkout>
+# The copy has LF line endings whatever the checkout has: Git for Windows checks Companion-Scan's files out with CRLF.
 # A file the checkout no longer has is removed from the copy. Run the capture and perception tests afterwards: a
 # changed field fails the test that builds that request or reads that reply (capture's ScanContractTests.cs, perception's
 # ScanSidecarContractTests.cs).
@@ -26,6 +27,7 @@ version_of() {
 }
 before=$(version_of "$to")
 mkdir -p "$to"
+lf() { tr -d '\r' < "$1"; }
 
 changed=0
 for path in "$from"/*; do
@@ -33,13 +35,13 @@ for path in "$from"/*; do
   name=$(basename "$path")
   if [ ! -f "$to/$name" ]; then
     echo "added    $name"
-  elif ! cmp -s "$path" "$to/$name"; then
+  elif ! lf "$path" | cmp -s - "$to/$name"; then
     echo "changed  $name"
-    diff -u "$to/$name" "$path" | sed -n '3,$p' | sed 's/^/         /' || true
+    lf "$path" | diff -u "$to/$name" - | sed -n '3,$p' | sed 's/^/         /' || true
   else
     continue
   fi
-  cp "$path" "$to/$name"
+  lf "$path" > "$to/$name"
   changed=$((changed + 1))
 done
 for path in "$to"/*; do

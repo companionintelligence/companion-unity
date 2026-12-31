@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.RegularExpressions;
 using Companion.Core.Devices;
 
 namespace Companion.Build
@@ -13,6 +14,8 @@ namespace Companion.Build
     public sealed class ApkManifest
     {
         public string PackageName { get; private set; }
+        public string VersionName { get; private set; }
+        public string VersionCode { get; private set; }
         public int? MinSdk { get; private set; }
         public int? TargetSdk { get; private set; }
         public string LaunchableActivity { get; private set; }
@@ -35,7 +38,12 @@ namespace Companion.Build
             foreach (string raw in (text ?? string.Empty).Split('\n'))
             {
                 string line = raw.Trim();
-                if (line.StartsWith("package:", StringComparison.Ordinal)) manifest.PackageName = Quoted(line, "name");
+                if (line.StartsWith("package:", StringComparison.Ordinal))
+                {
+                    manifest.PackageName = Quoted(line, "name");
+                    manifest.VersionName = Quoted(line, "versionName");
+                    manifest.VersionCode = Quoted(line, "versionCode");
+                }
                 // aapt2 prints minSdkVersion; the older aapt printed sdkVersion.
                 else if (line.StartsWith("minSdkVersion:", StringComparison.Ordinal) || line.StartsWith("sdkVersion:", StringComparison.Ordinal))
                     manifest.MinSdk = Number(line);
@@ -54,6 +62,27 @@ namespace Companion.Build
                 else if (line.StartsWith("uses-feature:", StringComparison.Ordinal)) AddOnce(manifest.RequiredFeatures, Quoted(line, "name"));
             }
             return manifest;
+        }
+
+        /// <summary>
+        /// Why Android could copy the app's files off the device, from the manifest as <c>aapt2 dump xmltree</c> prints it
+        /// (badging names neither attribute); null when it cannot (<see cref="BackupManifestPatcher"/>).
+        /// </summary>
+        public static string BackupProblem(string xmltree)
+        {
+            if (string.IsNullOrWhiteSpace(xmltree)) return "the APK's manifest could not be read (is aapt2 in the Android SDK's build-tools?)";
+            string allow = TreeAttribute(xmltree, "allowBackup");
+            if (allow != "false") return "android:allowBackup is " + (allow ?? "not set") + ", so Android backs the app's files up";
+            if (TreeAttribute(xmltree, "dataExtractionRules") == null)
+                return "android:dataExtractionRules is not set, so some phones transfer the app's files to a new phone";
+            return null;
+        }
+
+        /// <summary>The value on an xmltree line such as <c>A: ...:allowBackup(0x01010280)=false</c>, or null.</summary>
+        static string TreeAttribute(string xmltree, string name)
+        {
+            var match = Regex.Match(xmltree, ":" + name + @"\(0x[0-9a-fA-F]+\)=(\S+)");
+            return match.Success ? match.Groups[1].Value : null;
         }
 
         /// <summary>One line per part, for the build record and the log.</summary>

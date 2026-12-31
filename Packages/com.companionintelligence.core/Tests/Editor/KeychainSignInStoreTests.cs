@@ -354,16 +354,18 @@ namespace Companion.Core.Tests
         [Test]
         public void TheFirstStartOfAnInstall_DeletesWhatAnEarlierInstallLeft_ThenMarksIt_ThenMovesPlayerPrefs()
         {
-            // Keychain items outlive the app: an earlier install left two sign-ins, and another library keeps an item of its
-            // own under the same bundle id. This install's PlayerPrefs hold an older build's session: an update.
+            // Keychain items outlive the app: an earlier install left two sign-ins and a speech server's token, and another
+            // library keeps an item of its own under the same bundle id. This install's PlayerPrefs hold an older build's
+            // session: an update.
             _keychain.TryWrite(Account, "{\"token\":\"earlier-install\"}", out _);
             _keychain.TryWrite(PortalAccount, "{\"token\":\"earlier-portal\"}", out _);
+            _keychain.TryWrite("Companion.AI.SpeechToken", "earlier-speech", out _);
             _keychain.TryWrite("another library's item", "kept", out _);
             KeptByAnOlderBuild(PortalSession("old-build"));
             var watched = new WatchedKeychain(_keychain, () => Marked);
 
             Assert.AreEqual(1, SignInStores.StartKeychain(watched, _sandbox.Store.Keys.ToArray()));
-            CollectionAssert.AreEqual(new[] { "delete all Companion.Account.", "write " + Account + " (marked)" }, watched.Calls,
+            CollectionAssert.AreEqual(new[] { "delete all Companion.", "write " + Account + " (marked)" }, watched.Calls,
                                       "delete, then mark, then move: a start cut short after the mark never deletes a session it moved");
             Assert.AreSame(watched, SignInStores.Keychain);
             CollectionAssert.AreEquivalent(new[] { Account, "another library's item" }, _keychain.Items.Keys);

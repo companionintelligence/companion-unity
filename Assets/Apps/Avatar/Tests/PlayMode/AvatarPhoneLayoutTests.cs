@@ -79,6 +79,8 @@ namespace Companion.Avatar.Tests.PlayMode
         {
             SceneManager.sceneLoaded -= KeepSettingsAndModelOffline;
             CompanionRig.TraitsOverrideForTests = null;
+            PhoneBack.DeviceForTests = null;
+            PhoneBack.LeaveForTests = null;
             foreach (GameObject root in SceneManager.GetActiveScene().GetRootGameObjects()) Object.DestroyImmediate(root);
             QuestInputDriver.DestroyEventSystems();
             WorldUi.ScreenForTests = null;
@@ -196,6 +198,27 @@ namespace Companion.Avatar.Tests.PlayMode
             Assert.IsTrue(_app.Dock.Visible);
         }
 
+        [UnityTest]
+        public IEnumerator AServerThatDoesNotAnswer_IsNotCalledOk_AndItsLateAnswerIsNotTheNextOnes()
+        {
+            const string other = "https://other.example.invalid:11443";
+            yield return Load(ScreenTestSurface.Phone(true));
+            var late = new TaskCompletionSource<HttpReply>();
+            _transport.Answer = call => call.Url.StartsWith(Llm) && call.Url.EndsWith("/api/tags") ? late.Task : null;
+            yield return Tap(_app.Dock.Settings, "Settings");
+            StringAssert.Contains("not answered yet", LlmServerDetail());
+
+            yield return TypeServer(SettingId.LlmEndpoint, other, null);
+            StringAssert.StartsWith("Not working:", LlmServerDetail(), "nothing answers at the new address");
+            late.SetResult(new HttpReply { Status = 200, Text = "{\"models\":[{\"name\":\"llava:7b\"}]}" });
+            yield return null;
+            yield return null;
+            StringAssert.StartsWith("Not working:", LlmServerDetail(), "the answer came from the server before");
+        }
+
+        private string LlmServerDetail() =>
+            _app.SettingsPanel.Scroll.content.Find(SettingId.LlmEndpoint.ToString()).Find("Detail").GetComponent<Text>().text;
+
         // On the 6.4 inch phone, upright, the rows all fit: the two screens where the list has to scroll.
         [UnityTest]
         public IEnumerator Settings_ScrollsUnderAFinger_AndEveryButtonCanBeReached_SmallPhone() => EveryButtonCanBeReached(SmallPhone(), "settings-small-end");
@@ -211,6 +234,7 @@ namespace Companion.Avatar.Tests.PlayMode
             ScrollRect scroll = settings.Scroll;
             AssertOnScreen(settings.Panel.Card, "the Settings card");
             AssertFingerSizedOnScreen(CloseButton(), "Close");
+            AssertFingerSizedOnScreen(settings.Panel.Content.Find(LicencesPage.Title).GetComponent<Button>(), LicencesPage.Title);
             Assert.Greater(scroll.content.rect.height, scroll.viewport.rect.height, "more rows than fit: the list scrolls");
 
             // A finger drags the list up, even starting on a row's button, and does not press it.
@@ -283,6 +307,108 @@ namespace Companion.Avatar.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator AndroidsBack_ClosesOneThingAtATime_AndThenLeavesTheApp()
+        {
+            int left = 0;
+            PhoneBack.DeviceForTests = CompanionDevice.AndroidPhone;
+            PhoneBack.LeaveForTests = () => left++;
+            yield return Load(ScreenTestSurface.Phone(true));
+            AvatarSettingsPanel settings = _app.SettingsPanel;
+            yield return Tap(_app.Dock.Settings, "Settings");
+
+            var row = (RectTransform)settings.Scroll.content.Find(SettingId.LlmEndpoint.ToString());
+            yield return ScrollTo(row);
+            yield return Tap(row.Find("Edit").GetComponent<Button>(), "Edit");
+            Assert.IsTrue(settings.Editor.gameObject.activeInHierarchy);
+            yield return PressBack();
+            Assert.IsFalse(settings.Editor.gameObject.activeInHierarchy, "Back puts the address field away");
+            Assert.IsTrue(settings.IsOpen, "and nothing more");
+            Assert.AreEqual(Llm, _settings.GetString(AiKeys.LlmEndpoint.PrefsKey), "the address stays as it was");
+
+            settings.OpenLicences();
+            yield return PressBack();
+            Assert.IsFalse(settings.LicencesPage.Visible, "Back closes the licences");
+            Assert.IsTrue(settings.IsOpen && settings.Scroll.gameObject.activeInHierarchy, "and shows the rows again");
+
+            settings.OpenAccount();
+            yield return PressBack();
+            Assert.IsFalse(settings.AccountPage.Visible, "Back closes the sign-in page");
+            Assert.IsTrue(settings.IsOpen);
+
+            yield return PressBack();
+            Assert.IsFalse(settings.IsOpen, "Back closes Settings");
+            Assert.IsTrue(_app.Dock.Visible);
+            Assert.AreEqual(0, left, "the app stayed in front until now");
+
+            yield return PressBack();
+            Assert.AreEqual(1, left, "with nothing left to close, Back leaves the app");
+        }
+
+        [UnityTest]
+        public IEnumerator AndroidsBack_OnTheFirstRunNotice_LeavesTheApp_AndTheNoticeStays()
+        {
+            int left = 0;
+            PhoneBack.DeviceForTests = CompanionDevice.AndroidPhone;
+            PhoneBack.LeaveForTests = () => left++;
+            yield return Load(ScreenTestSurface.Phone(true), firstRun: true);
+            yield return PressBack();
+            Assert.AreEqual(1, left);
+            Assert.IsTrue(_app.IsNoticeOpen, "only Understood closes the notice");
+        }
+
+        [UnityTest]
+        public IEnumerator AndroidsBack_InTheMuseum_GoesFromAnExhibitToTheRoom_AndThenToAvatar()
+        {
+            int left = 0;
+            PhoneBack.DeviceForTests = CompanionDevice.AndroidPhone;
+            PhoneBack.LeaveForTests = () => left++;
+            yield return Load(ScreenTestSurface.Phone(true));
+            MuseumRoute.Open(MuseumRoute.Museum);
+            for (int i = 0; i < 600 && SceneManager.GetActiveScene().path != MuseumRoute.Museum; i++) yield return null;
+            yield return null;
+            var guide = Object.FindAnyObjectByType<MuseumGuide>();
+            guide.View(1);
+            yield return PressBack();
+            Assert.AreEqual(-1, guide.Selected, "from the exhibit back to the room");
+
+            CompanionRig.TraitsOverrideForTests = DeviceCatalog.Traits(CompanionDevice.IPhone);
+            yield return PressBack();
+            for (int i = 0; i < 600 && SceneManager.GetActiveScene().path != ScenePath; i++) yield return null;
+            Assert.AreEqual(ScenePath, SceneManager.GetActiveScene().path, "from the room back to Avatar");
+            if (CompanionRig.Instance.Fallback != null) Object.Destroy(CompanionRig.Instance.Fallback);
+            yield return null;
+            Assert.AreEqual(0, left, "the app stayed in front");
+        }
+
+        [UnityTest]
+        public IEnumerator WithoutAr_TheAvatarIsPlacedAgainOnce_WhenThePhonesOwnHeadingTurnsTheView()
+        {
+            var sensor = InputSystem.AddDevice<AttitudeSensor>();
+            yield return Load(ScreenTestSurface.Phone(true), keepFallback: true);
+            PhoneTrackingFallback fallback = CompanionRig.Instance.Fallback;
+            Transform camera = CompanionRig.Instance.Camera.transform;
+            Transform avatar = Object.FindAnyObjectByType<AvatarRig>().transform;
+            Assert.Less(AngleTo(camera, avatar), 5f, "in front at the start");
+
+            // The phone has no AR: the view follows the phone's own attitude from now on. It faces another way than the
+            // view did, held upright.
+            InputSystem.EnableDevice(sensor);
+            fallback.SetModeForTests(PhoneTrackingFallback.Mode.ThreeDof, "no AR in this test");
+            camera.GetComponent<UnityEngine.InputSystem.XR.TrackedPoseDriver>().enabled = false;
+            camera.localPosition = new Vector3(0f, 1.5f, 0f);
+            Turn(sensor, 120f);
+            yield return null;
+            yield return null;
+            Assert.Greater(AngleTo(camera, avatar), 60f, "the view has turned away from the avatar");
+            yield return Until(() => AngleTo(camera, avatar) < 5f, "the avatar in front of the phone again");
+            Assert.AreEqual(1.5f - 1.4f, avatar.position.y, 0.01f, "on the floor of the new view");
+
+            Turn(sensor, 200f);
+            yield return new WaitForSecondsRealtime(1.5f);
+            Assert.Greater(AngleTo(camera, avatar), 60f, "after that it stays where it is when the person turns");
+        }
+
+        [UnityTest]
         public IEnumerator TalkIsOff_WhileSettingsIsOpen()
         {
             var keyboard = InputSystem.AddDevice<Keyboard>();
@@ -320,7 +446,7 @@ namespace Companion.Avatar.Tests.PlayMode
         /// <paramref name="firstRun"/>; <paramref name="servers"/> keeps LLM and speech addresses in the settings, as typed
         /// there before (without them Settings opens by itself).
         /// </summary>
-        private IEnumerator Load(ScreenTestSurface surface, bool servers = true, bool firstRun = false)
+        private IEnumerator Load(ScreenTestSurface surface, bool servers = true, bool firstRun = false, bool keepFallback = false)
         {
             _touch = InputSystem.AddDevice<Touchscreen>();
             _surface = surface;
@@ -343,7 +469,8 @@ namespace Companion.Avatar.Tests.PlayMode
             Assert.AreSame(_settings, ConfigOverrides.Store, "the Editor's own settings are never touched");
             Assert.AreEqual(CompanionDevice.IPhone, CompanionRig.Instance.Traits.Device);
             // With no AR session the rig would fall back to the webcam after 20 s: no camera starts in a test.
-            if (CompanionRig.Instance.Fallback != null) Object.Destroy(CompanionRig.Instance.Fallback);
+            if (keepFallback) CompanionRig.Instance.Fallback.StopAllCoroutines();
+            else if (CompanionRig.Instance.Fallback != null) Object.Destroy(CompanionRig.Instance.Fallback);
             _app = Object.FindAnyObjectByType<AvatarApp>();
             // The app builds its screens in Start, places the avatar a few frames later, and canvases lay out after that.
             for (int i = 0; i < 6; i++) yield return null;
@@ -361,6 +488,31 @@ namespace Companion.Avatar.Tests.PlayMode
                     backend.Configure(backend.Config, _transport);
             }
         }
+
+        /// <summary>
+        /// Android's Back as Unity reports it: a press of Escape and its release within one frame, from a keyboard that is
+        /// not there before the first one.
+        /// </summary>
+        private IEnumerator PressBack()
+        {
+            Keyboard keyboard = InputSystem.GetDevice<Keyboard>() ?? InputSystem.AddDevice<Keyboard>();
+            Press(keyboard.escapeKey, queueEventOnly: true);
+            Release(keyboard.escapeKey, queueEventOnly: true);
+            yield return null;
+            yield return null;
+        }
+
+        /// <summary>The attitude of a phone held upright and turned to <paramref name="heading"/> degrees.</summary>
+        private void Turn(AttitudeSensor sensor, float heading)
+        {
+            // The inverse of PhoneTrackingFallback.AttitudeToUnity.
+            Quaternion q = Quaternion.Inverse(Quaternion.Euler(90f, 0f, 0f)) * Quaternion.Euler(0f, heading, 0f);
+            Set(sensor.attitude, new Quaternion(q.x, q.y, -q.z, -q.w), queueEventOnly: true);
+        }
+
+        /// <summary>Degrees, over the floor, between where the camera looks and where the avatar stands.</summary>
+        private static float AngleTo(Transform camera, Transform avatar) =>
+            Vector3.Angle(Vector3.ProjectOnPlane(camera.forward, Vector3.up), Vector3.ProjectOnPlane(avatar.position - camera.position, Vector3.up));
 
         private IEnumerator TypeServer(SettingId id, string url, string picture)
         {
@@ -479,15 +631,19 @@ namespace Companion.Avatar.Tests.PlayMode
             Object.Destroy(picture);
         }
 
-        /// <summary>Records what the language model's client would send, and answers that nothing is there.</summary>
+        /// <summary>
+        /// Records what the language model's client would send, and answers that nothing is there, unless the test has an
+        /// answer of its own.
+        /// </summary>
         private sealed class RecordingTransport : IHttpTransport
         {
             public readonly List<string> Urls = new List<string>();
+            public System.Func<HttpCall, Task<HttpReply>> Answer;
 
             public Task<HttpReply> SendAsync(HttpCall call, CancellationToken cancellationToken = default)
             {
                 Urls.Add(call.Url);
-                return Task.FromResult(HttpReply.Refused("offline in this test"));
+                return Answer?.Invoke(call) ?? Task.FromResult(HttpReply.Refused("offline in this test"));
             }
         }
     }

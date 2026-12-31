@@ -26,9 +26,9 @@
   hands control back. -Apk installs (with -GrantPermissions, the runtime permissions are granted without prompts).
 
 .EXAMPLE
-  pwsh tools/quest/quest-ui-test.ps1 -Mode observe -Seconds 60
+  powershell -NoProfile -ExecutionPolicy Bypass -File tools/quest/quest-ui-test.ps1 -Mode observe -Seconds 60
 .EXAMPLE
-  pwsh tools/quest/quest-ui-test.ps1 -Mode drive -Apk build/quest3-dev/companion-scan-quest3.apk -SetupDevice -Press Settings,Back
+  powershell -NoProfile -ExecutionPolicy Bypass -File tools/quest/quest-ui-test.ps1 -Mode drive -Apk build/quest3-dev/companion-scan-quest3.apk -SetupDevice -Press Settings,Back
 #>
 param(
   [ValidateSet('observe', 'drive', 'record', 'replay')][string]$Mode = 'observe',
@@ -56,7 +56,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-# `pwsh -File … -Press Settings,Back` passes one string; split it here so both forms work.
+# `powershell -File … -Press Settings,Back` passes one string; split it here so both forms work.
 $Press = @($Press | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 if (-not $Out) { $Out = Join-Path $repo ("build/device-tests/quest3-{0}-{1}" -f $Mode, (Get-Date -Format 'yyyyMMdd-HHmmss')) }
@@ -80,8 +80,10 @@ function Invoke-Metavr {
   $all = @()
   if ($script:Device) { $all += @('--device', $script:Device) }
   $all += $args
-  if ($script:metavrJs) { $output = & node $script:metavrJs @all 2>&1 | Out-String }
-  else { $output = & metavr @all 2>&1 | Out-String }
+  # Windows PowerShell stops a script when a program writes to a redirected error stream, unless it is told to continue.
+  $ErrorActionPreference = 'Continue'
+  if ($script:metavrJs) { $output = & node $script:metavrJs @all 2>&1 | ForEach-Object { "$_" } | Out-String }
+  else { $output = & metavr @all 2>&1 | ForEach-Object { "$_" } | Out-String }
   $code = $LASTEXITCODE
   Add-Content $transcript ("> metavr {0}`n{1}" -f ($args -join ' '), $output.TrimEnd())
   return [pscustomobject]@{ Exit = $code; Text = $output }
@@ -102,17 +104,25 @@ function Add-Result([string]$name, [bool]$passed, [string]$detail) {
   Write-Step ("{0} {1}: {2}" -f ($(if ($passed) { 'PASS' } else { 'FAIL' })), $name, $detail)
 }
 
+# metavr's configured adb when it has one.
+$script:adb = $null
+function Get-Adb {
+  if (-not $script:adb) {
+    $configured = ((Invoke-Metavr config get adb-path).Text -split "`r?`n" | Where-Object { $_ -match 'adb' -and (Test-Path ($_.Trim().Trim('"'))) } | Select-Object -First 1)
+    $script:adb = if ($configured) { $configured.Trim().Trim('"') } else { 'adb' }
+  }
+  return $script:adb
+}
+
 # Horizon OS logs so much that the app's lines leave the device's log buffer within seconds, so the Unity log is
-# streamed to a file for the whole run (adb logcat, from metavr's configured adb when it has one).
+# streamed to a file for the whole run (adb logcat).
 $script:logStream = $null
 $script:unityLog = Join-Path $Out 'unity.log'
 function Start-UnityLogStream {
-  $adb = ((Invoke-Metavr config get adb-path).Text -split "`r?`n" | Where-Object { $_ -match 'adb' -and (Test-Path ($_.Trim().Trim('"'))) } | Select-Object -First 1)
-  $adb = if ($adb) { $adb.Trim().Trim('"') } else { 'adb' }
   $streamArgs = @()
   if ($script:Device) { $streamArgs += @('-s', $script:Device) }
   $streamArgs += @('logcat', '-v', 'time', '-s', 'Unity:V')
-  $script:logStream = Start-Process -FilePath $adb -ArgumentList $streamArgs -RedirectStandardOutput $script:unityLog -NoNewWindow -PassThru
+  $script:logStream = Start-Process -FilePath (Get-Adb) -ArgumentList $streamArgs -RedirectStandardOutput $script:unityLog -NoNewWindow -PassThru
 }
 function Stop-UnityLogStream { if ($script:logStream -and -not $script:logStream.HasExited) { Stop-Process -Id $script:logStream.Id -ErrorAction SilentlyContinue } }
 
@@ -126,10 +136,26 @@ function Get-UnityLog {
 
 function Get-XrInputLines { Get-UnityLog | Where-Object { $_ -match '\[xr-input\]' } }
 
+# What the display shows, straight to this PC. Never `metavr capture screenshot`: that saves the picture in the headset's
+# gallery, which Horizon OS uploads to the signed-in Meta account while its photo and video sync is on. The output is
+# read as bytes, since PowerShell's own redirection turns a program's output into text, which breaks a PNG.
 function Save-Screenshot([string]$name) {
-  $file = Join-Path $Out ("{0}.png" -f $name)
-  $r = Invoke-Metavr capture screenshot -o $file
-  if ($r.Exit -eq 0 -and (Test-Path $file)) { Write-Step "screenshot $file" } else { Write-Step "screenshot failed: $($r.Text.Trim())" }
+  $file = Join-Path (Convert-Path -LiteralPath $Out) ("{0}.png" -f $name)
+  $start = New-Object System.Diagnostics.ProcessStartInfo
+  $start.FileName = Get-Adb
+  $start.Arguments = $(if ($script:Device) { "-s $($script:Device) " }) + 'exec-out screencap -p'
+  $start.UseShellExecute = $false
+  $start.RedirectStandardOutput = $true
+  $capture = [System.Diagnostics.Process]::Start($start)
+  $answer = New-Object System.IO.MemoryStream
+  $capture.StandardOutput.BaseStream.CopyTo($answer)
+  $capture.WaitForExit()
+  $bytes = $answer.ToArray()
+  if ($bytes.Length -gt 8 -and [BitConverter]::ToString($bytes, 0, 8) -eq '89-50-4E-47-0D-0A-1A-0A') {
+    [System.IO.File]::WriteAllBytes($file, $bytes)
+    Write-Step "screenshot $file"
+  }
+  else { Write-Step "screenshot failed: $([System.Text.Encoding]::UTF8.GetString($bytes).Trim())" }
 }
 
 # ── Device ──────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -156,7 +182,7 @@ if ($UndoSetup) {
 if ($SetupDevice) {
   # Meta's "Using Meta XR Operator with Meta Quest" setup, without its capture-consent property: that shows a
   # screen-share dialog at app start, which takes focus (and blocks launches) until someone wearing the headset
-  # answers it. Screenshots come from `metavr capture` instead. None of this survives a reboot.
+  # answers it. Screenshots come from adb instead (Save-Screenshot). None of this survives a reboot.
   [void](Invoke-Metavr shell am broadcast -a com.oculus.vrpowermanager.prox_close)
   [void](Invoke-Metavr shell setprop debug.oculus.experimentalEnabled 1)
   [void](Invoke-Metavr shell setprop debug.meta_xr_operator.request_capture_permission 0)

@@ -9,6 +9,8 @@
 //   - kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly: readable from the first unlock after the phone starts, so a scan's
 //     requests in background time still find their token, and left out of whatever restores to another phone, so a
 //     backup restored there asks for sign-in again. Not synchronizable: nothing goes to iCloud Keychain.
+// A setting that is a secret, such as a speech server's token, is an item too, under its PlayerPrefs key
+// (SecretSettings.cs).
 //
 // Each Keychain call returns an OSStatus (0 is errSecSuccess). Keychain items outlive the app, so the first start of an
 // install deletes what an earlier install left (CompanionKeychain_DeleteAll). CompanionKeychain_SessionKeysInDefaults lists

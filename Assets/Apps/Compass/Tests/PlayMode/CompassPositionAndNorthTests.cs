@@ -61,6 +61,8 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             }
             QuestInputDriver.DestroyEventSystems();
             CompassApp.PortalTransportForTests = null;
+            GeoWeb.TransportForTests = null;
+            CompassApp.OpenLocationSettings = LocationSettings.Open;
             ConfigOverrides.ResetToDefaults();
             base.TearDown();
         }
@@ -147,25 +149,45 @@ namespace Companion.Apps.Compass.Tests.PlayMode
         public IEnumerator OpticalHeadset_ShowsHomeAndPositionInALevelNarrowView()
         {
             yield return StartCompass(Launch, withPlaces: false, CompanionDevice.XrealAura);
-            CheckBounds("Home");
+            AssertInALevelNarrowView("Home");
             yield return Press("Position");
-            CheckBounds("Position");
+            AssertInALevelNarrowView("Position");
+        }
 
-            void CheckBounds(string page)
-            {
-                Canvas.ForceUpdateCanvases();
-                var corners = new Vector3[4];
-                _app.Ui.Panel.Card.GetWorldCorners(corners);
-                // Check a level 16:10 view with a 30 degree vertical field, without aiming the camera at the card.
-                foreach (Vector3 corner in corners)
-                {
-                    Vector3 point = _app.Session.viewer.InverseTransformPoint(corner);
-                    float halfHeight = point.z * Mathf.Tan(15f * Mathf.Deg2Rad);
-                    Assert.Greater(point.z, 0, page);
-                    Assert.Less(Mathf.Abs(point.y), halfHeight, page + " vertical bounds");
-                    Assert.Less(Mathf.Abs(point.x), halfHeight * 1.6f, page + " horizontal bounds");
-                }
-            }
+        [UnityTest]
+        public IEnumerator ThePlacesNotice_ShowsWhole_AndTheRayGetsPastIt_OnAQuest() => ThePlacesNotice(CompanionDevice.Quest3);
+
+        [UnityTest]
+        public IEnumerator ThePlacesNotice_ShowsWhole_AndTheRayGetsPastIt_OnAnAura() => ThePlacesNotice(CompanionDevice.XrealAura);
+
+        /// At the first start the notice stands in Home's place, so every headset has to get past it.
+        private IEnumerator ThePlacesNotice(CompanionDevice device)
+        {
+            yield return StartCompass(null, withPlaces: false, device, publicServices: true, "Continue");
+            AssertTheScreenIsWhole(device);
+            yield return Press("OpenStreetMap");
+            Assert.IsFalse(_app.Filters.Has(CompassFilters.Source.OsmNature), "the ray reached the switch");
+            yield return Press("Continue");
+            Assert.AreEqual("Companion Compass", _app.Ui.Panel.Title.text);
+        }
+
+        [UnityTest]
+        public IEnumerator ARefusedLocation_IsSaidOnHome_AndTheRayOpensTheSettings_OnAQuest() => ARefusedLocation(CompanionDevice.Quest3);
+
+        [UnityTest]
+        public IEnumerator ARefusedLocation_IsSaidOnHome_AndTheRayOpensTheSettings_OnAnAura() => ARefusedLocation(CompanionDevice.XrealAura);
+
+        private IEnumerator ARefusedLocation(CompanionDevice device)
+        {
+            yield return StartCompass(null, withPlaces: false, device);
+            int opened = 0;
+            CompassApp.OpenLocationSettings = () => { opened++; return true; };
+            _app.Session.AddLocationSource(new AndroidLocationSource(() => false, answered => answered(), () => { }));
+            yield return Until(() => FindButton("Location settings") != null, 2f, "the way to the settings");
+            StringAssert.Contains("Location is off for Compass.", _app.Ui.Panel.Body.text);
+            AssertTheScreenIsWhole(device);
+            yield return Press("Location settings");
+            Assert.AreEqual(1, opened);
         }
 
         [UnityTest]
@@ -427,20 +449,22 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             };
         }
 
-        private IEnumerator StartCompass(GeoPoint? launch, bool withPlaces, CompanionDevice device = CompanionDevice.Quest3)
+        private IEnumerator StartCompass(GeoPoint? launch, bool withPlaces, CompanionDevice device = CompanionDevice.Quest3, bool publicServices = false,
+            string button = "Settings")
         {
+            if (publicServices) GeoWeb.TransportForTests = new FakeMemoryServer(); // nothing leaves this computer
             if (launch.HasValue)
                 _settings.SetString(LaunchKey, launch.Value.LatitudeDeg.ToString("R", System.Globalization.CultureInfo.InvariantCulture) + "," +
                                                launch.Value.LongitudeDeg.ToString("R", System.Globalization.CultureInfo.InvariantCulture) + ",20");
             QuestInputDriver.BuildRig(device, out _root);
             _compass = ScriptableObject.CreateInstance<CompassSettings>();
-            _compass.wikipedia = false;
-            _compass.openStreetMap = false;
+            _compass.wikipedia = publicServices;
+            _compass.openStreetMap = publicServices;
             _compass.memories = false;
             _compass.endpoints = ServiceEndpoints.CreateEmpty();
             _app = _root.AddComponent<CompassApp>();
             _app.settings = _compass;
-            yield return Until(() => FindButton("Settings") != null && _app.Session != null, 5f, "Compass's home screen");
+            yield return Until(() => FindButton(button) != null && _app.Session != null, 5f, "Compass's first screen, with " + button);
             if (launch.HasValue) yield return Until(() => _app.Session.Estimate.HasPosition, 5f, "the launch position");
             if (withPlaces) _app.Feed.Put("Test", Places());
             yield return null; // the panel places itself in front of the viewer in LateUpdate
@@ -509,6 +533,31 @@ namespace Companion.Apps.Compass.Tests.PlayMode
                 Assert.IsTrue(fill.Contains(r.min) && fill.Contains(r.max), button.name + " " + r + " lies on the panel " + fill);
                 foreach (Rect a in actions) Assert.IsFalse(r.Overlaps(a), button.name + " " + r + " is clear of the action at " + a);
                 Assert.IsFalse(r.Overlaps(status), button.name + " is clear of the status line");
+            }
+        }
+
+        /// The whole text shows, a ray reaches every button of the list, and on the Aura nothing leaves the display.
+        private void AssertTheScreenIsWhole(CompanionDevice device)
+        {
+            AssertTheListIsClear();
+            Text body = _app.Ui.Panel.Body;
+            Assert.LessOrEqual(body.preferredHeight, body.rectTransform.rect.height + 1f, "the text is cut off:\n" + body.text);
+            if (device == CompanionDevice.XrealAura) AssertInALevelNarrowView(_app.Ui.Panel.Title.text);
+        }
+
+        private void AssertInALevelNarrowView(string page)
+        {
+            Canvas.ForceUpdateCanvases();
+            var corners = new Vector3[4];
+            _app.Ui.Panel.Card.GetWorldCorners(corners);
+            // Check a level 16:10 view with a 30 degree vertical field, without aiming the camera at the card.
+            foreach (Vector3 corner in corners)
+            {
+                Vector3 point = _app.Session.viewer.InverseTransformPoint(corner);
+                float halfHeight = point.z * Mathf.Tan(15f * Mathf.Deg2Rad);
+                Assert.Greater(point.z, 0, page);
+                Assert.Less(Mathf.Abs(point.y), halfHeight, page + " vertical bounds");
+                Assert.Less(Mathf.Abs(point.x), halfHeight * 1.6f, page + " horizontal bounds");
             }
         }
 

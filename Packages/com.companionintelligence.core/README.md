@@ -9,8 +9,8 @@ Account's sign-in with a code and a world-space UI kit. Owned by the core sessio
 | --- | --- | --- |
 | `Companion.Core.Shared` | `Runtime/Shared/` | Engine-free (`noEngineReferences`), so a plain .NET harness can compile it: `ConfigOverrides`, `ISettingsStore`, `MemorySettingsStore`, `CompanionSetting`; `EndpointUrl`, `EndpointCheck`, `CleartextPolicy`; the HTTP seam `IHttpTransport`, `HttpCall`, `HttpReply`; `Pkce`, `SignInReturn`, `ShellSignIn`; the sign-in with a code, `DeviceSignIn`, `DeviceSignInEndpoints` and `SettingsSignInStore`; the CI Portal sign-in for Companion Memory, `PortalSignIn` and `IBearerTokenSource`; where the tokens are kept, `SignInStores`, `KeychainSignInStore` and the `IKeychain` seam (`IosKeychain`, `AndroidKeystore`, `MemoryKeychain`, `CachedKeychain`); the QR encoder `QrCode`; `DeviceCatalog`. |
 | `Companion.Core` | `Runtime/` | The engine side: `PlayerPrefsSettingsStore`, `ServiceEndpoints`, `HttpsRequests`, `UnityHttpTransport`, `BuildIdentity`, `CompanionAccount` (an app's Companion Account on Scan or CI Portal), and `CoreRuntime`, which at start makes PlayerPrefs the settings store and `Debug.isDebugBuild` the development flag, and in an iPhone or Android player sets the iOS Keychain or the Android Keystore as where sign-in sessions are kept; `AndroidKeystorePlugin`, the Keystore's JNI call. |
-| `Companion.Core.UI` | `Runtime/UI/` | World-space uGUI: `WorldUi`, `WorldPanel` (with `PanelStyle.Wide` and `.Handheld`), `UiTheme`, `UiSounds`; the sign-in page `AccountPage` and `QrTexture`. |
-| `Companion.Core.XR` | `Runtime/XR/` | `CompanionRig`, `RigInput`, `HandDeviceSelector`, `HandPanelAnchor`, `RigHaptics`, `UiFeedback`, `XrInputDiagnostics`, `PhoneTrackingFallback`, `DesktopLook`, `XrRuntimeInfo`, `ProductInfoPanel`. |
+| `Companion.Core.UI` | `Runtime/UI/` | World-space uGUI: `WorldUi`, `WorldPanel` (with `PanelStyle.Wide` and `.Handheld`), `UiTheme`, `UiSounds`; the sign-in page `AccountPage`, `QrTexture`, and `LicencesPage`, the notices of the code by others that the builder puts in each package (`ThirdPartyNotices`). |
+| `Companion.Core.XR` | `Runtime/XR/` | `CompanionRig`, `RigInput`, `HandDeviceSelector`, `HandPanelAnchor`, `RigHaptics`, `UiFeedback`, `XrInputDiagnostics`, `PhoneTrackingFallback`, `PhoneBack`, `HandTrackingPermission`, `DesktopLook`, `XrRuntimeInfo`, `ProductInfoPanel`. |
 | `Companion.Core.XrOperator` | `Runtime/XrOperator/` | Quest development builds only (compiles when the Meta XR Core SDK is installed): Meta XR Operator's Unity scene tools plus `Companion_InputState`, `Companion_Buttons` and `Companion_Panel`, for agents and `tools/quest/quest-ui-test.ps1`. |
 | (native: every product's iOS builds, no define constraint) | `Plugins/iOS/` | `CompanionKeychain.mm`: the Keychain items `IosKeychain` reads, writes and deletes, where an iPhone keeps the sign-in tokens; links Security. `CompanionKeychain.xcprivacy`: its privacy manifest (it reads NSUserDefaults, reason CA92.1), which Unity merges into `UnityFramework/PrivacyInfo.xcprivacy`. |
 | (native: every product's Android builds, no define constraint) | `Plugins/Android/` | `CompanionKeystore.java`: the sealed entries `AndroidKeystore` reads, writes and deletes, where an Android device keeps the sign-in tokens, and the key in the Android Keystore that seals them; Gradle compiles it into the APK. |
@@ -40,7 +40,7 @@ Put `CompanionRig` in a scene and it builds the rig for the device at start:
 
 Input bindings are made in code (`RigInput`), so the package needs no input action asset. A phone without AR tracking
 (no ARCore or ARKit support) drops to 3DoF with the camera image behind the scene (`PhoneTrackingFallback`, ported from
-CI-AR-Common).
+CI-AR-Common). Android's Back on a phone comes from `PhoneBack` in every app.
 
 Each hand's actions sit in one map (`RigInput.HandMap`), and `HandDeviceSelector` holds that map on one tracked device
 at a time (a Touch or Touch Plus controller, or a tracked hand): left to resolve each action alone, a hand and a
@@ -81,6 +81,9 @@ Every setting resolves in this order: a PlayerPrefs override, then an environmen
 asset (`ConfigOverrides`, ported from companion-agent-unity). Server addresses live in a `ServiceEndpoints` asset that
 an app references from its scene (not from `Resources`, which would put every app's asset in every build). Keys:
 `Companion.Url.<Service>` and `COMPANION_<SERVICE>_URL`, such as `COMPANION_SCAN_SERVER_URL`.
+
+A setting that is a secret, such as a speech server's token, does not stay in PlayerPrefs on a phone or headset:
+`SecretSettings` keeps it with the sign-ins (see "Where the sign-in tokens are kept").
 
 ## Networking
 
@@ -249,8 +252,8 @@ is kept nowhere.
 
 - **Why.** PlayerPrefs is NSUserDefaults on iOS: a plain-text plist in the app's Library, which device and iCloud
   backups carry to other phones (review 2026-12-02, U-05). On Android it is SharedPreferences: plain text in the app's
-  private storage, which Android's backup carries off the device unless the app opts out (`android:allowBackup`, which
-  nothing in this project sets).
+  private storage, which Android's backup carried off the device until the builder turned backups off on 2026-12-30
+  (`BackupManifestPatcher`).
 - **The Keychain item.** One generic-password item per app and server origin: `kSecAttrService` is the app's bundle id
   (`Application.identifier`, such as `com.companionintelligence.scan.unity`), `kSecAttrAccount` the PlayerPrefs key the
   session had (`Companion.Account.<client id>.<escaped origin>.Session`), and the data the same JSON. It is
@@ -275,14 +278,19 @@ is kept nowhere.
   changes (`KeychainSignInStore.MoveFromSettings`). Nobody is signed out by the update. `TokenFor` only reads.
   Installing core again (`CoreRuntime.Install`, which the avatar's Awake calls through `AiRuntime.Install`) leaves the
   keychain and the problems already logged as they are.
+- **Settings that are secrets** (`SecretSettings`): the avatar's speech key and token, in plain text in PlayerPrefs
+  until 2026-12-30. At start the app writes each to the Keychain or the Keystore under its PlayerPrefs key, reads it
+  back, and only then deletes it from PlayerPrefs. One that is refused stays there and is read from there, the log says
+  why without the value, and the next start tries again. The avatar's Reset deletes them.
 - **A new install.** Keychain items outlive the app on iOS, and PlayerPrefs does not. So the first start of an install,
-  before it moves anything, deletes the sign-ins an earlier install of the app left in the Keychain (the items under the
-  bundle id whose account starts `Companion.Account.`; `CompanionKeychain_DeleteAll`), then marks the install in
+  before it moves anything, deletes what an earlier install of the app left in the Keychain (the items under the bundle
+  id whose account starts `Companion.`; `CompanionKeychain_DeleteAll`), then marks the install in
   PlayerPrefs (`Companion.Keychain.Installed`). Deleting and reinstalling the app signs out; an update keeps
   PlayerPrefs, the mark with it, and the sign-in. If the Keychain refuses the delete, the install is not marked, the
   sign-ins stay in PlayerPrefs for that run (nothing is written to the Keychain that a later delete would take), and the
   next start tries again. On Android the key and the entries go with the app, so there the first start's delete finds
-  nothing; it runs the same, with the same mark.
+  nothing; it runs the same, with the same mark. The Memory key typed in Compass is kept under the same prefix
+  (`MemoryKeyStore`), so it goes with the sign-ins.
 - **When the Keychain refuses** (`errSecInteractionNotAllowed` before the first unlock, `errSecMissingEntitlement` in a
   build signed without Keychain access, ...): a refused move or write keeps the session in PlayerPrefs, where it is read
   from, and the log says why once per app, origin and run, with the OSStatus in words (`IosKeychain.Describe`); the next

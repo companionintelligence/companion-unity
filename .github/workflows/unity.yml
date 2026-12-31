@@ -112,7 +112,8 @@ jobs:
           buildMethod: Companion.Build.CLI.Build
           # -buildNumber: counted here, on the runner, so the editor in the builder's container need not run git. A release
           # iPhone build without a number stops (Assets/Build/README.md).
-          customParameters: -product ${{ inputs.product }} -device ${{ inputs.device }} -out build/companion -buildNumber ${{ steps.commits.outputs.count }}
+          # -debugSigning: no release key is kept here, so an Android package from this workflow is for tests only.
+          customParameters: -product ${{ inputs.product }} -device ${{ inputs.device }} -out build/companion -buildNumber ${{ steps.commits.outputs.count }} -debugSigning
           allowDirtyBuild: true
       - name: Verify the selected build and product permissions
         run: python3 -B tools/check-isolation.py build/companion "companion-${{ inputs.product }}-${{ inputs.device }}"
@@ -128,16 +129,18 @@ jobs:
         env:
           PRODUCT: ${{ inputs.product }}
           DEVICE: ${{ inputs.device }}
-          BUILD_NUMBER: ${{ steps.commits.outputs.count }}
           TEST_OUTCOME: ${{ needs.editmode.result }}
           BUILD_OUTCOME: ${{ steps.unity_build.outcome }}
           UPLOAD_OUTCOME: ${{ steps.build_artifact.outcome }}
           ARTIFACT_DIGEST: ${{ steps.build_artifact.outputs.artifact-digest }}
         run: |
+          # What the package itself carries, as the builder read it.
+          version=$(jq -r 'select((.version // "") != "") | "\(.version) (\(.buildNumber))" + (if (.signing // "") == "" then "" else ", signed with the \(.signing) key" end)' \
+            "build/companion/companion-$PRODUCT-$DEVICE.build.json" 2>/dev/null || true)
           {
             printf '### Unity build evidence\n\n'
             printf -- "- Commit \`%s\`\n" "$GITHUB_SHA"
-            printf -- '- Product %s, target %s, build %s\n' "$PRODUCT" "$DEVICE" "${BUILD_NUMBER:-unavailable}"
+            printf -- '- Product %s, target %s, version %s\n' "$PRODUCT" "$DEVICE" "${version:-not recorded}"
             printf -- '- EditMode: %s. Build: %s. Archive upload step: %s.\n' \
               "$TEST_OUTCOME" "${BUILD_OUTCOME:-skipped}" "${UPLOAD_OUTCOME:-skipped}"
             if [ -n "$ARTIFACT_DIGEST" ]; then

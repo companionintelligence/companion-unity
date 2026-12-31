@@ -324,6 +324,7 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             // No Scan server: none typed, and none from the environment or the build. Start then says where one comes from.
             ConfigOverrides.EnvironmentReader = _ => null;
             yield return Press("ResetServer");
+            yield return Press("ResetServer");
             StringAssert.Contains("Scan server: not set", app.Panel.Body.text);
             yield return Capture(device, "30-settings-no-server", app);
             yield return Page(app, "Main");

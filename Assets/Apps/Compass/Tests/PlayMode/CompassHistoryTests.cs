@@ -55,6 +55,18 @@ namespace Companion.Apps.Compass.Tests.PlayMode
         public override void TearDown()
         {
             Application.logMessageReceived -= OnLog;
+            CloseCompass();
+            SignInStores.Keychain = null;
+            GeoWeb.TransportForTests = null;
+            PhotoViewer.OpenUrl = Application.OpenURL;
+            CompassApp.PortalTransportForTests = null;
+            ConfigOverrides.ResetToDefaults();
+            base.TearDown();
+        }
+
+        /// The app ends; what it kept on the device stays.
+        private void CloseCompass()
+        {
             if (_root != null) UnityEngine.Object.DestroyImmediate(_root);
             if (_compass != null)
             {
@@ -66,11 +78,6 @@ namespace Companion.Apps.Compass.Tests.PlayMode
                 if (canvas != null && canvas.isRootCanvas) UnityEngine.Object.DestroyImmediate(canvas.gameObject);
             }
             QuestInputDriver.DestroyEventSystems();
-            GeoWeb.TransportForTests = null;
-            PhotoViewer.OpenUrl = Application.OpenURL;
-            CompassApp.PortalTransportForTests = null;
-            ConfigOverrides.ResetToDefaults();
-            base.TearDown();
         }
 
         private void OnLog(string message, string stack, LogType type) => _logs.Add(message + "\n" + stack);
@@ -113,6 +120,39 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             Assert.IsNull(_settings.GetString(CompassApp.MemoryKeyPrefsKey), "an empty key removes it");
             Assert.IsFalse(_app.Memory.IsConfigured);
             StringAssert.Contains("The Memory key is removed.", Body());
+        }
+
+        [UnityTest]
+        public IEnumerator OnAPhone_TheKeyIsKeptWithTheSignIn_NotInPlayerPrefs([Values(true, false)] bool keptByAnOlderVersion)
+        {
+            // A stand-in for the iPhone's Keychain or the Android Keystore. The version before kept the key in PlayerPrefs,
+            // which an iPhone's backups carry to other phones as plain text.
+            var keychain = new MemoryKeychain();
+            SignInStores.Keychain = keychain;
+            yield return StartCompass(withKey: keptByAnOlderVersion);
+            if (!keptByAnOlderVersion) _app.TypedMemoryKeyForTests(FakeMemoryServer.Key);
+            yield return Until(() => _app.Memory.ApiKey == FakeMemoryServer.Key, 5f, "the key to be used");
+            AssertNoKeyInPlayerPrefs();
+
+            CloseCompass();
+            yield return StartCompass(withKey: false);
+            yield return Until(() => _app.Memory.ApiKey == FakeMemoryServer.Key, 5f, "the key at the next start");
+            yield return Press("Settings");
+            StringAssert.Contains("Memory key: set in Settings", Body());
+            AssertNoKeyInPlayerPrefs();
+
+            _app.TypedMemoryKeyForTests("");
+            yield return null;
+            CollectionAssert.IsEmpty(keychain.Items, "an empty key removes it");
+            CloseCompass();
+            yield return StartCompass(withKey: false);
+            yield return Press("Settings");
+            StringAssert.Contains("Memory key: none set", Body());
+        }
+
+        private void AssertNoKeyInPlayerPrefs()
+        {
+            foreach (string key in _settings.Keys) StringAssert.DoesNotContain(FakeMemoryServer.Key, _settings.GetString(key), key);
         }
 
         [UnityTest]

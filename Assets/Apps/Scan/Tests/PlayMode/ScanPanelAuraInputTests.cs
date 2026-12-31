@@ -154,6 +154,7 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             yield return ScanTestScene.Load(CompanionDevice.XrealAura);
             yield return ScanTestScene.WaitForButton("SwitchHand");
             var app = ScanTestScene.App();
+            app.Anchor.followTime = 0f; // at once: the panel's glide to the other hand takes real time, not frames
             var rig = CompanionRig.Instance;
             var left = _driver.AddHand(right: false);
             var right = _driver.AddHand(right: true);

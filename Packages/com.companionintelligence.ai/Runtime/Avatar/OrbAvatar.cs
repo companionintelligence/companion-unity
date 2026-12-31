@@ -176,10 +176,12 @@ namespace Companion.AI.Avatar
             var motes = MoteMesh();
             _meshes = new[] { sphere, quad, motes };
 
-            var halo = Part("Halo", quad, 1f, CullMode.Off, 10);
-            var ball = Part("Ball", sphere, 0f, CullMode.Front, 11);
-            var rings = Part("Rings", quad, 2f, CullMode.Off, 12);
-            var moteRenderer = Part("Motes", motes, 3f, CullMode.Off, 13);
+            // Drawn in this order, and all of them before the panels in the room, which have order 0 and write no depth: an
+            // orb drawn after them would cover the panel that stands in front of it.
+            var halo = Part("Halo", quad, 1f, CullMode.Off, -4);
+            var ball = Part("Ball", sphere, 0f, CullMode.Front, -3);
+            var rings = Part("Rings", quad, 2f, CullMode.Off, -2);
+            var moteRenderer = Part("Motes", motes, 3f, CullMode.Off, -1);
             _materials = new[] { halo.sharedMaterial, ball.sharedMaterial, rings.sharedMaterial, moteRenderer.sharedMaterial };
 
             _halo = halo.transform;

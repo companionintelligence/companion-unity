@@ -106,6 +106,18 @@ namespace Companion.Geo.Tests
         }
 
         [Test]
+        public void AWikipediaTag_IsNotShownAsADescription()
+        {
+            const string json = @"{""elements"":[
+                {""type"":""node"",""id"":1,""lat"":51.5,""lon"":-0.08,""tags"":{""name"":""Old Ship"",""historic"":""ship"",""wikipedia"":""en:Old Ship""}},
+                {""type"":""node"",""id"":2,""lat"":51.5,""lon"":-0.08,""tags"":{""name"":""New Ship"",""historic"":""ship"",""wikipedia"":""en:New Ship"",""description"":""A museum""}}
+            ]}";
+            var places = Overpass.Parse(json).Places;
+            StringAssert.DoesNotContain("en:", places[0].Description);
+            Assert.AreEqual("A museum", places[1].Description);
+        }
+
+        [Test]
         public void NearbyServicesPreserveMappedDetailsAndSupplyNamesForUnnamedFacilities()
         {
             const string json = @"{""elements"":[

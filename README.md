@@ -4,7 +4,7 @@ One Unity project for the Unity builds of Companion Scan, Companion Avatar and C
 apps share one set of packages and one build pipeline, and build for every device in the owner's kit that
 Unity supports.
 
-Created on 2026-11-25 by the planning session. It is the private GitHub repo `companionintelligence/companion-unity`, and
+Created on 2026-11-25 by the planning session. It is the public GitHub repo `companionintelligence/companion-unity`, and
 #1 to #4 merged into `main` on 2026-11-26. The licence and the final app ids are the owner's calls.
 
 ## Unity version
@@ -73,13 +73,17 @@ Unity -batchmode -quit -projectPath . -buildTarget <Android|iOS|StandaloneOSX> \
   -device <quest3|pico4pro|aura|steamframe|android|ios|macos> -out <dir>
 ```
 
+An Android build also needs its release key and version, or `-debugSigning` or `-development` for a test:
+[A release](Assets/Build/README.md#a-release).
+
 The app ids are provisional: `com.companionintelligence.<product>.unity`, one per product. That lets a Unity build
 sit beside today's apps on the same device.
 
 ## Servers the apps call
 
-Release builds refuse plain HTTP. The avatar and the scanner ship with no server address: each one's servers are
-typed in its Settings.
+Release builds refuse plain HTTP. The avatar and the scanner ship with no address of a server you run: each one's
+servers are typed in its Settings. The avatar also holds the public addresses of OpenAI's speech service, which it calls
+only after cloud speech is chosen and confirmed in Settings and a key is set (see `Assets/Apps/Avatar/README.md`).
 
 | What | Address |
 | --- | --- |

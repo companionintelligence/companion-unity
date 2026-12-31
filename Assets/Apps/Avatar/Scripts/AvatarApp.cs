@@ -53,9 +53,16 @@ namespace Companion.Avatar
         private WorldPanel _notice;
         private InputAction _talk;
         private InputAction _menu;
+        private PhoneBack _back;
         private bool _talking;
         private bool _placed;
+        // Without AR a phone's view turns with its own heading some time after the start; see FollowTheFallback.
+        private bool _placedWithoutAr;
+        private float _withoutArSince = -1f;
+        private float _turnedAt = -1f;
         private AvatarModelUrlLoader _avatarModelLoader;
+        // Why the latest question got no reply, for the transcript; null while it waits and once a reply has come.
+        private string _noAnswer;
         private string _toast;
         private float _toastUntil;
         // What the headset's hands held when the status line was last written: its hint names their control.
@@ -112,6 +119,7 @@ namespace Companion.Avatar
             _menu.AddBinding("<XRController>{LeftHand}/menu");
             _menu.AddBinding("<XRController>{LeftHand}/menuButton");
             _menu.AddBinding("<Keyboard>/f1");
+            _back = new PhoneBack();
         }
 
         private void OnEnable()
@@ -119,10 +127,12 @@ namespace Companion.Avatar
             _talk.Enable();
             _menu.Enable();
             _menu.performed += OnMenu;
-            UserNotices.Posted += OnNotice;
+            UserNotices.Posted += OnPosted;
+            ReplySafety.Changed += OnChecked;
             AiReplies.Recorded += OnReply;
             AiReplies.HideRequested += OnReply;
             if (conversation != null) conversation.Changed += RefreshStatus;
+            if (conversation != null && conversation.LanguageModel != null) conversation.LanguageModel.WarmedUp += OnWarmUp;
             AvatarStylePreference.Changed += ApplyAvatarStyle;
             AvatarModelSourcePreference.Changed += LoadAvatarSource;
         }
@@ -132,10 +142,12 @@ namespace Companion.Avatar
             _menu.performed -= OnMenu;
             _talk.Disable();
             _menu.Disable();
-            UserNotices.Posted -= OnNotice;
+            UserNotices.Posted -= OnPosted;
+            ReplySafety.Changed -= OnChecked;
             AiReplies.Recorded -= OnReply;
             AiReplies.HideRequested -= OnReply;
             if (conversation != null) conversation.Changed -= RefreshStatus;
+            if (conversation != null && conversation.LanguageModel != null) conversation.LanguageModel.WarmedUp -= OnWarmUp;
             AvatarStylePreference.Changed -= ApplyAvatarStyle;
             AvatarModelSourcePreference.Changed -= LoadAvatarSource;
         }
@@ -145,6 +157,7 @@ namespace Companion.Avatar
             _avatarModelLoader?.CancelPending();
             _talk.Dispose();
             _menu.Dispose();
+            _back.Dispose();
         }
 
         private void Start()
@@ -185,7 +198,7 @@ namespace Companion.Avatar
         {
             var llm = conversation != null ? conversation.LanguageModel : null;
             float until = Time.realtimeSinceStartup + 150f;
-            while (llm != null && llm.WarmUpProblem == "not yet" && Time.realtimeSinceStartup < until) yield return null;
+            while (llm != null && llm.WarmUpProblem == WarmUpRetry.NotYet && Time.realtimeSinceStartup < until) yield return null;
 
             ReplySafety.Changed += () => Debug.Log("[AvatarApp] Reply check: " + ReplySafety.Last);
             AiReplies.Recorded += reply => Debug.Log("[AvatarApp] Spoken reply (" + reply.Model + "): " + reply.Reply);
@@ -307,6 +320,35 @@ namespace Companion.Avatar
             _placed = true;
         }
 
+        /// <summary>Seconds from the attitude sensor's first reading, whose heading can still swing, to the placing.</summary>
+        private const float HeadingSettlesIn = 0.5f;
+        /// <summary>Seconds to wait for that first reading; the view's height has changed even when none comes.</summary>
+        private const float ReadingComesIn = 3f;
+
+        /// <summary>
+        /// On a phone without AR the view follows the phone's attitude sensor once <see cref="PhoneTrackingFallback"/>
+        /// has taken over, shortly after AR failed to start. Its heading is another than the one the avatar was placed for, so
+        /// the avatar was then out of view until Recenter: it is placed once more. After that it stays where it is.
+        /// </summary>
+        private void FollowTheFallback()
+        {
+            if (_placedWithoutAr || !_placed || CompanionRig.Instance == null) return;
+            PhoneTrackingFallback fallback = CompanionRig.Instance.Fallback;
+            if (fallback == null || fallback.Current != PhoneTrackingFallback.Mode.ThreeDof) return;
+            AttitudeSensor sensor = AttitudeSensor.current;
+            if (sensor != null && sensor.enabled)
+            {
+                Quaternion attitude = sensor.attitude.ReadValue();
+                bool read = attitude.x != 0f || attitude.y != 0f || attitude.z != 0f || attitude.w != 0f;
+                float now = Time.unscaledTime;
+                if (_withoutArSince < 0f) _withoutArSince = now;
+                if (read && _turnedAt < 0f) _turnedAt = now;
+                if (read ? now - _turnedAt < HeadingSettlesIn : now - _withoutArSince < ReadingComesIn) return;
+            }
+            _placedWithoutAr = true;
+            PlaceAvatar();
+        }
+
         private void BuildMainPanel()
         {
             var traits = Traits;
@@ -326,6 +368,10 @@ namespace Companion.Avatar
             WorldUi.Stretch(_main.Body.rectTransform, new Vector2(0, 1), new Vector2(1, 1), new Vector2(0, -60), Vector2.zero);
             _status = _main.Body;
             _status.fontStyle = FontStyle.Bold;
+            // Two lines at full size; a longer text, such as what is wrong with a server, is drawn smaller, not cut off.
+            _status.resizeTextForBestFit = true;
+            _status.resizeTextMaxSize = _status.fontSize;
+            _status.resizeTextMinSize = 13;
 
             _transcript = WorldUi.AddText(content, "Transcript", string.Empty, 24, _main.Theme.Body);
             WorldUi.Stretch(_transcript.rectTransform, new Vector2(0, 0), new Vector2(1, 1), new Vector2(0, 150), new Vector2(0, -70));
@@ -445,9 +491,20 @@ namespace Companion.Avatar
 
         private void OnMenu(InputAction.CallbackContext _) => ToggleSettings();
 
+        /// <summary>
+        /// Android's Back closes what lies in front, one step for each press: in Settings its page, then the address being
+        /// typed, then Settings. On the main screen, and on the first-run notice, which only Understood closes, it leaves.
+        /// </summary>
+        private void GoBack()
+        {
+            if (IsNoticeOpen || settings == null || !settings.GoBack()) PhoneBack.LeaveApp();
+        }
+
         private void Update()
         {
+            if (_back.TakePress()) GoBack();
             if (!_placed && Viewer != null && Time.frameCount > 2) PlaceAvatar();
+            FollowTheFallback();
 
             // Push to talk with a controller grip or Space; not while a panel takes the input. A page opened while the
             // button is still held (a second finger) ends the recording too: its release may never come.
@@ -479,8 +536,23 @@ namespace Companion.Avatar
             if (conversation == null || _talking || IsPageOpen) return;
             _talking = true;
             _holdingButton |= fromButton;
-            conversation.BeginTalking();
+            // Said here in a person's words: the speech code's own name the keys and assets a developer would set.
+            string missing = MissingServer(true);
+            if (missing != null) OnNotice(missing);
+            else conversation.BeginTalking();
             RefreshStatus();
+        }
+
+        internal const string NoSpeechServer = "No speech server is set. Add its address in Settings.";
+        internal const string NoLlmServer = "No LLM server is set. Add its address in Settings.";
+
+        /// <summary>What to do when a server the question needs has no address yet; null when each has one.</summary>
+        private string MissingServer(bool spoken)
+        {
+            SpeechSettings speech = config != null ? config.Configuration.Speech : null;
+            if (spoken && speech != null && speech.ResolveSttEndpoint().Status == EndpointStatus.NotConfigured) return NoSpeechServer;
+            LlmSettings llm = conversation.LanguageModel != null ? conversation.LanguageModel.Settings : null;
+            return llm != null && llm.ResolveEndpoint().Status == EndpointStatus.NotConfigured ? NoLlmServer : null;
         }
 
         private void EndTalking()
@@ -495,11 +567,47 @@ namespace Companion.Avatar
         private void OnTyped(string text)
         {
             if (string.IsNullOrWhiteSpace(text) || conversation == null) return;
-            if (conversation.Ask(text)) _typed.text = string.Empty;
+            string missing = MissingServer(false);
+            if (missing != null) OnNotice(missing); // the question stays in its field
+            else if (conversation.Ask(text)) _typed.text = string.Empty;
             else OnNotice("The companion is still answering; ask again in a moment.");
         }
 
-        private void OnReply(AiReply reply) => RefreshStatus();
+        private void OnReply(AiReply reply)
+        {
+            _noAnswer = null;
+            RefreshStatus();
+        }
+
+        private const string CouldNotAnswer = "The companion could not answer: ";
+
+        /// <summary>
+        /// A notice from the conversation or the microphone. The one about a question without an answer also goes into the
+        /// transcript, in short: the notice itself is gone after a few seconds.
+        /// </summary>
+        private void OnPosted(string message)
+        {
+            if (message != null && message.StartsWith(CouldNotAnswer, System.StringComparison.Ordinal))
+                _noAnswer = ShortReason(message.Substring(CouldNotAnswer.Length));
+            OnNotice(message);
+        }
+
+        /// <summary>The reply was withheld; the conversation's own change, which follows, shows this.</summary>
+        private void OnChecked()
+        {
+            ReplyCheckResult check = ReplySafety.Last;
+            if (check == null || check.Verdict == ReplyVerdict.Safe) return;
+            _noAnswer = check.Verdict == ReplyVerdict.Blocked ? "the safety check held the reply back." : "the reply could not be checked.";
+        }
+
+        /// <summary>A reason without its technical part in brackets and what follows that.</summary>
+        internal static string ShortReason(string reason)
+        {
+            int bracket = reason.IndexOf(" (", System.StringComparison.Ordinal);
+            return bracket > 0 ? reason.Substring(0, bracket) + "." : reason;
+        }
+
+        private void OnWarmUp(string problem) => RefreshStatus();
 
         private void OnNotice(string message)
         {
@@ -515,7 +623,11 @@ namespace Companion.Avatar
             _heldLeft = rig != null ? rig.Holds(true) : CompanionRig.HeldInput.None;
             _heldRight = rig != null ? rig.Holds(false) : CompanionRig.HeldInput.None;
             string status = _toast ?? StatusLine();
-            string transcript = TranscriptText(conversation != null ? conversation.LastQuestion : string.Empty, AiReplies.Last);
+            bool waiting = conversation != null && conversation.State != ConversationState.Idle;
+            if (waiting) _noAnswer = null;
+            // While a question waits there is no reply to it yet, even if the same one was answered before.
+            string transcript = TranscriptText(conversation != null ? conversation.LastQuestion : string.Empty,
+                waiting ? null : AiReplies.Last, _noAnswer);
             if (_dock != null)
             {
                 _dock.SetStatus(status);
@@ -529,27 +641,30 @@ namespace Companion.Avatar
         /// <summary>
         /// The transcript: the latest question and, once it has come, the reply to it. The conversation records each reply
         /// with the question it answers, so a reply shows only beside that question. Before 2026-12-01 a new question was
-        /// shown with the reply to the one before while the companion thought.
+        /// shown with the reply to the one before while the companion thought. A question that got no reply says why, in
+        /// <paramref name="noAnswer"/>.
         /// </summary>
-        internal static string TranscriptText(string question, AiReply reply)
+        internal static string TranscriptText(string question, AiReply reply, string noAnswer = null)
         {
             var sb = new StringBuilder();
             bool asked = !string.IsNullOrEmpty(question);
             if (asked) sb.Append("You: ").Append(question).Append('\n');
-            if (reply != null && (!asked || reply.Question == question)) sb.Append("Companion: ").Append(reply.Hidden ? "(hidden)" : reply.Reply);
+            if (asked && noAnswer != null) sb.Append("No answer: ").Append(noAnswer);
+            else if (reply != null && (!asked || reply.Question == question)) sb.Append("Companion: ").Append(reply.Hidden ? "(hidden)" : reply.Reply);
             return sb.ToString();
         }
 
         /// <summary>
         /// How to talk on a headset, by what its hands hold now: a controller's grip, or, for tracked hands, which have no
-        /// grip button, the Hold to talk button with a touch or a pinch. Until something is tracked, either.
+        /// grip button, the Hold to talk button with a touch or a pinch. Until something is tracked, either; but the hands'
+        /// on glasses that come without controllers (<paramref name="hasControllers"/> false).
         /// </summary>
-        internal static string HeadsetTalkHint(CompanionRig.HeldInput left, CompanionRig.HeldInput right)
+        internal static string HeadsetTalkHint(CompanionRig.HeldInput left, CompanionRig.HeldInput right, bool hasControllers = true)
         {
             bool controller = left == CompanionRig.HeldInput.Controller || right == CompanionRig.HeldInput.Controller;
             bool hand = left == CompanionRig.HeldInput.Hand || right == CompanionRig.HeldInput.Hand;
             if (controller && !hand) return "Hold a grip button and talk.";
-            if (hand && !controller) return "Touch Hold to talk, or point at it and pinch, and keep holding while you talk.";
+            if (!controller && (hand || !hasControllers)) return "Touch Hold to talk, or point at it and pinch, and keep holding while you talk.";
             return "Hold a grip button, or Hold to talk, and talk.";
         }
 
@@ -565,8 +680,11 @@ namespace Companion.Avatar
             }
             if (conversation.IsSpeaking) return "Speaking.";
             var llm = conversation.LanguageModel;
-            if (llm != null && llm.WarmUpProblem != null && llm.WarmUpProblem != "not yet") return "The language model is not ready: " + llm.WarmUpProblem;
-            return Traits.IsHeadset ? HeadsetTalkHint(_heldLeft, _heldRight) : UsesScreenLayout(Traits) || Application.isMobilePlatform
+            string missing = MissingServer(false);
+            if (missing != null) return missing;
+            if (llm != null && llm.IsWarmingUp) return "Loading the language model...";
+            if (llm != null && llm.WarmUpProblem != null && llm.WarmUpProblem != WarmUpRetry.NotYet) return "The language model is not ready: " + llm.WarmUpProblem;
+            return Traits.IsHeadset ? HeadsetTalkHint(_heldLeft, _heldRight, Traits.Display != DisplayKind.OpticalSeeThrough) : UsesScreenLayout(Traits) || Application.isMobilePlatform
                 ? "Hold the button and talk, or type a question."
                 : "Hold Space or the button and talk, or type a question.";
         }

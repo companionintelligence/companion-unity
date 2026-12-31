@@ -51,8 +51,30 @@ namespace Companion.Apps.Compass
             request.Headers.Add("X-Client-Id", "xr.ci.computer");
             request.Content = new StringContent(body.ToString(), Encoding.UTF8, "application/json");
             using var response = await Client.Value.SendAsync(request, token).ConfigureAwait(false);
-            response.EnsureSuccessStatusCode();
+            // Valhalla answers 400 when no path joins the two points.
+            if (response.StatusCode == System.Net.HttpStatusCode.BadRequest) throw new WalkingRoute.DoesNotFit(NoPath);
+            if (!response.IsSuccessStatusCode) throw new Refused();
             return await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+        }
+
+        private const string NoPath = "The route service found no walking route to this place.";
+
+        /// <summary>The route service answered, but with an error.</summary>
+        internal sealed class Refused : Exception { }
+
+        /// <summary>Why there is no route, for the person: only a request that got no answer blames the connection.</summary>
+        internal static string Why(Exception problem)
+        {
+            switch (problem)
+            {
+                case WalkingRoute.DoesNotFit fit: return fit.Message;
+                case Refused _: return "The route service is busy or not working. Try again later.";
+                case HttpRequestException _:
+                case OperationCanceledException _:
+                case System.IO.IOException _:
+                    return "The route service could not be reached. Check your connection.";
+                default: return "The route service's answer could not be used. Try another place nearby.";
+            }
         }
 
         internal static bool Public(Place p) => p.Source == PlaceSource.OpenStreetMap || p.Source == PlaceSource.Wikipedia;
@@ -72,7 +94,7 @@ namespace Companion.Apps.Compass
             {
                 Title = "Walk to " + SearchPages.Short(place.Name, 26), Primary = label,
                 Body = error + "Send your position and destination to Valhalla at openstreetmap.de for one walking route? " +
-                       "Place names and account details stay here."
+                       "Place names and account details stay here. While you walk, watch your surroundings."
             };
             screen.Actions.Add((label, () => Request(place, back).Forget()));
             screen.Actions.Add(("Back", back));
@@ -96,18 +118,21 @@ namespace Companion.Apps.Compass
             _ui.Show(wait);
             int version = _ui.ScreenVersion;
             WalkingRoute result = null;
+            string why = null;
             try
             {
                 var json = await Fetch(from.Value, place.Point, source.Token);
                 result = WalkingRoute.Parse(json, from.Value, place.Point);
             }
-            catch (Exception) { /* A route or transport error must not log the response or coordinates. */ }
+            catch (Exception e) { why = Why(e); /* A route or transport error must not log the response or coordinates. */ }
             if (_pending != source) return;
             _pending = null;
             if (_ui.ScreenVersion != version || !_session || !_arrow || _arrow.Target?.Id != place.Id) return;
             var now = _session.DevicePosition;
-            if (result == null || source.IsCancellationRequested || !now.HasValue || Geodesy.HaversineDistanceM(from.Value, now.Value) > 20)
-                Consent(place, back, "No usable route. Check your connection or try a closer entrance.\n");
+            if (result == null || source.IsCancellationRequested)
+                Consent(place, back, (why ?? Why(new OperationCanceledException())) + "\n");
+            else if (!now.HasValue || Geodesy.HaversineDistanceM(from.Value, now.Value) > 20)
+                Consent(place, back, "Your position changed while the route was on its way. Try again.\n");
             else Steps(place, result, back);
         }
 
@@ -130,6 +155,8 @@ namespace Companion.Apps.Compass
                 string length = i + 1 < route.Steps.Count ? "  ·  " + Geodesy.FormatDistance(route.Steps[i + 1].Start - step.Start) : "";
                 lines.Add((live && route.State == WalkingRoute.Status.Walking && route.Step == i ? "Now  " : "") + (i + 1) + ". " + SearchPages.Short(step.Text, 44) + length);
             }
+            if (route.EndGapM > WalkingRoute.StartWithinM)
+                lines.Add("The path ends " + Geodesy.FormatDistance(route.EndGapM) + " from the middle of this place.");
             if (_session.Estimate.PositionKind == FixKind.Manual) lines.Add("Manual origin · Check alignment as you move.");
             lines.Add("Valhalla · © OpenStreetMap contributors");
             var screen = new CompassUi.Screen

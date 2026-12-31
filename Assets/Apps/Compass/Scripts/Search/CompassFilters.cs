@@ -98,6 +98,17 @@ namespace Companion.Apps.Compass
             Commit();
         }
 
+        /// <summary>Turns one service's sources on or off together (OpenStreetMap has three).</summary>
+        public void Set(bool on, params Source[] sources)
+        {
+            foreach (Source source in sources)
+            {
+                if (on) _sources.Add(source);
+                else _sources.Remove(source);
+            }
+            Commit();
+        }
+
         public bool ShowsCategory(string category) => Categories == null || Categories.Contains(category);
 
         public void ToggleCategory(string category)

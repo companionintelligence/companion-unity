@@ -19,6 +19,23 @@ namespace Companion.Apps.Compass
         internal Status State { get; private set; }
         private double _seconds;
 
+        /// <summary>How near the person the path must start: farther away, they would be off it from the first step.</summary>
+        internal const double StartWithinM = 20;
+        /// <summary>
+        /// How far from a place's point the path may end. The point is the middle of the building or the grounds, and paths
+        /// end at the street or the door.
+        /// </summary>
+        internal const double EndWithinM = 100;
+
+        /// <summary>From the path's end to the place's point, metres.</summary>
+        internal double EndGapM { get; private set; }
+
+        /// <summary>A route came, and it does not lead from here to there; the message is for the person.</summary>
+        internal sealed class DoesNotFit : FormatException
+        {
+            internal DoesNotFit(string message) : base(message) { }
+        }
+
         internal string Summary => Geodesy.FormatDistance(Total - Progress) +
             $"  ·  about {Math.Max(1, Math.Round(_seconds * (Total - Progress) / Total / 60))} min";
 
@@ -75,8 +92,13 @@ namespace Companion.Apps.Compass
                 points.Add(p);
             }
             int last = points.Count - 1;
-            Check(last > 0 && route.Total > 0 && Geodesy.HaversineDistanceM(from, points[0]) <= 20 &&
-                  Geodesy.HaversineDistanceM(to, points[last]) <= 20);
+            Check(last > 0 && route.Total > 0);
+            double startGap = Geodesy.HaversineDistanceM(from, points[0]);
+            route.EndGapM = Geodesy.HaversineDistanceM(to, points[last]);
+            if (startGap > StartWithinM)
+                throw new DoesNotFit("The nearest path starts " + Geodesy.FormatDistance(startGap) + " from you. Go closer to a street or path, then try again.");
+            if (route.EndGapM > EndWithinM)
+                throw new DoesNotFit("The nearest path ends " + Geodesy.FormatDistance(route.EndGapM) + " from this place, too far to guide you there.");
             var steps = leg["maneuvers"] as JArray;
             Check(steps != null && steps.Count >= 2 && steps.Count <= 500);
             int expected = 0;

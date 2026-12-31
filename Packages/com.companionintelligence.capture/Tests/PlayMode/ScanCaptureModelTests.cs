@@ -61,6 +61,20 @@ namespace Companion.Capture.Tests.PlayMode
             if (Directory.Exists(device)) Directory.Delete(device, true);
         }
 
+        [Test]
+        public void MockServer_WhenTheProbedPortIsAlreadyInUse_ChoosesAnother()
+        {
+            var occupied = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+            occupied.Start();
+            try
+            {
+                int port = ((System.Net.IPEndPoint)occupied.LocalEndpoint).Port;
+                using (var other = new MockScanServer(firstCandidate: port))
+                    Assert.AreNotEqual(port, other.Port);
+            }
+            finally { occupied.Stop(); }
+        }
+
         /// A capture as the app sets one up when it starts: the models are set (unless <paramref name="withModels"/> is
         /// false) before Configure, which sends what an earlier run left, then the finisher.
         private ScanCapture NewCapture(ScanServerClient client, bool withModels = true, Func<string, bool> sendingAllowed = null)

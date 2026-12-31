@@ -36,7 +36,9 @@ namespace Companion.Geo.Unity
     /// The geo package's requests, through Companion Core's transport policy (<see cref="CleartextPolicy"/> and
     /// <see cref="HttpsRequests"/>): https always, plain http only to an allow-listed LAN host in a development build. The
     /// fixed public services (Wikipedia, Overpass) are https addresses, and a CI-Server address the user typed goes
-    /// through the same check. This is the only file in the package that calls core's networking.
+    /// through the same check. Only that checked address gets a request: a redirect is an answer like any other, and is
+    /// followed only for a public article or picture (<c>publicPage</c>), never with a sign-in, a body or a position. This
+    /// is the only file in the package that calls core's networking.
     /// </summary>
     public static class GeoWeb
     {
@@ -81,22 +83,37 @@ namespace Companion.Geo.Unity
             if (pathAndQuery.StartsWith("?", StringComparison.Ordinal)) pathAndQuery = "/" + pathAndQuery;
         }
 
-        /// <summary>A GET with the given headers (none by default: a media link must carry no credentials).</summary>
-        public static Task<WebReply> GetAsync(string absoluteUrl, CancellationToken cancel = default, IReadOnlyDictionary<string, string> headers = null) =>
-            Get(absoluteUrl, cancel, headers, binary: false);
+        /// <summary>
+        /// A GET with the given headers (none by default: a media link must carry no credentials).
+        /// <paramref name="publicPage"/> follows redirects: only for an address that says nothing about the person.
+        /// </summary>
+        public static Task<WebReply> GetAsync(string absoluteUrl, CancellationToken cancel = default, IReadOnlyDictionary<string, string> headers = null,
+            bool publicPage = false) =>
+            Get(absoluteUrl, cancel, headers, binary: false, publicPage);
 
-        /// <summary>A GET for bytes (an image): the reply's <see cref="WebReply.Data"/>, with no text decoded. No headers are sent.</summary>
-        public static Task<WebReply> GetBytesAsync(string absoluteUrl, CancellationToken cancel = default) =>
-            Get(absoluteUrl, cancel, null, binary: true);
+        /// <summary>
+        /// A GET for bytes (an image): the reply's <see cref="WebReply.Data"/>, with no text decoded. No headers are sent.
+        /// <paramref name="publicPage"/> as for <see cref="GetAsync"/>.
+        /// </summary>
+        public static Task<WebReply> GetBytesAsync(string absoluteUrl, CancellationToken cancel = default, bool publicPage = false) =>
+            Get(absoluteUrl, cancel, null, binary: true, publicPage);
 
-        private static Task<WebReply> Get(string absoluteUrl, CancellationToken cancel, IReadOnlyDictionary<string, string> headers, bool binary)
+        private static Task<WebReply> Get(string absoluteUrl, CancellationToken cancel, IReadOnlyDictionary<string, string> headers, bool binary,
+            bool publicPage)
         {
             EndpointCheck check = Check(absoluteUrl, "geo", out string pathAndQuery);
             if (!check.IsUsable) return Task.FromResult(new WebReply(0, null, "refused by the transport policy: " + check));
             string url = HttpsRequests.UrlFor(check, pathAndQuery);
             if (TransportForTests != null) return SendForTestsAsync("GET", url, null, null, headers, binary, cancel);
-            var request = HttpsRequests.Get(check, pathAndQuery, TimeoutSeconds);
-            return SendAsync(request, cancel, headers, binary);
+            return SendAsync(GetRequest(check, pathAndQuery, publicPage && headers == null), cancel, headers, binary);
+        }
+
+        /// <summary>The GET that is sent. It follows no redirect, but for a public page.</summary>
+        internal static UnityWebRequest GetRequest(EndpointCheck check, string pathAndQuery, bool followsRedirects)
+        {
+            UnityWebRequest request = HttpsRequests.Get(check, pathAndQuery, TimeoutSeconds);
+            if (!followsRedirects) request.redirectLimit = 0;
+            return request;
         }
 
         /// <summary>A POST, given up after <paramref name="timeoutSeconds"/> (<see cref="TimeoutSeconds"/> when 0 or less).</summary>
@@ -109,14 +126,21 @@ namespace Companion.Geo.Unity
             byte[] bytes = Encoding.UTF8.GetBytes(body ?? string.Empty);
             int timeout = timeoutSeconds > 0 ? timeoutSeconds : TimeoutSeconds;
             if (TransportForTests != null) return SendForTestsAsync("POST", url, bytes, contentType, headers, false, cancel, timeout);
+            return SendAsync(PostRequest(url, bytes, contentType, timeout), cancel, headers);
+        }
+
+        /// <summary>The POST that is sent. It follows no redirect: its body holds a position or a question to the person's Memory.</summary>
+        internal static UnityWebRequest PostRequest(string url, byte[] body, string contentType, int timeoutSeconds)
+        {
             var request = new UnityWebRequest(url, UnityWebRequest.kHttpVerbPOST)
             {
-                uploadHandler = new UploadHandlerRaw(bytes),
+                uploadHandler = new UploadHandlerRaw(body),
                 downloadHandler = new DownloadHandlerBuffer(),
-                timeout = timeout,
+                timeout = timeoutSeconds,
+                redirectLimit = 0,
             };
             request.SetRequestHeader("Content-Type", contentType);
-            return SendAsync(request, cancel, headers);
+            return request;
         }
 
         /// <summary>

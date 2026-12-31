@@ -9,6 +9,7 @@ using Companion.Core.Auth;
 using Companion.Core.Devices;
 using Companion.Core.Settings;
 using Companion.Core.Tests.PlayMode;
+using Companion.Core.UI;
 using Companion.Core.XR;
 using NUnit.Framework;
 using UnityEngine;
@@ -76,6 +77,7 @@ namespace Companion.Avatar.Tests.PlayMode
             }
             QuestInputDriver.DestroyEventSystems();
             AiReplies.Clear();
+            ThirdPartyNotices.TextForTests = null;
             CompanionAccount.TransportForTests = null;
             ConfigOverrides.ResetToDefaults();
             if (_savedStyle == null) PlayerPrefs.DeleteKey(AvatarStyles.PreferenceKey);
@@ -133,6 +135,47 @@ namespace Companion.Avatar.Tests.PlayMode
             AssertApart();
             yield return Press(controller, Part("Close").GetComponent<Button>());
             Assert.IsFalse(_panel.IsOpen, "Close closes");
+        }
+
+        // The avatar's link and the server addresses are typed in one field: each is saved where its row says.
+        [UnityTest]
+        public IEnumerator AServerAddress_TypedAfterTheAvatarsLinkWasOpened_IsSavedAsTheServer()
+        {
+            yield return Open(CompanionDevice.Quest3);
+            var controller = _driver.AddTouchPlusController(right: true);
+            AvatarStylePreference.Current = AvatarStyle.GreenOrb;
+            string link = AvatarModelSourcePreference.Url;
+            yield return Press(controller, RowButton("AvatarStyle", "URL"));
+            yield return Press(controller, RowButton("LlmEndpoint", "Edit"));
+            yield return Save(controller, "https://llm.example.org:11434");
+            StringAssert.Contains("https://llm.example.org:11434", RowText("LlmEndpoint", "Label").text);
+            Assert.AreEqual(link, AvatarModelSourcePreference.Url, "the avatar's link is untouched");
+            Assert.AreEqual(AvatarStyle.GreenOrb, AvatarStylePreference.Current, "and so is the avatar");
+        }
+
+        [UnityTest]
+        public IEnumerator TheLicences_ScrollUnderAPinchInTheRowsPlace_AndBackReturns_OnAnAura()
+        {
+            ThirdPartyNotices.TextForTests = "==== uLipSync\n\n" + string.Join("\n\n", Enumerable.Range(1, 80).Select(i => "Paragraph " + i)) + "\n\n==== UniVRM\n\nMIT\n";
+            yield return Open(CompanionDevice.XrealAura);
+            var hand = _driver.AddHand(right: true);
+            yield return Press(hand, Part(LicencesPage.Title).GetComponent<Button>());
+            LicencesPage page = _panel.LicencesPage;
+            Assert.IsTrue(page.Visible);
+            Assert.AreEqual(LicencesPage.Title, _panel.Panel.Title.text);
+            foreach (string part in new[] { "Rows", "Notice", "Close", LicencesPage.Title }) Assert.IsFalse(Part(part).gameObject.activeSelf, part);
+            string words = string.Join("\n", page.Scroll.content.GetComponentsInChildren<Text>().Select(t => t.text));
+            StringAssert.StartsWith("uLipSync\nParagraph 1\n\nParagraph 2\n", words);
+            StringAssert.EndsWith("Paragraph 80\nUniVRM\nMIT", words);
+
+            Vector3 middle = Centre(page.Scroll.viewport);
+            yield return PinchAndMove(hand, middle, middle + _panel.Panel.transform.up * 0.4f);
+            Assert.Greater(page.Scroll.content.anchoredPosition.y, 0f, "the text followed the pinch");
+
+            yield return Press(hand, page.BackButton);
+            Assert.IsFalse(page.Visible);
+            Assert.AreEqual("Settings", _panel.Panel.Title.text);
+            AssertApart();
         }
 
         // Addresses long enough to push rows out of view: a pinch held and moved brings them up, on a row's words or on its
@@ -220,7 +263,7 @@ namespace Companion.Avatar.Tests.PlayMode
         }
 
         /// <summary>
-        /// The list of rows, the notice, the address field, Save and Close share none of the panel and are all on it. The
+        /// The list of rows, the notice, the address field, Save, Licences and Close share none of the panel and are all on it. The
         /// rows stand one below the other in the list, none taller than its view, each with its words and buttons apart
         /// inside it. And every word on the panel shows.
         /// </summary>
@@ -229,7 +272,7 @@ namespace Companion.Avatar.Tests.PlayMode
             Canvas.ForceUpdateCanvases();
             var problems = new List<string>();
 
-            var places = new[] { "Rows", "Notice", "Editor", "Save", "Close" }.Select(Part)
+            var places = new[] { "Rows", "Notice", "Editor", "Save", LicencesPage.Title, "Close" }.Select(Part)
                              .Where(p => p.gameObject.activeInHierarchy)
                              .Select(p => (name: p.name, rect: InContent(p)))
                              .Where(p => p.rect.height > 0.5f) // an empty notice takes no room

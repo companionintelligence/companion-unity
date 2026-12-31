@@ -1,5 +1,5 @@
 // The rules the engine-free Runtime/Core assembly (Companion.Perception) is held to, checked rather than promised: it references no Unity assembly, keeps no
-// static mutable state, and reads no clock and no random numbers (so the same input gives the same output).
+// static mutable state, and reads no clock and no random numbers (so the same input gives the same output). The last test is about all of Scan's sources.
 
 using System;
 using System.IO;
@@ -116,6 +116,22 @@ namespace Companion.Perception.Tests
                 .ToArray();
 
             CollectionAssert.IsEmpty(strays);
+        }
+
+        [Test]
+        public void OnlyScanFolders_KnowsWhereTheScansFilesAre()
+        {
+            // On an Android phone persistentDataPath is a folder that other apps can read on Android 9 and older.
+            string packages = Path.GetDirectoryName(TestPaths.PackageRoot);
+            string[] sources = new[]
+            {
+                Path.Combine(packages, "com.companionintelligence.capture", "Runtime"),
+                Path.Combine(packages, "com.companionintelligence.perception", "Runtime"),
+                Path.Combine(Path.GetDirectoryName(packages), "Assets", "Apps", "Scan", "Scripts"),
+            }.SelectMany(folder => Directory.GetFiles(folder, "*.cs", SearchOption.AllDirectories)).ToArray();
+
+            var found = sources.Where(path => CodeLines(path).Any(line => line.Contains("persistentDataPath"))).Select(Path.GetFileName);
+            CollectionAssert.AreEqual(new[] { "ScanFolders.cs" }, found, "ask ScanFolders for the folder instead");
         }
     }
 }

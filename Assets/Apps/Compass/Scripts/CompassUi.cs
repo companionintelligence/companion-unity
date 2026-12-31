@@ -76,12 +76,13 @@ namespace Companion.Apps.Compass
         /// <summary>The status band's least height (three lines) and most (seven): it grows to fit its text.</summary>
         private const float StatusHeight = 62f;
         private const float MaxStatusHeight = 140f;
+        private const float MaxHeadsetStatusHeight = 200f;
         private const float RowHeight = 38f;
         private const float RowGap = 6f;
         private const float ColumnGap = 8f;
         private const float PartGap = 8f;
         private const float MinBodyHeight = 96f;
-        private const float MaxBodyHeight = 240f;
+        private const float MaxBodyHeight = 300f;
 
         /// <summary>At most this many actions share a row; more wrap onto a second row.</summary>
         public const int ActionsPerRow = 5;
@@ -126,6 +127,54 @@ namespace Companion.Apps.Compass
         private float _rowHeight = RowHeight;
 
         public bool Headset { get; private set; }
+
+        /// <summary>The panel is fitted to a phone's or tablet's screen (<see cref="FitScreen"/>).</summary>
+        public bool OnPhone { get; private set; }
+        // Half the view's width and height at one metre, while the phone is held sideways; zero when upright.
+        private Vector2 _sideways;
+        private const float PhoneDistance = 1.1f, PhoneDrop = 0.25f, SidewaysFill = 0.86f;
+
+        /// <summary>
+        /// Keeps the card readable on a phone however it is held, each frame. Upright, the card is as wide as the screen, so
+        /// it comes back to the middle once a turn has moved it by about a fifth of the view: the headset's 35 degrees left
+        /// it out of sight.
+        /// Sideways the same card took a fifth of the screen, so it is drawn larger, most of the screen's height. The view
+        /// is so low then that the card also goes up and down with the phone's tilt. While the system keyboard covers the lower part of an upright screen, the card stands above it.
+        /// </summary>
+        public void FitScreen(Camera viewer, bool typing)
+        {
+            Matrix4x4 view = viewer.projectionMatrix;
+            if (!(view.m00 > 0f) || !(view.m11 > 0f)) return;
+            float halfWidth = 1f / view.m00, halfHeight = 1f / view.m11;
+            bool sideways = halfWidth > halfHeight;
+            _panel.followAngle = Mathf.Clamp(Mathf.Atan(halfWidth) * Mathf.Rad2Deg * 0.4f, 6f, 35f);
+            Vector3 ahead = viewer.transform.forward;
+            float tilt = Mathf.Clamp(-ahead.y / Mathf.Max(0.01f, new Vector2(ahead.x, ahead.z).magnitude), -1f, 1f);
+            float drop = sideways ? PhoneDistance * tilt : typing ? -PhoneDrop : PhoneDrop;
+            // Sideways a small tilt leaves the card where it is, as there is this much room above and below it.
+            float room = sideways ? PhoneDistance * halfHeight * (1f - SidewaysFill) * 0.8f : 1e-3f;
+            Vector2 half = sideways ? new Vector2(halfWidth, halfHeight) : Vector2.zero;
+            if (OnPhone && Mathf.Abs(_panel.drop - drop) <= room && (half - _sideways).sqrMagnitude < 2.5e-3f) return;
+            OnPhone = _chip.OnPhone = true;
+            _chip.GuidingOffset = new Vector3(0f, sideways ? -.18f : -.27f, 1f);
+            _sideways = half;
+            _panel.drop = drop;
+            ScaleToScreen(((RectTransform)_panel.Canvas.transform).sizeDelta.y);
+            _panel.PlaceInFront();
+        }
+
+        private void ScaleToScreen(float height)
+        {
+            if (!OnPhone) return;
+            float scale = WorldUi.MetresPerUnit;
+            if (_sideways != Vector2.zero)
+            {
+                float fit = Mathf.Min(2f * PhoneDistance * _sideways.y * SidewaysFill / height, 2f * PhoneDistance * _sideways.x * 0.9f / PanelMm.x);
+                scale = Mathf.Clamp(fit, WorldUi.MetresPerUnit * 0.6f, WorldUi.MetresPerUnit * 3f);
+            }
+            _panel.Canvas.transform.localScale = Vector3.one * scale;
+            _chip.transform.localScale = Vector3.one * Mathf.Max(scale, WorldUi.MetresPerUnit);
+        }
         private bool _optical;
         private const float HeadsetWidth = 1024f;
         private const float HeadsetDistance = 1.6f;
@@ -150,6 +199,12 @@ namespace Companion.Apps.Compass
         private bool _pictureShown;
         private bool _pictureLarge;
         private float _pictureMaxMm = LargePictureMaxMm;
+        private LicencesPage _licences;
+        private Action _licencesBack;
+        private Action _back;
+
+        /// <summary>What the page's own Back (or Cancel) button does; null on a page that has neither.</summary>
+        public Action Back => _licences != null && _licences.Visible ? _licencesBack : _back;
 
         public WorldPanel Panel => _panel;
 
@@ -166,6 +221,9 @@ namespace Companion.Apps.Compass
 
         /// <summary>The lead line above the body (<see cref="Screen.Lead"/>); inactive on a screen without one.</summary>
         public Text Lead => _lead;
+
+        /// <summary>The licences (<see cref="ShowLicences"/>); null until they are first shown.</summary>
+        internal LicencesPage Licences => _licences;
 
         /// <summary>
         /// Counts the screens shown. Something that finishes loading after its screen was shown (a photo, a page of
@@ -222,8 +280,11 @@ namespace Companion.Apps.Compass
             WorldPanel panel = headset
                 ? WorldPanel.Create("Companion Compass", new Vector2(HeadsetWidth, 640), display, viewer, HeadsetStyle)
                 : WorldPanel.Create("Companion Compass", PanelMm, display, viewer);
-            panel.distance = headset ? HeadsetDistance : 1.1f;
-            panel.drop = headset ? 0.52f : 0.25f;
+            // The canvas takes its scaler's scale at the end of the frame. The first screen is laid out before that, and its text,
+            // measured at another scale, could lose its last line.
+            panel.Canvas.scaleFactor = panel.Canvas.GetComponent<CanvasScaler>().dynamicPixelsPerUnit;
+            panel.distance = headset ? HeadsetDistance : PhoneDistance;
+            panel.drop = headset ? 0.52f : PhoneDrop;
             // A level optical view can lose the controls below the lower edge of the display.
             if (headset && display == DisplayKind.OpticalSeeThrough) panel.drop = 0f;
             // A long title ("Sign in to Companion", "Aim at" a long name) gets smaller instead of losing its end.
@@ -337,6 +398,7 @@ namespace Companion.Apps.Compass
         public void Show(Screen screen)
         {
             ScreenVersion++;
+            if (_licences != null) _licences.SetVisible(false);
             ShowScreenParts(true);
             _home = Headset && screen.Home;
             if (Headset) _chip.ShowShortcuts(_home && !_chip.Guiding);
@@ -361,6 +423,7 @@ namespace Companion.Apps.Compass
             grid.constraintCount = columns;
             grid.cellSize = new Vector2((_panel.Content.rect.width - (columns - 1) * Gap) / columns, _rowHeight);
             _rows = (screen.List.Count + columns - 1) / columns;
+            _back = screen.Actions.Find(a => a.label == "Back").action ?? screen.Actions.Find(a => a.label == "Cancel").action;
             _actionCount = screen.Actions.Count;
             _actionColumns = screen.ActionColumns;
             _pictureShown = screen.HasPicture;
@@ -373,11 +436,32 @@ namespace Companion.Apps.Compass
         }
 
         /// <summary>
+        /// Shows the licence notices (core's <see cref="LicencesPage"/>) in place of a screen's parts, until the next screen;
+        /// <paramref name="back"/> is what its Back does.
+        /// </summary>
+        public void ShowLicences(Action back)
+        {
+            Show(new Screen { Title = LicencesPage.Title });
+            ShowScreenParts(false);
+            if (_licences == null)
+            {
+                _licences = LicencesPage.Create(_panel.Content, _panel.Theme, Headset
+                    ? new AccountPage.Metrics(92f, HeadsetGap, 33, 38f, 22f, 24, 54, 78)
+                    : new AccountPage.Metrics(ActionsHeight, PartGap, 22, 0f, 0f, 17, 30, LeadFontSize));
+                _licences.Closed += () => _licencesBack?.Invoke();
+            }
+            _licencesBack = back;
+            _licences.Open();
+            SetHeight(Headset ? 640f : PanelMm.y);
+        }
+
+        /// <summary>
         /// The picture arrived (or was evicted and came back) after its screen was shown: it goes in the frame the screen
         /// left for it, fitted to its shape.
         /// </summary>
         public void SetPicture(Texture picture)
         {
+            if (_picture == null) return; // it came after Compass was closed
             _picture.texture = picture;
             _picture.enabled = picture != null;
             if (!_pictureShown) return;
@@ -409,6 +493,7 @@ namespace Companion.Apps.Compass
         /// </summary>
         private void LayOut()
         {
+            if (_licences != null && _licences.Visible) return; // it has the content to itself, whatever the hidden status says
             float width = _panel.Content.rect.width;
             int columns = Headset && _actionCount > 5
                 ? (_actionCount <= 6 ? 3 : 4)
@@ -538,6 +623,7 @@ namespace Companion.Apps.Compass
         {
             var card = (RectTransform)_panel.Canvas.transform;
             if (Mathf.Abs(card.sizeDelta.y - height) > 0.5f) card.sizeDelta = new Vector2(Headset ? HeadsetWidth : PanelMm.x, height);
+            ScaleToScreen(height);
             if (_optical)
             {
                 // Leave a degree above and below a tall keyboard or results page in a level 30° optical view.
@@ -571,24 +657,57 @@ namespace Companion.Apps.Compass
         /// fixed three-line band cut the credit off whenever a source failed (simulator, 2026-12-01: 133 of 346 characters
         /// drawn). The panel is laid out again only when the band's height changes.
         /// </summary>
-        public void SetStatus(string text)
+        /// <param name="text">The status; when it needs more than the band's greatest height, its end is left out ("…").</param>
+        /// <param name="credit">The sources' credit: a last line of its own that is always there in full.</param>
+        public void SetStatus(string text, string credit = null)
         {
-            string value = text ?? string.Empty;
+            text = text ?? string.Empty;
+            if (_statusAsked == text && _creditAsked == credit) return;
+            _statusAsked = text;
+            _creditAsked = credit;
+            string value = FitStatus(text, credit);
             if (_status.text == value) return;
             _status.text = value;
             if (!Mathf.Approximately(StatusHeightFor(value), _statusHeight)) LayOut();
         }
 
+        private string _statusAsked, _creditAsked;
+
+        private string FitStatus(string text, string credit)
+        {
+            string WithCredit(string status) => string.IsNullOrEmpty(credit) ? status : status.Length == 0 ? credit : status + "\n" + credit;
+            string all = WithCredit(text);
+            float most = Headset ? MaxHeadsetStatusHeight : MaxStatusHeight;
+            if (string.IsNullOrEmpty(credit) || text.Length == 0 || StatusTextHeight(all) <= most) return all;
+            int fits = 0, tooLong = text.Length;
+            while (tooLong - fits > 1)
+            {
+                int middle = (fits + tooLong) / 2;
+                if (StatusTextHeight(WithCredit(Shortened(text, middle))) <= most) fits = middle;
+                else tooLong = middle;
+            }
+            return WithCredit(Shortened(text, fits));
+        }
+
+        private static string Shortened(string text, int length) =>
+            text.Substring(0, length > 0 && char.IsHighSurrogate(text[length - 1]) ? length - 1 : length).TrimEnd() + "…";
+
+
         /// <summary>How tall the status band must be for this text at the content's width.</summary>
         private float StatusHeightFor(string text)
         {
             if (string.IsNullOrEmpty(text)) return Headset ? 40 : StatusHeight;
+            return Mathf.Clamp(StatusTextHeight(text), Headset ? 40f : StatusHeight, Headset ? MaxHeadsetStatusHeight : MaxStatusHeight);
+        }
+
+        private float StatusTextHeight(string text)
+        {
             var settings = _status.GetGenerationSettings(new Vector2(_panel.Content.rect.width, 0f));
             float needed = _status.cachedTextGeneratorForLayout.GetPreferredHeight(text, settings) / Mathf.Max(0.0001f, _status.pixelsPerUnit);
+            if (Headset) return Mathf.Ceil(needed) + 5f;
             // Whole lines only, so a status that changes by a few characters does not move the panel.
             float line = Mathf.Max(1f, _status.fontSize * _status.lineSpacing * 1.15f);
-            if (Headset) return Mathf.Clamp(Mathf.Ceil(needed) + 5f, 40f, 200f);
-            return Mathf.Clamp(Mathf.Ceil(needed / line) * line + 2f, StatusHeight, MaxStatusHeight);
+            return Mathf.Ceil(needed / line) * line + 2f;
         }
 
         /// <summary>Changes the body text alone, leaving the buttons as they are (the panel grows if the text needs it).</summary>

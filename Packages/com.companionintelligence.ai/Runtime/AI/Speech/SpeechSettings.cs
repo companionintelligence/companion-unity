@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using Companion.Core;
 using Companion.AI.Net;
+using Companion.Core.Auth;
 using Companion.Core.Net;
 using Companion.Core.Settings;
 
@@ -120,8 +121,8 @@ namespace Companion.AI
         public string ResolveApiKey()
         {
             string value = EffectiveProvider == SpeechProvider.Cloud
-                ? ConfigOverrides.GetOverride(AiKeys.SpeechCloudApiKey) ?? ConfigOverrides.GetEnvironment(AiKeys.SpeechCloudApiKey)
-                : ConfigOverrides.GetOverride(AiKeys.SpeechToken) ?? ConfigOverrides.GetEnvironment(AiKeys.SpeechToken);
+                ? SecretSettings.GetOverride(AiKeys.SpeechCloudApiKey) ?? ConfigOverrides.GetEnvironment(AiKeys.SpeechCloudApiKey)
+                : SecretSettings.GetOverride(AiKeys.SpeechToken) ?? ConfigOverrides.GetEnvironment(AiKeys.SpeechToken);
             return value ?? string.Empty;
         }
 

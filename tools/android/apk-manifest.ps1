@@ -8,7 +8,7 @@
   version. Reads the APK only; it never touches a device.
 
 .EXAMPLE
-  pwsh tools/android/apk-manifest.ps1 Builds/aura/companion-scan-aura.apk
+  powershell -NoProfile -ExecutionPolicy Bypass -File tools/android/apk-manifest.ps1 Builds/aura/companion-scan-aura.apk
 #>
 param([Parameter(Mandatory = $true)][string]$Apk)
 $ErrorActionPreference = 'Stop'
@@ -33,8 +33,12 @@ function Find-Aapt2 {
 }
 
 $aapt2 = Find-Aapt2
+# Windows PowerShell stops a script when a program writes to a redirected error stream, unless it is told to continue.
+$ErrorActionPreference = 'Continue'
 $badging = & $aapt2 dump badging $Apk 2>$null
 $xml = & $aapt2 dump xmltree --file AndroidManifest.xml $Apk 2>$null
+$ErrorActionPreference = 'Stop'
+if (-not $badging) { throw "aapt2 could not read $Apk" }
 $xml | Set-Content -Encoding utf8 "$Apk.manifest.txt"
 
 function Get-Quoted([string]$line, [string]$key) {

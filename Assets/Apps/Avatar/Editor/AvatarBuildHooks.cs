@@ -1,7 +1,10 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Text.RegularExpressions;
+using System.Xml.Linq;
 using UnityEditor;
+using UnityEditor.Android;
 using UnityEditor.Build;
 using UnityEditor.Build.Reporting;
 using UnityEngine;
@@ -96,6 +99,44 @@ namespace Companion.Avatar.EditorTools
             project.WriteToFile(projectPath);
             Debug.Log("[Avatar] Added the privacy manifest, " + EncryptionKey + " and " + LocalNetworkKey + " to " + export + ".");
 #endif
+        }
+    }
+
+    /// <summary>
+    /// Says in an Android build of the avatar that Bluetooth is welcome but not needed. Unity declares the BLUETOOTH
+    /// permission with its microphone support, for a headset's microphone and speakers, and Android then takes Bluetooth
+    /// for hardware the app requires: a store would not offer the app to a device without it. The microphone in the device
+    /// is enough to talk, or typing.
+    /// </summary>
+    public sealed class AvatarBluetoothPatcher : IPostGenerateGradleAndroidProject
+    {
+        public const string Feature = "android.hardware.bluetooth";
+        private const string Android = "http://schemas.android.com/apk/res/android";
+
+        public int callbackOrder => 1100;
+
+        public void OnPostGenerateGradleAndroidProject(string path)
+        {
+            if (PlayerSettings.GetApplicationIdentifier(NamedBuildTarget.Android) != AvatarBuildHooks.ApplicationId) return;
+            string manifest = Path.Combine(path, "src", "main", "AndroidManifest.xml");
+            if (File.Exists(manifest) && Patch(manifest)) Debug.Log("[Avatar] Declared " + Feature + " as not required.");
+        }
+
+        /// <summary>Declares the feature as not required; false when the manifest says so already.</summary>
+        public static bool Patch(string manifestPath)
+        {
+            XNamespace android = Android;
+            XDocument manifest = XDocument.Load(manifestPath);
+            XElement feature = manifest.Root.Elements("uses-feature").FirstOrDefault(e => (string)e.Attribute(android + "name") == Feature);
+            if (feature != null && (string)feature.Attribute(android + "required") == "false") return false;
+            if (feature == null)
+            {
+                feature = new XElement("uses-feature", new XAttribute(android + "name", Feature));
+                manifest.Root.Add(feature);
+            }
+            feature.SetAttributeValue(android + "required", "false");
+            manifest.Save(manifestPath);
+            return true;
         }
     }
 }

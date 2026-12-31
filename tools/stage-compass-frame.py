@@ -45,12 +45,13 @@ def main():
         require("lib/arm64-v8a/libil2cpp.so" in files, "Missing IL2CPP runtime")
 
     # Verify the signed APK itself as well as the accompanying build record.
-    for tool in ("aapt2", "apksigner"):
-        require(shutil.which(tool), f"Add the Android SDK build-tools directory to PATH for {tool}")
-    badging = subprocess.check_output(["aapt2", "dump", "badging", apk], text=True)
+    # By their whole paths: on Windows apksigner is a .bat file, which subprocess does not find by its name alone.
+    aapt2, apksigner = shutil.which("aapt2"), shutil.which("apksigner")
+    require(aapt2 and apksigner, "Add the Android SDK build-tools directory to PATH for aapt2 and apksigner")
+    badging = subprocess.check_output([aapt2, "dump", "badging", apk], text=True)
     require("package: name='" + expected["applicationId"] + "'" in badging, "Wrong package")
     require("minSdkVersion:'29'" in badging or "sdkVersion:'29'" in badging, "Wrong min SDK")
-    certs = subprocess.check_output(["apksigner", "verify", "--print-certs", apk], text=True)
+    certs = subprocess.check_output([apksigner, "verify", "--print-certs", apk], text=True)
     debug = "android debug" in certs.lower()
     if not args.preview:
         require(record["development"] is False and "application-debuggable" not in badging,

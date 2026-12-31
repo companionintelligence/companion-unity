@@ -316,6 +316,34 @@ namespace Companion.AI.Tests
         }
 
         [Test]
+        public void WarmUp_SaysOnce_WhatStopsBothModels()
+        {
+            // The panel has room for one sentence and the next step. On a Quest 3 on 2026-12-30 the same sentence stood there
+            // twice, and was cut off in the second.
+            string outcome = "pending";
+            void WarmUpWith(HttpReply reply)
+            {
+                _client.WarmUp(r => outcome = r);
+                foreach (var call in _transport.Open.ToList()) _transport.Complete(call, reply);
+            }
+
+            WarmUpWith(FakeTransport.Unreachable());
+            Assert.AreEqual("the LLM server could not be reached (Cannot connect to destination host). Check the address in Settings.", outcome);
+            WarmUpWith(FakeTransport.Timeout());
+            Assert.AreEqual("the LLM server did not answer in time; it may still be loading llava:7b and granite3-guardian:2b.", outcome);
+            WarmUpWith(FakeTransport.Status(403, "forbidden"));
+            Assert.AreEqual("the LLM server refused the request (HTTP 403).", outcome);
+
+            // Two problems are still two.
+            _client.WarmUp(r => outcome = r);
+            var open = _transport.Open.ToList();
+            _transport.Complete(open[0], FakeTransport.Timeout());
+            _transport.Complete(open[1], FakeTransport.Status(404, "{\"error\":\"model not found\"}"));
+            Assert.AreEqual("the LLM server did not answer in time; it may still be loading llava:7b. " +
+                            "granite3-guardian:2b is not installed on the LLM server. Install it there: ollama pull granite3-guardian:2b", outcome);
+        }
+
+        [Test]
         public void ATimeout_SaysTheModelMayStillBeLoading()
         {
             LlmReply reply = null;

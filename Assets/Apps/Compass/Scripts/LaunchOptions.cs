@@ -17,8 +17,8 @@ namespace Companion.Apps.Compass
     /// <c>UnityPlayer.currentActivity</c> (in <c>UnityPlayer</c>'s constructor), which is what the intent is read from.
     /// The Memory address and key can also be typed in Settings (stored under <see cref="MemoryUrlPrefsKey"/> and
     /// <see cref="MemoryApiKeyPrefsKey"/> in the shared settings store); an intent extra or a command-line argument still wins
-    /// over them, an environment variable does not. The API key
-    /// is never logged or shown.
+    /// over them, an environment variable does not. Where the device has a keychain, the app keeps the typed API key there
+    /// instead (<see cref="MemoryKeyStore"/>). The key is never logged or shown.
     /// <para>The CI Portal to sign in to (<see cref="PortalUrlKey"/>, <c>-portalUrl</c>) is read from the intent and the
     /// command line only: after them, the app resolves it as core does every service address (PlayerPrefs
     /// <c>Companion.Url.Portal</c>, which Settings writes, then <c>COMPANION_PORTAL_URL</c>, the build's file and the asset).</para>

@@ -3,6 +3,7 @@ using System.Linq;
 using System.Text;
 using Companion.AI.Json;
 using Companion.AI.Net;
+using Companion.Core.Auth;
 using Companion.Core.Net;
 using NUnit.Framework;
 
@@ -101,6 +102,32 @@ namespace Companion.AI.Tests
             Assert.AreEqual("placeholder-hub-token", _speech.ResolveApiKey());
             _speech.provider = SpeechProvider.Cloud;
             Assert.AreEqual("placeholder-cloud-key", _speech.ResolveApiKey());
+        }
+
+        [Test]
+        public void Credentials_AreReadFromTheKeychain_AfterTheMoveThere()
+        {
+            // In the headset the Android Keystore is the keychain; the ai package's start-up moves the secrets there.
+            var keychain = new MemoryKeychain { Name = "the Android Keystore" };
+            _sandbox.Store.SetString("Companion.AI.SpeechCloudApiKey", "placeholder-cloud-key");
+            _sandbox.Store.SetString("Companion.AI.SpeechToken", "placeholder-hub-token");
+            SignInStores.Keychain = keychain;
+            try
+            {
+                Assert.AreEqual(2, SecretSettings.MoveFromSettings(AiKeys.Secrets));
+                Assert.AreEqual(0, _sandbox.Store.Count, "no key or token is left in PlayerPrefs");
+                Assert.AreEqual("placeholder-hub-token", _speech.ResolveApiKey());
+                _speech.provider = SpeechProvider.Cloud;
+                Assert.AreEqual("placeholder-cloud-key", _speech.ResolveApiKey());
+
+                keychain.TryDeleteAll("Companion.", out _);
+                _sandbox.Environment["COMPANION_SPEECH_API_KEY"] = "placeholder-from-the-environment";
+                Assert.AreEqual("placeholder-from-the-environment", _speech.ResolveApiKey(), "as before, when none is kept");
+            }
+            finally
+            {
+                SignInStores.Keychain = null;
+            }
         }
 
         [Test]

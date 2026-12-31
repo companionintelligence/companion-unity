@@ -1437,8 +1437,8 @@ namespace Companion.Perception
             return Path.Combine(SessionsRoot, sessionId);
         }
 
-        /// <summary>The folder that holds the sessions' folders on the device.</summary>
-        private static string SessionsRoot => SessionsRootForTests ?? Path.Combine(Application.persistentDataPath, "scan-sessions");
+        /// <summary>The folder that holds the sessions' folders on the device (the capture package's ScanFolders).</summary>
+        private static string SessionsRoot => SessionsRootForTests ?? ScanFolders.Sessions;
 
         /// <summary>Tests only: the folder the sessions' folders go in (a temporary one), so a test neither writes nor prunes
         /// the Editor's own scan-sessions. Null: the persistent data folder's.</summary>

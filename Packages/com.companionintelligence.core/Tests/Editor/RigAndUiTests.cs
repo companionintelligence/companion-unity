@@ -1,4 +1,7 @@
 using Inputs = UnityEngine.InputSystem.InputSystem;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text.RegularExpressions;
 using Companion.Core.Devices;
 using Companion.Core.UI;
 using Companion.Core.XR;
@@ -7,6 +10,7 @@ using Unity.XR.CoreUtils;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.InputSystem.XR;
+using UnityEngine.TestTools;
 using UnityEngine.UI;
 using UnityEngine.XR.ARFoundation;
 using UnityEngine.XR.Interaction.Toolkit.Inputs.Readers;
@@ -110,6 +114,63 @@ namespace Companion.Core.Tests
         public void PhoneFallback_OnlyWithoutArTracking(ARSessionState state, bool fallback)
         {
             Assert.AreEqual(fallback, PhoneTrackingFallback.NeedsFallback(state));
+        }
+
+        [Test]
+        public void PhoneFallback_DoesNotWaitForASessionThatFailedToStart()
+        {
+            // AR Foundation switches off a session whose subsystem did not start; its state stays None.
+            ARSession session = Build(CompanionDevice.AndroidPhone).Session;
+            Assert.IsTrue(PhoneTrackingFallback.IsUndecided(ARSessionState.None, session), "still starting");
+            session.enabled = false;
+            Assert.IsFalse(PhoneTrackingFallback.IsUndecided(ARSessionState.None, session));
+            Assert.IsFalse(PhoneTrackingFallback.IsUndecided(ARSessionState.Unsupported, null));
+        }
+
+        [TestCase(1080, 2400, 1280, 960, 90, Description = "upright: the camera's picture lies on its side")]
+        [TestCase(1080, 2400, 1280, 960, 270)]
+        [TestCase(2400, 1080, 1280, 960, 0)]
+        [TestCase(2400, 1080, 1280, 960, 180)]
+        [TestCase(1536, 2048, 1920, 1080, 90, Description = "a tablet with a wide camera picture")]
+        [TestCase(1080, 1920, 1080, 1920, 0)]
+        public void PhoneFallback_CameraPictureCoversTheScreen_InItsOwnProportions(int width, int height, int cameraWidth, int cameraHeight, int degrees)
+        {
+            Vector2 size = PhoneTrackingFallback.CoveringSize(new Vector2(width, height), new Vector2(cameraWidth, cameraHeight), degrees);
+            Assert.AreEqual((float)cameraWidth / cameraHeight, size.x / size.y, 1e-3f, "not stretched");
+            Vector2 seen = degrees % 180 != 0 ? new Vector2(size.y, size.x) : size;
+            Assert.GreaterOrEqual(seen.x, width - 0.01f);
+            Assert.GreaterOrEqual(seen.y, height - 0.01f);
+            Assert.IsTrue(Mathf.Abs(seen.x - width) < 0.01f || Mathf.Abs(seen.y - height) < 0.01f, "no larger than it has to be");
+        }
+
+        [TestCase(CompanionDevice.XrealAura)]
+        [TestCase(CompanionDevice.Pico4Pro)]
+        public void AHeadsetWhoseXrDidNotStart_SaysSo_AndDoesNotReportARig(CompanionDevice device)
+        {
+            XrStart.StartedForTests = false;
+            try
+            {
+                LogAssert.Expect(LogType.Error, new Regex("OpenXR did not start"));
+                var logged = new List<string>();
+                void Note(string text, string stack, LogType type) => logged.Add(text);
+                Application.logMessageReceived += Note;
+                try { Build(device); }
+                finally { Application.logMessageReceived -= Note; }
+                Assert.IsFalse(logged.Any(l => l.Contains("[CompanionRig] Built")), "no rig is reported where nobody can see one");
+            }
+            finally
+            {
+                XrStart.StartedForTests = null;
+            }
+            StringAssert.Contains("restart the headset", XrStart.Message);
+        }
+
+        [Test]
+        public void APhoneNeedsNoOpenXr()
+        {
+            XrStart.StartedForTests = false;
+            try { Assert.IsFalse(XrStart.Failed(DeviceCatalog.Traits(CompanionDevice.AndroidPhone))); }
+            finally { XrStart.StartedForTests = null; }
         }
 
         [Test]

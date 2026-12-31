@@ -10,7 +10,7 @@ are the Scan room icon with a UNITY or VIEW badge. Companion-Scan's README, "Bui
 | Path | What |
 | --- | --- |
 | `Scripts/ScanApp.cs` | The app: reads the build's server address, asks for the room's scene permission, then adds the scene managers to the rig (planes and raycasts; on Quest also Space Setup's bounding boxes and room mesh; on an iPhone or iPad with LiDAR, ARKit's room mesh, built only while a scan records), the capture (`ScanCapture`), tagging and pins (`DetectionPinner`), the scene recorder, the Companion Account (core's `CompanionAccount`, whose token goes with each Scan-server request), and a panel (Start scan or Stop scan, Add tag, Detect, Space Setup, Settings, Withdraw), every button with an icon: above a hand on headsets, in front on the desktop, and docked to the screen on phones and tablets (`ScanPhoneDock`: Start or Stop, Add tag, Detect and Settings in a bar along the lower edge, the scan's state in a chip at the top that opens the Status page, the other pages full screen while open; Withdraw is on Settings, and there is no Space Setup) |
-| `Scripts/ScanStatusView.cs` | The panel's main page: a state badge (READY, CONNECTING, WAITING, REC 01:23, SAVING, SAVED, CHANGES WAIT, NOT UPDATED, NOT FINALIZED, NOT SAVED, WITHDRAWING, OFFLINE) and a row for the server, keyframes, tagging, the room and the scan's upload, each with its icon in the colour of its state |
+| `Scripts/ScanStatusView.cs` | The panel's main page: a state badge (READY, CONNECTING, WAITING, REC 01:23, SAVING, SAVED, CHANGES WAIT, NOT UPDATED, NOT FINALIZED, NOT SAVED, NO PHOTOS (a scan that ended without one), NO AR (a phone without AR tracking, where no scan starts), WITHDRAWING, OFFLINE) and a row for the server, keyframes, tagging, the room and the scan's upload, each with its icon in the colour of its state |
 | `Scripts/ScanApp.Place.cs` | The Place page (G20 and G30 of the Scan parity review, 2026-12-06): the Scan server's Places (`GET /projects`) to send the scans to, and where the last scan uploaded from this device is on Earth (`GET /worlds/:slug/scans/:scanId/geo-pose`), with the map editor's address (`Scripts/ScanGeoText.cs` words the pose). Opened from Settings on headsets, from the Status page on a phone or tablet |
 | `Scripts/ScanPlaceMemory.cs` | The Place chosen for each Scan server, kept on the device (`Companion.Scan.Places` in PlayerPrefs, never sent): its id and name |
 | `Scripts/ScanFeedback.cs` | The scan's cues (`ScanCues`: started, stopped, keyframe sent or failed, objects found, uploaded, finalize failed, server lost or back) as sounds and controller pulses |
@@ -211,10 +211,19 @@ and the change is proposed for core (part 1 of the proposals patch).
   server, which gets the configured token or none; not to `/health`, which is open; never to the detection service.
   The macOS viewer (the session list and keyframe images) reads the typed or built-in server only
   (`ScanAccountServerTests`).
-- **Held uploads.** Sign back in to the original account and choose the same Scan server. The app can then
-  retry queued photos, depth, models and the final save. A different person on the same server cannot resume them.
-  Uploads saved by an older app without an account record remain on this device. Keep the app data intact because
-  signing in cannot establish who took those photos.
+- **Held uploads.** What is left to send of a scan waits for what the scan was made with. For one made with a Companion
+  Account, sign back in to that account and choose the same Scan server: a different person on the same server cannot
+  resume it. One made with a typed or built-in server belongs to that address and its configured token, whoever is
+  signed in. One kept by an older app without an account record is never sent with an account, because signing in
+  cannot establish who took those photos: it goes to its own server while that one is typed or built in and in use.
+  While scans are held, the panel says how many under its latest message, and Settings (Info on a headset's Settings)
+  say what sends them, without naming an account, a server or a session. **Delete held** there deletes them from the
+  device in two presses, which makes room when eight waiting scans keep a new one from starting. What a Scan server
+  already has of them stays there, and their own sign-in can still withdraw it. A held scan is given up after 90 days,
+  but not while a Companion Account is signed in and its Scan server is not found yet: it may be that account's own.
+  While the Portal does not say where the account's Scan server is, a scan left by an earlier run waits in the same way:
+  it counts as held, and Withdraw cannot delete it until the server is found
+  (`ScanQueueOwner`, `ScanCapture.DeleteHeldScans`; `ScanKeptDataTests`, `ScanAccountServerTests`).
 - **The Scan server has to take CI Portal sign-ins:** the server checks the token itself (its signature, issuer and
   audience, the client, a verified email, and its allowlist), and one not set up for them refuses it with 401 (the Scan
   parity round's sign-in contract, LOGIN-02, in Companion-Scan). Its own code sign-in and sessions keep working, for the
@@ -329,7 +338,9 @@ is 36 dp with a 48 dp hit area (G5 of the Scan parity review, 2026-12-04):
 | --- | --- |
 | Main | Start scan / Stop scan, Add tag (Scan Portal QR on supported headsets while idle and signed out), Detect; Settings, Space Setup, Withdraw (Settings and Withdraw at the row's two ends, an empty place between them where there is no Space Setup) |
 | Consent | Allow, Not now |
-| Settings | Back, Type address, Use build's; Tagging: /infer or /detect (on /detect with Detection address and Clear beside it); Companion Account and, on headsets, Place |
+| Settings | Back, Type address, Use build's; Tagging: /infer or /detect (on /detect with Detection address and Clear beside it); Companion Account and, on headsets, Place. Delete held while scans are held (Held uploads, above): on a headset on Settings' Info page. Use build's and Clear ask first when they would remove a typed address: a second press within four seconds removes it |
+| Settings on a headset that sends nothing (PICO 4 Pro, Steam Frame) | Back, Delete latest, Delete all; Account, Place, Licences. The page says how many scans the headset keeps and from when, also after a restart. Both deletes take a second press |
+| Licences | Back. The notices of the code and content by others in the app. Opened from Help on a phone, from Settings' Info page on Quest and the Aura, and from Settings on the other headsets |
 | Companion Account | Cancel (Back when nothing is under way), New code, Sign out. While a code shows, supported headsets offer Scan Portal QR and phones and tablets offer Open sign-in page |
 | Tag (the tag's sheet) | Done, Move (on headsets), Confirm, Delete; above them a row per field: Type, Name, Colour, Size, Memory's other fields and the person's own once they have a value, and + Add field (More fields when they need another page) |
 | Tag: type (all the groups) | Back, Other; the groups (Architecture, Furniture, Decor, Devices, Appliances, Stuff), above them the tag's own type and the vision model's, to keep with one tap. The type row opens the tag's own group (next row) instead, and its Back comes here; a type in no group opens here |
@@ -347,7 +358,7 @@ Help opens at **Menu** from the idle wrist, **Scanning** while recording and **S
 Use Previous and Next to browse all four pages without affecting a scan. **Menu** shows whether the panel is anchored and how to place it.
 **Sign in** covers the Portal QR on supported headsets and entering a code by hand. **Scanning** covers
 sharing, room coverage and saving. **Tags & data** covers moving pins, automatic tagging and withdrawal.
-The PICO 4 Pro instructions cover the local recording and its tags. Phone Help covers sign-in, scanning
+The PICO 4 Pro instructions cover the local recording and its tags, which go on the floor. Phone Help covers sign-in, scanning
 and touch controls, including holding a pin to move it.
 
 **Moving a tag with a ray** (G21, since 2026-12-06). A finger holds a phone's pin to move it (`DetectionPinner.holdToMove`);
@@ -377,8 +388,10 @@ Aura, light inks on darker fills, since the glasses draw black as nothing, are p
 part 1 of the proposals patch).
 Withdraw takes two presses: the first turns it red and makes it read "Confirm withdraw" for 4 seconds, with a line
 under the rows (on a phone, on Settings) saying it deletes what this device sent for this scan from the Scan server; a
-second press within them withdraws, and any other button, page, panel move or the time running out puts it back
-(`ScanApp.OnWithdraw`; `ScanNoticeTests`). Until 2026-12-05 one press on the headsets' main page withdrew. Every
+second press within them withdraws, and any other button, page, panel move, a change of Scan server or the time running
+out puts it back; a second press that would delete another scan than the line named asks again
+(`ScanApp.OnWithdraw`; `ScanNoticeTests`). With no scan made since the app started, Withdraw is for the newest scan an
+earlier run left, and that line says when it began (`ScanCapture.WithdrawsEarlierScan`). Until 2026-12-05 one press on the headsets' main page withdrew. Every
 page's text is the panel's body size (9 mm on the hand panel): the consent page and the tag pages were a size
 smaller until 2026-12-05 (`ScanConsentPageTests`).
 
@@ -469,7 +482,11 @@ the URP asset for the build only): before this the URP mobile asset's 0.8 and no
    uploaded scan and the session's frames on the server the scan ran on (Settings may point at another one by then), and
    the Space Setup objects forget what the vision model said of them. Until that server confirms the deletes, Settings
    says the withdrawal is not confirmed yet and why, and the app asks again, also after a restart
-   (`ScanCapture.WithdrawalStatus`; `ScanWithdrawalTests`). A server too old to say whether a model made from the
+   (`ScanCapture.WithdrawalStatus`; `ScanWithdrawalTests`). The server is asked only with the sign-in the scan was made
+   with: withdrawn after that sign-in ended or changed, the scan is still on the server. The status then says that
+   nothing of it is deleted yet, Settings keeps counting it without naming anyone, and the app asks once that account
+   is back. After a restart Withdraw also works for a scan an earlier run left: the newest one first, whether the app
+   is still to finish it or has finished it, until the next scan records. A server too old to say whether a model made from the
    deleted frames is left is reported in the status line, also when the scan's own delete confirms later. A Withdraw
    also holds what waits on the device for the server Settings name and for the one the withdrawn scan ran on: nothing of
    an earlier scan goes there until scanning is allowed for that server again, at the consent page of a later Start, and
@@ -479,7 +496,8 @@ the URP asset for the build only): before this the URP mobile asset's 0.8 and no
    What an earlier Withdraw holds stays held, also when an Allow released it and no scan has recorded since. Changing the
    server in Settings holds nothing (`ScanConsentTests`, `ScanKeptDataTests`).
 6. Space Setup (only while idle: it pauses the app for longer than a scan waits, which would end the scan) runs
-   Meta's scene capture; the scene managers restart when the app comes back, so the new layout loads.
+   Meta's scene capture; the scene managers restart when the app comes back, so the new layout loads
+   (`ScanSpaceSetupTests`).
 
 ## What a scan does, per device
 
@@ -493,7 +511,7 @@ the URP asset for the build only): before this the URP mobile asset's 0.8 and no
 | macOS | nothing: the session viewer | nothing | no |
 
 The planes the runtime finds are drawn lightly, so a person can see what the scan has found: a faint mint fill on a
-phone, a tablet, a Quest 3 and a PICO 4 Pro, and on an XREAL Aura small dots instead. The Aura's display adds light to
+phone, a tablet and a Quest 3, and on an XREAL Aura small dots instead. The PICO 4 Pro build finds no planes. The Aura's display adds light to
 the room, so a fill would cover the walls; its planes are a loose grid of round dots (`SurfaceDots`: one every 12 cm
 of the plane, about three pixels wide at any distance and round at any slant, fading out where neighbours would be
 less than six pixels apart on the screen, so a far wall is clear). The grid is the room's, not the plane's: a runtime
@@ -511,12 +529,20 @@ camera no scan starts, and the next Start waits for the open prompt or asks agai
 launch are treated the same, and asked again at Start after the camera's, so that they are answered before the scan
 records. Tests: `ScanPermissionTests`.
 
-On every device that sends keyframes, one whose upload failed waits in the app's persistent data folder, under
-`scan-queue/`, until the server takes it; the scan is finalized once the server has them all. A scan whose model has not
-reached the server is finalized once the model is there too.
+On every device that sends keyframes, one whose upload failed waits on the device, in the folder `scan-queue/`, until
+the server takes it; the scan is finalized once the server has them all. A scan whose model has not reached the server
+is finalized once the model is there too.
 
-The files on a device are under the app's persistent data folder, `scan-sessions/<session id>/`. On Android:
-`adb pull /sdcard/Android/data/com.companionintelligence.scan.unity/files/scan-sessions/`. On an iPhone the folder is in
+Each scan's files on a device are in `scan-sessions/<session id>/`. Both folders are in the app's persistent data folder,
+but on an Android phone or tablet they are in the app's internal storage, under `no_backup/`: there, on Android 9 and
+older, any app with the storage permission can read the persistent data folder. The first start after an update from a
+version that kept them there moves them, before anything is sent (`ScanFolders` in the capture package).
+
+To copy the files off a headset:
+`adb pull /sdcard/Android/data/com.companionintelligence.scan.unity/files/scan-sessions/`. From an Android phone, with a
+development build only:
+`adb exec-out run-as com.companionintelligence.scan.unity tar c no_backup/scan-sessions > scan-sessions.tar`.
+On an iPhone the folder is in
 the app's Documents: in Xcode, Window > Devices and Simulators, select the phone, then Scan Unity under Installed
 Apps, and Download Container from the … menu under the list. The files are in the saved `.xcappdata` (Show Package
 Contents) under `AppData/Documents/scan-sessions/`.
@@ -534,20 +560,25 @@ frames, once they have waited more than 14 days, and the count starts again when
 take the model (too large or refused; at Stop the badge says NOT SAVED),
 when the server no longer has the session, or when eight newer scans wait to be sent too. Age alone ends nothing: what
 waits is tried first, however old, and one error of the Scan server's own never ends it. After 90 days a try that gets
-no answer ends it, and so does a web front that says the server is down. A missing sign-in never ends it. What waits
-for a server that Settings no longer name cannot be tried, and is given up after 90 days. What a retry gives up is
+no answer ends it, and so does a web front that says the server is down. A server that asks for a sign-in never ends it.
+What waits for a server that Settings no longer name, or for another sign-in (Held uploads, above), cannot be tried, and
+is given up after 90 days, though a scan held for another sign-in is not while the signed-in account's Scan server is
+still to be found. What a retry gives up is
 said on the status line, and on the Settings page, until the next scan starts. Any other answer that is not
 the Scan server's own (a network's sign-in page, another machine that has its address now) is none of these: what waits
 goes on waiting. A proxy in front of a Scan server that answers is the exception: its 413 gives up the model, or a
 camera frame that waits, and its 5xx counts as one of the model's tries. Withdrawing the scan removes its
-folder; otherwise nothing in the app removes a folder still marked, so pull it off the device. A PICO's recordings
-(`local-…`) were never uploaded, so they stay too. On an iPhone the folders and files of scans the server has are kept out of iCloud and
+folder, and so does Delete held; otherwise nothing in the app removes a folder still marked, so pull it off the device. A
+PICO's recordings (`local-…`) were never uploaded, so they stay too, until Withdraw in the same run of the app, or
+Delete latest or Delete all in Settings at any time. If the
+storage fills up during one, the scan ends and says so. On an iPhone the folders and files of scans the server has are kept out of iCloud and
 computer backups (iOS's no-backup flag), and a scan not yet sent stays in them.
 
 While a scan records, the app also writes the scan as it stands to the device 10 s in, then every 30 s, when it goes
 to the background and at Stop, and records it as owed to the server. A walk cut off before its model is built at Stop
 (the app ended by heat, the system or a crash) is sent at the next launch as a scan with its tags and room, as of the
-last write.
+last write. The panel says that a scan from last time waits before anything of it is sent, and Withdraw deletes it
+instead.
 
 Until 2026-12-02 every scan stayed on the device, and an iPhone backed them all up.
 That app noted no upload, so before it deletes anything the updated app marks each folder left then that holds a

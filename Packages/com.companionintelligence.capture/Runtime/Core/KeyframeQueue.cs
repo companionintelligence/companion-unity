@@ -58,8 +58,8 @@ namespace Companion.Capture
     /// it. A keyframe's meta is written last, through a temporary name, so a keyframe cut off while
     /// it was being written is never listed: its stray files are deleted when the session is next listed.
     ///
-    /// Engine-free: ScanCapture keeps it under Application.persistentDataPath, in a folder excluded from iCloud backup on
-    /// iOS (the folderMade callback). Main thread only.
+    /// Engine-free: ScanCapture keeps it where ScanFolders says, in a folder excluded from iCloud backup on iOS (the
+    /// folderMade callback). Main thread only.
     public sealed class KeyframeQueue
     {
         /// The queue's folder under the app's data folder.
@@ -321,6 +321,26 @@ namespace Companion.Capture
             int count = Count(server, sessionId);
             DeleteFolder(SessionFolder(server, sessionId));
             return count;
+        }
+
+        /// Confirms deletion for an explicit device cleanup. A count from RemoveSession says how many
+        /// keyframes were present, even when a locked folder prevented their removal.
+        public bool TryRemoveSession(string server, string sessionId)
+        {
+            if (string.IsNullOrEmpty(server) || string.IsNullOrEmpty(sessionId)) return false;
+            string folder = SessionFolder(server, sessionId);
+            try
+            {
+                Directory.Delete(folder, true);
+                return true;
+            }
+            catch (DirectoryNotFoundException)
+            {
+                // A finalize-only scan may never have had a queue folder. A conflicting file is a failure.
+                return !File.Exists(folder);
+            }
+            catch (IOException) { return false; }
+            catch (UnauthorizedAccessException) { return false; }
         }
 
         /// The sessions that have keyframes waiting. A folder that does not say whose it is, or holds none, is deleted.

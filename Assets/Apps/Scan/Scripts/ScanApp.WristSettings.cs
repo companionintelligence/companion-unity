@@ -81,6 +81,7 @@ namespace Companion.Apps.Scan
             _settingsInfo = Add(Mode.Settings, "SettingsInfo", "Info", UiIcon.Settings, ButtonTone.Normal, theme,
                 0, 0, 1, () => Show(Mode.Connection));
             Add(Mode.Connection, "Back", "Back", UiIcon.Back, ButtonTone.Normal, theme, 0, 0, 3, () => Show(Mode.Settings));
+            AddLicencesEntry(Mode.Connection, 0, 1, theme);
 
             int col = 0;
             foreach (var name in new[] { "Back", "Place", "SettingsInfo", "AskCompanion" })
@@ -145,7 +146,7 @@ namespace Companion.Apps.Scan
             return value.Substring(0, cut) + "…" + value.Substring(end);
         }
 
-        private void RefreshWristSettings(string withdrawal, string givenUp, string problem)
+        private void RefreshWristSettings(string withdrawal, string givenUp, string held, string problem)
         {
             bool connected = AskServer != null;
             bool signedIn = SignedInToPortal;
@@ -165,22 +166,27 @@ namespace Companion.Apps.Scan
             // Portal credentials never follow a manual address. While paired,
             // make the effect of both actions clear before taking input.
             SetLabel(_serverEdit, ClientFromAccount ? "Edit\nfallback" : "Edit");
-            SetLabel(_serverReset, ClientFromAccount ? "Reset\nfallback" : "Reset");
+            SetLabelUnlessAsking(_serverReset, ClientFromAccount ? "Reset\nfallback" : "Reset");
+            // This page shows no notice: the row says what the second press does.
+            if (_askedButton == _serverReset) _wristServer.text = "Remove the typed address?";
             _serverEdit.interactable = _serverReset.interactable = idle && _capture.CanSetClient;
             _wristTags.text = OnDetect ? "External" : _clientServer.IsUsable ? "Scan server" : "No server";
             _wristTags.color = _pinner.BackendUsable ? ValueInk : ScanStatusView.BusyColor;
             _wristDetector.text = problem != null ? "Set address" : OnDetect ? SettingsPreview(_pinner.BackendAddress, 34) : "";
+            if (_askedButton == _clearDetection) _wristDetector.text = "Remove the typed address?";
             _wristDetector.color = problem != null ? ScanStatusView.BusyColor : ValueInk;
             _backend.interactable = _editDetection.interactable = _clearDetection.interactable = idle;
             // The account and current destination stay visible during a warning.
             // The Info page shows the full message even after a sign-out or restart.
             string issue = !string.IsNullOrEmpty(withdrawal) ? "Deletion pending" :
                 !string.IsNullOrEmpty(givenUp) ? "Unsent scan" :
+                !string.IsNullOrEmpty(held) ? "Held scans" :
                 !string.IsNullOrEmpty(_buildProblem) ? "Check setup" : null;
             bool fallback = _notice == TypedAddressKeptNotice || _notice == TypedAddressClearedNotice;
             // A successfully changed address is already visible in its own row.
             bool applied = _notice == ServerSetNotice || _notice == ServerResetNotice ||
-                           _notice == DetectorSetNotice || _notice == DetectorClearedNotice;
+                           _notice == DetectorSetNotice || _notice == DetectorClearedNotice ||
+                           _notice == ServerRemovedNotice || _askedButton != null;
             bool alert = issue != null || (!fallback && !applied && !string.IsNullOrEmpty(_notice));
             if (alert)
             {

@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Xml;
+using Companion.Build;
 using Companion.Core.Devices;
 using UnityEditor;
 using UnityEditor.Android;
@@ -33,8 +34,7 @@ namespace Companion.Apps.Compass.Editor
     {
         public const string ApplicationId = "com.companionintelligence.compass.unity";
 
-        public const string LocationUsage =
-            "Companion Compass uses your location to put labels on the places and memories around you. It is not sent anywhere but the services that answer what is near you.";
+        public static string LocationUsage => UsageText.Location(CompanionProduct.Compass);
 
         public int callbackOrder => 50;
 
@@ -61,12 +61,6 @@ namespace Companion.Apps.Compass.Editor
         public void OnPostGenerateGradleAndroidProject(string path)
         {
             if (!IsCompassBuild(BuildTarget.Android)) return;
-            // Compass stores position and calibration preferences on the device. The launcher
-            // owns the application attributes in the merged Android manifest.
-            string launcher = Path.Combine(Path.GetDirectoryName(path), "launcher", "src", "main", "AndroidManifest.xml");
-            if (!File.Exists(launcher)) throw new BuildFailedException("[Compass] Missing launcher manifest: " + launcher);
-            File.WriteAllText(launcher, DisableBackup(File.ReadAllText(launcher)));
-
             string manifest = Path.Combine(path, "src", "main", "AndroidManifest.xml");
             if (!File.Exists(manifest))
             {
@@ -101,16 +95,6 @@ namespace Companion.Apps.Compass.Editor
         }
 
         private const string AndroidNs = "http://schemas.android.com/apk/res/android";
-
-        public static string DisableBackup(string xml)
-        {
-            var doc = new XmlDocument { PreserveWhitespace = true };
-            doc.LoadXml(xml);
-            var application = doc.SelectSingleNode("/manifest/application") as XmlElement;
-            if (application == null) throw new ArgumentException("Missing launcher application element.");
-            application.SetAttribute("allowBackup", AndroidNs, "false");
-            return WriteManifest(doc);
-        }
 
         /// <summary>
         /// The manifest with ACCESS_FINE_LOCATION and ACCESS_COARSE_LOCATION, and the GPS, network-location and compass

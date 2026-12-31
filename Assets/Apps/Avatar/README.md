@@ -13,14 +13,14 @@ on Android, Quest, PICO and the Aura the adaptive icon each build makes from it 
 | --- | --- |
 | `Scenes/Avatar.unity` | The start scene: the core rig, the avatar (`CI_Companion.glb`), the language model and its reply check, speech in and out, the conversation loop, the app and its settings panel. Made by `Editor/AvatarSceneBuilder.cs`; do not edit it by hand, rebuild it. |
 | `build-scenes.txt` | The scenes the builder ships (the first is the start scene). |
-| `Config/` | `AvatarLlm` (an Ollama server, llava:7b, `num_ctx` 4096, reply check `granite3-guardian:2b`), `AvatarVoice` (a self-hosted speech server with OpenAI-style routes, such as Speaches), `AvatarAi` (both, the model names offered before the server's list is read, the report address). No server address is committed. |
+| `Config/` | `AvatarLlm` (an Ollama server, llava:7b, `num_ctx` 4096, reply check `granite3-guardian:2b`), `AvatarVoice` (a self-hosted speech server with OpenAI-style routes, such as Speaches), `AvatarAi` (both, the model names offered before the server's list is read, the report address). The addresses of the LLM server and the self-hosted speech server are empty. `AvatarVoice` also holds the public addresses of OpenAI's speech service, for the cloud choice below. |
 | `Scripts/AvatarApp.cs` | Start-up: the transport policy, the first-run AI notice, the avatar placed in front of the user, push-to-talk, the main panel (a phone's is `AvatarPhoneDock`). |
 | `Scripts/AvatarPhoneDock.cs` | A phone's or tablet's main screen: status, transcript, the typed question and the button bar, around the avatar. |
 | `Scripts/AvatarSettingsPanel.cs` | The shared GLB/VRM avatar catalog and custom URL, Companion Account, personality and voice rows, then `AiSettingsModel`. |
-| `Editor/AvatarBuildHooks.cs` | What an iOS build adds: replies from the loudspeaker after the microphone, a build number, the encryption flag, the local-network text and the app's privacy manifest (`Editor/iOS/PrivacyInfo.xcprivacy`). |
+| `Editor/AvatarBuildHooks.cs` | What an Android build adds: Bluetooth declared as not required (Unity asks for it with the microphone, for a headset's). What an iOS build adds: replies from the loudspeaker after the microphone, a build number, the encryption flag, the local-network text and the app's privacy manifest (`Editor/iOS/PrivacyInfo.xcprivacy`). |
 | `Editor/OrbPreviewCapture.cs` | Renders the Green Orb at rest, listening, thinking and speaking to PNG files (Companion > Avatar > Capture orb preview). |
 | `Tests/Editor` | Scene wiring, model URL formats, body motion, settings and transcript behavior. |
-| `Tests/PlayMode` | Account sign-in, the talk hint, the phone settings layout, and the Quest's and Aura's settings panel (no row, notice or button over another; every word shown, a long server address too; every button takes a ray; a long list scrolls). |
+| `Tests/PlayMode` | Account sign-in, the talk hint, the phone settings layout, and the Quest's and Aura's settings panel (no row, notice or button over another; every word shown, a long server address too; every button takes a ray; a long list scrolls); what the main panel says while the language model's server is silent, out of reach and back; a panel hiding the orb behind it; the museum's controls in a headset. |
 
 See the [current cross-platform UI, avatar, voice and user-story QA report](QA-REPORT-2026-12-02.md), refreshed 2026-12-06 with Quest 3 simulator connection evidence and outstanding validation gates, and corrected 2026-12-08: the panel-facing change of [PR #66](https://github.com/companionintelligence/companion-unity/pull/66) was backwards and is reverted. The [2026-12-01 Quest capture report](TEST-REPORT-2026-12-01-HISTORICAL.md) and screenshots are retained as historical failure evidence.
 
@@ -44,7 +44,8 @@ step uses 1 only in a build made without the core builder and without the variab
 - **Talk:** hold either controller's grip on a headset, hold the panel's "Hold to talk" button (a hand's pinch; on a
   phone, a finger on the bar's button), or hold Space on a desktop. Release to send. A phone and a desktop also take a typed question. On a
   headset the status line names the control in hand: the grip for controllers, Hold to talk for tracked hands, which
-  have no grip button. The transcript shows a reply only beside the question it answers.
+  have no grip button. On the Aura, which comes without controllers, it names Hold to talk from the start. The transcript
+  shows a reply only beside the question it answers; a question that got none keeps a line that says why.
 - **Avatar:** Settings' first row cycles the bundled CI Companion, the 24 GLB/VRM models shared with the web app and the
   **Green Orb**, which glows and sends rings as it speaks. Its URL action accepts a custom HTTPS `.glb` or `.vrm`; remote
   downloads are capped at 64 MB and contain no external texture or animation dependencies. The selected avatar source
@@ -53,11 +54,27 @@ step uses 1 only in a build made without the core builder and without the variab
 - **Phones and tablets:** they have their own screen, not the headsets' card: the status line at the top; at the bottom
   the transcript, the typed question and a bar with Hold to talk, Settings and Recenter, leaving the middle to the
   avatar. Held sideways, the transcript is a column on the left. The AI notice and Settings are full-screen cards;
-  Settings scrolls, and talking is off while either is open.
+  Settings scrolls, and talking is off while either is open. Android's Back closes one thing for each press: a page of
+  Settings, the address being typed, Settings; in the museum the exhibit, then the museum. On the main screen it sends
+  the app to the background. On a phone without AR the avatar is placed again once, when the view starts to follow the
+  phone's own heading (as soon as AR has failed to start, or 20 seconds after the start if it never says).
 - **Settings:** the Settings button, the left controller's menu button, or F1. It opens by itself while the LLM or
-  speech server is not usable. **No server address is built in:** on a first run, type the LLM server (an Ollama) and
-  the speech server there. A release build takes only https addresses. What is typed is kept in PlayerPrefs, which wins
-  over `COMPANION_LLM_URL` and `COMPANION_SPEECH_URL` in the environment, and Reset removes it.
+  speech server is not usable. **No LLM server and no self-hosted speech server is built in:** on a first run, type the
+  LLM server (an Ollama) and the speech server there. A release build takes only https addresses. The LLM server's row
+  says whether that server has answered; a speech server is not tried until someone talks or a reply is spoken. What is
+  typed is kept in PlayerPrefs, which wins
+  over `COMPANION_LLM_URL` and `COMPANION_SPEECH_URL` in the environment, and Reset removes it. A speech server's key or
+  token that an older build kept there moves at the next start to where core keeps the sign-ins (`SecretSettings`).
+- **Cloud speech:** the app contains the addresses of OpenAI's speech service
+  (`https://api.openai.com/v1/audio/transcriptions` and `.../speech`). It calls them only when Speech provider is set to
+  Cloud, Cloud speech opt-in has been turned on and confirmed, and an API key is stored or in the environment
+  (`COMPANION_SPEECH_API_KEY`); Settings has no field for that key. Then recordings and the text of replies go to
+  OpenAI. By default the provider is Self-hosted, the opt-in is off, and nothing is sent there.
+- **Other built-in addresses:** CI Portal (`hub.ci.computer`) for the Companion Account, and `avatar.ci.computer`, from
+  which a model of the shared avatar catalog is downloaded when someone chooses it.
+- **The language model's server:** at start the app has it load both models, and the status line says "Loading the
+  language model..." until it answers. If that fails, the status line says why, and the app asks again after 5, 10, 20
+  and 40 seconds, then every minute, and at once when the person comes back to it.
 - **Companion Account:** the second row opens CI Portal device-code sign-in (`AccountPage`; see the core package's README)
   with the shared `companion-unity-avatar` OAuth client. Portal access and refresh tokens stay in memory for this app run;
   sign in again after restart. The account currently supplies profile identity only; avatar, memory, AI and voice settings
@@ -65,6 +82,7 @@ step uses 1 only in a build made without the core builder and without the variab
 - **Personality and voice:** choose the same six personality labels as web; each affects the conversation prompt and body
   gesture energy. The voice row cycles nine common OpenAI-compatible TTS voice IDs. The configured speech service decides
   which IDs it supports, and no live voice inventory is queried.
+- **Licences:** the notices of the code and models by others in the app (core's `LicencesPage`), beside Close.
 - **First launch:** the AI notice comes first, whatever the server settings are, and Understood closes it for good.
 - Every reply passes the reply check before it is spoken. A withheld reply is replaced by a fixed line, and the
   settings panel's Reply safety check row says why when the check could not run.
@@ -104,7 +122,7 @@ For live replies, configure the Ollama endpoint and speech service under Setting
 
 ## Computer Museum
 
-In Avatar open **Settings → Computer museum → Visit**. This closes the current chat. Press **Avatar** in the museum to start a fresh chat. In the Editor, you can also open [ComputerMuseum.unity](Scenes/ComputerMuseum.unity) and press Play. Use the decade buttons to switch rooms. Each visit starts a fresh session. The arrows select an exhibit and play its explanation. **Room** returns to June, **Tour** introduces the room, and **Quiz** changes to **Answer** after the question. **Stop** interrupts speech or cancels a pending question. In a headset the visitor controls the camera. The desktop view moves to the selected machine.
+In Avatar open **Settings → Computer museum → Visit**. This closes the current chat. Press **Avatar** in the museum to start a fresh chat. In the Editor, you can also open [ComputerMuseum.unity](Scenes/ComputerMuseum.unity) and press Play. Use the decade buttons to switch rooms. Each visit starts a fresh session. The arrows select an exhibit and play its explanation. **Room** returns to June, **Tour** introduces the room, and **Quiz** changes to **Answer** after the question. **Stop** interrupts speech or cancels a pending question. In a headset the visitor controls the camera, and the control panel stands within reach, a little to the left. The desktop view moves to the selected machine.
 
 | Gallery | Hands-on demonstration |
 | --- | --- |

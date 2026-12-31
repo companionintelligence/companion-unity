@@ -37,6 +37,94 @@ namespace Companion.Capture.Tests
         }
 
         [Test]
+        public void WhenAScanBegan_SurvivesARestart_AndAnOlderRecordDoesNotSay()
+        {
+            PendingFinalize scan = Scan("sess-1");
+            scan.StartedAtUtc = T0.AddMinutes(-5);
+            _store.Put(scan);
+            _store.Put(Scan("sess-old"));
+            var reopened = new PendingFinalizeStore(() => _text, value => _text = value);
+            Assert.AreEqual(T0.AddMinutes(-5), reopened.Find("sess-1").StartedAtUtc);
+            Assert.IsNull(reopened.Find("sess-old").StartedAtUtc);
+            Assert.AreEqual(T0, reopened.Find("sess-old").SavedAtUtc);
+        }
+
+        [Test]
+        public void TheNewestScan_IsTheOneThatBeganLast()
+        {
+            PendingFinalize Began(string id, int hour, int saved)
+            {
+                PendingFinalize scan = Scan(id, savedAt: T0.AddHours(saved));
+                if (hour > 0) scan.StartedAtUtc = T0.AddHours(hour);
+                return scan;
+            }
+            Assert.IsNull(PendingFinalizeStore.Newest(new PendingFinalize[0]));
+            // A try of the first one wrote its record last.
+            Assert.AreEqual("second", PendingFinalizeStore.Newest(new[] { Began("first", 1, 9), Began("second", 2, 3) }).SessionId);
+            // An earlier version's record does not say when its scan began: that one is older.
+            Assert.AreEqual("first", PendingFinalizeStore.Newest(new[] { Began("first", 1, 1), Began("old", 0, 9) }).SessionId);
+            Assert.AreEqual("later", PendingFinalizeStore.Newest(new[] { Began("later", 0, 5), Began("old", 0, 4) }).SessionId);
+        }
+
+        [Test]
+        public void EveryCopyTheServerMayHave_IsNamedOnce()
+        {
+            PendingFinalize scan = Scan("sess-1");
+            Assert.IsEmpty(scan.Copies);
+            scan.Named = "";
+            Assert.IsEmpty(scan.Copies, "its session names none");
+            scan.Replaced = new List<string> { "a.glb", "b.glb" };
+            scan.Named = "b.glb";
+            scan.GlbFilename = "c.glb";
+            CollectionAssert.AreEqual(new[] { "a.glb", "b.glb", "c.glb" }, scan.Copies);
+        }
+
+        [Test]
+        public void AScanHeldForAnotherSignIn_EndsByItsAge_OnAnyServer_AndNotByItsTries()
+        {
+            string Owner(string id) => ScanQueueOwner.Portal("https://portal.example", id, "device");
+            void Put(string id, int days, int attempts, string server)
+            {
+                PendingFinalize scan = Scan(id, savedAt: T0.AddDays(-days));
+                scan.Owner = Owner("another");
+                scan.Server = server;
+                scan.Attempts = attempts;
+                _store.Put(scan);
+            }
+            Put("tried", 1, PendingFinalizeStore.MaxAttempts, Server);
+            Put("waits", PendingFinalizeStore.MaxUnansweredDays, 0, Server);
+            Put("old", PendingFinalizeStore.MaxUnansweredDays + 1, 0, Server);
+            Put("old-elsewhere", PendingFinalizeStore.MaxUnansweredDays + 1, 0, Elsewhere);
+            Func<PendingFinalize, bool> mine = scan => scan.Owner == Owner("in use");
+            Assert.IsEmpty(_store.Prune(T0, Server, eligible: mine));
+            List<PendingFinalize> dropped = _store.Prune(T0, Server, eligible: mine, held: scan => !mine(scan));
+            CollectionAssert.AreEquivalent(new[] { "old", "old-elsewhere" }, dropped.ConvertAll(scan => scan.SessionId));
+            CollectionAssert.AreEquivalent(new[] { "tried", "waits" }, _store.All().ConvertAll(scan => scan.SessionId));
+        }
+
+        [Test]
+        public void HeldScans_AreCounted_WithWhatSendsThem_AndNobodyIsNamed()
+        {
+            string Account(string id) => ScanQueueOwner.Portal("https://portal.example", id, "device");
+            Assert.IsNull(ScanQueueOwner.HeldLine(0));
+            Assert.AreEqual("1 scan is held on this device: see Settings.", ScanQueueOwner.HeldLine(1));
+            Assert.AreEqual("3 scans are held on this device: see Settings.", ScanQueueOwner.HeldLine(3));
+            Assert.IsNull(ScanQueueOwner.DescribeHeld(new string[0], ScanQueueOwner.Public));
+
+            string typed = ScanQueueOwner.Configured("a-token");
+            foreach (string inUse in new[] { Account("in use"), null }) // null: its sign-in is not there yet
+            {
+                Assert.AreEqual("1 scan made with a Companion Account: sent once that account is signed in here and the same Scan server is found.\n" +
+                                "2 scans made without a Companion Account: sign out, with the same Scan server set, to send them.\n" +
+                                "1 scan from an earlier version, which noted no account: sign out, with the same Scan server set, to send it.",
+                                ScanQueueOwner.DescribeHeld(new[] { ScanQueueOwner.Public, Account("another"), typed, null }, inUse));
+            }
+            Assert.AreEqual("1 scan made with a Companion Account: sent once that account is signed in here and the same Scan server is found.\n" +
+                            "2 scans made for another Scan server or access token: set that one again, to send them.",
+                            ScanQueueOwner.DescribeHeld(new[] { typed, Account("another"), null }, ScanQueueOwner.Public));
+        }
+
+        [Test]
         public void OwnerSurvivesRestart_AndNobodyMayClaimAnOlderRecord()
         {
             string Original(string id) => ScanQueueOwner.Portal("https://portal.example", id, "device");

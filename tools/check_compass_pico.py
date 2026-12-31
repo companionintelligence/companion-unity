@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import re
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -52,8 +53,11 @@ def main():
     require(hashlib.sha256(args.apk.read_bytes()).hexdigest() == record['sha256'].lower(),
             'Signed APK differs from build record')
 
-    def run(*cmd):
-        return subprocess.check_output([*cmd, str(args.apk)], text=True)
+    def run(tool, *options):
+        # The whole path: on Windows apksigner is a .bat file, which subprocess does not find by its name alone.
+        path = shutil.which(tool)
+        require(path, f'Add the Android SDK build-tools directory to PATH for {tool}')
+        return subprocess.check_output([path, *options, str(args.apk)], text=True)
 
     check_apk(run('aapt2', 'dump', 'badging'),
               run('aapt2', 'dump', 'xmltree', '--file', 'AndroidManifest.xml'),

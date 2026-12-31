@@ -10,6 +10,7 @@ namespace Companion.AI.Unity
     /// <see cref="GuardianChecker"/> on the same server, both over <see cref="UnityHttpTransport"/>, configured by an
     /// <see cref="LlmConfig"/>. At start, and whenever <see cref="Reconnect"/> runs (a new server or model), it loads both
     /// models at their context windows, so the first question does not wait for the loads and its check does not time out.
+    /// A server that cannot be reached is tried again until it can (<see cref="WarmUpRetry"/>).
     /// </summary>
     public sealed class LanguageModelBackend : MonoBehaviour, ILanguageModel, IReplyChecker
     {
@@ -20,12 +21,20 @@ namespace Companion.AI.Unity
         private OllamaClient _client;
         private GuardianChecker _checker;
         private IHttpTransport _transport;
+        private WarmUpRetry _warmUp;
+        private bool _paused;
 
-        /// <summary>Raised after a warm-up: null when both models are loaded, else why not.</summary>
+        /// <summary>
+        /// Raised with <see cref="WarmUpProblem"/> when it changes, and when the first warm-up on a server has begun. A
+        /// repeated try that fails for the same reason does not raise it.
+        /// </summary>
         public event Action<string> WarmedUp;
 
         /// <summary>Null after a successful warm-up, the reason after a failed one, "not yet" before the first.</summary>
-        public string WarmUpProblem { get; private set; } = "not yet";
+        public string WarmUpProblem => WarmUp.Problem;
+
+        /// <summary>The first warm-up on this server is out. It can take two minutes while the server loads its models.</summary>
+        public bool IsWarmingUp => WarmUp.IsFirstTry;
 
         public LlmConfig Config => config;
         public LlmSettings Settings => config != null ? config.settings : null;
@@ -37,6 +46,8 @@ namespace Companion.AI.Unity
             _transport = transport;
             _client = null;
             _checker = null;
+            if (_warmUp != null) _warmUp.Changed -= OnWarmUp; // a late answer of the old server says nothing about the new one
+            _warmUp = null;
         }
 
         private OllamaClient Client
@@ -57,28 +68,54 @@ namespace Companion.AI.Unity
             }
         }
 
+        private WarmUpRetry WarmUp
+        {
+            get
+            {
+                if (_warmUp == null)
+                {
+                    _warmUp = new WarmUpRetry(LoadBoth, () => Time.realtimeSinceStartupAsDouble);
+                    _warmUp.Changed += OnWarmUp;
+                }
+                return _warmUp;
+            }
+        }
+
         private void Start()
         {
             if (warmUpOnStart) Reconnect();
         }
 
+        private void Update() => _warmUp?.Tick();
+
+        private void OnApplicationFocus(bool focused)
+        {
+            if (focused) _warmUp?.Hurry(false);
+        }
+
+        // Unity also calls this once at the start, with false; only a real pause is a sleep.
+        private void OnApplicationPause(bool paused)
+        {
+            if (_paused && !paused) _warmUp?.Hurry(true);
+            _paused = paused;
+        }
+
         /// <summary>Loads both models on the (possibly new) server; see <see cref="WarmedUp"/>.</summary>
-        public void Reconnect()
+        public void Reconnect() => WarmUp.Restart();
+
+        private void LoadBoth(Action<string> done)
         {
             var client = Client;
-            if (client == null)
-            {
-                WarmUpProblem = "no LlmConfig";
-                WarmedUp?.Invoke(WarmUpProblem);
-                return;
-            }
-            client.WarmUp(problem =>
-            {
-                WarmUpProblem = problem;
-                if (problem == null) Debug.Log("[LanguageModel] " + config.settings.Model + " and " + config.settings.SafetyModel + " are loaded on " + config.settings.ResolveHost() + ".");
-                else Debug.LogWarning("[LanguageModel] Warm-up: " + problem);
-                WarmedUp?.Invoke(problem);
-            });
+            if (client == null) done("no LlmConfig");
+            else client.WarmUp(done);
+        }
+
+        private void OnWarmUp()
+        {
+            string problem = _warmUp.Problem;
+            if (problem == null) Debug.Log("[LanguageModel] " + config.settings.Model + " and " + config.settings.SafetyModel + " are loaded on " + config.settings.ResolveHost() + ".");
+            else if (problem != WarmUpRetry.NotYet) Debug.LogWarning("[LanguageModel] Warm-up: " + problem);
+            WarmedUp?.Invoke(problem);
         }
 
         /// <summary>Reads the server's model list for the settings panel.</summary>
@@ -126,7 +163,14 @@ namespace Companion.AI.Unity
                 done?.Invoke(ReplyCheckResult.Unavailable("the reply check has no LlmConfig."));
                 return;
             }
-            checker.Check(question, reply, done);
+            var warmUp = WarmUp;
+            int server = warmUp.Server;
+            checker.Check(question, reply, result =>
+            {
+                // A verdict on the language model's reply: both models are loaded, whatever the last warm-up said.
+                if (result.Verdict != ReplyVerdict.Unavailable) warmUp.Answered(server);
+                done?.Invoke(result);
+            });
         }
 
         private void OnDestroy() => _client?.Cancel();

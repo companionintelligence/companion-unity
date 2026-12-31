@@ -59,8 +59,11 @@ namespace Companion.Geo.Registration
         /// <summary>A fix's weight halves every this many seconds: the tracking frame drifts, so old fixes say less.</summary>
         public double FixHalfLifeS { get; set; } = 90;
 
-        /// <summary>Fixes older than this are dropped (manual ones never are).</summary>
-        public double MaxFixAgeS { get; set; } = 600;
+        /// <summary>
+        /// Fixes older than this are dropped (manual ones never are). Longer than the 600 s that Android leaves between two
+        /// fixes for an app with approximate location only, or its position would go before the next one comes.
+        /// </summary>
+        public double MaxFixAgeS { get; set; } = 900;
 
         /// <summary>At most this many fixes are kept; the oldest go first.</summary>
         public int MaxFixes { get; set; } = 120;
@@ -271,15 +274,18 @@ namespace Companion.Geo.Registration
 
         /// <summary>
         /// The tracking frame was reset (a new AR session, a headset recentre): every tracking position and yaw so far is
-        /// meaningless. Fixes and north are dropped; a manual position is kept only when the caller says the user has not
-        /// moved, and then it is tied to where the device is now.
+        /// meaningless. Fixes and north are dropped. Only when the caller says the user has not moved, a manual position and
+        /// the newest automatic one are kept, tied to where the device is now. The automatic one keeps its time, so that it
+        /// ages as before: with approximate location only, Android gives the next one after 10 minutes.
         /// </summary>
         public void ResetTracking(Vec3d trackingPositionNow, double timeS, bool keepManualHere)
         {
             PositionFix? manual = null;
+            PositionFix? automatic = null;
             foreach (PositionFix f in _fixes)
             {
                 if (f.Kind == FixKind.Manual) manual = f;
+                else if (!automatic.HasValue || f.TimeS >= automatic.Value.TimeS) automatic = f;
             }
             _fixes.Clear();
             _compass.Reset();
@@ -289,6 +295,11 @@ namespace Companion.Geo.Registration
             {
                 PositionFix m = manual.Value;
                 _fixes.Add(new PositionFix(m.Position, m.HorizontalAccuracyM, m.VerticalAccuracyM, trackingPositionNow, timeS, FixKind.Manual));
+            }
+            if (keepManualHere && automatic.HasValue)
+            {
+                PositionFix a = automatic.Value;
+                _fixes.Add(new PositionFix(a.Position, a.HorizontalAccuracyM, a.VerticalAccuracyM, trackingPositionNow, a.TimeS, a.Kind));
             }
         }
 

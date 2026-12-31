@@ -21,6 +21,11 @@ namespace Companion.Avatar
         internal const string Avatar = "Assets/Apps/Avatar/Scenes/Avatar.unity";
         static AsyncOperation loading;
 
+        /// <summary>The museum was opened from Avatar's Settings, so Back returns there; else it is the app's start.</summary>
+        internal static bool FromAvatar { get; private set; }
+
+        internal static bool Loading => loading != null && !loading.isDone;
+
         public static bool Available(string path)
         {
 #if UNITY_EDITOR
@@ -32,7 +37,8 @@ namespace Companion.Avatar
 
         public static void Open(string path)
         {
-            if ((loading != null && !loading.isDone) || !Available(path)) return;
+            if (Loading || !Available(path)) return;
+            FromAvatar = path == Museum;
 #if UNITY_EDITOR
             loading = UnityEditor.SceneManagement.EditorSceneManager.LoadSceneAsyncInPlayMode(
                 path, new LoadSceneParameters(LoadSceneMode.Single));
@@ -89,6 +95,9 @@ namespace Companion.Avatar
         public string LastQuestion { get; private set; }
         public Camera Viewer { get; private set; }
         public bool InHeadset { get; private set; }
+
+        /// <summary>Tests only: opens the museum for a headset, in place of the build's own device. Null in apps.</summary>
+        internal static bool? InHeadsetForTests;
         public bool CanAsk => !string.IsNullOrEmpty(endpoint);
 
         MuseumCatalogue manifest;
@@ -101,6 +110,7 @@ namespace Companion.Avatar
         AudioClip generated;
         Coroutine request;
         MuseumControls controls;
+        PhoneBack back;
         static readonly HttpClient Client = new HttpClient(new HttpClientHandler {
             AllowAutoRedirect = false, UseCookies = false, UseProxy = false
         }) { Timeout = TimeSpan.FromSeconds(45) };
@@ -138,7 +148,7 @@ namespace Companion.Avatar
             manifest = JsonUtility.FromJson<MuseumCatalogue>(catalogue.text);
             string url = Environment.GetEnvironmentVariable("COMPANION_MUSEUM_BRIDGE");
             if ((Application.isEditor || Debug.isDebugBuild) && PrivateBridge(url)) endpoint = url;
-            InHeadset = BuildIdentity.Traits.IsHeadset;
+            InHeadset = InHeadsetForTests ?? BuildIdentity.Traits.IsHeadset;
             if (InHeadset)
             {
                 var origin = new GameObject("Museum XR origin");
@@ -163,6 +173,7 @@ namespace Companion.Avatar
             OpenRoom(0);
             if (!InHeadset) PlaceCamera(1f);
             controls.Build(this);
+            back = new PhoneBack();
             body.TriggerGreeting();
         }
 
@@ -275,6 +286,29 @@ namespace Companion.Avatar
             }
         }
 
+        void Update()
+        {
+            if (!InHeadset && back != null && back.TakePress()) GoBack();
+        }
+
+        /// <summary>Android's Back: from an exhibit to the room, from the room to Avatar, or out of an app that began here.</summary>
+        void GoBack()
+        {
+            if (MuseumRoute.Loading) return; // a second press while Avatar opens
+            if (Selected >= 0)
+            {
+                View(-1);
+                return;
+            }
+            if (!MuseumRoute.FromAvatar || !MuseumRoute.Available(MuseumRoute.Avatar))
+            {
+                PhoneBack.LeaveApp();
+                return;
+            }
+            Stop();
+            MuseumRoute.Open(MuseumRoute.Avatar);
+        }
+
         void PlaceCamera(float blend)
         {
             Viewer.transform.position = Vector3.Lerp(Viewer.transform.position, eye, blend);
@@ -375,6 +409,7 @@ namespace Companion.Avatar
         void OnDestroy()
         {
             Stop();
+            back?.Dispose();
             foreach (var material in paints) Destroy(material);
         }
     }

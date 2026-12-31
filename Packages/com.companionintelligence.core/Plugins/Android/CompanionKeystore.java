@@ -10,6 +10,8 @@
 //     additional authenticated data, so an entry put under another account's name does not open. It is a file named by
 //     the account's SHA-256 in noBackupFilesDir/companion-sign-in/: app-private, and left out of backups and
 //     device-to-device transfers. A device without the key could not open it anyway.
+// A setting that is a secret, such as a speech server's token, is an entry too, under its PlayerPrefs key
+// (SecretSettings.cs).
 //
 // Each call answers with one string: "+" done, "=" and the value read, "-" nothing kept, "!" and the problem when it was
 // refused. A problem names the exception and its message, never the value. Core calls it through JNI on Unity's main

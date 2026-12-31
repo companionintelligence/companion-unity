@@ -42,10 +42,13 @@ namespace Companion.Build
         public void OnPostGenerateGradleAndroidProject(string path)
         {
             var profile = BuildContext.Current;
-            Install(path, profile != null &&
-                (profile.Product == CompanionProduct.Scan || profile.Product == CompanionProduct.Compass) &&
-                (profile.Device == CompanionDevice.Quest3 || profile.Device == CompanionDevice.XrealAura));
+            Install(path, profile != null && IsIn(profile));
         }
+
+        /// <summary>Which builds carry the reader, and with it ZXing.</summary>
+        internal static bool IsIn(BuildProfile profile) =>
+            (profile.Product == CompanionProduct.Scan || profile.Product == CompanionProduct.Compass) &&
+            (profile.Device == CompanionDevice.Quest3 || profile.Device == CompanionDevice.XrealAura);
 
         internal static void Install(string path, bool enabled)
         {
@@ -223,7 +226,7 @@ namespace Companion.Build
         /// (Unity references the macOS build support for any target there); another editor only when it started with the
         /// macOS target.
         /// </summary>
-        static void CodeSignWithUnity(string app)
+        internal static void CodeSignWithUnity(string app)
         {
 #if UNITY_EDITOR_OSX || UNITY_STANDALONE_OSX
             UnityEditor.OSXStandalone.MacOSCodeSigning.CodeSignAppBundle(app);
@@ -373,6 +376,54 @@ namespace Companion.Build
     }
 
     /// <summary>
+    /// Keeps every product's files out of Android's backups. Unless an app opts out, Android copies its files, Scan's
+    /// waiting camera frames and kept scans among them, to the person's cloud backup and to a new phone; Quest's Cloud
+    /// Backup is the same Auto Backup. <c>allowBackup="false"</c> stops the cloud copy, but some Android 12 and later phones
+    /// still transfer such an app's files to a new phone, so data extraction rules leave every folder out as well. The
+    /// launcher module owns the merged manifest's application attributes. Until 2026-12-30 only Compass opted out.
+    /// </summary>
+    public sealed class BackupManifestPatcher : IPostGenerateGradleAndroidProject
+    {
+        const string Android = "http://schemas.android.com/apk/res/android";
+        internal const string RulesName = "companion_data_extraction_rules";
+
+        /// <summary>Every place of an app's Android can copy. A domain with no rule is copied whole.</summary>
+        internal static readonly string[] Domains =
+        {
+            "root", "file", "database", "sharedpref", "external",
+            "device_root", "device_file", "device_database", "device_sharedpref",
+        };
+
+        // After every SDK's own manifest step, so none of them turns it on again.
+        public int callbackOrder => QuestHandTrackingManifestPatcher.AfterMetaSdk;
+
+        public void OnPostGenerateGradleAndroidProject(string path) =>
+            Patch(Path.Combine(Directory.GetParent(path)?.FullName ?? path, "launcher", "src", "main"));
+
+        /// <summary>Opts the app out in the launcher module's <paramref name="main"/> folder. Throws, which stops the build, when
+        /// there is no manifest there to do it in.</summary>
+        internal static void Patch(string main)
+        {
+            var manifestPath = Path.Combine(main, "AndroidManifest.xml");
+            if (!File.Exists(manifestPath)) throw new BuildFailedException("No launcher manifest at " + manifestPath + " to turn Android's backup off in.");
+            XNamespace android = Android;
+            var doc = XDocument.Load(manifestPath);
+            var application = doc.Root?.Element("application");
+            if (application == null) throw new BuildFailedException(manifestPath + " has no application element to turn Android's backup off in.");
+            application.SetAttributeValue(android + "allowBackup", "false");
+            application.SetAttributeValue(android + "dataExtractionRules", "@xml/" + RulesName);
+            doc.Save(manifestPath);
+
+            var nothing = Domains.Select(d => new XElement("exclude", new XAttribute("domain", d), new XAttribute("path", "."))).ToArray();
+            var rules = new XElement("data-extraction-rules", new XElement("cloud-backup", nothing), new XElement("device-transfer", nothing));
+            var folder = Path.Combine(main, "res", "xml");
+            Directory.CreateDirectory(folder);
+            File.WriteAllText(Path.Combine(folder, RulesName + ".xml"), rules.ToString());
+            Debug.Log("[Companion.Build] Kept the app's files out of Android's backups and device transfers in " + manifestPath);
+        }
+    }
+
+    /// <summary>
     /// Quest development builds carry Meta XR Operator. On Horizon OS v205 and later its full tool set needs the
     /// experimental-features flag declared in the manifest (Meta's "Using Meta XR Operator with Meta Quest" page);
     /// the headset's own <c>debug.oculus.experimentalEnabled</c> property still has to be on.
@@ -459,12 +510,15 @@ namespace Companion.Build
 
     /// <summary>
     /// The PICO build on the Khronos route has no vendor plug-in to write its manifest, so this adds what PICO OS
-    /// looks for: the Khronos immersive-HMD launcher category and PICO's <c>pvr.app.type</c> = <c>vr</c> flag.
+    /// looks for: the Khronos immersive-HMD launcher category, PICO's <c>pvr.app.type</c> = <c>vr</c> flag, and hands beside
+    /// controllers, in the entries PICO's own OpenXR plug-in writes for them (PICOModifyAndroidManifest).
     /// </summary>
     public sealed class PicoManifestPatcher : IPostGenerateGradleAndroidProject
     {
         const string Android = "http://schemas.android.com/apk/res/android";
         public const string ImmersiveHmd = "org.khronos.openxr.intent.category.IMMERSIVE_HMD";
+        public const string HandTrackingPermission = "com.picovr.permission.HAND_TRACKING";
+        static readonly (string name, string value)[] MetaData = { ("pvr.app.type", "vr"), ("handtracking", "1"), ("controller", "1") };
 
         public int callbackOrder => 1000;
 
@@ -501,16 +555,22 @@ namespace Companion.Build
             }
 
             var application = doc.Root?.Element("application");
-            if (application != null && !application.Elements("meta-data").Any(m => (string)m.Attribute(android + "name") == "pvr.app.type"))
+            foreach (var (name, value) in MetaData)
             {
-                application.Add(new XElement("meta-data", new XAttribute(android + "name", "pvr.app.type"), new XAttribute(android + "value", "vr")));
+                if (application == null || application.Elements("meta-data").Any(m => (string)m.Attribute(android + "name") == name)) continue;
+                application.Add(new XElement("meta-data", new XAttribute(android + "name", name), new XAttribute(android + "value", value)));
+                changed = true;
+            }
+            if (application != null && !doc.Root.Elements("uses-permission").Any(p => (string)p.Attribute(android + "name") == HandTrackingPermission))
+            {
+                doc.Root.Add(new XElement("uses-permission", new XAttribute(android + "name", HandTrackingPermission)));
                 changed = true;
             }
 
             if (changed)
             {
                 doc.Save(manifestPath);
-                Debug.Log("[Companion.Build] Added the PICO launcher category and pvr.app.type to " + manifestPath);
+                Debug.Log("[Companion.Build] Added the PICO launcher category, pvr.app.type and hands to " + manifestPath);
             }
             return changed;
         }

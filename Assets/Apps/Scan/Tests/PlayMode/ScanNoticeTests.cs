@@ -215,6 +215,32 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             StringAssert.StartsWith("withdrawn|", ScanTestScene.Settings.GetString("Companion.Scan.Consent"));
         }
 
+        /// The phone's Settings button is where "Use build's" is on Settings, so a second tap on it presses that.
+        [UnityTest]
+        public IEnumerator UseBuilds_AsksBeforeItRemovesATypedAddress()
+        {
+            string key = Companion.Core.Settings.ServiceEndpoints.PrefsKey(Companion.Core.Settings.CompanionService.ScanServer);
+            yield return ScanTestScene.Load(CompanionDevice.AndroidPhone, ScanTestScene.TestServer);
+            yield return ScanTestScene.WaitForButton("Settings");
+            ScanApp app = ScanTestScene.App();
+            ScanTestScene.FindButton("Settings").onClick.Invoke();
+            Button reset = ScanTestScene.FindButton("ResetServer");
+            Text label = reset.GetComponent<Companion.Core.UI.IconButton>().Label;
+            reset.onClick.Invoke();
+            yield return null;
+            Assert.AreEqual(ScanTestScene.TestServer, ScanTestScene.Settings.GetString(key), "one press removes nothing");
+            Assert.AreEqual(ScanApp.ConfirmLabel, label.text);
+            StringAssert.Contains("This removes the Scan server's address you typed", app.Panel.Body.text);
+            ScanTestScene.AssertAllShown(app.Panel.Body);
+            ScanTestScene.FindButton("Back").onClick.Invoke();
+            ScanTestScene.FindButton("Settings").onClick.Invoke();
+            Assert.AreEqual("Use build's", label.text, "another page puts it back");
+            reset.onClick.Invoke();
+            Assert.AreEqual(ScanTestScene.TestServer, ScanTestScene.Settings.GetString(key), "so the next press asks again");
+            reset.onClick.Invoke();
+            Assert.IsNull(ScanTestScene.Settings.GetString(key), "the second press within the time removes it");
+        }
+
         [UnityTest]
         public IEnumerator OnAPhoneWithoutArTracking_TheStatusSaysSo_NotTheArPath()
         {

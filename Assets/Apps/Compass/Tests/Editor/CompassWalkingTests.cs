@@ -73,10 +73,31 @@ namespace Companion.Apps.Compass.Tests
         [Test]
         public void RejectsBadSnapsIncompleteTripsAndDriving()
         {
-            Assert.Throws<FormatException>(() => WalkingRoute.Parse(Fixture, Start, Start));
+            Assert.Throws<WalkingRoute.DoesNotFit>(() => WalkingRoute.Parse(Fixture, Start, Start));
             Assert.Throws<FormatException>(() => WalkingRoute.Parse(Fixture.Replace("pedestrian", "drive"), Start, End));
             Assert.Throws<FormatException>(() => WalkingRoute.Parse(Fixture.Replace("ob@?", "ob@"), Start, End));
             Assert.Throws<FormatException>(() => WalkingRoute.Parse("{}", Start, End));
+        }
+
+        [Test]
+        public void ARouteToTheStreetBesideALargeBuilding_IsUsed()
+        {
+            // The middle of a building about 60 m beyond the path's end.
+            var middle = new GeoPoint(End.LatitudeDeg + 60 / 111195.0, End.LongitudeDeg);
+            var walk = WalkingRoute.Parse(Fixture, Start, middle);
+            Assert.AreEqual(60, walk.EndGapM, 2);
+            Assert.Throws<WalkingRoute.DoesNotFit>(() => WalkingRoute.Parse(Fixture, Start, new GeoPoint(End.LatitudeDeg + 0.01, End.LongitudeDeg)));
+        }
+
+        [Test]
+        public void OnlyAnUnansweredRequestBlamesTheConnection()
+        {
+            StringAssert.Contains("Check your connection", WalkingPages.Why(new System.Net.Http.HttpRequestException()));
+            StringAssert.Contains("Check your connection", WalkingPages.Why(new System.Threading.Tasks.TaskCanceledException()));
+            var far = Assert.Throws<WalkingRoute.DoesNotFit>(() => WalkingRoute.Parse(Fixture, new GeoPoint(Start.LatitudeDeg - 0.001, Start.LongitudeDeg), End));
+            StringAssert.StartsWith("The nearest path starts 1", WalkingPages.Why(far));
+            foreach (var answered in new Exception[] { far, new WalkingPages.Refused(), new FormatException() })
+                StringAssert.DoesNotContain("connection", WalkingPages.Why(answered));
         }
 
         [Test]

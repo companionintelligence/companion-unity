@@ -97,18 +97,25 @@ namespace Companion.Capture
 
         /// A client that asks <paramref name="bearerToken"/> for the token at each request (null or empty: none is sent).
         /// An account-backed client must supply its live stable subject scope, so a refresh is distinct from a switch.
-        public ScanServerClient(EndpointCheck endpoint, Func<string> bearerToken, Func<string> owner = null)
+        /// <paramref name="inherits"/>: other owners whose kept scans and deletes for this server it takes over (null for what
+        /// was kept before records had an owner). None by default.
+        public ScanServerClient(EndpointCheck endpoint, Func<string> bearerToken, Func<string> owner = null, Func<string, bool> inherits = null)
         {
             _endpoint = endpoint;
             _bearerToken = bearerToken ?? (() => "");
             _owner = owner ?? (() => ScanQueueOwner.Configured(_bearerToken()));
+            _inherits = inherits ?? (_ => false);
             QueueOwner = _owner();
         }
 
         private readonly Func<string> _owner;
+        private readonly Func<string, bool> _inherits = _ => false;
         internal string QueueOwner { get; }
         public bool OwnerCurrent => !string.IsNullOrEmpty(QueueOwner) && QueueOwner == _owner();
-        internal bool CanResume(PendingFinalize scan) => scan != null && scan.CanResume(Address, QueueOwner) && OwnerCurrent;
+        /// Whether what the device keeps for <paramref name="owner"/> is this client's to send and to delete, while its own
+        /// sign-in is the one in use (OwnerCurrent).
+        internal bool Owns(string owner) => (!string.IsNullOrEmpty(owner) && owner == QueueOwner) || _inherits(owner);
+        internal bool CanResume(PendingFinalize scan) => scan != null && scan.Server == Address && Owns(scan.Owner) && OwnerCurrent;
 
         /// Raised when the server answers a request with 401, or an upload's sign-in check finds the token refused (whoami's
         /// 401 or 403), on the main thread, before the request's own callback. Not raised for an upload cancelled meanwhile.
@@ -299,6 +306,9 @@ namespace Companion.Capture
                 if (result.Ok)
                 {
                     JsonText.TryGetString(bodyJson ?? "", "glbFilename", out named);
+                    // Nothing is left to send of it, and Withdraw can still delete it.
+                    PendingFinalize landed = ScanCapture.Pending.Find(sessionId);
+                    if (landed?.Server == Address) ScanCapture.KeepWithdrawable(landed, named);
                     earlier = ScanCapture.Pending.TakeReplaced(sessionId, Address, named, out changedAtUtc);
                     ScanCapture.Pending.Finalized(sessionId, Address, named);
                 }

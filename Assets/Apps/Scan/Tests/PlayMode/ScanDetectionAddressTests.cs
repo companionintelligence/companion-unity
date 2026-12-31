@@ -68,6 +68,8 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             StringAssert.DoesNotContain("has no address", app.Panel.Body.text);
 
             Press("ClearDetection");
+            Assert.AreEqual(Typed, ScanTestScene.Settings.GetString(Key), "the first press only asks");
+            Press("ClearDetection");
             Assert.IsNull(ScanTestScene.Settings.GetString(Key), "cleared");
             Assert.IsFalse(app.Pinner.BackendUsable);
             StringAssert.Contains("/detect has no address", app.Panel.Body.text);

@@ -1,6 +1,6 @@
 # Companion Compass on a headset
 
-Point a controller at an action and press the trigger. The highlighted button on Home tells you what to do next. Public places work without an account.
+Point a controller at an action and press the trigger. On the first start, choose which public services may get your position, rounded to about 100 m, then **Continue**. The highlighted button on Home tells you what to do next. Public places work without an account.
 
 | Previous Home | Revised Home |
 | --- | --- |
@@ -69,7 +69,7 @@ Earlier build 25 testing passed 111 PlayMode and 108 EditMode checks. The earlie
 
 Open **Search** and choose **Water**, **Restroom** or **Pharmacy**. The shortcuts use the OpenStreetMap buildings feed. The list shows the closest four mapped matches first, within the smaller of the selected radius and 1.5 km. Choose **Next** for more. **Back** restores any unfinished typing. The shortcut does not send that draft to Memory. See [controller and draft tests](../Assets/Apps/Compass/Tests/PlayMode/CompassSearchFilterTests.cs).
 
-Choose a place to compare the bearing and distance with any mapped level, fee, opening hours and access notes. **Follow guide** points toward it. **Walk** asks before requesting a route. A missing access tag leaves access unknown. A mapped service may be unavailable in person. The [place tests](../Packages/com.companionintelligence.geo/Tests/Editor/PlacesTests.cs) cover access restrictions, broken fixtures, different kinds of water point and distance limits.
+Choose a place to compare the bearing and distance with any mapped level, fee, opening hours and access notes. **Follow guide** points toward it. **Walk**, on headsets that show the surroundings, asks before requesting a route. A missing access tag leaves access unknown. A mapped service may be unavailable in person. The [place tests](../Packages/com.companionintelligence.geo/Tests/Editor/PlacesTests.cs) cover access restrictions, broken fixtures, different kinds of water point and distance limits.
 
 | Target | Evidence in the local build | Physical check still needed |
 | --- | --- | --- |
@@ -141,7 +141,7 @@ Checked December 26, 2026 at 21:26 UTC. [Compass #172](https://github.com/compan
 - Demo 1 returned a public GraphQL type without authentication and rejected a protected read with UNAUTHENTICATED. The reviewer profile had 14 geolocated events in a read-only aggregate. Those checks do not establish a successful app sign-in or authorized read.
 - Play Console marked both 0.2.2 production updates Published on December 26 at 12:36 PM, as displayed in the console. Meta v4 and PICO Global still show build 18 submitted. Apple still shows build 18 waiting for review. Steamworks identity verification remains pending.
 
-**Version numbers.** Use one major.minor.patch version across stores. Increment the patch for fixes, the minor version for features and the major version for incompatible changes. Allocate a new pair for a rebuild even when the customer version stays the same. Reserve an even build for Apple, Play mobile and standalone headsets, followed by the next odd code for Play XR on the shared Play listing. Release 0.2.2 used 18 and 19. Release 0.2.3 uses 20 and 21. See the [release procedure](https://github.com/companionintelligence/companion-compass/blob/80e4ff727bcf42b9e92df2680fae29b821e1a7e8/mobile/README.md#version).
+**Version numbers.** Use one major.minor.patch version across stores. Increment the patch for fixes, the minor version for features and the major version for incompatible changes. Allocate a new pair for a rebuild even when the customer version stays the same. Reserve an even build for Apple, Play mobile and standalone headsets, followed by the next odd code for Play XR on the shared Play listing. Release 0.2.2 used 18 and 19. Release 0.2.3 used 25 on the standalone headsets, 27 for Play XR and 30 for Apple and Play mobile, as listed above. See the [release procedure](https://github.com/companionintelligence/companion-compass/blob/80e4ff727bcf42b9e92df2680fae29b821e1a7e8/mobile/README.md#version).
 
 ### Checks for 0.2.2
 
@@ -217,7 +217,7 @@ Choose **Follow guide** to reveal the arrow and distance. The arrow gives a stra
 
 - **Filters → Categories** shows the color and icon for each category. Checked entries appear on the horizon. Select **All** to bring them back.
 - **Position → Details** shows the active fix and feed information. If the view is empty, check the radius and sources, then use **Refresh**.
-- **Aim at a place** starts calibration on supported headsets. Pick a real landmark you can identify. Centre the crosshair on the landmark and select **Set**. In an opaque view use known north instead.
+- **Aim at a place** starts calibration on supported headsets. Pick a real landmark you can identify. Centre the crosshair on the landmark and select **Set**. On PICO and Steam Frame, which do not show the surroundings, Compass offers neither this nor **Walk**; use **I face north** instead.
 - **Settings → Companion Account** starts optional sign-in. Approve the code on your own device. Keep mirrored QR codes and keys private. With a connected Memory, open **History**, choose a day and select **Trail of the day** to see recorded visits.
 
 ## Reproduce the walkthrough

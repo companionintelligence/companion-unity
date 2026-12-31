@@ -230,6 +230,7 @@ namespace Companion.Apps.Scan
                 : savedForAsk ? "Walk saved. Tap Ask about this room."
                 : !string.IsNullOrEmpty(notice) ? (notice.Length <= 46 ? notice : "Check Details for the latest update.")
                 : status.Badge == "SAVED" ? "Walk saved. Review tags before starting."
+                : reachable && scan.HeldUploads != null ? "Ready to scan. Held scans: see Settings."
                 : reachable ? "Ready to scan. Point and pinch Start."
                 : "Point and pinch Start to scan.";
             Plot(scan, gate?.Epoch ?? 0);

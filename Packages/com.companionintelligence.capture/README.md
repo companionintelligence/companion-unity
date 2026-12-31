@@ -191,9 +191,11 @@ a device that sends none is told that nothing is sent.
   `SetClient` has since pointed the capture at another one (that one takes the next scan). A scan upload whose body is
   all sent is let finish, and the deletes wait for it: the server may have stored the scan under a name only the reply
   carries. A scan that lands while the withdrawal runs is deleted once its name comes back, and one whose reply never
-  comes goes with the session's delete. Each delete is kept until that server confirms it (below). Leaving the app
-  pauses the walk (below). Where the device gives no frames, `LocalSessionRecorder` keeps
-  pose-only records on the device instead. Its `KeyframeCaptured` event hands each keyframe to the perception package.
+  comes goes with the session's delete. Each delete is kept until that server confirms it (below). With no scan of this
+  run, Withdraw is for the newest scan an earlier run left on the server in use (`WithdrawsEarlierScan`, below). Leaving
+  the app pauses the walk (below). Where the device gives no frames, `LocalSessionRecorder` keeps
+  pose-only records on the device instead. When one cannot be written (the storage is full), the walk ends and the status
+  says so, and Withdraw still deletes what was written. Its `KeyframeCaptured` event hands each keyframe to the perception package.
   From the Aura scaffold's `AuraScanController`.
   - A headset camera permission granted at Start restarts the camera manager: Meta's provider checks it once, when it
     starts, and the rig started it before anyone asked (on Quest the restart drops passthrough for a frame).
@@ -225,7 +227,14 @@ a device that sends none is told that nothing is sent.
     for the plug-in.
   - A keyframe whose upload failed after its tries is kept on the device (`KeyframeQueue`), as it was to go up: its
     JPEG, its meta and its depth map, in a folder per session under `Application.persistentDataPath/scan-queue`, which
-    iOS leaves out of iCloud and computer backups (`Device.SetNoBackupFlag`). The meta is kept as written, so a kept
+    iOS leaves out of iCloud and computer backups (`Device.SetNoBackupFlag`). On an Android phone that folder and
+    `scan-sessions` are in the app's internal storage instead (`ScanFolders`), as other apps can read
+    `persistentDataPath` there on Android 9 and older. The first start after an update moves what an earlier version
+    left there, all of it or, without the room for it, nothing (`FolderMove`), before anything is counted or sent.
+    The move first copies missing files into a sibling `.part` folder, then renames it to `.ready`. On restart,
+    only files still in that batch are moved into use. The empty `.ready` folder stays until the external originals
+    are renamed for deletion, so a failed cleanup cannot put withdrawn or sent scans back in the queue.
+    Tests: `FolderMoveTests`, and the perception package's `ScanFoldersTests`. The meta is kept as written, so a kept
     keyframe goes up with the same record (`intrinsics.source`, `perFrame`, `depth`) as it would have the first time
     (`ScanCaptureArDepthTests.AKeptKeyframe_GoesUpAsItWasToGo_WithItsIntrinsicsAndDepth`). It waits until the server has
     it, which only the contract's reply for that keyframe says (`ScanServer.IsKeyframeReply`), or refuses it for good
@@ -239,8 +248,13 @@ a device that sends none is told that nothing is sent.
     A server held back (`SendingAllowed`, below) counts only against itself.
     A pending session stores an opaque owner key alongside its server. For Portal sign-ins the key binds the
     Portal origin, subject and selected device. A manually configured token must match, and a public walk stays
-    public. A later sign-in cannot claim a session missing its owner key. These older records still occupy space on
-    the device and appear as held uploads. See `ScanCaptureQueueTests` for the relaunch and account-switch cases.
+    public. A later sign-in cannot claim a session missing its owner key. A client can take over other owners' records
+    for its server (`ScanServerClient`'s `inherits`): the Scan app's client for a typed or built-in server does so for
+    records without a key, and, while the same account is signed in, for those kept under it on 2026-12-29 and 30.
+    What the owner in use may not send is held (`HeldUploads`, and `HeldScansStatus` with what sends it). It takes room in
+    the queue until it is sent, deleted from the device (`DeleteHeldScans`), or given up after 90 days, which the app can
+    put off (`HeldMayEnd`: the Scan app does while the signed-in account's Scan server is not in use yet). See
+    `ScanCaptureQueueTests` for the relaunch and account-switch cases.
     Kept keyframes go up oldest first: between later keyframes, in the upload's slot; at Stop, before the scan's model;
     while the capture is idle, 30 s after the last try ended (a server that does not answer holds each keyframe of a
     try for about a minute), and at once when the app is back; and at the next launch (`Configure`). Kept for a sign-in
@@ -326,7 +340,9 @@ a device that sends none is told that nothing is sent.
     and, for a scan changed after it was finalized, the copy the session names and when the change was made. A finalize
     of the session that lands clears it, unless it still owes a model, whichever code sent it
     (`ScanServerClient.FinalizeSession`), so a later finalize naming another copy of the scan is not overwritten at the
-    next launch. A withdrawal clears it too, and so does the server's own "Session not found". Only the session's own
+    next launch. A withdrawal clears it too, and so does the server's own "Session not found". A record cleared because the
+    session is finalized or given up moves to a second list (`Withdrawable`), with nothing to send in it, so that Withdraw
+    can still delete that scan after a restart. The next scan of the same owner clears its records there. Only the session's own
     finalized record in the reply says that a finalize landed (`ScanServer.IsFinalizedRecord`). A 2xx without it,
     another 404, a 405, a 421, and any 4xx or 5xx without an `error` in JSON may come from something else at the
     address, or from the server's web front while the server behind it is down: they wait, as no answer does.
@@ -344,7 +360,8 @@ a device that sends none is told that nothing is sent.
     try that gets no answer, or a 5xx, 408 or 429 in words not the server's (its web front, while the server is down),
     ends it (`GiveUpAfterTry`): what waits takes room from new scans, so it does not wait for ever. A sign-in never
     ends a record, and neither does anything else something answers in the server's place, such as a network's sign-in
-    page. A record on a server the app no longer points at cannot be tried, and is given up after those 90 days. A
+    page. A record on a server the app no longer points at, or of another owner, cannot be tried, and is given up after
+    those 90 days. A
     record given up takes the keyframes it kept on the device with it. One still owing its model gives up the model
     alone, and has as long again to be finalized without it, unless its session names the copy it had already: then
     nothing is left to do. While its keyframes wait, the model is not sent again, as they go first; it is still the
@@ -354,7 +371,8 @@ a device that sends none is told that nothing is sent.
     The Scan app shows this beside its own notices (`GivenUp`). The queue keeps up to eight pending records.
     At capacity, a new scan can replace only the oldest record for the same owner with no local model or waiting
     keyframes. The queue checks the frame files as well as the count, since a write can be interrupted between them.
-    If all slots are protected, Start refuses a new scan. Finish pending uploads on the original accounts and servers first.
+    If all slots are protected, Start refuses a new scan. Finish pending uploads on the original accounts and servers first,
+    or delete the held ones (`DeleteHeldScans`).
     Existing sessions can still update their records while the queue is full.
     Tests: `PendingFinalizeTests`, in
     `ScanCaptureQueueTests` the `AScanThatWaited…` and `AScanTheServerFails…` ones, `AScanGivenUpAtItsTenthTry_…`,
@@ -393,7 +411,11 @@ a device that sends none is told that nothing is sent.
     not asked again, and the status says so.
     None is given up for its age or its number of asks; past 64 kept, the oldest is dropped and the log says so. A
     finalize left for a withdrawn session is never sent. Until its server confirms, `WithdrawalStatus` (on the Scan
-    app's Settings) says what waits and why, and no status says the scan is deleted. Tests: `PendingWithdrawalTests`,
+    app's Settings) says what waits and why, and no status says the scan is deleted. A delete is asked only for the owner
+    that kept it. Withdrawn after the sign-in changed, the status says that nothing is deleted yet and which sign-in it
+    takes, and `WithdrawalStatus` counts the deletes of other owners without naming them. A delete kept before deletes had
+    an owner (2026-12-29) is asked for with whatever uses its server now: the server refuses a sign-in that may not
+    delete the scan, and the delete waits on. Tests: `PendingWithdrawalTests`,
     and in `ScanCaptureLifecycleTests` `AWithdrawalRightAfterStop_IsConfirmedOnlyOnceTheUploadsJobsHaveEnded`,
     `AWithdrawalRefusedWhileAJobRuns_IsAskedAgainUntilItGoesThrough`,
     `AWithdrawalSomethingElseAnswers_IsKept_UntilTheServerConfirmsIt`,
@@ -418,8 +440,8 @@ a device that sends none is told that nothing is sent.
   Android builds compile without Meta's assembly.
 - **`CaptureProfile.ScenePermissions`** is what the room's scene model needs:
   - Quest: `com.oculus.permission.USE_SCENE`;
-  - Aura: `android.permission.SCENE_UNDERSTANDING_COARSE` and `_FINE`, and `HAND_TRACKING`, whose subsystem starts with
-    OpenXR.
+  - Aura: `android.permission.SCENE_UNDERSTANDING_COARSE` and `_FINE`. The rig asks for `HAND_TRACKING`, as in the other
+    apps.
 
   The app asks for them before it starts the scene managers, and again at Start, after the camera, for any nobody
   answered. The Aura asks for `CAMERA` at Start scan, as the other devices do.
@@ -553,6 +575,13 @@ None of this has run on a device. Each check answers what the code cannot.
     building the room mesh: a scan records`, then `no longer building` at Stop). The map is 4:3, so it goes only with
     a 4:3 camera image: with a 16:9 ARKit camera format every keyframe goes without it, and its `depthMissing` says the
     map is not the picture's shape. An iPhone without LiDAR says `camera only` and sends neither.
+26. **Quest 3, Space Setup.** A release build shows Space Setup on the main panel (code stripping left it out until
+    2026-12-30). Press it while no scan runs: the log shows `[scan] Space Setup requested` and the headset's own set-up
+    opens. Add a table there, delete another piece of furniture and come back: the real room and the panel are in view
+    again, the log shows `[scan] restarted the scene managers after Space Setup`, the panel no longer says that Space
+    Setup is starting, and its Room line counts the new layout without a restart of the app. Leave the set-up half-way
+    as well: the panel works and the room is the one the headset kept. While a scan records the button is grey. The
+    next scan's sidecar has `sceneGraph.roomSetup.started: true` and `xr.supportedRefreshRatesHz`.
 
 ## Running the tests
 
@@ -592,7 +621,7 @@ code and hold it to `Tests/Fixtures~/scan-contract`, a copy of Companion-Scan's 
 field; they read the contract's replies with the app's parsers. Companion-Scan tests its server against the same files.
 After a change there, `tools/sync-scan-contract.sh <Companion-Scan checkout>` copies the folder and prints what changed.
 With `COMPANION_SCAN_DIR` set to a Companion-Scan checkout, the capture tests also check that the copy is the checkout's,
-byte for byte. To check from the other direction, run the following from the Unity root with the same variable set.
+byte for byte but for line endings: the copy has LF, and Git for Windows gives the checkout CRLF. To check from the other direction, run the following from the Unity root with the same variable set.
 
 ```sh
 export COMPANION_UNITY_DIR="$PWD"

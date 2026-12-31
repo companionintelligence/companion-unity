@@ -9,7 +9,9 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
+using System.Reflection;
 using Companion.Core.Settings;
 using NUnit.Framework;
 using UnityEngine;
@@ -1267,6 +1269,54 @@ namespace Companion.Capture.Tests.PlayMode
             CollectionAssert.AreEqual(new[] { session }, _server.Deleted);
             Assert.IsNull(ScanCapture.Pending.Find(session), "the finalize's record is dropped");
             Assert.IsFalse(_server.Authorizations.Any(a => a.Key == "POST /sessions/" + session + "/finalize"), "and never sent");
+        }
+
+        /// A file on a full disk: every write fails.
+        private sealed class FullDisk : MemoryStream
+        {
+            public override void Write(byte[] buffer, int offset, int count) => throw new IOException("Disk full");
+            public override void Write(ReadOnlySpan<byte> buffer) => throw new IOException("Disk full");
+        }
+
+        [UnityTest]
+        public IEnumerator WithTheStorageFull_AScanKeptOnTheDevice_StillEnds_AndWithdrawDeletesIt([Values("Stop", "Withdraw", "a pose")] string after)
+        {
+            // Each try to close the recording failed: Stop never ended, and Withdraw stopped before it deleted anything.
+            string root = Path.Combine(Path.GetTempPath(), "companion-scan-full-" + Guid.NewGuid().ToString("N"));
+            ScanCapture.SessionsRootForTests = root;
+            _capture.placeholderFrames = false;
+            _capture.Configure(CaptureProfile.ForDeviceId("pico4pro"), ClientFor(_server), _camera, null);
+            yield return Recording();
+            const BindingFlags Private = BindingFlags.NonPublic | BindingFlags.Instance;
+            var recorder = (LocalSessionRecorder)typeof(ScanCapture).GetField("_local", Private).GetValue(_capture);
+            FieldInfo poses = typeof(LocalSessionRecorder).GetField("_poses", Private);
+            ((StreamWriter)poses.GetValue(recorder)).Dispose();
+            poses.SetValue(recorder, new StreamWriter(new FullDisk()));
+            string folder = recorder.Folder;
+            try
+            {
+                recorder.Append("{}");
+                if (after == "a pose")
+                {
+                    for (int i = 0; i < 40; i++) recorder.Append("{}"); // written to the file every 20
+                }
+                else if (after == "Stop") _capture.StopScan();
+                if (after != "Withdraw")
+                {
+                    yield return Idle("the scan to end");
+                    StringAssert.Contains("is the device's storage full?", _capture.Status);
+                }
+                Assert.IsTrue(Directory.Exists(folder));
+                _capture.WithdrawConsent();
+                yield return Idle("the withdrawal");
+                Assert.IsFalse(Directory.Exists(folder));
+                Assert.AreEqual("consent withdrawn: the recording on the device is deleted", _capture.Status);
+            }
+            finally
+            {
+                ScanCapture.SessionsRootForTests = null;
+                if (Directory.Exists(root)) Directory.Delete(root, true);
+            }
         }
     }
 }

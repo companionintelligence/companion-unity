@@ -75,11 +75,12 @@ namespace Companion.Apps.Scan
                 return;
             }
             Add(Mode.Help, "Back", "Back", UiIcon.Back, ButtonTone.Normal, theme, 0, 0, 3, () => Show(_helpFrom));
-            _helpNext = Add(Mode.Help, "NextTopic", "Next", UiIcon.Book, ButtonTone.Normal, theme, 0, 1, 3, () =>
+            _helpNext = Add(Mode.Help, "NextTopic", "Next", UiIcon.Swap, ButtonTone.Normal, theme, 0, 2, 3, () =>
             {
                 _helpTopic = (_helpTopic + 1) % HelpTopics.Length;
                 Show(Mode.Help);
-            }, 2);
+            });
+            AddLicencesEntry(Mode.Help, 0, 1, theme);
         }
 
         /// Start with the task in progress. Changing scan state while reading never changes pages.
@@ -219,35 +220,41 @@ namespace Companion.Apps.Scan
                     break;
                 case 2:
                     HelpRow(0, local ? UiIcon.Room : UiIcon.Server, local ? "On this headset only" : "Check Settings", local
-                        ? "Scan keeps your path and tags here. No photos are taken or sent."
+                        ? "Scan keeps your path and tags here. No photos are taken. Nothing is sent."
                         : aura && _portalPair != null
                             ? "Check the server address before starting. Use Account to switch servers."
                             : "Check the Scan server. If it’s offline, Scan may use the typed or built-in address.");
                     HelpRow(1, UiIcon.Record, "Start scan", local
                         ? "Choose Allow to record your path or Not now to cancel."
                         : "Choose Allow to send photos and room data as you scan, or Not now to cancel.");
-                    HelpRow(2, UiIcon.Room, "Cover the room", local
-                        ? "Follow a slow path. Add and edit tags before you stop."
+                    HelpRow(2, UiIcon.Room, local ? "Clear the space first" : "Cover the room", local
+                        ? "Scan doesn’t show your room. Clear the floor, stay in your play area and walk slowly."
                         : aura ? "Scan floor, walls and ceiling. For repeat visits, use Sync on two floor marks at least 60 cm apart."
                                : "Look down at the floor, sweep along the walls, then look up at the ceiling.");
                     HelpRow(3, UiIcon.Stop, aura ? "Stop & save" : "Stop scan", local
-                        ? "This saves your path and tags on the headset. Nothing is sent."
+                        ? "This saves your path and tags on the headset. Settings shows every scan kept here."
                         : aura ? "Check Details for uploads. Keep Scan open while photos are queued."
                                : "Keep Scan open until SAVING changes to SAVED.");
                     break;
                 case 3:
-                    HelpRow(0, UiIcon.TagAdd, "Add tag", aura
+                    HelpRow(0, UiIcon.TagAdd, "Add tag", local
+                        ? "While scanning, aim at the floor" + (hands ? ", pull the trigger or pinch," : ", pull the trigger,") + " then choose a type."
+                        : aura
                         ? "While scanning, tap Add tag, point at the object and pinch. Choose its type."
                         : hands ? "While scanning, aim, pull the trigger or pinch, then choose a type."
                                 : "While scanning, aim at an object, pull the trigger and choose its type.");
                     HelpRow(1, UiIcon.Pin, "Move a tag", aura
                         ? "During a scan, select the pin, choose Move, point to its new spot and pinch."
+                        : local ? "During a scan, select the pin, choose Move, then aim at the floor and pull the trigger" + (hands ? " or pinch." : ".")
                         : hands ? "During a scan, select the pin, choose Move, then point and pull the trigger or pinch."
                                 : "During a scan, select the pin, choose Move, aim and pull the trigger.");
                     HelpRow(2, local ? UiIcon.Tag : UiIcon.Detect, local ? "Edit a tag" : "Check automatic tags", local
                         ? "Select its pin to edit, confirm or delete it before you stop."
                         : "Detect turns tagging on or off. Select a pin to edit, confirm or delete it.");
-                    HelpRow(3, UiIcon.Withdraw, local ? "Delete this local scan" : "Delete this scan from the server",
+                    if (local)
+                        HelpRow(3, UiIcon.Withdraw, "Delete this local scan", "Choose Withdraw, then " + ConfirmWithdrawLabel +
+                            ". Settings deletes the scans before it, also after a restart.");
+                    else HelpRow(3, UiIcon.Withdraw, "Delete this scan from the server",
                         (aura ? "In Details, choose " : "Choose ") + "Withdraw, then " + ConfirmWithdrawLabel + " within " +
                         WithdrawConfirmSeconds.ToString(CultureInfo.InvariantCulture) + " seconds.");
                     break;
@@ -298,7 +305,7 @@ namespace Companion.Apps.Scan
                                   "), then records where the headset goes: the badge reads REC and the time.");
                     sb.AppendLine("Stop scan ends it, and keeps where the headset went and the scan's tags on this headset. Nothing is sent: this headset gives apps no camera frames.");
                     sb.AppendLine(addTag + "; then choose what it is. Select a tag's pin to change, confirm or delete it while the scan records.");
-                    sb.AppendLine("Withdraw deletes this scan's recording on this headset: " + confirmWithdraw);
+                    sb.AppendLine("Withdraw deletes this scan's recording on this headset: " + confirmWithdraw + " Settings deletes the scans before it.");
                     if (XrPlatform.Extras != null) sb.AppendLine("Space Setup maps your room's layout. Stop the scan first.");
                     break;
                 case 1:

@@ -38,11 +38,11 @@ namespace Companion.AI
         public static readonly SettingKey SpeechCloudOptIn =
             new SettingKey("Companion.AI.SpeechCloudOptIn", null, "XRScan.SpeechCloudOptIn");
 
-        /// <summary>The cloud speech provider's API key, sent only to that provider after the opt-in.</summary>
+        /// <summary>The cloud speech provider's API key, sent only to that provider after the opt-in. See <see cref="Secrets"/>.</summary>
         public static readonly SettingKey SpeechCloudApiKey =
             new SettingKey("Companion.AI.SpeechCloudApiKey", "COMPANION_SPEECH_API_KEY", "XRScan.VoiceApiKey", "XRSCAN_VOICE_API_KEY");
 
-        /// <summary>An optional bearer token for the self-hosted speech server.</summary>
+        /// <summary>An optional bearer token for the self-hosted speech server. See <see cref="Secrets"/>.</summary>
         public static readonly SettingKey SpeechToken =
             new SettingKey("Companion.AI.SpeechToken", "COMPANION_SPEECH_TOKEN", "XRScan.SpeechToken", "XRSCAN_SPEECH_TOKEN");
 
@@ -68,6 +68,12 @@ namespace Companion.AI
             LlmEndpoint, LlmHost, LlmModel, SafetyModel, SpeechUrl, SpeechProvider, SpeechCloudOptIn, SpeechCloudApiKey,
             SpeechToken, SpeechVoice, Personality, AiNoticeAcknowledged, ReportDestination,
         };
+
+        /// <summary>
+        /// The secrets: read through the core package's <see cref="Companion.Core.Auth.SecretSettings"/>, which keeps them in the
+        /// iOS Keychain or sealed by the Android Keystore, not in PlayerPrefs.
+        /// </summary>
+        public static readonly IReadOnlyList<SettingKey> Secrets = new[] { SpeechCloudApiKey, SpeechToken };
 
         /// <summary>The keys the settings panel writes, secrets included, so "Reset to defaults" forgets them all.</summary>
         public static readonly IReadOnlyList<SettingKey> PanelKeys = new[]

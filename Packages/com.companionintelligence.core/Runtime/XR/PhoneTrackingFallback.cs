@@ -26,6 +26,19 @@ namespace Companion.Core.XR
         public Mode Current { get; private set; } = Mode.Starting;
         public string Reason { get; private set; } = string.Empty;
 
+        /// <summary>Whether the back camera's image is drawn behind the scene (only without AR tracking).</summary>
+        public bool ShowsCamera
+        {
+            get
+            {
+#if COMPANION_DEVICE_ANDROID || COMPANION_DEVICE_IOS || UNITY_EDITOR
+                return _camera != null;
+#else
+                return false;
+#endif
+            }
+        }
+
         private CompanionRig _rig;
 #if COMPANION_DEVICE_ANDROID || COMPANION_DEVICE_IOS || UNITY_EDITOR
         private WebCamTexture _camera;
@@ -46,13 +59,20 @@ namespace Companion.Core.XR
         public static bool NeedsFallback(ARSessionState state) =>
             state == ARSessionState.Unsupported || state == ARSessionState.None;
 
+        /// <summary>
+        /// Whether the session may still say if the phone can track. AR Foundation switches a session off that failed to
+        /// start and leaves its state at None, so there is nothing more to wait for.
+        /// </summary>
+        internal static bool IsUndecided(ARSessionState state, ARSession session) =>
+            state == ARSessionState.None && (session == null || session.enabled);
+
         private IEnumerator Start()
         {
             _rig = GetComponentInParent<CompanionRig>();
             // AR Foundation 6.7 starts the session itself (TryStartAsync, installing the AR service if needed), so
             // this only waits for the session to say whether the phone can track.
             float deadline = Time.realtimeSinceStartup + startTimeoutSeconds;
-            while (ARSession.state == ARSessionState.None && Time.realtimeSinceStartup < deadline) yield return null;
+            while (IsUndecided(ARSession.state, _rig != null ? _rig.Session : null) && Time.realtimeSinceStartup < deadline) yield return null;
             var state = ARSession.state;
             if (NeedsFallback(state)) UseThreeDof("AR tracking unavailable (" + state + ")");
             else
@@ -82,6 +102,12 @@ namespace Companion.Core.XR
             StartCameraImage();
         }
 
+        // Back from the camera question or the system settings, where the person may have allowed the camera.
+        private void OnApplicationFocus(bool focused)
+        {
+            if (focused && Current == Mode.ThreeDof && !ShowsCamera && _rig != null && _rig.Camera != null) StartCameraImage();
+        }
+
         private void StartCameraImage()
         {
 #if COMPANION_DEVICE_ANDROID || COMPANION_DEVICE_IOS || UNITY_EDITOR
@@ -100,12 +126,10 @@ namespace Companion.Core.XR
             canvas.planeDistance = _rig.Camera.farClipPlane * 0.95f;
             canvas.sortingOrder = -1000;
 
-            var imageGo = new GameObject("Image", typeof(RectTransform), typeof(RawImage), typeof(AspectRatioFitter));
+            var imageGo = new GameObject("Image", typeof(RectTransform), typeof(RawImage));
             imageGo.transform.SetParent(canvasGo.transform, false);
             _background = imageGo.GetComponent<RawImage>();
             _background.raycastTarget = false;
-            var fitter = imageGo.GetComponent<AspectRatioFitter>();
-            fitter.aspectMode = AspectRatioFitter.AspectMode.EnvelopeParent;
 
             _camera = new WebCamTexture(chosen.name, Screen.width, Screen.height);
             _background.texture = _camera;
@@ -127,11 +151,20 @@ namespace Companion.Core.XR
                 var rect = _background.rectTransform;
                 rect.localEulerAngles = new Vector3(0f, 0f, -_camera.videoRotationAngle);
                 rect.localScale = new Vector3(1f, _camera.videoVerticallyMirrored ? -1f : 1f, 1f);
-                var fitter = _background.GetComponent<AspectRatioFitter>();
-                bool sideways = _camera.videoRotationAngle % 180 != 0;
-                fitter.aspectRatio = sideways ? (float)_camera.height / _camera.width : (float)_camera.width / _camera.height;
+                rect.sizeDelta = CoveringSize(((RectTransform)rect.parent).rect.size, new Vector2(_camera.width, _camera.height),
+                                              _camera.videoRotationAngle);
             }
 #endif
+        }
+
+        /// <summary>
+        /// The size at which a camera picture covers the whole screen once it is turned by <paramref name="degrees"/>, in its
+        /// own proportions: what does not fit is cut off at the edges. The size is that of the picture before it is turned.
+        /// </summary>
+        internal static Vector2 CoveringSize(Vector2 screen, Vector2 picture, int degrees)
+        {
+            Vector2 toCover = degrees % 180 != 0 ? new Vector2(screen.y, screen.x) : screen;
+            return picture * Mathf.Max(toCover.x / picture.x, toCover.y / picture.y);
         }
 
         /// <summary>Turns the view so the phone's current heading is straight ahead.</summary>

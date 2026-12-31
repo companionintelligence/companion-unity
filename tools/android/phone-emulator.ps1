@@ -8,22 +8,26 @@
     ones the Unity player needs: the host GPU (Unity needs OpenGL ES 3.1, and the emulator's software renderer has only
     3.0), the virtual room scene as the back camera, and 3 GB of RAM.
   - Unity's ARCore plugin ships ARM libraries only, so the arm64 APK runs through the image's ARM translation
-    (libndk_translation). Unity first shows "Your device does not match the hardware requirements"; the script taps
-    Continue. It runs slowly.
+    (libndk_translation). Unity first shows "Your device does not match the hardware requirements". It runs slowly.
+  - The script finds the system's own questions on the screen by their text and answers them: "Got it" to the hint about
+    the full screen, and "Continue" to Unity's warning and to ARCore's request for Google Play Services for AR.
   - Without Google Play Services for AR on the emulator, ARCore does not start. The app then falls back to 3DoF
     (`[PhoneTrackingFallback] ThreeDof`), and it gets no camera frames.
   - The emulator's network does not resolve tailnet names (*.ts.net), even with -dns-server, so a Scan server on a
     tailnet shows as unreachable.
   - Taps must be held across frames: use `adb shell input swipe X Y X Y 300`, not `input tap`.
 
-  adb: the script uses the binary of the adb server already running (another tool's, such as Meta Developer Hub), so the
-  server is not restarted under anyone else. Commands name the emulator's serial, so other devices are untouched.
+  adb: the script uses the binary of an adb server already running, that of -Sdk before another tool's (such as Meta
+  Developer Hub), so the server is not restarted under anyone else. Commands name the emulator's serial, so other devices
+  are untouched.
+
+  The AVD is in ANDROID_AVD_HOME or ANDROID_USER_HOME when one is set, as for Google's tools, else in the user's folder.
 
   The emulator uses about 5 GB of RAM. Stop it with -Stop.
 
 .EXAMPLE
-  pwsh tools/android/phone-emulator.ps1 -Apk Builds/android/companion-scan-android.apk -Out Builds/android/emulator
-  pwsh tools/android/phone-emulator.ps1 -Stop
+  powershell -NoProfile -ExecutionPolicy Bypass -File tools/android/phone-emulator.ps1 -Apk Builds/android/companion-scan-android.apk -Out Builds/android/emulator
+  powershell -NoProfile -ExecutionPolicy Bypass -File tools/android/phone-emulator.ps1 -Stop
 #>
 param(
   [string]$Apk = '',
@@ -41,13 +45,22 @@ $serial = "emulator-$Port"
 $package = 'com.companionintelligence.scan.unity'
 
 function Get-Adb {
-  $running = Get-CimInstance Win32_Process -Filter "Name='adb.exe'" | Where-Object { $_.ExecutablePath } | Select-Object -First 1
-  if ($running) { return $running.ExecutablePath }
-  return (Join-Path $Sdk 'platform-tools\adb.exe')
+  $own = Join-Path $Sdk 'platform-tools\adb.exe'
+  $running = @(Get-CimInstance Win32_Process -Filter "Name='adb.exe'" | Where-Object { $_.ExecutablePath } | ForEach-Object { $_.ExecutablePath })
+  if ($running.Count -eq 0 -or $running -contains [IO.Path]::GetFullPath($own)) { return $own }
+  return $running[0]
 }
 $adb = Get-Adb
 
+# True once the emulator is up. adb writes an error while it is not, and Windows PowerShell stops a script when a program
+# writes to a redirected error stream, unless it is told to continue.
+function Test-Booted {
+  $ErrorActionPreference = 'Continue'
+  return (& $adb -s $serial shell getprop sys.boot_completed 2>$null) -eq '1'
+}
+
 if ($Stop) {
+  $ErrorActionPreference = 'Continue'
   & $adb -s $serial emu kill 2>&1 | Out-Null
   Write-Output "stopped $serial"
   exit 0
@@ -58,7 +71,10 @@ New-Item -ItemType Directory -Force $Out | Out-Null
 $Out = (Resolve-Path $Out).Path
 
 # The AVD: created once, from an installed system image. Nothing is downloaded.
-$avdDir = Join-Path $env:USERPROFILE ".android\avd\$Avd.avd"
+$avdHome = if ($env:ANDROID_AVD_HOME) { $env:ANDROID_AVD_HOME }
+  elseif ($env:ANDROID_USER_HOME) { Join-Path $env:ANDROID_USER_HOME 'avd' }
+  else { Join-Path $env:USERPROFILE '.android\avd' }
+$avdDir = Join-Path $avdHome "$Avd.avd"
 if (-not (Test-Path (Join-Path $avdDir 'config.ini'))) {
   $imageDir = Join-Path $Sdk (($SystemImage -replace ';', '\'))
   if (-not (Test-Path $imageDir)) { throw "$SystemImage is not installed in $Sdk; install it with sdkmanager (a download)" }
@@ -76,7 +92,7 @@ if (-not (Test-Path (Join-Path $avdDir 'config.ini'))) {
 }
 
 # Boot, unless it is already up.
-$booted = (& $adb -s $serial shell getprop sys.boot_completed 2>$null) -eq '1'
+$booted = Test-Booted
 if (-not $booted) {
   $emulatorArgs = @('-avd', $Avd, '-gpu', 'host', '-no-snapshot', '-no-boot-anim', '-no-audio', '-port', $Port)
   if (-not $Window) { $emulatorArgs += '-no-window' }
@@ -85,42 +101,57 @@ if (-not $booted) {
   $deadline = (Get-Date).AddMinutes(4)
   while ((Get-Date) -lt $deadline) {
     Start-Sleep -Seconds 5
-    if ((& $adb -s $serial shell getprop sys.boot_completed 2>$null) -eq '1') { $booted = $true; break }
+    if (Test-Booted) { $booted = $true; break }
   }
   if (-not $booted) { throw "$serial did not finish booting in 4 minutes" }
 }
 Write-Output ("{0}: Android {1}, ABIs {2}, OpenGL ES {3}" -f $serial, (& $adb -s $serial shell getprop ro.build.version.release), (& $adb -s $serial shell getprop ro.product.cpu.abilist), (& $adb -s $serial shell getprop ro.opengles.version))
 
-& $adb -s $serial install -r $Apk | Select-Object -Last 1
-& $adb -s $serial logcat -c
-& $adb -s $serial shell am start -n "$package/com.unity3d.player.UnityPlayerActivity" | Out-Null
+# Runs adb and hands back all it said, its error stream too, which holds the reason when an install fails.
+function Invoke-Adb {
+  $ErrorActionPreference = 'Continue'
+  & $adb -s $serial @args 2>&1 | ForEach-Object { "$_" }
+}
 
-function Tap([int]$x, [int]$y) { & $adb -s $serial shell input swipe $x $y $x $y 300 | Out-Null }
+$installed = @(Invoke-Adb install -r $Apk)
+if ($LASTEXITCODE -ne 0) { throw "the app was not installed: $($installed -join ' ')" }
+Write-Output ($installed | Select-Object -Last 1)
+Invoke-Adb logcat -c | Out-Null
+# am says "Error" and still ends with 0 on some Android versions.
+$start = @(Invoke-Adb shell am start -n "$package/com.unity3d.player.UnityPlayerActivity")
+if ($LASTEXITCODE -ne 0 -or $start -match '^Error') { throw "the app did not start: $($start -join ' ')" }
+
+# Presses "Got it" or "Continue" when the system shows one now, wherever it is on this screen. The app draws its own
+# buttons, which have no text for Android, so none of them can be meant.
+function Submit-Question {
+  Invoke-Adb shell uiautomator dump /sdcard/companion-screen.xml | Out-Null
+  $screen = (Invoke-Adb shell cat /sdcard/companion-screen.xml) -join ''
+  $button = [regex]::Match($screen, '(?i)<node[^>]* text="(got it|continue)"[^>]* bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"')
+  if (-not $button.Success) { return }
+  $x = [int](([int]$button.Groups[2].Value + [int]$button.Groups[4].Value) / 2)
+  $y = [int](([int]$button.Groups[3].Value + [int]$button.Groups[5].Value) / 2)
+  Invoke-Adb shell input swipe $x $y $x $y 300 | Out-Null
+}
 function Wait-Log([string]$pattern, [int]$seconds) {
   $deadline = (Get-Date).AddSeconds($seconds)
   while ((Get-Date) -lt $deadline) {
-    if (& $adb -s $serial logcat -d -s Unity:V | Select-String -Pattern $pattern -Quiet) { return $true }
+    Submit-Question
+    if (Invoke-Adb logcat -d -s Unity:V | Select-String -Pattern $pattern -Quiet) { return $true }
     Start-Sleep -Seconds 3
   }
   return $false
 }
 
-# The positions are those of a 1080x2400 Pixel 6 screen in portrait.
-# - First launch: Android's "Viewing full screen" hint (Got it).
-# - Unity's hardware-requirements warning, for an arm64 app on x86_64 (Continue).
-Start-Sleep -Seconds 15
-Tap 925 626
-Tap 774 1543
 if (-not (Wait-Log '\[CompanionRig\] Built' $StartupSeconds)) { Write-Output 'the rig was not built in time' }
-# Without Google Play Services for AR, ARCore asks for it and holds the app until CONTINUE. A tap there is harmless
-# when there is no prompt: it lands on the camera view, which the phone's controls leave clear.
-Start-Sleep -Seconds 10
-Tap 877 1375
 if (-not (Wait-Log '\[scan\] Companion Scan' $StartupSeconds)) { Write-Output 'the scan app did not start in time' }
-Start-Sleep -Seconds 10
+# ARCore's request can come after the scan app's first line, and holds the app until it is answered.
+if (-not (Wait-Log '\[PhoneTrackingFallback\]' 30)) { Write-Output 'the app has not said yet whether the phone can track' }
+Start-Sleep -Seconds 5
 
 $log = Join-Path $Out 'emulator-unity.log'
-& $adb -s $serial logcat -d -v time -s Unity:V | Where-Object { $_ -match '\[(CompanionRig|scan|PhoneTrackingFallback|depth|xr-input)\]|Exception|failed to start' } | Set-Content -Encoding utf8 $log
+$lines = @(Invoke-Adb logcat -d -v time -s Unity:V | Where-Object { $_ -match '\[(CompanionRig|scan|PhoneTrackingFallback|depth|xr-input)\]|Exception|failed to start' })
+if ($lines.Count -eq 0) { $lines = @('no line of the app is in the log') }
+$lines | Set-Content -Encoding utf8 $log
 # screencap on the device and pull: a redirected binary stream can be altered on its way to a file.
 & $adb -s $serial shell screencap -p /sdcard/companion-screen.png | Out-Null
 & $adb -s $serial pull /sdcard/companion-screen.png (Join-Path $Out 'emulator-screen.png') | Out-Null

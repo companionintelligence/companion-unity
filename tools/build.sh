@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Builds one product for one device: tools/build.sh <scan|avatar|compass> <quest3|pico4pro|aura|steamframe|android|ios|macos> <out-dir> [extra Unity args]
 # Runs Companion.Build.CLI.Build, and runs it again when the first run changed the package set (exit code 3).
+# A release for Android needs its key in the environment and -versionName 1.2.3 -versionCode 45 here, and takes -appBundle
+# for Google Play; a test build takes -debugSigning or -development instead (Assets/Build/README.md, "A release").
 # UNITY overrides the editor (default: the version in ProjectSettings/ProjectVersion.txt under /Applications/Unity/Hub/Editor).
 set -euo pipefail
 
@@ -50,6 +52,11 @@ for attempt in 1 2; do
       fi
       rm -rf "$backup"
       echo "companion-$product-$device: restored Packages/manifest.json and removed the vendor SDK's files after the failed run"
+    fi
+    if [ "$code" -ne 0 ] && [ -f "$log" ]; then
+      # What the builder said, such as why it refused a release: its own lines start with its name. Unity's command line,
+      # which holds an access token, is never printed.
+      grep '^\[Companion\.Build\] ' "$log" | grep -viE 'token|hubSessionId' | tail -n 5 | sed 's/^/  /' || true
     fi
     echo "companion-$product-$device: exit $code (log: $log)"
     exit "$code"

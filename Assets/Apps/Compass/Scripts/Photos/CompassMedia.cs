@@ -58,6 +58,12 @@ namespace Companion.Apps.Compass
         /// <summary>Why the last picture could not be had, or null.</summary>
         public string LastError { get; private set; }
 
+        /// <summary>
+        /// Whether Wikipedia may be asked: the person's switch in Filters. Places that the feed had before it went off can
+        /// still be found, and then have no picture.
+        /// </summary>
+        public bool UseWikipedia { get; set; } = true;
+
         /// <summary>The cached picture under <paramref name="key"/>, now the most recently used; false when there is none.</summary>
         public bool TryGet(string key, out Texture2D texture)
         {
@@ -143,6 +149,7 @@ namespace Companion.Apps.Compass
             if (string.IsNullOrWhiteSpace(title)) return Task.FromResult<WikiSummary>(null);
             string key = WikipediaGeoSearch.SafeLanguageCode(language) + ":" + title;
             if (_summaries.TryGetValue(key, out WikiSummary known)) return Task.FromResult(known);
+            if (!UseWikipedia) return Task.FromResult<WikiSummary>(null);
             if (_summaryLoading.TryGetValue(key, out Task<WikiSummary> running)) return running;
             Task<WikiSummary> task = LoadSummaryAsync(key, title, language, cancel);
             if (!task.IsCompleted) _summaryLoading[key] = task;
@@ -155,8 +162,9 @@ namespace Companion.Apps.Compass
             if (summary == null || string.IsNullOrEmpty(summary.ThumbnailUrl)) return Task.FromResult<Texture2D>(null);
             string key = "wikipedia:" + summary.ThumbnailUrl + "@" + maxPixels;
             if (TryGet(key, out Texture2D cached)) return Task.FromResult(cached);
+            if (!UseWikipedia) return Task.FromResult<Texture2D>(null);
             if (_loading.TryGetValue(key, out Task<Texture2D> running)) return running;
-            Task<Texture2D> task = LoadAsync(key, maxPixels, () => GeoWeb.GetBytesAsync(summary.ThumbnailUrl, cancel));
+            Task<Texture2D> task = LoadAsync(key, maxPixels, () => GeoWeb.GetBytesAsync(summary.ThumbnailUrl, cancel, publicPage: true));
             if (!task.IsCompleted) _loading[key] = task;
             return task;
         }
@@ -166,7 +174,7 @@ namespace Companion.Apps.Compass
             int epoch = _epoch;
             try
             {
-                WebReply reply = await GeoWeb.GetAsync(WikipediaSummary.BuildUrl(title, language), cancel);
+                WebReply reply = await GeoWeb.GetAsync(WikipediaSummary.BuildUrl(title, language), cancel, publicPage: true);
                 if (epoch != _epoch) return null;
                 if (reply.Body == null)
                 {

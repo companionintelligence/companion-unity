@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using Companion.AI.Net;
+using Companion.Core.Auth;
 using Companion.Core.Net;
 using Companion.Core.Settings;
 
@@ -154,7 +155,7 @@ namespace Companion.AI
             var llm = _config.Llm;
             if (llm != null)
             {
-                rows.Add(EndpointRow(SettingId.LlmEndpoint, "LLM server", "Ollama server", llm.ResolveEndpoint(_isDevelopmentBuild, _devAllowlist)));
+                rows.Add(LlmServerRow(llm.ResolveEndpoint(_isDevelopmentBuild, _devAllowlist)));
                 rows.Add(ModelRow(llm));
                 rows.Add(ReplyCheckRow(llm));
             }
@@ -168,7 +169,7 @@ namespace Companion.AI
 
                 string speechDetail = cloud
                     ? "Not used while the cloud provider is selected."
-                    : stt.IsUsable ? "OK: " + stt.Url
+                    : stt.IsUsable ? "Not tried until you talk or a reply is spoken: " + stt.Url
                     : stt.Status == EndpointStatus.NotConfigured ? TypeAddress("speech server") : stt.Message;
                 rows.Add(new SettingRow(SettingId.SpeechServer, SettingKind.Endpoint, "Speech server",
                     string.IsNullOrEmpty(baseUrl) ? NotSet : baseUrl, speechDetail, !cloud && !stt.IsUsable));
@@ -300,6 +301,7 @@ namespace Companion.AI
         public void ResetAll()
         {
             ConfigOverrides.ClearOverrides(AiKeys.PanelKeys);
+            SecretSettings.Clear(AiKeys.Secrets);
             CancelPending();
             ForgetServerModels(); // the LLM server may have changed back to the configured one
         }
@@ -529,12 +531,22 @@ namespace Companion.AI
             return new SettingRow(SettingId.ReplyCheck, SettingKind.Info, label, model, detail, false);
         }
 
-        private static SettingRow EndpointRow(SettingId id, string label, string server, EndpointCheck check)
+        private static string AddressFrom(string source) =>
+            source == ConfigOverrides.SourcePlayerPrefs ? "Its address was typed here." : "Its address comes from the " + source + ".";
+
+        /// <summary>
+        /// The LLM server's address, and whether a server answers there, as far as its model list has told: an address that
+        /// can be used says nothing yet about the server.
+        /// </summary>
+        private SettingRow LlmServerRow(EndpointCheck check)
         {
             string value = check.Url.IsValid ? check.Url.ToString() : NotSet;
-            string detail = check.IsUsable ? "OK (from " + check.Source + ")."
-                : check.Status == EndpointStatus.NotConfigured ? TypeAddress(server) : check.Message;
-            return new SettingRow(id, SettingKind.Endpoint, label, value, detail, !check.IsUsable);
+            string detail = check.Status == EndpointStatus.NotConfigured ? TypeAddress("Ollama server")
+                : !check.IsUsable ? check.Message
+                : _serverModelsProblem != null ? "Not working: " + _serverModelsProblem.TrimEnd('.') + "."
+                : (_serverModels != null ? "The server answered. " : "The server has not answered yet. ") + AddressFrom(check.Source);
+            return new SettingRow(SettingId.LlmEndpoint, SettingKind.Endpoint, "LLM server", value, detail,
+                !check.IsUsable || _serverModelsProblem != null);
         }
 
         /// <summary>

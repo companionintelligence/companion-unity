@@ -284,7 +284,7 @@ namespace Companion.Apps.Compass.Tests.PlayMode
         /// <summary>Filters (each page), a search and its results, a place's card, and the guide arrow in the world.</summary>
         private IEnumerator WalkTheSearchAndFilterPages(string device, Func<string, string, IEnumerator> capture)
         {
-            yield return Press("Aim at a place");
+            if (_app.SeesSurroundings) yield return Press("Aim at a place");
             yield return Press("I face north");
             _app.TypedMemoryKeyForTests(FakeMemoryServer.Key);
             var frame = new EnuFrame(Palace.LatitudeDeg, Palace.LongitudeDeg);
@@ -305,11 +305,14 @@ namespace Companion.Apps.Compass.Tests.PlayMode
                 StringAssert.DoesNotContain("No nearby pins yet", _app.Ui.Panel.Body.text,
                     "the Home count must update on the same frame as the first populated feed");
             yield return capture(device, "12-home-with-search-and-filters");
-            yield return Press("Aim at a place");
-            yield return capture(device, "35-calibrate-landmarks");
-            yield return Press(ListButtons()[0]);
-            yield return capture(device, "36-calibrate-reticle");
-            yield return Press("Cancel");
+            if (_app.SeesSurroundings)
+            {
+                yield return Press("Aim at a place");
+                yield return capture(device, "35-calibrate-landmarks");
+                yield return Press(ListButtons()[0]);
+                yield return capture(device, "36-calibrate-reticle");
+                yield return Press("Cancel");
+            }
 
             yield return Press("Filters");
             yield return capture(device, "13-filters");
@@ -550,7 +553,7 @@ namespace Companion.Apps.Compass.Tests.PlayMode
         /// <summary>The viewer's view with the panel out of the way: the guide arrow below the line of sight, the selected pin.</summary>
         private IEnumerator CaptureArrow(string device, string name)
         {
-            _app.Ui.Panel.SetContentVisible(false);
+            _app.Ui.Minimised = true; // the arrow shows once the card is put away
             yield return new WaitForSecondsRealtime(0.25f);
             Transform head = CompanionRig.Instance.Head;
             Vector3 forward = head.forward;
@@ -558,7 +561,7 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             Quaternion look = Quaternion.LookRotation(forward.normalized, Vector3.up) * Quaternion.Euler(18f, 0f, 0f);
             Texture2D picture = Render(device == "phone" ? 1080 : 1600, device == "phone" ? 2400 : 1200, device == "phone" ? 100f : 90f, head.position, look);
             Keep(device, name, picture, 2000);
-            _app.Ui.Panel.SetContentVisible(true);
+            _app.Ui.Minimised = false;
         }
 
         // ---- The walk ----------------------------------------------------------------------------------------------

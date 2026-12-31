@@ -20,6 +20,12 @@ namespace Companion.Apps.Compass
         // Move the single return button out of the bearing arrow and its distance label.
         internal bool Guiding { get; set; }
 
+        /// <summary>While guiding, where the chip floats from the eyes (right, up, ahead), in panel distances.</summary>
+        internal Vector3 GuidingOffset { get; set; } = new Vector3(.4f, -.36f, 1f);
+
+        /// <summary>A phone's view is too narrow for a chip beside the guide: it floats above the label instead.</summary>
+        internal bool OnPhone { get; set; }
+
         public event System.Action SearchRequested;
         public event System.Action FiltersRequested;
 
@@ -85,13 +91,13 @@ namespace Companion.Apps.Compass
             if (_panel == null || _panel.Canvas == null) return;
             // The lower panel eases into a turn. Its edge can cross the guide while it catches up.
             // Optical displays have no panel drop and keep the button in their narrower field of view.
-            if (Guiding && _viewer != null && _panel.drop > 0f)
+            if (Guiding && _viewer != null && (_panel.drop > 0f || OnPhone))
             {
                 Vector3 flat = Vector3.ProjectOnPlane(_viewer.forward, Vector3.up);
                 if (flat.sqrMagnitude < 1e-6f) flat = Vector3.forward;
                 var yaw = Quaternion.LookRotation(flat, Vector3.up);
                 // Offset by 22 degrees. The label spans 13 degrees either side and the button another 5.
-                Vector3 offset = yaw * new Vector3(.4f, -.36f, 1f) * _panel.distance;
+                Vector3 offset = yaw * GuidingOffset * _panel.distance;
                 transform.SetPositionAndRotation(_viewer.position + offset, Quaternion.LookRotation(offset, Vector3.up));
                 return;
             }

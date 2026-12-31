@@ -1,3 +1,4 @@
+using System.Collections;
 using System.Collections.Generic;
 using Companion.Core.Devices;
 using Companion.Core.UI;
@@ -181,6 +182,8 @@ namespace Companion.Core.XR
             Build(TraitsOverrideForTests ?? BuildIdentity.Traits);
         }
 
+        private IEnumerator Start() => HandTrackingPermission.AskOnce(Traits.Device);
+
         private void OnDestroy()
         {
             if (Instance == this) Instance = null;
@@ -208,7 +211,8 @@ namespace Companion.Core.XR
             Feedback = gameObject.AddComponent<UiFeedback>();
             Feedback.Init(this);
             IsBuilt = true;
-            Debug.Log("[CompanionRig] Built the " + traits.DisplayName + " rig (" + traits.Stack + ", " + traits.Display + ").");
+            if (XrStart.Failed(traits)) XrStart.Tell(traits);
+            else Debug.Log("[CompanionRig] Built the " + traits.DisplayName + " rig (" + traits.Stack + ", " + traits.Display + ").");
         }
 
         private void BuildDesktop()

@@ -1,3 +1,4 @@
+using System.IO;
 using System.Linq;
 using System.Xml;
 using System.Xml.Linq;
@@ -52,6 +53,31 @@ namespace Companion.Avatar.Tests
             Assert.AreEqual("NSPrivacyAccessedAPICategoryUserDefaults", Value(api, "NSPrivacyAccessedAPIType").Value);
             CollectionAssert.AreEqual(new[] { "CA92.1" },
                 Value(api, "NSPrivacyAccessedAPITypeReasons").Elements("string").Select(e => e.Value).ToArray());
+        }
+
+        [TestCase("")]
+        [TestCase("<uses-feature android:name=\"android.hardware.bluetooth\" />")]
+        [TestCase("<uses-feature android:name=\"android.hardware.bluetooth\" android:required=\"true\" />")]
+        public void AnAndroidBuild_DoesNotRequireBluetooth(string declared)
+        {
+            XNamespace android = "http://schemas.android.com/apk/res/android";
+            string path = Path.GetTempFileName();
+            try
+            {
+                File.WriteAllText(path, "<manifest xmlns:android=\"" + android + "\"><uses-permission android:name=\"android.permission.BLUETOOTH\" />" +
+                                        declared + "</manifest>");
+                Assert.IsTrue(AvatarBluetoothPatcher.Patch(path));
+                Assert.IsFalse(AvatarBluetoothPatcher.Patch(path), "a second time there is nothing to do");
+                XElement root = XDocument.Load(path).Root;
+                XElement feature = root.Elements("uses-feature").Single();
+                Assert.AreEqual("android.hardware.bluetooth", (string)feature.Attribute(android + "name"));
+                Assert.AreEqual("false", (string)feature.Attribute(android + "required"));
+                Assert.AreEqual(1, root.Elements("uses-permission").Count(), "a Bluetooth headset can still be used");
+            }
+            finally
+            {
+                File.Delete(path);
+            }
         }
 
         /// <summary>The element after the plist dictionary's <paramref name="key"/>.</summary>

@@ -56,9 +56,18 @@ namespace Companion.Apps.Compass
         /// <summary>The settings-store key a typed Memory address is kept under (read again at the next launch).</summary>
         public const string MemoryUrlPrefsKey = LaunchOptions.MemoryUrlPrefsKey;
 
-        /// <summary>The settings-store key a typed Memory key is kept under. The key is never logged or shown.</summary>
+        /// <summary>The settings-store key a typed Memory key is kept under without a keychain (<see cref="MemoryKeyStore"/>). The key is never logged or shown.</summary>
         public const string MemoryKeyPrefsKey = LaunchOptions.MemoryApiKeyPrefsKey;
         internal const string PausedMemoryPrefsKey = "Companion.Compass.ManualMemoryPaused";
+
+        /// <summary>Whether the person allowed approximate location only (tests put their own in).</summary>
+        internal static Func<bool> ApproximateLocationOnly = () => AndroidLocationSource.ApproximateOnly;
+
+        /// <summary>Set once the person has answered <see cref="ShowPlacesNotice"/>.</summary>
+        internal const string PlacesNoticePrefsKey = "Companion.Compass.PlacesNotice";
+
+        /// <summary>Opens this app's page in the system settings (tests put their own in).</summary>
+        internal static Func<bool> OpenLocationSettings = LocationSettings.Open;
 
         private enum Mode
         {
@@ -73,6 +82,8 @@ namespace Companion.Apps.Compass
             Search,
             Filters,
             Diagnostics,
+            PlacesNotice,
+            Licences,
         }
 
         private CompassPortal _portal;
@@ -126,10 +137,40 @@ namespace Companion.Apps.Compass
         private bool _isHeadset;
         private enum HomeStep { Position, North, Explore, Guide }
         private HomeStep _shownStep;
+        private LocationTrouble _shownTrouble;
+        private bool _shownPlacesProblem;
+        // The device's own location, until the person has answered the places notice (AddDeviceLocation).
+        private ILocationSource _locationToStart;
+        private readonly List<ILocationSource> _pausedLocations = new List<ILocationSource>();
+        // The person knows where their position goes: until then neither public service is asked (ConfigureFeed).
+        private bool _placesTold;
         private HomeStep Step => !_session.Estimate.HasPosition ? HomeStep.Position :
             !_session.Estimate.HasYaw ? HomeStep.North : _selected == null ? HomeStep.Explore : HomeStep.Guide;
         private bool IsSteamFrame => _rig.Traits.Device == CompanionDevice.SteamFrame;
         private bool _isDesktop;
+        // What Home was last drawn for: whether the surroundings can be seen, and whether there is AR.
+        private bool _shownSurroundings = true;
+
+        /// <summary>
+        /// Whether the person sees what is around them behind the labels. Aiming at a landmark or the sun and a guided walk
+        /// need that. The PICO and Steam Frame builds draw on black; a phone needs its camera's picture.
+        /// </summary>
+        internal bool SeesSurroundings
+        {
+            get
+            {
+                if (_isHeadset) return !IsSteamFrame && _rig.Traits.Device != CompanionDevice.Pico4Pro;
+                if (_isDesktop) return true;
+                return PhoneSystem.CameraAllowed() && (!WithoutAr || _rig.Fallback.ShowsCamera);
+            }
+        }
+
+        /// <summary>A phone that cannot track: the view turns with it and does not follow the person's steps.</summary>
+        private bool WithoutAr => _rig.Fallback != null && _rig.Fallback.Current == PhoneTrackingFallback.Mode.ThreeDof;
+
+        /// <summary>The headset builds that show no surroundings say so in one sentence.</summary>
+        internal const string NoSurroundings =
+            "This headset does not show your surroundings here, so Compass offers no aiming and no guided walk.";
         private TrailLocationSource _trail;
         private readonly List<XRInputSubsystem> _inputSubsystems = new List<XRInputSubsystem>();
 
@@ -162,12 +203,14 @@ namespace Companion.Apps.Compass
             _session.Placed += LogPlaced;
 
             _memory = CreateMemoryConnection(launch);
+            _placesTold = ConfigOverrides.GetOverride(PlacesNoticePrefsKey) != null;
             AddSources(traits, launch);
             EnsureTrailSource();
 
             _filters = new CompassFilters((settings != null ? settings.placeRadiusM : 5000) / 1000.0);
             _filters.Load();
             _feed = new PlaceFeed();
+            _media = new CompassMedia();
             ConfigureFeed();
             _filters.Changed += OnFiltersChanged;
             _feed.Changed += RefreshPlaceViews;
@@ -183,7 +226,6 @@ namespace Companion.Apps.Compass
                 _ui.Chip.SearchRequested += () => { _ui.Minimised = false; OpenSearch(); };
                 _ui.Chip.FiltersRequested += () => { _ui.Minimised = false; OpenFilters(); };
             }
-            _media = new CompassMedia();
             _viewer = new PhotoViewer(_ui);
             // The ground under the viewer: a headset's tracked floor, a phone's lowest AR plane, else eye height.
             _ground = new GroundModel(_session, _rig, _isHeadset, traits.UsesArFoundation ? GroundModel.AddPhonePlanes(_rig) : null);
@@ -210,8 +252,8 @@ namespace Companion.Apps.Compass
             _layers = new LayerController(_ui, _keyboard, OpenFilters, _rig.Camera, _session);
             _filtersPages = new FiltersPages(_ui, _filters, _memory, ShowHome) { OpenLayers = _layers.Show };
             _search = new SearchPages(_ui, _memory, _session, _feed, _filters, _media, _viewer, _keyboard, ShowHome, Select,
-                ClearSelection, IsSteamFrame ? null : (Action<Place>)StartAimAtPlace, _labels.Values);
-            if (_isHeadset)
+                ClearSelection, StartAimAtPlace, _labels.Values) { CanAim = () => SeesSurroundings };
+            if (_isHeadset && SeesSurroundings)
             {
                 Walks = new WalkingPages(_ui, _session, _arrow, () =>
                 {
@@ -308,6 +350,18 @@ namespace Companion.Apps.Compass
         {
             if (paused) { Walks?.Cancel(); _accountPage?.PauseScan(); }
             _layers?.Suspend(paused);
+            if (_session != null) PauseLocation(paused);
+        }
+
+        /// <summary>While another app is in front, Android is not asked for positions; they start again on coming back.</summary>
+        private void PauseLocation(bool paused)
+        {
+            foreach (ILocationSource s in _pausedLocations) s.Start();
+            _pausedLocations.Clear();
+            if (!paused) return;
+            _pausedLocations.AddRange(_session.LocationSources.Where(s =>
+                s is AndroidLocationSource && (s.State == SourceState.Running || s.State == SourceState.Starting)));
+            foreach (ILocationSource s in _pausedLocations) s.Stop();
         }
 
         private void OnDestroy()
@@ -345,6 +399,13 @@ namespace Companion.Apps.Compass
             _memoryKeySource = launch.MemoryApiKeySource;
             _typedUrl = url;
             _typedKey = launch.MemoryApiKey;
+            // The key typed in Settings comes after one given at launch and before the environment's, as the address does.
+            string kept = MemoryKeyStore.Read();
+            if (kept != null && _memoryKeySource != LaunchOptions.FromLaunch)
+            {
+                _typedKey = kept;
+                _memoryKeySource = LaunchOptions.FromSettings;
+            }
             _manualPaused = ConfigOverrides.GetOverride(PausedMemoryPrefsKey) != null;
             // Do not send a manual request while the Portal is still restoring its own account.
             // Mixing an override URL with a different source's key also needs fresh confirmation.
@@ -442,17 +503,30 @@ namespace Companion.Apps.Compass
             _session.AddLocationSource(_trail);
         }
 
+        private bool NoticeOwed => !_placesTold && (BuildUsesWikipedia || BuildUsesOpenStreetMap);
+
+        /// <summary>
+        /// The device's own location. The system asks for it when the source starts, so on the first start that waits until
+        /// the person has read where their position goes: the question lay over that page, and could itself lie under
+        /// another one.
+        /// </summary>
+        private void AddDeviceLocation(ILocationSource source)
+        {
+            if (NoticeOwed && !AndroidLocationSource.HasPermission) _locationToStart = source;
+            else _session.AddLocationSource(source);
+        }
+
         private void AddSources(DeviceTraits traits, LaunchOptions launch)
         {
             bool hasLaunchPosition = FixedLocationSource.TryParse(launch.Position, out GeoPoint start, out double accuracy);
             switch (traits.Device)
             {
                 case CompanionDevice.AndroidPhone:
-                    _session.AddLocationSource(new AndroidLocationSource(useGnss: true));
+                    AddDeviceLocation(new AndroidLocationSource(useGnss: true));
                     _session.AddHeadingSource(new InputSystemMagnetometerSource());
                     break;
                 case CompanionDevice.IPhone:
-                    _session.AddLocationSource(new IosLocationSource());
+                    AddDeviceLocation(new IosLocationSource());
                     _session.AddHeadingSource(new IosHeadingSource());
                     break;
                 case CompanionDevice.Quest3:
@@ -462,7 +536,7 @@ namespace Companion.Apps.Compass
                     // exposed, and the Aura's puck sits in a pocket, so north comes from an aim.
                     // A valid sample can run without a location prompt. Keep previously granted fixes available.
                     if (!hasLaunchPosition || AndroidLocationSource.HasPermission)
-                        _session.AddLocationSource(new AndroidLocationSource(useGnss: true));
+                        AddDeviceLocation(new AndroidLocationSource(useGnss: true));
                     break;
                 case CompanionDevice.SteamFrame:
                     // No location provider assumed under Lepton. The session restores manual positions, and
@@ -532,9 +606,28 @@ namespace Companion.Apps.Compass
             if (_mode == Mode.Search) _search?.RefreshLocalResults();
         }
 
+        /// <summary>
+        /// Android's Back: what the page's own Back or Cancel does, so one step at a time to Home. A page that was put away
+        /// comes back first. From Home, and from the page before it on the first start, it leaves the app.
+        /// </summary>
+        internal void GoBack()
+        {
+            bool firstPage = _mode == Mode.Home || _mode == Mode.PlacesNotice;
+            if (firstPage) PhoneSystem.Leave();
+            else if (_ui.Minimised) _ui.Minimised = false;
+            else if (_ui.Back != null) _ui.Back();
+            else ShowHome();
+        }
+
+        private PhoneBack _back;
+
+        private void OnEnable() => _back = new PhoneBack();
+        private void OnDisable() => _back.Dispose();
+
         private void Update()
         {
             if (_session == null) return;
+            if (_back.TakePress(typing: _keyboard.IsOpen)) GoBack();
             _keyboard.Update();
             _search.TickTyping();
             _layers?.Update(_session.DevicePosition, _labels.Values);
@@ -542,8 +635,9 @@ namespace Companion.Apps.Compass
             if (_mode != Mode.Account && _accountPage != null) _accountPage.StopScan();
             _portal?.Tick();
             if (_mode == Mode.Home && _isHeadset && _shownStep != Step) ShowHome();
-            // Expanded cards and the guide label share the lower field of view.
-            _arrow.HiddenByPanel = (_isHeadset || _mode == Mode.Position) && !_ui.Minimised;
+            // Expanded cards and the guide label share the lower field of view. A desktop's wide window has room for both.
+            _arrow.HiddenByPanel = (!_isDesktop || _mode == Mode.Position) && !_ui.Minimised;
+            if (!_isHeadset && !_isDesktop) _ui.FitScreen(_rig.Camera, _keyboard.IsOpen);
             _search.UpdateGuideHint();
             GeoPoint? here = _session.DevicePosition;
             if (here.HasValue && _feed.NeedsRefresh(here.Value)) _ = _feed.RefreshAsync(here.Value);
@@ -557,9 +651,10 @@ namespace Companion.Apps.Compass
             if (Time.unscaledTime >= _nextStatus)
             {
                 _nextStatus = Time.unscaledTime + 0.5f;
+                if (here.HasValue && RetryDue()) _ = _feed.RefreshAsync(here.Value);
                 // Coalesce partial answers on the status tick. One slow map layer must not hold up an open search.
                 if (_feed.IsRefreshing && _shownResultsVersion != _feed.ResultsVersion) RefreshPlaceViews();
-                _ui.SetStatus(StatusLine());
+                ShowStatus();
                 foreach (PlaceLabel label in _labels.Values) label.gameObject.SetActive(_session.Estimate.IsPlaced);
                 // Depth runs only while a near pin shows: it costs the device power.
                 if (_depthSource != null && Time.unscaledTime >= _nextDepthCheck)
@@ -567,17 +662,76 @@ namespace Companion.Apps.Compass
                     _nextDepthCheck = Time.unscaledTime + 1f;
                     _depthSource.Active = _session.Estimate.IsPlaced && _labels.Values.Any(l => l.Band == PinBand.Near);
                 }
-                if (_mode == Mode.Home) _ui.SetBody(HomeBody());
+                // The camera's picture can go while somebody aims (no AR after all, the camera refused).
+                if (_mode == Mode.AimSun || _mode == Mode.PickPlace || _mode == Mode.AimPlace) CanAimHere();
+                if (_mode == Mode.Home && (_shownTrouble != WhyNoPosition() || _shownSurroundings != SeesSurroundings ||
+                    (_isHeadset && !_ui.Minimised && Step == HomeStep.Explore && !_feed.IsRefreshing && _shownPlacesProblem != (PlacesProblem() != null)))) ShowHome();
+                else if (_mode == Mode.Home) _ui.SetBody(HomeBody());
                 else if (_mode == Mode.Diagnostics) _ui.SetBody(PositionDetails());
                 else if (_mode == Mode.Account) _accountPage.Tick();
             }
         }
 
-        private string StatusLine()
+        /// <summary>The first wait before the place sources are asked again after one failed; it doubles up to the longest.</summary>
+        internal const float FirstRetryS = 60f;
+        private const float LongestRetryS = 900f;
+        private const float AfterReturnRetryS = 5f;
+        private float _retryWaitS = FirstRetryS;
+        private bool _wasOnline = true;
+
+        /// <summary>
+        /// Whether to ask the place sources again because one failed: at once when the network is back, else after a wait
+        /// that doubles. The feed counts a failed refresh as done, so a start without a network left the world empty for
+        /// 15 minutes. Asked with the status, not in every frame: it reads the system's network state and the feed's text.
+        /// </summary>
+        private bool RetryDue()
         {
-            // Keep data credits legible on every card. Provider diagnostics live under Position.
-            string status = _isHeadset ? _filters.Attribution(ShownSources()) : Diagnostics();
-            return _layers?.Conditions == null ? status : "Station · " + _layers.Conditions + "\n" + status;
+            bool online = PhoneSystem.Online();
+            bool back = online && !_wasOnline;
+            _wasOnline = online;
+            if (_feed.IsRefreshing) return false;
+            if (FailedSources(_feed.DescribeShort(SelectedFeedSource)).Count == 0)
+            {
+                _retryWaitS = FirstRetryS;
+                return false;
+            }
+            if (back)
+            {
+                // The network is often back a little before addresses resolve, so the next try after this one is soon.
+                _retryWaitS = AfterReturnRetryS;
+                return true;
+            }
+            if (!online || (DateTime.UtcNow - _feed.LastRefreshUtc).TotalSeconds < _retryWaitS) return false;
+            _retryWaitS = Mathf.Min(_retryWaitS * 2f, LongestRetryS);
+            return true;
+        }
+
+        /// <summary>The place sources that failed, from the feed's short description ("Wikipedia failed (…) · Memories 54").</summary>
+        internal static List<string> FailedSources(string described) =>
+            new[] { PlaceFeed.MemoriesSource, "Wikipedia", "OpenStreetMap" }
+                .Where(source => (described ?? string.Empty).Split(new[] { " · " }, StringSplitOptions.None)
+                    .Any(part => part.StartsWith(source + " ", StringComparison.Ordinal) && part.Contains("failed ("))).ToList();
+
+        /// <summary>With no label to show: why the places did not load, and that Compass tries again. Null when that is not it.</summary>
+        private string PlacesProblem()
+        {
+            if (_labels.Count > 0 || _feed.IsRefreshing) return null;
+            List<string> failed = FailedSources(_feed.DescribeShort(SelectedFeedSource));
+            if (failed.Count == 0) return null;
+            if (!PhoneSystem.Online()) return "No places: there is no internet connection. Compass tries again when it is back.";
+            string names = failed.Count == 1 ? failed[0] : string.Join(", ", failed.Take(failed.Count - 1)) + " and " + failed[failed.Count - 1];
+            return "No places: " + names + " did not answer. Compass tries again soon, or press Refresh.";
+        }
+
+        private void ShowStatus()
+        {
+            // Provider diagnostics live under Position on a headset.
+            string status = _isHeadset ? null : Diagnostics();
+            string conditions = _layers?.Conditions == null ? null : "Station · " + _layers.Conditions;
+            // ODbL asks for the attribution wherever OpenStreetMap data is shown, and Wikipedia for its own: every source
+            // that is on is credited, and so is every place on show that the filters would hide (the selected place's pin,
+            // Search's results). The status shortens the rest when it is long, never this last line.
+            _ui.SetStatus(string.Join("\n", new[] { conditions, status }.Where(line => !string.IsNullOrEmpty(line))), _filters.Attribution(ShownSources()));
         }
 
         private string Diagnostics()
@@ -595,12 +749,9 @@ namespace Companion.Apps.Compass
                 : string.Empty;
             // Short: a source's count or why it failed, the OpenStreetMap layers as one, and not the selected place's own
             // entry. The full list ran to 346 characters with three failed layers, and the band showed 133 of them.
-            string places = _labels.Count + " labels · " + _feed.DescribeShort(SelectedFeedSource);
-            // ODbL asks for the attribution wherever OpenStreetMap data is shown, and Wikipedia for its own: every source
-            // that is on is credited, and so is every place on show that the filters would hide (the selected place's pin,
-            // Search's results). The status band grows to fit, so this last line shows.
-            return position + " · " + north + (declination.Length > 0 ? " · " + declination : string.Empty) + "\n" + places +
-                   "\n" + _filters.Attribution(ShownSources());
+            string sources = _feed.DescribeShort(SelectedFeedSource);
+            string places = _labels.Count + (_labels.Count == 1 ? " label" : " labels") + (sources.Length > 0 ? " · " + sources : string.Empty);
+            return position + " · " + north + (declination.Length > 0 ? " · " + declination : string.Empty) + "\n" + places;
         }
 
         /// <summary>Where the places on show come from: the pins, the selected place, and Search's results on screen.</summary>
@@ -704,14 +855,18 @@ namespace Companion.Apps.Compass
 
         // ---- Filters ------------------------------------------------------------------------------------------------
 
+        private bool BuildUsesWikipedia => settings == null || settings.wikipedia;
+        private bool BuildUsesOpenStreetMap => settings == null || settings.openStreetMap;
+
         /// <summary>The feed asks what the filters and the build's switches allow, as far as the filters' radius.</summary>
         private void ConfigureFeed()
         {
             DateTime now = DateTime.UtcNow;
             _feed.Memory = (settings == null || settings.memories) && _filters.Has(CompassFilters.Source.Memories) ? _memory : null;
             _feed.RadiusM = _filters.RadiusM;
-            _feed.UseWikipedia = (settings == null || settings.wikipedia) && _filters.Has(CompassFilters.Source.Wikipedia);
-            _feed.UseOverpass = settings == null || settings.openStreetMap;
+            _media.UseWikipedia = _filters.Has(CompassFilters.Source.Wikipedia);
+            _feed.UseWikipedia = _placesTold && BuildUsesWikipedia && _media.UseWikipedia;
+            _feed.UseOverpass = _placesTold && BuildUsesOpenStreetMap;
             _feed.OverpassParts = _filters.OverpassParts;
             _feed.MemoriesSinceUtc = _filters.MemoriesSinceUtc(now);
             _feed.MemoriesUntilUtc = _filters.MemoriesUntilUtc;
@@ -743,7 +898,7 @@ namespace Companion.Apps.Compass
             else LayOutLabels();
             HighlightSelected();
             _arrow.Point(place);
-            _ui.Chip.Guiding = _isHeadset;
+            _ui.Chip.Guiding = !_isDesktop;
         }
 
         private void ResetDestination()
@@ -809,9 +964,80 @@ namespace Companion.Apps.Compass
 
         // ---- Screens ---------------------------------------------------------------------------------------------
 
+        /// <summary>
+        /// Once, in place of Home and before either is asked: the public services that Compass sends the position to, each
+        /// with its switch, which is the one in Filters.
+        /// </summary>
+        private void ShowPlacesNotice()
+        {
+            _mode = Mode.PlacesNotice;
+            _ui.ReticleVisible = false;
+            var names = new List<string>();
+            var screen = new CompassUi.Screen { Title = "Finding places near you", Primary = "Continue" };
+            void Service(string name, string sentTo, params CompassFilters.Source[] sources)
+            {
+                bool on = sources.Any(_filters.Has);
+                names.Add(sentTo);
+                if (on) screen.Checked.Add(screen.List.Count);
+                screen.List.Add((name, () =>
+                {
+                    _filters.Set(!on, sources);
+                    ShowPlacesNotice();
+                }));
+            }
+            if (BuildUsesWikipedia) Service("Wikipedia", "Wikipedia", CompassFilters.Source.Wikipedia);
+            if (BuildUsesOpenStreetMap)
+                Service("OpenStreetMap", "an OpenStreetMap service (overpass-api.de)", CompassFilters.Source.OsmNature,
+                    CompassFilters.Source.OsmInfrastructure, CompassFilters.Source.OsmBuildings);
+            screen.Body = "To find places, Compass sends your position, rounded to about 100 m, to " + string.Join(" and ", names) +
+                          ". It sends it again after 500 m or 15 minutes, and sooner when a service did not answer. " +
+                          "Turn off what you don't want here, or later in Filters > Sources.";
+            screen.Actions.Add(("Continue", () =>
+            {
+                _placesTold = true;
+                ConfigOverrides.SetOverride(PlacesNoticePrefsKey, "1");
+                if (_locationToStart != null) _session.AddLocationSource(_locationToStart);
+                _locationToStart = null;
+                OnFiltersChanged();
+                ShowHome();
+            }));
+            _ui.Show(screen);
+        }
+
+        private enum LocationTrouble { None, NotAllowed, SwitchedOff }
+
+        /// <summary>
+        /// Why there is no position, when the person can change it: a source waits for their permission, or location is
+        /// switched off for the whole phone, which no permission helps.
+        /// </summary>
+        private LocationTrouble WhyNoPosition()
+        {
+            if (_session.Estimate.HasPosition) return LocationTrouble.None;
+            if (!_isHeadset && !_isDesktop && _locationToStart == null && PhoneSystem.LocationSwitchedOff()) return LocationTrouble.SwitchedOff;
+            return _session.LocationSources.Any(s => s.State == SourceState.NeedsPermission) ? LocationTrouble.NotAllowed : LocationTrouble.None;
+        }
+
+        private void OpenLocationPage()
+        {
+            if (_shownTrouble != LocationTrouble.SwitchedOff || !PhoneSystem.OpenLocationSwitch()) OpenSystemSettings();
+        }
+
+        private void OpenSystemSettings()
+        {
+            _message = OpenLocationSettings() ? null : "The system settings did not open. Open them yourself and look for Compass there.";
+            ShowHome();
+        }
+
         private void ShowHome()
         {
+            if (NoticeOwed)
+            {
+                ShowPlacesNotice();
+                return;
+            }
             _mode = Mode.Home;
+            _shownTrouble = WhyNoPosition();
+            _shownSurroundings = SeesSurroundings;
             _ui.ReticleVisible = false;
             var screen = new CompassUi.Screen { Title = "Companion Compass", Body = HomeBody(), Home = _isHeadset };
             if (_isHeadset)
@@ -839,14 +1065,25 @@ namespace Companion.Apps.Compass
                     screen.ListColumns = 2;
                     screen.List.Add(("Companion Account", ShowAccount));
                 }
+                if (_shownTrouble != LocationTrouble.None)
+                {
+                    screen.ListColumns = 2;
+                    screen.List.Add(("Location settings", OpenLocationPage));
+                }
             }
             else
             {
+                if (_shownTrouble != LocationTrouble.None) screen.Actions.Add(("Location settings", OpenLocationPage));
                 if (_selected != null) screen.Actions.Add(("Clear destination", ClearDestination));
-                if (!_isDesktop)
+                if (!_isDesktop && _shownSurroundings)
                 {
                     screen.Actions.Add(("Aim at the sun", StartAimAtSun));
                     screen.Actions.Add(("Aim at a place", ChooseLandmark));
+                }
+                else if (!_isDesktop)
+                {
+                    if (!PhoneSystem.CameraAllowed()) screen.Actions.Add(("Allow camera", AllowCamera));
+                    screen.Actions.Add(("I face north", FaceNorth));
                 }
             }
             if (_isHeadset)
@@ -854,6 +1091,12 @@ namespace Companion.Apps.Compass
                 screen.Actions.Add(("Search", OpenSearch));
                 screen.Actions.Add(("Filters", OpenFilters));
                 screen.Actions.Add(("History", OpenHistory));
+                _shownPlacesProblem = _shownStep == HomeStep.Explore && PlacesProblem() != null;
+                if (_shownPlacesProblem)
+                {
+                    screen.ListColumns = 2;
+                    screen.List.Add(("Refresh", RefreshPlaces));
+                }
             }
             screen.Actions.Add(("Position", () =>
             {
@@ -868,7 +1111,7 @@ namespace Companion.Apps.Compass
                 screen.Actions.Add(("Filters", OpenFilters));
                 screen.Actions.Add(("Refresh", RefreshPlaces));
             }
-            else if (!IsSteamFrame) screen.Actions.Add(("Aim at a place", ChooseLandmark));
+            else if (_shownSurroundings) screen.Actions.Add(("Aim at a place", ChooseLandmark));
             else if (Step == HomeStep.Explore || Step == HomeStep.Guide)
                 screen.Actions.Add(("I face north", FaceNorth));
             else screen.Actions.Add(("Refresh", RefreshPlaces));
@@ -887,7 +1130,7 @@ namespace Companion.Apps.Compass
             if (_isHeadset)
             {
                 _ui.SetBearing(_session.ViewerBearingDeg);
-                _ui.SetStatus(StatusLine());
+                ShowStatus();
             }
         }
 
@@ -896,6 +1139,27 @@ namespace Companion.Apps.Compass
             ClearSelection();
             _message = null;
             ShowHome();
+        }
+
+        private float _cameraAskedAt = -1f;
+
+        /// <summary>
+        /// Asks for the camera. Android shows no question once the person has refused it for good, and answers at once: then,
+        /// and when the button is pressed again after a refusal, the system settings open.
+        /// </summary>
+        private void AllowCamera()
+        {
+            if (_cameraAskedAt >= 0f)
+            {
+                OpenSystemSettings();
+                return;
+            }
+            float asked = _cameraAskedAt = Time.realtimeSinceStartup;
+            PhoneSystem.AskForCamera(allowed =>
+            {
+                if (allowed) _cameraAskedAt = -1f;
+                else if (Time.realtimeSinceStartup - asked < 0.4f) OpenSystemSettings();
+            });
         }
 
         private void FaceNorth() => ConfirmAim(AimTarget.At(0, 20), null);
@@ -950,11 +1214,23 @@ namespace Companion.Apps.Compass
                 screen.ListColumns = 1;
                 screen.List.Add(("Companion Account", ShowAccount));
             }
-            else screen.Actions.Add(("Companion Account", ShowAccount));
+            else
+            {
+                screen.ActionColumns = 3;
+                screen.Actions.Add(("Companion Account", ShowAccount));
+            }
             screen.Actions.Add(("Memory address", TypeMemoryAddress));
             screen.Actions.Add(("Memory key", TypeMemoryKey));
+            screen.Actions.Add((LicencesPage.Title, ShowLicences));
             screen.Actions.Add(("Back", ShowHome));
             _ui.Show(screen);
+        }
+
+        /// <summary>The licence notices of the code and content by others in Compass; Back returns to Settings.</summary>
+        private void ShowLicences()
+        {
+            _mode = Mode.Licences;
+            _ui.ShowLicences(ShowSettings);
         }
 
         /// <summary>
@@ -999,6 +1275,24 @@ namespace Companion.Apps.Compass
         private static string HostOf(string url) =>
             Uri.TryCreate(url, UriKind.Absolute, out Uri uri) ? uri.Host + (uri.IsDefaultPort ? string.Empty : ":" + uri.Port) : url;
 
+        /// <summary>
+        /// A typed address without the "https://" the field starts with, when a whole address was pasted after it. Such a
+        /// text was kept as an address whose host is "https".
+        /// </summary>
+        internal static string TypedAddress(string text)
+        {
+            string typed = text == null ? string.Empty : text.Trim();
+            while (true)
+            {
+                int scheme = typed.IndexOf("://", StringComparison.Ordinal);
+                if (scheme < 0) return typed;
+                string rest = typed.Substring(scheme + 3).TrimStart();
+                if (!rest.StartsWith("https://", StringComparison.OrdinalIgnoreCase) && !rest.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
+                    return typed;
+                typed = rest;
+            }
+        }
+
         /// <summary>The system keyboard for the Memory's address, such as https://memory.example.org.</summary>
         private void TypeMemoryAddress()
         {
@@ -1026,7 +1320,7 @@ namespace Companion.Apps.Compass
         /// </summary>
         private void OnTypedMemoryAddress(string text)
         {
-            string typed = text == null ? string.Empty : text.Trim();
+            string typed = TypedAddress(text);
             if (typed.Length == 0 || typed == "https://")
             {
                 if (_typedKey != null) PauseManualMemory();
@@ -1060,8 +1354,8 @@ namespace Companion.Apps.Compass
         }
 
         /// <summary>
-        /// Keeps a typed key in the settings store (PlayerPrefs on a device) and uses it at once. The key is never logged
-        /// or shown; a blank one removes it.
+        /// Keeps a typed key (<see cref="MemoryKeyStore"/>) and uses it at once. The key is never logged or shown; a blank
+        /// one removes it.
         /// </summary>
         private void OnTypedMemoryKey(string text)
         {
@@ -1073,7 +1367,7 @@ namespace Companion.Apps.Compass
                 if (_mode == Mode.Settings) ShowSettings();
                 return;
             }
-            ConfigOverrides.SetOverride(MemoryKeyPrefsKey, key.Length > 0 ? key : null);
+            MemoryKeyStore.Write(key.Length > 0 ? key : null);
             if (key.Length == 0) PauseManualMemory();
             else
             {
@@ -1112,7 +1406,7 @@ namespace Companion.Apps.Compass
             // Dismiss cards, photos and rows with closures over the old account. The credential
             // pages refresh themselves so that a user can finish a sign-in or edit their settings.
             if (_mode != Mode.Settings && _mode != Mode.Account) ShowHome();
-            _ui.SetStatus(StatusLine());
+            ShowStatus();
             GeoPoint? here = _session.DevicePosition;
             // A change of filters already scheduled the refresh with the new credentials.
             if (!filtersChanged && here.HasValue && _feed.Memory != null && _memory.IsConfigured)
@@ -1150,7 +1444,7 @@ namespace Companion.Apps.Compass
         /// </summary>
         private void OnTypedPortalAddress(string text)
         {
-            string typed = text == null ? string.Empty : text.Trim();
+            string typed = TypedAddress(text);
             if (typed == "https://") typed = string.Empty;
             if (typed.Length > 0 && !typed.Contains("://")) typed = "https://" + typed;
             ConfigOverrides.SetOverride(ServiceEndpoints.PrefsKey(CompanionService.Portal), typed.Length > 0 ? typed : null);
@@ -1172,37 +1466,73 @@ namespace Companion.Apps.Compass
                     return "Set your position before refreshing places. Choose Enter coordinates.";
                 string hint = Step switch
                 {
+                    HomeStep.Position when _shownTrouble != LocationTrouble.None => "Location is off for Compass. Allow it in the system settings, or enter latitude and longitude with your controller.",
                     HomeStep.Position => "Set your position to see nearby places. Enter latitude and longitude with your controller.",
-                    HomeStep.North => IsSteamFrame
+                    HomeStep.North => !SeesSurroundings
                         ? "Now find north. Turn to face north, then confirm below."
                         : "Now find north. Face north and confirm, or use Aim at a place to align with a landmark.",
                     HomeStep.Guide when _arrow.Route != null => "Walking to " + Short(_selected.Name) + ". " + _arrow.Route.Cue,
                     HomeStep.Guide => "Heading to " + Short(_selected.Name) + ". Follow guide shows the bearing and distance.",
                     _ => _labels.Count == 0
-                        ? "No nearby pins yet. Check Filters or open Position for source details."
+                        ? PlacesProblem() ?? "No nearby pins yet. Check Filters or open Position for source details."
                         : _labels.Count + (_labels.Count == 1 ? " place" : " places") + " within " +
                             CompassFilters.RadiusName(_filters.RadiusKm) + ". Point at a pin and press the trigger for details.",
                 };
+                if (!SeesSurroundings && Step != HomeStep.Position) hint += "\n" + NoSurroundings;
                 return string.IsNullOrEmpty(_message) ? hint : _message + "\n" + hint;
             }
             string next = NextStep();
             if (_refreshNoticeUntil > Time.unscaledTime && !_session.Estimate.HasPosition)
                 return "Set your position before refreshing places.\n" + next;
-            if (string.IsNullOrEmpty(_message)) return next ?? "Tap a label to aim at it if the labels sit off their places.";
-            return next == null ? _message : _message + "\n" + next;
+            if (next == null && ApproximateLocationOnly())
+                next = "Only approximate location is allowed, so labels can sit off their places. Allow precise location in the system settings.";
+            if (next == null) next = PlacesProblem();
+            if (next == null && _selected != null && !_isDesktop)
+                next = "Heading to " + Short(_selected.Name) + ". Put this card away to see the arrow.";
+            if (next == null && string.IsNullOrEmpty(_message))
+                next = _shownSurroundings ? "Tap a label to aim at it if the labels sit off their places." : "Tap a label to see what it is.";
+            return string.Join("\n", new[] { _message, next, ViewNote() }.Where(line => !string.IsNullOrEmpty(line)));
+        }
+
+        /// <summary>On a phone: what its view cannot do, and what that takes away. Null with AR and the camera's picture.</summary>
+        private string ViewNote()
+        {
+            if (_isHeadset || _isDesktop) return null;
+            string ar = WithoutAr ? "No AR on this phone: labels turn with it, but do not follow your steps." : null;
+            string camera = _shownSurroundings ? null
+                : PhoneSystem.CameraAllowed() ? "There is no camera picture here, so you cannot aim at a place or the sun."
+                : "Without the camera you cannot see your surroundings here, so aiming is not offered.";
+            return ar == null ? camera : camera == null ? ar : ar + " " + camera;
         }
 
         /// <summary>What to do next while the position or north is missing; null once both are known.</summary>
         private string NextStep()
         {
             RegistrationEstimate e = _session.Estimate;
-            if (!e.HasPosition) return "Waiting for your position.";
-            if (!e.HasYaw) return "Finding north. Hold the phone up and turn slowly, or aim at the sun or a place.";
+            if (!e.HasPosition && _shownTrouble == LocationTrouble.SwitchedOff)
+                return "Location is switched off for the whole phone. Switch it on in the system settings, or set your position under Position.";
+            if (!e.HasPosition && _shownTrouble == LocationTrouble.NotAllowed) return "Location is off for Compass. Allow it in the system settings, or set your position under Position.";
+            if (!e.HasPosition)
+                return ApproximateLocationOnly()
+                    ? "Waiting for your position. Only approximate location is allowed, so this can take 10 minutes. Precise location is in the system settings."
+                    : "Waiting for your position.";
+            if (!e.HasYaw) return "Finding north. Hold the phone up and turn slowly, or " +
+                                  (_shownSurroundings ? "aim at the sun or a place." : "turn to face north and press I face north.");
             return null;
+        }
+
+        /// <summary>Whether to go on aiming; when the surroundings are out of sight, Home opens and says why.</summary>
+        private bool CanAimHere()
+        {
+            if (SeesSurroundings) return true;
+            _message = null;
+            ShowHome();
+            return false;
         }
 
         private void StartAimAtSun()
         {
+            if (!CanAimHere()) return;
             AimTarget sun = _session.TargetSun();
             if (!sun.Ok)
             {
@@ -1224,13 +1554,16 @@ namespace Companion.Apps.Compass
 
         private void ShowPickPlace()
         {
+            if (!CanAimHere()) return;
             _mode = Mode.PickPlace;
             GeoPoint? here = _session.DevicePosition;
             var screen = new CompassUi.Screen { Title = "Aim at a place", Body = "Choose a landmark you can see or select its pin." };
+            bool tooRough = false; // there are places, but the position is not good enough to aim at any of them
             if (here.HasValue)
             {
-                foreach (LabelledPlace l in PlaceSelection.Select(VisiblePlaces(), here.Value, new SelectionOptions { MaxDistanceM = _filters.RadiusM })
-                             .Where(l => _session.TargetPlace(l.Place).Ok)
+                List<LabelledPlace> near = PlaceSelection.Select(VisiblePlaces(), here.Value, new SelectionOptions { MaxDistanceM = _filters.RadiusM });
+                tooRough = near.Count > 0;
+                foreach (LabelledPlace l in near.Where(l => _session.TargetPlace(l.Place).Ok)
                              .OrderBy(l => l.Place.Source == PlaceSource.Memory ? 1 : 0)
                              .ThenBy(l => l.DistanceM)
                              .Take(6))
@@ -1240,8 +1573,15 @@ namespace Companion.Apps.Compass
                 }
             }
             if (!here.HasValue) screen.Body = "Set your position on Home to aim at a place, or face north and press I face north.";
+            else if (screen.List.Count == 0 && ApproximateLocationOnly())
+                screen.Body = "Aiming at a place needs your precise location, and only approximate location is allowed. Allow it in the system settings, or face north and press I face north.";
+            else if (screen.List.Count == 0 && tooRough)
+                screen.Body = string.Format(CultureInfo.InvariantCulture,
+                    "Your position is only good to ±{0:0} m, too rough to aim at the places around you. Wait for a better one, or face north and press I face north.",
+                    _session.Estimate.PositionSigmaM);
             else if (screen.List.Count == 0) screen.Body = "No suitable place in range yet. Wait for places to load, widen the radius in Filters, or face north and press I face north.";
             if (_isHeadset) screen.Actions.Add(("Aim at the sun", StartAimAtSun));
+            else if (screen.List.Count == 0 && here.HasValue && ApproximateLocationOnly()) screen.Actions.Add(("Location settings", OpenSystemSettings));
             screen.Actions.Add(("I face north", () =>
             {
                 // A rough north the user knows: better than none on a headset, and an aim can replace it.
@@ -1253,6 +1593,7 @@ namespace Companion.Apps.Compass
 
         private void StartAimAtPlace(Place place)
         {
+            if (!CanAimHere()) return;
             AimTarget target = _session.TargetPlace(place);
             if (!target.Ok)
             {

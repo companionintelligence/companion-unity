@@ -80,6 +80,9 @@ namespace Companion.Apps.Compass
         private readonly Action _clear;
         private readonly Action<Place> _aim;
 
+        /// <summary>Whether a card may offer to aim at its place: only while the person can see the place itself.</summary>
+        internal Func<bool> CanAim = () => true;
+
         private string _query;
         private uint? _resultsVersion;
         private string _service, _draftBeforeService;
@@ -567,9 +570,10 @@ namespace Companion.Apps.Compass
                 Title = Short(place.Name, 40), Body = CardBody(), TitleIcon = PlaceStyle.Icon(PlaceStyle.Marker(place)),
                 TitleIconColour = PlaceStyle.Colour(PlaceStyle.Marker(place)),
             };
-            bool picture = place.Source == PlaceSource.Wikipedia || (place.Source == PlaceSource.Memory && CompassFilters.IsEvent(place) && _memory.IsConfigured);
+            bool picture = (place.Source == PlaceSource.Wikipedia && _media.UseWikipedia) ||
+                           (place.Source == PlaceSource.Memory && CompassFilters.IsEvent(place) && _memory.IsConfigured);
             if (picture) screen.PictureExpected = true;
-            if (_ui.Headset)
+            if (_ui.Headset || _ui.OnPhone)
             {
                 screen.Primary = GuideAction;
                 screen.Actions.Add((GuideAction, () =>
@@ -586,7 +590,7 @@ namespace Companion.Apps.Compass
                 screen.Actions.Add(("Details", () => ShowDetails(place, back)));
             }
             if (picture) screen.Actions.Add(("Photos", () => ShowPhotos(place, () => ShowCard(place, back))));
-            if (_aim != null) screen.Actions.Add((_ui.Headset ? "Calibrate" : "Aim here", () => _aim(place)));
+            if (CanAim()) screen.Actions.Add((_ui.Headset ? "Calibrate" : "Aim here", () => _aim(place)));
             screen.Actions.Add(("Clear", () =>
             {
                 _clear();
@@ -696,7 +700,7 @@ namespace Companion.Apps.Compass
 
         private string GuideAction => _cardPlaced ? "Follow guide" : "Align on Home";
 
-        private string CardBody() => _ui.Headset && _cardPlaced ? _cardDetails : _cardDetails + (_cardPlaced
+        private string CardBody() => (_ui.Headset || _ui.OnPhone) && _cardPlaced ? _cardDetails : _cardDetails + (_cardPlaced
             ? "\nThe arrow below your view points to it."
             : "\nSet position and north on Home for guidance.");
 
@@ -709,7 +713,7 @@ namespace Companion.Apps.Compass
                 return;
             }
             if (_cardPlaced == _session.Estimate.IsPlaced) return;
-            var guide = _ui.Headset ? _ui.Actions.Find(GuideAction) : null;
+            var guide = _ui.Headset || _ui.OnPhone ? _ui.Actions.Find(GuideAction) : null;
             _cardPlaced = _session.Estimate.IsPlaced;
             if (guide != null)
             {

@@ -181,7 +181,7 @@ namespace Companion.Apps.Scan
             StatusTone delivery = _status.Tone(ScanStatusView.Upload);
             if (!idle || _capture.IsSendingKept || waitingPhotos > 0 || missed ||
                 delivery == StatusTone.Bad || delivery == StatusTone.Busy ||
-                _capture.WithdrawalStatus != null || _capture.GivenUp.Length > 0)
+                _capture.WithdrawalWaits || _capture.GivenUp.Length > 0)
             {
                 if (idle && (_status.BadgeTone == StatusTone.Idle || _status.BadgeTone == StatusTone.Ok))
                 {

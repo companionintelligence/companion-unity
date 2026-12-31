@@ -1278,6 +1278,24 @@ namespace Companion.Apps.Compass
         private static string HostOf(string url) =>
             Uri.TryCreate(url, UriKind.Absolute, out Uri uri) ? uri.Host + (uri.IsDefaultPort ? string.Empty : ":" + uri.Port) : url;
 
+        /// <summary>
+        /// A typed address without the "https://" the field starts with, when a whole address was pasted after it. Such a
+        /// text was kept as an address whose host is "https".
+        /// </summary>
+        internal static string TypedAddress(string text)
+        {
+            string typed = text == null ? string.Empty : text.Trim();
+            while (true)
+            {
+                int scheme = typed.IndexOf("://", StringComparison.Ordinal);
+                if (scheme < 0) return typed;
+                string rest = typed.Substring(scheme + 3).TrimStart();
+                if (!rest.StartsWith("https://", StringComparison.OrdinalIgnoreCase) && !rest.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
+                    return typed;
+                typed = rest;
+            }
+        }
+
         /// <summary>The system keyboard for the Memory's address, such as https://memory.example.org.</summary>
         private void TypeMemoryAddress()
         {
@@ -1305,7 +1323,7 @@ namespace Companion.Apps.Compass
         /// </summary>
         private void OnTypedMemoryAddress(string text)
         {
-            string typed = text == null ? string.Empty : text.Trim();
+            string typed = TypedAddress(text);
             if (typed.Length == 0 || typed == "https://")
             {
                 if (_typedKey != null) PauseManualMemory();
@@ -1429,7 +1447,7 @@ namespace Companion.Apps.Compass
         /// </summary>
         private void OnTypedPortalAddress(string text)
         {
-            string typed = text == null ? string.Empty : text.Trim();
+            string typed = TypedAddress(text);
             if (typed == "https://") typed = string.Empty;
             if (typed.Length > 0 && !typed.Contains("://")) typed = "https://" + typed;
             ConfigOverrides.SetOverride(ServiceEndpoints.PrefsKey(CompanionService.Portal), typed.Length > 0 ? typed : null);

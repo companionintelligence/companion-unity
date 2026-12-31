@@ -180,7 +180,8 @@ namespace Companion.Geo.Places
                 Wheelchair = tags["wheelchair"].AsString(),
                 Fee = tags["fee"].AsString(),
                 Operator = tags["operator"].AsString(),
-                Description = tags["description"].AsString() ?? tags["wikipedia"].AsString() ?? label ?? DescriptionFor(category),
+                // Not the "wikipedia" tag: it is a link in the form "en:Title", not a text to read.
+                Description = tags["description"].AsString() ?? label ?? DescriptionFor(category),
                 Url = "https://www.openstreetmap.org/" + type + "/" + idText,
             };
             // Elevation, when the feature has a usable `ele` tag; without one the label goes at eye level.

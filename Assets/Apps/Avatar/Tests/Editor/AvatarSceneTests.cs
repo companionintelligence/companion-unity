@@ -64,6 +64,8 @@ namespace Companion.Avatar.Tests
                 Assert.AreSame(rig, Field(app, "avatar"));
                 Assert.AreSame(lipSync, Field(app, "lipSync"));
                 Assert.AreSame(settings, Field(app, "settings"));
+                Assert.AreEqual(AvatarImportMaterialsWriter.AssetPath, AssetDatabase.GetAssetPath(Field(app, "importMaterials")),
+                    "the scene holds the shaders of downloaded avatars, so the build carries them");
                 Assert.AreSame(backend, Field(runner, "languageModel"));
                 Assert.AreSame(stt, Field(runner, "speechToText"));
                 Assert.AreSame(player, Field(runner, "speechPlayer"));

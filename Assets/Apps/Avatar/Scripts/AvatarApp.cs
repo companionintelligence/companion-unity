@@ -38,6 +38,8 @@ namespace Companion.Avatar
         [SerializeField] private AvatarBodyMotion bodyMotion;
         [Tooltip("The Green Orb, shown in place of the model when it is chosen in Settings.")]
         [SerializeField] private OrbAvatar orb;
+        [Tooltip("Keeps the shaders of downloaded avatars in the build. Nothing draws these materials.")]
+        [SerializeField] private AvatarImportMaterials importMaterials;
         [Tooltip("Metres in front of the user the avatar stands.")]
         [SerializeField] private float avatarDistance = 1.6f;
 

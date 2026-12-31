@@ -814,6 +814,7 @@ MonoBehaviour:
   blink: {fileID: 632737690}
   bodyMotion: {fileID: 632737689}
   orb: {fileID: 674317450}
+  importMaterials: {fileID: 11400000, guid: cb8ea4512e15bf54c85c8143a46e6cb1, type: 2}
   avatarDistance: 2.75
   settings: {fileID: 1983101518}
 --- !u!114 &1983101518

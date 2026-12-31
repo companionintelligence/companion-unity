@@ -12,7 +12,9 @@
         "Companion.Core.XR",
         "UnityEngine.TestRunner",
         "UnityEditor.TestRunner",
-        "uLipSync.Runtime"
+        "uLipSync.Runtime",
+        "UniGLTF",
+        "VRM10"
     ],
     "includePlatforms": [
         "Editor"

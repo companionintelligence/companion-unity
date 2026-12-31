@@ -301,6 +301,7 @@ namespace Companion.Avatar.EditorTools
             SetPrivate(app, "blink", blink);
             SetPrivate(app, "bodyMotion", bodyMotion);
             SetPrivate(app, "orb", orb);
+            SetPrivate(app, "importMaterials", AssetDatabase.LoadAssetAtPath<AvatarImportMaterials>(AvatarImportMaterialsWriter.AssetPath));
             SetPrivate(app, "settings", settings);
 
             if (tour)

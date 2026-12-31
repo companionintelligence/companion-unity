@@ -93,6 +93,7 @@ namespace Companion.AI.Avatar
                         yield break;
                     }
                     model.name = DisplayName(url);
+                    AvatarImportMaterials.UseShippedVariants(model);
                     onLoaded?.Invoke(model);
                     yield break;
                 }

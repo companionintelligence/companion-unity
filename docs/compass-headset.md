@@ -69,7 +69,7 @@ Earlier build 25 testing passed 111 PlayMode and 108 EditMode checks. The earlie
 
 Open **Search** and choose **Water**, **Restroom** or **Pharmacy**. The shortcuts use the OpenStreetMap buildings feed. The list shows the closest four mapped matches first, within the smaller of the selected radius and 1.5 km. Choose **Next** for more. **Back** restores any unfinished typing. The shortcut does not send that draft to Memory. See [controller and draft tests](../Assets/Apps/Compass/Tests/PlayMode/CompassSearchFilterTests.cs).
 
-Choose a place to compare the bearing and distance with any mapped level, fee, opening hours and access notes. **Follow guide** points toward it. **Walk** asks before requesting a route. A missing access tag leaves access unknown. A mapped service may be unavailable in person. The [place tests](../Packages/com.companionintelligence.geo/Tests/Editor/PlacesTests.cs) cover access restrictions, broken fixtures, different kinds of water point and distance limits.
+Choose a place to compare the bearing and distance with any mapped level, fee, opening hours and access notes. **Follow guide** points toward it. **Walk**, on headsets that show the surroundings, asks before requesting a route. A missing access tag leaves access unknown. A mapped service may be unavailable in person. The [place tests](../Packages/com.companionintelligence.geo/Tests/Editor/PlacesTests.cs) cover access restrictions, broken fixtures, different kinds of water point and distance limits.
 
 | Target | Evidence in the local build | Physical check still needed |
 | --- | --- | --- |
@@ -217,7 +217,7 @@ Choose **Follow guide** to reveal the arrow and distance. The arrow gives a stra
 
 - **Filters → Categories** shows the color and icon for each category. Checked entries appear on the horizon. Select **All** to bring them back.
 - **Position → Details** shows the active fix and feed information. If the view is empty, check the radius and sources, then use **Refresh**.
-- **Aim at a place** starts calibration on supported headsets. Pick a real landmark you can identify. Centre the crosshair on the landmark and select **Set**. In an opaque view use known north instead.
+- **Aim at a place** starts calibration on supported headsets. Pick a real landmark you can identify. Centre the crosshair on the landmark and select **Set**. On PICO and Steam Frame, which do not show the surroundings, Compass offers neither this nor **Walk**; use **I face north** instead.
 - **Settings → Companion Account** starts optional sign-in. Approve the code on your own device. Keep mirrored QR codes and keys private. With a connected Memory, open **History**, choose a day and select **Trail of the day** to see recorded visits.
 
 ## Reproduce the walkthrough

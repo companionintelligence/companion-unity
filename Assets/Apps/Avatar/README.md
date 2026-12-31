@@ -57,7 +57,7 @@ step uses 1 only in a build made without the core builder and without the variab
   Settings scrolls, and talking is off while either is open. Android's Back closes one thing for each press: a page of
   Settings, the address being typed, Settings; in the museum the exhibit, then the museum. On the main screen it sends
   the app to the background. On a phone without AR the avatar is placed again once, when the view starts to follow the
-  phone's own heading (about 20 seconds after the start).
+  phone's own heading (as soon as AR has failed to start, or 20 seconds after the start if it never says).
 - **Settings:** the Settings button, the left controller's menu button, or F1. It opens by itself while the LLM or
   speech server is not usable. **No LLM server and no self-hosted speech server is built in:** on a first run, type the
   LLM server (an Ollama) and the speech server there. A release build takes only https addresses. The LLM server's row

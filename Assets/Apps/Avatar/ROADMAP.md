@@ -20,10 +20,11 @@ entering its speaking pose. Measure voice latency from playback start, using the
 animation.
 
 The Aura build uses the Android XR full-space unmanaged OpenXR activity. Its app controls use basic hand gestures; it does
-not read hand joints, eye tracking, or face tracking. The built manifest therefore has `android.software.xr.api.openxr`
-and the unmanaged activity property, with no `HEAD_TRACKING` or `HAND_TRACKING` permission. Android XR documents that
-unmanaged OpenXR activities do not need `HEAD_TRACKING` and that basic pinching, poking, aiming, and gripping do not need
-`HAND_TRACKING` ([permissions](https://developer.android.com/develop/xr/permissions)). The build CLI still prints a
+not read eye tracking or face tracking. The built manifest has `android.software.xr.api.openxr` and the unmanaged activity
+property, with no `HEAD_TRACKING` permission: Android XR documents that unmanaged OpenXR activities do not need it, and
+that basic pinching, poking, aiming, and gripping do not need `HAND_TRACKING`
+([permissions](https://developer.android.com/develop/xr/permissions)). The hands' outlines and the palm-up menu pinch do,
+so the shared rig asks for `HAND_TRACKING` until the person answers. The build CLI still prints a
 generic Android XR permission warning; that message is shared build tooling and does not account for this app's mode or
 data use. Recheck hand interaction on an Aura device before distribution.
 

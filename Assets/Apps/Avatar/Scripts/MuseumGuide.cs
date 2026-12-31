@@ -110,6 +110,7 @@ namespace Companion.Avatar
         AudioClip generated;
         Coroutine request;
         MuseumControls controls;
+        PhoneBack back;
         static readonly HttpClient Client = new HttpClient(new HttpClientHandler {
             AllowAutoRedirect = false, UseCookies = false, UseProxy = false
         }) { Timeout = TimeSpan.FromSeconds(45) };
@@ -172,6 +173,7 @@ namespace Companion.Avatar
             OpenRoom(0);
             if (!InHeadset) PlaceCamera(1f);
             controls.Build(this);
+            back = new PhoneBack();
             body.TriggerGreeting();
         }
 
@@ -286,7 +288,7 @@ namespace Companion.Avatar
 
         void Update()
         {
-            if (!InHeadset && PhoneBack.Pressed) GoBack();
+            if (!InHeadset && back != null && back.Pressed) GoBack();
         }
 
         /// <summary>Android's Back: from an exhibit to the room, from the room to Avatar, or out of an app that began here.</summary>
@@ -407,6 +409,7 @@ namespace Companion.Avatar
         void OnDestroy()
         {
             Stop();
+            back?.Dispose();
             foreach (var material in paints) Destroy(material);
         }
     }

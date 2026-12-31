@@ -309,7 +309,6 @@ namespace Companion.Avatar.Tests.PlayMode
         [UnityTest]
         public IEnumerator AndroidsBack_ClosesOneThingAtATime_AndThenLeavesTheApp()
         {
-            var keyboard = InputSystem.AddDevice<Keyboard>();
             int left = 0;
             PhoneBack.DeviceForTests = CompanionDevice.AndroidPhone;
             PhoneBack.LeaveForTests = () => left++;
@@ -321,39 +320,38 @@ namespace Companion.Avatar.Tests.PlayMode
             yield return ScrollTo(row);
             yield return Tap(row.Find("Edit").GetComponent<Button>(), "Edit");
             Assert.IsTrue(settings.Editor.gameObject.activeInHierarchy);
-            yield return PressBack(keyboard);
+            yield return PressBack();
             Assert.IsFalse(settings.Editor.gameObject.activeInHierarchy, "Back puts the address field away");
             Assert.IsTrue(settings.IsOpen, "and nothing more");
             Assert.AreEqual(Llm, _settings.GetString(AiKeys.LlmEndpoint.PrefsKey), "the address stays as it was");
 
             settings.OpenLicences();
-            yield return PressBack(keyboard);
+            yield return PressBack();
             Assert.IsFalse(settings.LicencesPage.Visible, "Back closes the licences");
             Assert.IsTrue(settings.IsOpen && settings.Scroll.gameObject.activeInHierarchy, "and shows the rows again");
 
             settings.OpenAccount();
-            yield return PressBack(keyboard);
+            yield return PressBack();
             Assert.IsFalse(settings.AccountPage.Visible, "Back closes the sign-in page");
             Assert.IsTrue(settings.IsOpen);
 
-            yield return PressBack(keyboard);
+            yield return PressBack();
             Assert.IsFalse(settings.IsOpen, "Back closes Settings");
             Assert.IsTrue(_app.Dock.Visible);
             Assert.AreEqual(0, left, "the app stayed in front until now");
 
-            yield return PressBack(keyboard);
+            yield return PressBack();
             Assert.AreEqual(1, left, "with nothing left to close, Back leaves the app");
         }
 
         [UnityTest]
         public IEnumerator AndroidsBack_OnTheFirstRunNotice_LeavesTheApp_AndTheNoticeStays()
         {
-            var keyboard = InputSystem.AddDevice<Keyboard>();
             int left = 0;
             PhoneBack.DeviceForTests = CompanionDevice.AndroidPhone;
             PhoneBack.LeaveForTests = () => left++;
             yield return Load(ScreenTestSurface.Phone(true), firstRun: true);
-            yield return PressBack(keyboard);
+            yield return PressBack();
             Assert.AreEqual(1, left);
             Assert.IsTrue(_app.IsNoticeOpen, "only Understood closes the notice");
         }
@@ -361,7 +359,6 @@ namespace Companion.Avatar.Tests.PlayMode
         [UnityTest]
         public IEnumerator AndroidsBack_InTheMuseum_GoesFromAnExhibitToTheRoom_AndThenToAvatar()
         {
-            var keyboard = InputSystem.AddDevice<Keyboard>();
             int left = 0;
             PhoneBack.DeviceForTests = CompanionDevice.AndroidPhone;
             PhoneBack.LeaveForTests = () => left++;
@@ -371,11 +368,11 @@ namespace Companion.Avatar.Tests.PlayMode
             yield return null;
             var guide = Object.FindAnyObjectByType<MuseumGuide>();
             guide.View(1);
-            yield return PressBack(keyboard);
+            yield return PressBack();
             Assert.AreEqual(-1, guide.Selected, "from the exhibit back to the room");
 
             CompanionRig.TraitsOverrideForTests = DeviceCatalog.Traits(CompanionDevice.IPhone);
-            yield return PressBack(keyboard);
+            yield return PressBack();
             for (int i = 0; i < 600 && SceneManager.GetActiveScene().path != ScenePath; i++) yield return null;
             Assert.AreEqual(ScenePath, SceneManager.GetActiveScene().path, "from the room back to Avatar");
             if (CompanionRig.Instance.Fallback != null) Object.Destroy(CompanionRig.Instance.Fallback);
@@ -492,13 +489,16 @@ namespace Companion.Avatar.Tests.PlayMode
             }
         }
 
-        /// <summary>Android's Back as Unity reports it: a press of Escape.</summary>
-        private IEnumerator PressBack(Keyboard keyboard)
+        /// <summary>
+        /// Android's Back as Unity reports it: a press of Escape and its release within one frame, from a keyboard that is
+        /// not there before the first one.
+        /// </summary>
+        private IEnumerator PressBack()
         {
+            Keyboard keyboard = InputSystem.GetDevice<Keyboard>() ?? InputSystem.AddDevice<Keyboard>();
             Press(keyboard.escapeKey, queueEventOnly: true);
-            yield return null;
-            yield return null;
             Release(keyboard.escapeKey, queueEventOnly: true);
+            yield return null;
             yield return null;
         }
 

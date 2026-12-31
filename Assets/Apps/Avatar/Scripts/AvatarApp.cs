@@ -53,6 +53,7 @@ namespace Companion.Avatar
         private WorldPanel _notice;
         private InputAction _talk;
         private InputAction _menu;
+        private PhoneBack _back;
         private bool _talking;
         private bool _placed;
         // Without AR a phone's view turns with its own heading some time after the start; see FollowTheFallback.
@@ -118,6 +119,7 @@ namespace Companion.Avatar
             _menu.AddBinding("<XRController>{LeftHand}/menu");
             _menu.AddBinding("<XRController>{LeftHand}/menuButton");
             _menu.AddBinding("<Keyboard>/f1");
+            _back = new PhoneBack();
         }
 
         private void OnEnable()
@@ -155,6 +157,7 @@ namespace Companion.Avatar
             _avatarModelLoader?.CancelPending();
             _talk.Dispose();
             _menu.Dispose();
+            _back.Dispose();
         }
 
         private void Start()
@@ -499,7 +502,7 @@ namespace Companion.Avatar
 
         private void Update()
         {
-            if (PhoneBack.Pressed) GoBack();
+            if (_back.Pressed) GoBack();
             if (!_placed && Viewer != null && Time.frameCount > 2) PlaceAvatar();
             FollowTheFallback();
 

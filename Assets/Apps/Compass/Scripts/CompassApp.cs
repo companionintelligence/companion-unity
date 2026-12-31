@@ -137,7 +137,10 @@ namespace Companion.Apps.Compass
         private bool _isHeadset;
         private enum HomeStep { Position, North, Explore, Guide }
         private HomeStep _shownStep;
-        private bool _shownLocationOff;
+        private LocationTrouble _shownTrouble;
+        // The device's own location, until the person has answered the places notice (AddDeviceLocation).
+        private ILocationSource _locationToStart;
+        private readonly List<ILocationSource> _pausedLocations = new List<ILocationSource>();
         // The person knows where their position goes: until then neither public service is asked (ConfigureFeed).
         private bool _placesTold;
         private HomeStep Step => !_session.Estimate.HasPosition ? HomeStep.Position :
@@ -199,12 +202,12 @@ namespace Companion.Apps.Compass
             _session.Placed += LogPlaced;
 
             _memory = CreateMemoryConnection(launch);
+            _placesTold = ConfigOverrides.GetOverride(PlacesNoticePrefsKey) != null;
             AddSources(traits, launch);
             EnsureTrailSource();
 
             _filters = new CompassFilters((settings != null ? settings.placeRadiusM : 5000) / 1000.0);
             _filters.Load();
-            _placesTold = ConfigOverrides.GetOverride(PlacesNoticePrefsKey) != null;
             _feed = new PlaceFeed();
             _media = new CompassMedia();
             ConfigureFeed();
@@ -346,6 +349,18 @@ namespace Companion.Apps.Compass
         {
             if (paused) { Walks?.Cancel(); _accountPage?.PauseScan(); }
             _layers?.Suspend(paused);
+            if (_session != null) PauseLocation(paused);
+        }
+
+        /// <summary>While another app is in front, Android is not asked for positions; they start again on coming back.</summary>
+        private void PauseLocation(bool paused)
+        {
+            foreach (ILocationSource s in _pausedLocations) s.Start();
+            _pausedLocations.Clear();
+            if (!paused) return;
+            _pausedLocations.AddRange(_session.LocationSources.Where(s =>
+                s is AndroidLocationSource && (s.State == SourceState.Running || s.State == SourceState.Starting)));
+            foreach (ILocationSource s in _pausedLocations) s.Stop();
         }
 
         private void OnDestroy()
@@ -487,17 +502,30 @@ namespace Companion.Apps.Compass
             _session.AddLocationSource(_trail);
         }
 
+        private bool NoticeOwed => !_placesTold && (BuildUsesWikipedia || BuildUsesOpenStreetMap);
+
+        /// <summary>
+        /// The device's own location. The system asks for it when the source starts, so on the first start that waits until
+        /// the person has read where their position goes: the question lay over that page, and could itself lie under
+        /// another one.
+        /// </summary>
+        private void AddDeviceLocation(ILocationSource source)
+        {
+            if (NoticeOwed && !AndroidLocationSource.HasPermission) _locationToStart = source;
+            else _session.AddLocationSource(source);
+        }
+
         private void AddSources(DeviceTraits traits, LaunchOptions launch)
         {
             bool hasLaunchPosition = FixedLocationSource.TryParse(launch.Position, out GeoPoint start, out double accuracy);
             switch (traits.Device)
             {
                 case CompanionDevice.AndroidPhone:
-                    _session.AddLocationSource(new AndroidLocationSource(useGnss: true));
+                    AddDeviceLocation(new AndroidLocationSource(useGnss: true));
                     _session.AddHeadingSource(new InputSystemMagnetometerSource());
                     break;
                 case CompanionDevice.IPhone:
-                    _session.AddLocationSource(new IosLocationSource());
+                    AddDeviceLocation(new IosLocationSource());
                     _session.AddHeadingSource(new IosHeadingSource());
                     break;
                 case CompanionDevice.Quest3:
@@ -507,7 +535,7 @@ namespace Companion.Apps.Compass
                     // exposed, and the Aura's puck sits in a pocket, so north comes from an aim.
                     // A valid sample can run without a location prompt. Keep previously granted fixes available.
                     if (!hasLaunchPosition || AndroidLocationSource.HasPermission)
-                        _session.AddLocationSource(new AndroidLocationSource(useGnss: true));
+                        AddDeviceLocation(new AndroidLocationSource(useGnss: true));
                     break;
                 case CompanionDevice.SteamFrame:
                     // No location provider assumed under Lepton. The session restores manual positions, and
@@ -640,7 +668,7 @@ namespace Companion.Apps.Compass
                 }
                 // The camera's picture can go while somebody aims (no AR after all, the camera refused).
                 if (_mode == Mode.AimSun || _mode == Mode.PickPlace || _mode == Mode.AimPlace) CanAimHere();
-                if (_mode == Mode.Home && (_shownLocationOff != LocationOff || _shownSurroundings != SeesSurroundings)) ShowHome();
+                if (_mode == Mode.Home && (_shownTrouble != WhyNoPosition() || _shownSurroundings != SeesSurroundings)) ShowHome();
                 else if (_mode == Mode.Home) _ui.SetBody(HomeBody());
                 else if (_mode == Mode.Diagnostics) _ui.SetBody(PositionDetails());
                 else if (_mode == Mode.Account) _accountPage.Tick();
@@ -918,14 +946,31 @@ namespace Companion.Apps.Compass
             {
                 _placesTold = true;
                 ConfigOverrides.SetOverride(PlacesNoticePrefsKey, "1");
+                if (_locationToStart != null) _session.AddLocationSource(_locationToStart);
+                _locationToStart = null;
                 OnFiltersChanged();
                 ShowHome();
             }));
             _ui.Show(screen);
         }
 
-        /// <summary>No position, and a source that could give one waits for the person's permission.</summary>
-        private bool LocationOff => !_session.Estimate.HasPosition && _session.LocationSources.Any(s => s.State == SourceState.NeedsPermission);
+        private enum LocationTrouble { None, NotAllowed, SwitchedOff }
+
+        /// <summary>
+        /// Why there is no position, when the person can change it: a source waits for their permission, or location is
+        /// switched off for the whole phone, which no permission helps.
+        /// </summary>
+        private LocationTrouble WhyNoPosition()
+        {
+            if (_session.Estimate.HasPosition) return LocationTrouble.None;
+            if (!_isHeadset && !_isDesktop && _locationToStart == null && PhoneSystem.LocationSwitchedOff()) return LocationTrouble.SwitchedOff;
+            return _session.LocationSources.Any(s => s.State == SourceState.NeedsPermission) ? LocationTrouble.NotAllowed : LocationTrouble.None;
+        }
+
+        private void OpenLocationPage()
+        {
+            if (_shownTrouble != LocationTrouble.SwitchedOff || !PhoneSystem.OpenLocationSwitch()) OpenSystemSettings();
+        }
 
         private void OpenSystemSettings()
         {
@@ -935,13 +980,13 @@ namespace Companion.Apps.Compass
 
         private void ShowHome()
         {
-            if (!_placesTold && (BuildUsesWikipedia || BuildUsesOpenStreetMap))
+            if (NoticeOwed)
             {
                 ShowPlacesNotice();
                 return;
             }
             _mode = Mode.Home;
-            _shownLocationOff = LocationOff;
+            _shownTrouble = WhyNoPosition();
             _shownSurroundings = SeesSurroundings;
             _ui.ReticleVisible = false;
             var screen = new CompassUi.Screen { Title = "Companion Compass", Body = HomeBody(), Home = _isHeadset };
@@ -970,15 +1015,15 @@ namespace Companion.Apps.Compass
                     screen.ListColumns = 2;
                     screen.List.Add(("Companion Account", ShowAccount));
                 }
-                if (_shownLocationOff)
+                if (_shownTrouble != LocationTrouble.None)
                 {
                     screen.ListColumns = 2;
-                    screen.List.Add(("Location settings", OpenSystemSettings));
+                    screen.List.Add(("Location settings", OpenLocationPage));
                 }
             }
             else
             {
-                if (_shownLocationOff) screen.Actions.Add(("Location settings", OpenSystemSettings));
+                if (_shownTrouble != LocationTrouble.None) screen.Actions.Add(("Location settings", OpenLocationPage));
                 if (_selected != null) screen.Actions.Add(("Clear destination", ClearDestination));
                 if (!_isDesktop && _shownSurroundings)
                 {
@@ -1347,7 +1392,7 @@ namespace Companion.Apps.Compass
                     return "Set your position before refreshing places. Choose Enter coordinates.";
                 string hint = Step switch
                 {
-                    HomeStep.Position when _shownLocationOff => "Location is off for Compass. Allow it in the system settings, or enter latitude and longitude with your controller.",
+                    HomeStep.Position when _shownTrouble != LocationTrouble.None => "Location is off for Compass. Allow it in the system settings, or enter latitude and longitude with your controller.",
                     HomeStep.Position => "Set your position to see nearby places. Enter latitude and longitude with your controller.",
                     HomeStep.North => !SeesSurroundings
                         ? "Now find north. Turn to face north, then confirm below."
@@ -1387,7 +1432,9 @@ namespace Companion.Apps.Compass
         private string NextStep()
         {
             RegistrationEstimate e = _session.Estimate;
-            if (!e.HasPosition && _shownLocationOff) return "Location is off for Compass. Allow it in the system settings, or set your position under Position.";
+            if (!e.HasPosition && _shownTrouble == LocationTrouble.SwitchedOff)
+                return "Location is switched off for the whole phone. Switch it on in the system settings, or set your position under Position.";
+            if (!e.HasPosition && _shownTrouble == LocationTrouble.NotAllowed) return "Location is off for Compass. Allow it in the system settings, or set your position under Position.";
             if (!e.HasPosition)
                 return ApproximateLocationOnly()
                     ? "Waiting for your position. Only approximate location is allowed, so this can take 10 minutes. Precise location is in the system settings."
@@ -1434,10 +1481,12 @@ namespace Companion.Apps.Compass
             _mode = Mode.PickPlace;
             GeoPoint? here = _session.DevicePosition;
             var screen = new CompassUi.Screen { Title = "Aim at a place", Body = "Choose a landmark you can see or select its pin." };
+            bool tooRough = false; // there are places, but the position is not good enough to aim at any of them
             if (here.HasValue)
             {
-                foreach (LabelledPlace l in PlaceSelection.Select(VisiblePlaces(), here.Value, new SelectionOptions { MaxDistanceM = _filters.RadiusM })
-                             .Where(l => _session.TargetPlace(l.Place).Ok)
+                List<LabelledPlace> near = PlaceSelection.Select(VisiblePlaces(), here.Value, new SelectionOptions { MaxDistanceM = _filters.RadiusM });
+                tooRough = near.Count > 0;
+                foreach (LabelledPlace l in near.Where(l => _session.TargetPlace(l.Place).Ok)
                              .OrderBy(l => l.Place.Source == PlaceSource.Memory ? 1 : 0)
                              .ThenBy(l => l.DistanceM)
                              .Take(6))
@@ -1447,8 +1496,15 @@ namespace Companion.Apps.Compass
                 }
             }
             if (!here.HasValue) screen.Body = "Set your position on Home to aim at a place, or face north and press I face north.";
+            else if (screen.List.Count == 0 && ApproximateLocationOnly())
+                screen.Body = "Aiming at a place needs your precise location, and only approximate location is allowed. Allow it in the system settings, or face north and press I face north.";
+            else if (screen.List.Count == 0 && tooRough)
+                screen.Body = string.Format(CultureInfo.InvariantCulture,
+                    "Your position is only good to ±{0:0} m, too rough to aim at the places around you. Wait for a better one, or face north and press I face north.",
+                    _session.Estimate.PositionSigmaM);
             else if (screen.List.Count == 0) screen.Body = "No suitable place in range yet. Wait for places to load, widen the radius in Filters, or face north and press I face north.";
             if (_isHeadset) screen.Actions.Add(("Aim at the sun", StartAimAtSun));
+            else if (screen.List.Count == 0 && here.HasValue && ApproximateLocationOnly()) screen.Actions.Add(("Location settings", OpenSystemSettings));
             screen.Actions.Add(("I face north", () =>
             {
                 // A rough north the user knows: better than none on a headset, and an aim can replace it.

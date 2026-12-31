@@ -361,6 +361,71 @@ namespace Companion.Apps.Compass.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator OnAPhone_LocationSwitchedOffForTheWholePhone_IsNamed()
+        {
+            bool off = true;
+            int opened = 0;
+            CompassApp.ApproximateLocationOnly = () => true;
+            PhoneSystem.LocationSwitchedOff = () => off;
+            PhoneSystem.OpenLocationSwitch = () => { opened++; return true; };
+            yield return StartWith(publicServices: false, "Location settings");
+            StringAssert.Contains("Location is switched off for the whole phone.", _app.Ui.Panel.Body.text);
+            StringAssert.DoesNotContain("approximate", _app.Ui.Panel.Body.text, "that is not the reason");
+            AssertClearAndOnScreen("Home with location switched off");
+            yield return Press("Location settings");
+            Assert.AreEqual(1, opened, "the phone's switch, not the app's permissions");
+            off = false;
+            yield return Until(() => Find("Location settings") == null, 2f, "Home once it is switched on");
+        }
+
+        [UnityTest]
+        public IEnumerator OnAPhone_TheLocationQuestion_WaitsForTheAnswerToTheNotice()
+        {
+            yield return StartWith(publicServices: true, "Continue");
+            Assert.IsFalse(_app.Session.LocationSources.Any(s => s is AndroidLocationSource), "it asks as soon as it starts");
+            _app.Filters.Set(false, CompassFilters.Source.Wikipedia, CompassFilters.Source.OsmNature, CompassFilters.Source.OsmInfrastructure,
+                             CompassFilters.Source.OsmBuildings);
+            yield return Press("Continue");
+            Assert.AreEqual(1, _app.Session.LocationSources.Count(s => s is AndroidLocationSource));
+        }
+
+        [UnityTest]
+        public IEnumerator OnAPhone_PositionsAreNotAskedFor_WhileAnotherAppIsInFront()
+        {
+            yield return StartWith(publicServices: false, "Settings");
+            int begun = 0, asked = 0;
+            var source = new AndroidLocationSource(() => true, _ => asked++, () => begun++);
+            _app.Session.AddLocationSource(source);
+            Assert.AreEqual(1, begun);
+            _app.SendMessage("OnApplicationPause", true);
+            Assert.AreEqual("stopped", source.Status);
+            _app.SendMessage("OnApplicationPause", false);
+            Assert.AreEqual(2, begun, "it starts again on coming back");
+            _app.SendMessage("OnApplicationPause", false);
+            Assert.AreEqual(2, begun, "once");
+            Assert.AreEqual(0, asked);
+        }
+
+        [UnityTest]
+        public IEnumerator OnAPhone_AimAtAPlace_SaysThatThePositionIsTooRough()
+        {
+            yield return StartOnAPhone(placeCount: 4);
+            _app.Session.SetManualPosition(Launch, 2000);
+            yield return null;
+            yield return Press("Aim at a place");
+            Assert.AreEqual(0, ListButtons().Count);
+            StringAssert.Contains("Your position is only good to ±2000 m", _app.Ui.Panel.Body.text);
+            StringAssert.DoesNotContain("Wait for places to load", _app.Ui.Panel.Body.text, "they are loaded");
+            yield return Press("Cancel");
+
+            CompassApp.ApproximateLocationOnly = () => true;
+            yield return Press("Aim at a place");
+            StringAssert.Contains("Aiming at a place needs your precise location, and only approximate location is allowed.", _app.Ui.Panel.Body.text);
+            Assert.IsNotNull(Find("Location settings"));
+            AssertClearAndOnScreen("Aim at a place with an approximate position");
+        }
+
+        [UnityTest]
         public IEnumerator OnAPhone_SettingsShowsTheLicences()
         {
             ThirdPartyNotices.TextForTests = "==== Astronomy Engine\n\nMIT License\n\nCopyright (c) Don Cross\n";

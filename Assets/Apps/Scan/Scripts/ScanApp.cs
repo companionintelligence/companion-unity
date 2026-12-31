@@ -455,6 +455,7 @@ namespace Companion.Apps.Scan
             _pinner.Changed += RefreshSoon;
 
             BuildPanel();
+            ListenForBack();
             _feedback = new ScanFeedback(_rig, this);
             _capture.Changed += NoteRecording;
             _capture.Changed += Refresh;
@@ -2591,9 +2592,9 @@ namespace Companion.Apps.Scan
         // cancelling sign-in stops polling and nested pages go back to the place they were opened from.
         private void HandlePhoneBack()
         {
-            if (_mode == Mode.Main || _dock == null || _traits.Device != CompanionDevice.AndroidPhone ||
-                _keyboard != null || TouchScreenKeyboard.visible ||
-                UnityEngine.InputSystem.Keyboard.current?.escapeKey.wasPressedThisFrame != true) return;
+            if (!_backPressed) return;
+            _backPressed = false;
+            if (_mode == Mode.Main || _keyboard != null || TouchScreenKeyboard.visible) return;
 
             if (_mode == Mode.Tag)
             {
@@ -2656,6 +2657,7 @@ namespace Companion.Apps.Scan
 
         private void OnDestroy()
         {
+            StopListeningForBack();
             InvalidateAskRequests();
             if (_floorInk != null) Destroy(_floorInk);
             if (_agentOrb != null)

@@ -177,6 +177,22 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             StringAssert.Contains(ScanApp.NoTrackingNotice, app.Dock.MessageText);
         }
 
+        /// Android adds its keyboard with the first Back, and presses and releases it at once.
+        [UnityTest]
+        public IEnumerator TheFirstBackOfARun_ClosesThePage()
+        {
+            yield return LoadAsOnTheDevice(CompanionDevice.AndroidPhone);
+            ScanApp app = ScanTestScene.App();
+            Press("Settings");
+            yield return null;
+            Keyboard keyboard = InputSystem.AddDevice<Keyboard>();
+            Press(keyboard.escapeKey, queueEventOnly: true);
+            Release(keyboard.escapeKey, queueEventOnly: true);
+            yield return null;
+            yield return null;
+            Assert.AreEqual("Main", app.Page);
+        }
+
         [Test]
         public void WhetherAPhoneCanScan_FollowsItsArSession()
         {

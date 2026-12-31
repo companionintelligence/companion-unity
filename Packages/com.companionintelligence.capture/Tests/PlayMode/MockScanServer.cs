@@ -79,7 +79,7 @@ namespace Companion.Capture.Tests.PlayMode
             new Stranger(421, "{\"error\":\"This server does not answer to that name\"}", "application/json"),
         };
 
-        private readonly HttpListener _listener = new HttpListener();
+        private readonly HttpListener _listener;
         private readonly Thread _thread;
         private readonly object _lock = new object();
         private readonly List<string> _sessions = new List<string>();
@@ -140,14 +140,26 @@ namespace Companion.Capture.Tests.PlayMode
         /// A server that can go offline or drop a request (<paramref name="canGoOffline"/>: see Offline, Refusal.Dropped and
         /// DropNextUploads) is reached through a relay on a port of its own, which passes each connection on to the listener
         /// byte for byte.
-        public MockScanServer(bool canGoOffline = false)
+        public MockScanServer(bool canGoOffline = false, int firstCandidate = 0)
         {
-            var probe = new TcpListener(IPAddress.Loopback, 0);
-            probe.Start();
-            _listenerPort = ((IPEndPoint)probe.LocalEndpoint).Port;
-            probe.Stop();
-            _listener.Prefixes.Add("http://127.0.0.1:" + _listenerPort + "/");
-            _listener.Start();
+            // Mono's HttpListener cannot bind port zero. Another test can take the probe's port
+            // before Start. Only retry binding, never the request or the test itself.
+            for (int attempt = 0; ; attempt++)
+            {
+                _listenerPort = attempt == 0 && firstCandidate != 0 ? firstCandidate : FreePort();
+                _listener = new HttpListener();
+                _listener.Prefixes.Add("http://127.0.0.1:" + _listenerPort + "/");
+                try
+                {
+                    _listener.Start();
+                    break;
+                }
+                catch (Exception e) when (e is SocketException || e is HttpListenerException)
+                {
+                    _listener.Close();
+                    if (attempt >= 3) throw;
+                }
+            }
             _thread = new Thread(Serve) { IsBackground = true, Name = "MockScanServer" };
             _thread.Start();
             Port = _listenerPort;
@@ -159,6 +171,14 @@ namespace Companion.Capture.Tests.PlayMode
                 new Thread(Relay) { IsBackground = true, Name = "MockScanServer relay" }.Start();
             }
             BaseUrl = "http://127.0.0.1:" + Port;
+        }
+
+        private static int FreePort()
+        {
+            var probe = new TcpListener(IPAddress.Loopback, 0);
+            probe.Start();
+            try { return ((IPEndPoint)probe.LocalEndpoint).Port; }
+            finally { probe.Stop(); }
         }
 
         public int Port { get; }

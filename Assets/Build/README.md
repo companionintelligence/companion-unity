@@ -106,6 +106,11 @@ keyboard, unless the SDK's project config asks for them: a development build ins
 that reason. `QuestHandTrackingManifestPatcher`, `QuestKeyboardManifestPatcher` and `QuestOperatorManifestPatcher` run
 after it (order 100000) and put them back.
 
+**Meta's store rules.** `QuestStoreManifest` writes `android:excludeFromRecents="true"` on the start activity of every
+Quest build, which [Meta's release manifest page](https://developers.meta.com/horizon/resources/publish-mobile-manifest/)
+asks for and Unity leaves out. It then reads the finished APK, and fails the build when that attribute or
+`installLocation` auto is missing.
+
 **Scan on Quest** adds, beyond planes and raycasts: Space Setup's bounding boxes and room mesh, environment depth
 (occlusion), display utilities and `XR_EXT_performance_settings`. Feature settings are bools or enums
 (`FeatureSetting.Enum`, set by name through reflection): the camera's `cameraImageSupportEnabled` and the planes'

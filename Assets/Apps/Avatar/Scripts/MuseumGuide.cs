@@ -89,6 +89,9 @@ namespace Companion.Avatar
         public string LastQuestion { get; private set; }
         public Camera Viewer { get; private set; }
         public bool InHeadset { get; private set; }
+
+        /// <summary>Tests only: opens the museum for a headset, in place of the build's own device. Null in apps.</summary>
+        internal static bool? InHeadsetForTests;
         public bool CanAsk => !string.IsNullOrEmpty(endpoint);
 
         MuseumCatalogue manifest;
@@ -138,7 +141,7 @@ namespace Companion.Avatar
             manifest = JsonUtility.FromJson<MuseumCatalogue>(catalogue.text);
             string url = Environment.GetEnvironmentVariable("COMPANION_MUSEUM_BRIDGE");
             if ((Application.isEditor || Debug.isDebugBuild) && PrivateBridge(url)) endpoint = url;
-            InHeadset = BuildIdentity.Traits.IsHeadset;
+            InHeadset = InHeadsetForTests ?? BuildIdentity.Traits.IsHeadset;
             if (InHeadset)
             {
                 var origin = new GameObject("Museum XR origin");

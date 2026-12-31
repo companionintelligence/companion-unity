@@ -20,7 +20,7 @@ on Android, Quest, PICO and the Aura the adaptive icon each build makes from it 
 | `Editor/AvatarBuildHooks.cs` | What an iOS build adds: replies from the loudspeaker after the microphone, a build number, the encryption flag, the local-network text and the app's privacy manifest (`Editor/iOS/PrivacyInfo.xcprivacy`). |
 | `Editor/OrbPreviewCapture.cs` | Renders the Green Orb at rest, listening, thinking and speaking to PNG files (Companion > Avatar > Capture orb preview). |
 | `Tests/Editor` | Scene wiring, model URL formats, body motion, settings and transcript behavior. |
-| `Tests/PlayMode` | Account sign-in, the talk hint, the phone settings layout, and the Quest's and Aura's settings panel (no row, notice or button over another; every word shown, a long server address too; every button takes a ray; a long list scrolls). |
+| `Tests/PlayMode` | Account sign-in, the talk hint, the phone settings layout, and the Quest's and Aura's settings panel (no row, notice or button over another; every word shown, a long server address too; every button takes a ray; a long list scrolls); what the main panel says while the language model's server is silent, out of reach and back; a panel hiding the orb behind it; the museum's controls in a headset. |
 
 See the [current cross-platform UI, avatar, voice and user-story QA report](QA-REPORT-2026-12-02.md), refreshed 2026-12-06 with Quest 3 simulator connection evidence and outstanding validation gates, and corrected 2026-12-08: the panel-facing change of [PR #66](https://github.com/companionintelligence/companion-unity/pull/66) was backwards and is reverted. The [2026-12-01 Quest capture report](TEST-REPORT-2026-12-01-HISTORICAL.md) and screenshots are retained as historical failure evidence.
 
@@ -57,7 +57,11 @@ step uses 1 only in a build made without the core builder and without the variab
 - **Settings:** the Settings button, the left controller's menu button, or F1. It opens by itself while the LLM or
   speech server is not usable. **No server address is built in:** on a first run, type the LLM server (an Ollama) and
   the speech server there. A release build takes only https addresses. What is typed is kept in PlayerPrefs, which wins
-  over `COMPANION_LLM_URL` and `COMPANION_SPEECH_URL` in the environment, and Reset removes it.
+  over `COMPANION_LLM_URL` and `COMPANION_SPEECH_URL` in the environment, and Reset removes it. A speech server's key or
+  token that an older build kept there moves at the next start to where core keeps the sign-ins (`SecretSettings`).
+- **The language model's server:** at start the app has it load both models, and the status line says "Loading the
+  language model..." until it answers. If that fails, the status line says why, and the app asks again after 5, 10, 20
+  and 40 seconds, then every minute, and at once when the person comes back to it.
 - **Companion Account:** the second row opens CI Portal device-code sign-in (`AccountPage`; see the core package's README)
   with the shared `companion-unity-avatar` OAuth client. Portal access and refresh tokens stay in memory for this app run;
   sign in again after restart. The account currently supplies profile identity only; avatar, memory, AI and voice settings
@@ -105,7 +109,7 @@ For live replies, configure the Ollama endpoint and speech service under Setting
 
 ## Computer Museum
 
-In Avatar open **Settings → Computer museum → Visit**. This closes the current chat. Press **Avatar** in the museum to start a fresh chat. In the Editor, you can also open [ComputerMuseum.unity](Scenes/ComputerMuseum.unity) and press Play. Use the decade buttons to switch rooms. Each visit starts a fresh session. The arrows select an exhibit and play its explanation. **Room** returns to June, **Tour** introduces the room, and **Quiz** changes to **Answer** after the question. **Stop** interrupts speech or cancels a pending question. In a headset the visitor controls the camera. The desktop view moves to the selected machine.
+In Avatar open **Settings → Computer museum → Visit**. This closes the current chat. Press **Avatar** in the museum to start a fresh chat. In the Editor, you can also open [ComputerMuseum.unity](Scenes/ComputerMuseum.unity) and press Play. Use the decade buttons to switch rooms. Each visit starts a fresh session. The arrows select an exhibit and play its explanation. **Room** returns to June, **Tour** introduces the room, and **Quiz** changes to **Answer** after the question. **Stop** interrupts speech or cancels a pending question. In a headset the visitor controls the camera, and the control panel stands within reach, a little to the left. The desktop view moves to the selected machine.
 
 | Gallery | Hands-on demonstration |
 | --- | --- |

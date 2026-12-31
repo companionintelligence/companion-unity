@@ -123,6 +123,7 @@ namespace Companion.Avatar
             AiReplies.Recorded += OnReply;
             AiReplies.HideRequested += OnReply;
             if (conversation != null) conversation.Changed += RefreshStatus;
+            if (conversation != null && conversation.LanguageModel != null) conversation.LanguageModel.WarmedUp += OnWarmUp;
             AvatarStylePreference.Changed += ApplyAvatarStyle;
             AvatarModelSourcePreference.Changed += LoadAvatarSource;
         }
@@ -136,6 +137,7 @@ namespace Companion.Avatar
             AiReplies.Recorded -= OnReply;
             AiReplies.HideRequested -= OnReply;
             if (conversation != null) conversation.Changed -= RefreshStatus;
+            if (conversation != null && conversation.LanguageModel != null) conversation.LanguageModel.WarmedUp -= OnWarmUp;
             AvatarStylePreference.Changed -= ApplyAvatarStyle;
             AvatarModelSourcePreference.Changed -= LoadAvatarSource;
         }
@@ -185,7 +187,7 @@ namespace Companion.Avatar
         {
             var llm = conversation != null ? conversation.LanguageModel : null;
             float until = Time.realtimeSinceStartup + 150f;
-            while (llm != null && llm.WarmUpProblem == "not yet" && Time.realtimeSinceStartup < until) yield return null;
+            while (llm != null && llm.WarmUpProblem == WarmUpRetry.NotYet && Time.realtimeSinceStartup < until) yield return null;
 
             ReplySafety.Changed += () => Debug.Log("[AvatarApp] Reply check: " + ReplySafety.Last);
             AiReplies.Recorded += reply => Debug.Log("[AvatarApp] Spoken reply (" + reply.Model + "): " + reply.Reply);
@@ -326,6 +328,10 @@ namespace Companion.Avatar
             WorldUi.Stretch(_main.Body.rectTransform, new Vector2(0, 1), new Vector2(1, 1), new Vector2(0, -60), Vector2.zero);
             _status = _main.Body;
             _status.fontStyle = FontStyle.Bold;
+            // Two lines at full size; a longer text, such as what is wrong with a server, is drawn smaller, not cut off.
+            _status.resizeTextForBestFit = true;
+            _status.resizeTextMaxSize = _status.fontSize;
+            _status.resizeTextMinSize = 13;
 
             _transcript = WorldUi.AddText(content, "Transcript", string.Empty, 24, _main.Theme.Body);
             WorldUi.Stretch(_transcript.rectTransform, new Vector2(0, 0), new Vector2(1, 1), new Vector2(0, 150), new Vector2(0, -70));
@@ -501,6 +507,8 @@ namespace Companion.Avatar
 
         private void OnReply(AiReply reply) => RefreshStatus();
 
+        private void OnWarmUp(string problem) => RefreshStatus();
+
         private void OnNotice(string message)
         {
             _toast = message;
@@ -565,7 +573,8 @@ namespace Companion.Avatar
             }
             if (conversation.IsSpeaking) return "Speaking.";
             var llm = conversation.LanguageModel;
-            if (llm != null && llm.WarmUpProblem != null && llm.WarmUpProblem != "not yet") return "The language model is not ready: " + llm.WarmUpProblem;
+            if (llm != null && llm.IsWarmingUp) return "Loading the language model...";
+            if (llm != null && llm.WarmUpProblem != null && llm.WarmUpProblem != WarmUpRetry.NotYet) return "The language model is not ready: " + llm.WarmUpProblem;
             return Traits.IsHeadset ? HeadsetTalkHint(_heldLeft, _heldRight) : UsesScreenLayout(Traits) || Application.isMobilePlatform
                 ? "Hold the button and talk, or type a question."
                 : "Hold Space or the button and talk, or type a question.";

@@ -56,9 +56,7 @@ namespace Companion.Avatar
             if (app.InHeadset)
             {
                 Display = WorldUi.CreateCanvas("Museum controls", new Vector2(448, 395), app.Viewer);
-                var head = app.Viewer.transform;
-                Display.transform.position = head.TransformPoint(new Vector3(-.39f,-.25f,.87f));
-                Display.transform.rotation = Quaternion.LookRotation(Display.transform.position - head.position);
+                PlaceByHead();
             }
             else
             {
@@ -130,6 +128,24 @@ namespace Companion.Avatar
             input.characterLimit = 500;
             input.onSubmit.AddListener(_=>Send());
             ask = ActionAt(footer,"Ask June",width-115,108,103,Send);
+        }
+
+        bool placed;
+
+        // The rig and these controls are made in one go, before the headset has sent a head position. Until then the
+        // camera sits on the floor, so the controls move with it, and they stay where they are from the first position on.
+        // Only the head's heading counts: looking down while the museum opens does not take them to the floor.
+        void PlaceByHead()
+        {
+            var head = app.Viewer.transform;
+            var ahead = Quaternion.Euler(0, head.eulerAngles.y, 0) * new Vector3(-.39f,-.25f,.87f);
+            Display.transform.SetPositionAndRotation(head.position + ahead, Quaternion.LookRotation(ahead));
+            placed = head.localPosition != Vector3.zero;
+        }
+
+        void LateUpdate()
+        {
+            if (Display && app.InHeadset && !placed) PlaceByHead();
         }
 
         void Visit(int step)

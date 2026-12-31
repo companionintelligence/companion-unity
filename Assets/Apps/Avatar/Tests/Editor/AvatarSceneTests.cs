@@ -172,6 +172,38 @@ namespace Companion.Avatar.Tests
         }
 
         [Test]
+        public void TheOrb_IsDrawnBeforeAPanelInTheRoom()
+        {
+            // A panel in the room writes no depth, so only the order keeps the orb behind it: the sorting order first, then the
+            // material's queue. On a Quest 3 the orb was painted over the notice and over Settings (2026-12-30).
+            var host = new GameObject("Orb under test");
+            var panel = new GameObject("Panel under test", typeof(Canvas));
+            try
+            {
+                var orb = host.AddComponent<OrbAvatar>();
+                orb.Configure(AssetDatabase.LoadAssetAtPath<Shader>(AvatarSceneBuilder.OrbShaderPath), null);
+                orb.EnsureBuilt();
+                var parts = host.GetComponentsInChildren<MeshRenderer>(true);
+                CollectionAssert.AreEqual(new[] { "Halo", "Ball", "Rings", "Motes" },
+                    parts.OrderBy(part => part.sortingOrder).ThenBy(part => part.sharedMaterial.renderQueue).Select(part => part.name).ToArray(),
+                    "the glow first, then the ball, the rings and the motes over it");
+
+                var canvas = panel.GetComponent<Canvas>();
+                canvas.renderMode = RenderMode.WorldSpace;
+                foreach (var part in parts)
+                {
+                    Assert.Less(part.sortingOrder, canvas.sortingOrder, part.name);
+                    Assert.Less(part.sharedMaterial.renderQueue, Canvas.GetDefaultCanvasMaterial().renderQueue, part.name);
+                }
+            }
+            finally
+            {
+                Object.DestroyImmediate(panel);
+                Object.DestroyImmediate(host);
+            }
+        }
+
+        [Test]
         public void TheApp_BuildsOnlyIntoTheAvatarPlayer()
         {
             // The app uses the ai package's Unity and avatar assemblies. Only Companion Avatar's player carries those (they

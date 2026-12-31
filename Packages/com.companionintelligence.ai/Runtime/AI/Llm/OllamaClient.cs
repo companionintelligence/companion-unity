@@ -119,8 +119,12 @@ namespace Companion.AI
                 replies[index] = reply;
                 if (--open > 0) return;
                 var problems = new List<string>();
-                Note(model, replies[0], problems);
-                Note(safety, replies[1], problems);
+                if (AiHttp.TimedOut(replies[0]) && AiHttp.TimedOut(replies[1])) Note(model + " and " + safety, replies[0], problems);
+                else
+                {
+                    Note(model, replies[0], problems);
+                    Note(safety, replies[1], problems);
+                }
                 Deliver(done, problems.Count == 0 ? null : string.Join(" ", problems));
             }
 
@@ -132,11 +136,14 @@ namespace Companion.AI
                 reply => Loaded(1, reply));
         }
 
+        // Both models are on one server, so one problem often stops both: it is said once. The panel has two lines for it.
         private static void Note(string model, HttpReply reply, List<string> problems)
         {
             if (reply.IsSuccess) return;
             var read = OllamaProtocol.ReadGenerateReply(model, reply);
-            problems.Add(read.IsSuccess ? model + ": " + AiHttp.Describe(reply) : read.Error);
+            string problem = read.IsSuccess ? model + ": " + AiHttp.Describe(reply) : read.Error;
+            if (reply.Status == 0 && !AiHttp.TimedOut(reply)) problem += " Check the address in Settings.";
+            if (!problems.Contains(problem)) problems.Add(problem);
         }
 
         /// <summary>Reads the server's model list (<c>GET /api/tags</c>), at most 15 seconds.</summary>

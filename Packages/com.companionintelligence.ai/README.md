@@ -9,7 +9,7 @@ that speaks. Ported from companion-agent-unity (`CI-Spatial-Agent-Unity`, main f
 | Assembly | Folder | Engine | What it holds |
 | --- | --- | --- | --- |
 | `Companion.AI` | `Runtime/AI` | none | On the core package's engine-free `Companion.Core.Shared` (settings, the transport policy, the HTTP seam). `AiSettings` reads each setting's old `XRScan.*` key and `XRSCAN_*` variable after its current one, and `SettingsMigration` moves the old keys; `LlmSettings`, `OllamaClient` (`/api/generate`, `/api/tags`, warm-up), `GuardianChecker` and `GraniteGuardian` (the reply check), `ReplyGate`, `LocalReplyRules`, `SafetyPrompt`, `SpeechSettings`, `SpeechClient` (`/v1/audio/transcriptions`, `/v1/audio/speech`), `WavCodec`, the `Conversation` loop, `AiDisclosure`, `ReplyReporting`, the settings panel's model (`AiSettingsModel`), the viseme table and a GLB reader; JSON, multipart forms, `CloudProviderHosts` and the permission tracker. |
-| `Companion.AI.Unity` | `Runtime/Unity` | Unity | The config assets, `AiRuntime` (core's start-up, then the key migration; core's `UnityHttpTransport` for every component), and the components: the LLM backend, microphone speech-to-text, the speaker, the conversation runner. |
+| `Companion.AI.Unity` | `Runtime/Unity` | Unity | The config assets, `AiRuntime` (core's start-up, then the key migration, and the move of the speech key and token out of PlayerPrefs; core's `UnityHttpTransport` for every component), and the components: the LLM backend, microphone speech-to-text, the speaker, the conversation runner. |
 | `Companion.AI.Avatar` | `Runtime/Avatar` | Unity | The avatar rig (`CI_Companion.glb`), lip sync (uLipSync when installed, else an amplitude fallback), gaze, gestures and blinks; and the Green Orb (`OrbAvatar`, shader `Companion/Orb`), drawn in place of the model when Settings chooses it. Its motion (`OrbMotion`) and the choice (`AvatarStyles`) are engine-free, in `Companion.AI`. |
 
 ## Every reply is checked
@@ -24,6 +24,8 @@ cannot judge, is withheld and replaced by a fixed line. `Tests/Editor/ReplyCheck
 Every Ollama request asks for `options.num_ctx` (4096 by default, `LlmSettings.contextLength` and
 `safetyContextLength`). Without it, a server's 32k default made llava:7b and the guardian evict each other on a
 10 GB graphics card on every reply. The app also warms both models up at start (`OllamaClient.WarmUp`), at the same size.
+When that fails it asks again (`WarmUpRetry`): after 5, 10, 20 and 40 seconds, then every minute, and at once when the
+person comes back to the app.
 
 ## Tests
 

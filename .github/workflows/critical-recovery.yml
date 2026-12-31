@@ -70,6 +70,7 @@ jobs:
           python3 -E -s -B tools/test_start_up_assemblies.py
           python3 -E -s -B tools/test_check_compass_pico.py
           python3 -E -s -B tools/test_compare_compass_xr_payload.py
+          python3 -E -s -B tools/test_quest_screenshots.py
           python3 -E -s -B tools/test_check_compass_xr_resume.py
           python3 -E -s -B tools/test_check_compass_xr_journey.py
           python3 -E -s -B tools/test_windows_scripts.py

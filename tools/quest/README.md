@@ -44,6 +44,13 @@ Needs `metavr` and a Quest 3 on USB in developer mode. Results go to `build/devi
 Keep result folders local: screenshots show the room (and anyone in it) through passthrough, and the Settings panel
 shows the Scan server's address.
 
+**Screenshots** come straight from the display to this PC (`adb exec-out screencap -p`), both eyes side by side, and
+leave nothing on the headset. Do not take them with `metavr capture screenshot`: that saves a picture in the headset's
+gallery (`/sdcard/Oculus/Screenshots`), as its capture button does, and while photo and video sync is on (Settings >
+Camera), Horizon OS uploads the gallery to the Meta account signed in there. The runner used that command until
+2026-12-30. If you ran it before then, look through the gallery in the Meta Horizon app and delete what should not be
+there.
+
 Verified on a Quest 3 (Horizon OS 2.10, 2026-11-29): `drive` pressed Settings and Back through Meta XR Operator with no
 one wearing the headset; each press showed up as an `[xr-input] click` line.
 

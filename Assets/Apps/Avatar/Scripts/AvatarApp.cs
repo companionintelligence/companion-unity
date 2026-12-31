@@ -327,7 +327,7 @@ namespace Companion.Avatar
 
         /// <summary>
         /// On a phone without AR the view follows the phone's attitude sensor once <see cref="PhoneTrackingFallback"/>
-        /// has taken over, some 20 s after the start. Its heading is another than the one the avatar was placed for, so
+        /// has taken over, shortly after AR failed to start. Its heading is another than the one the avatar was placed for, so
         /// the avatar was then out of view until Recenter: it is placed once more. After that it stays where it is.
         /// </summary>
         private void FollowTheFallback()
@@ -502,7 +502,7 @@ namespace Companion.Avatar
 
         private void Update()
         {
-            if (_back.Pressed) GoBack();
+            if (_back.TakePress()) GoBack();
             if (!_placed && Viewer != null && Time.frameCount > 2) PlaceAvatar();
             FollowTheFallback();
 

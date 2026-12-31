@@ -455,7 +455,7 @@ namespace Companion.Apps.Scan
             _pinner.Changed += RefreshSoon;
 
             BuildPanel();
-            ListenForBack();
+            if (_dock != null) _back = new PhoneBack();
             _feedback = new ScanFeedback(_rig, this);
             _capture.Changed += NoteRecording;
             _capture.Changed += Refresh;
@@ -2588,13 +2588,13 @@ namespace Companion.Apps.Scan
 
         // ── Each frame ───────────────────────────────────────────────────────────────────────────────────────────────
 
+        private PhoneBack _back;
+
         // Android reports Back as Escape. Let the keyboard take it first. Use the page's own return action so
         // cancelling sign-in stops polling and nested pages go back to the place they were opened from.
         private void HandlePhoneBack()
         {
-            if (!_backPressed) return;
-            _backPressed = false;
-            if (_mode == Mode.Main || _keyboard != null || TouchScreenKeyboard.visible) return;
+            if (_back == null || !_back.TakePress(typing: _keyboard != null) || _mode == Mode.Main) return;
 
             if (_mode == Mode.Tag)
             {
@@ -2657,7 +2657,7 @@ namespace Companion.Apps.Scan
 
         private void OnDestroy()
         {
-            StopListeningForBack();
+            _back?.Dispose();
             InvalidateAskRequests();
             if (_floorInk != null) Destroy(_floorInk);
             if (_agentOrb != null)

@@ -288,7 +288,7 @@ namespace Companion.Avatar
 
         void Update()
         {
-            if (!InHeadset && back != null && back.Pressed) GoBack();
+            if (!InHeadset && back != null && back.TakePress()) GoBack();
         }
 
         /// <summary>Android's Back: from an exhibit to the room, from the room to Avatar, or out of an app that began here.</summary>

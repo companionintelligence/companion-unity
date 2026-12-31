@@ -1,4 +1,5 @@
 using System;
+using Companion.Core.XR;
 using UnityEngine;
 #if UNITY_ANDROID && !UNITY_EDITOR
 using UnityEngine.Android;
@@ -35,6 +36,7 @@ namespace Companion.Apps.Compass
         internal static void Reset()
         {
             Online = () => Application.internetReachability != NetworkReachability.NotReachable;
+            Leave = PhoneBack.LeaveApp;
 #if UNITY_ANDROID && !UNITY_EDITOR
             CameraAllowed = () => Permission.HasUserAuthorizedPermission(Permission.Camera);
             AskForCamera = answered =>
@@ -51,13 +53,11 @@ namespace Companion.Apps.Compass
                     activity.Call("startActivity", page);
                 return true;
             });
-            Leave = () => WithActivity(activity => activity.Call<bool>("moveTaskToBack", true));
 #else
             CameraAllowed = () => true;
             AskForCamera = answered => answered(true);
             LocationSwitchedOff = () => false;
             OpenLocationSwitch = () => false;
-            Leave = () => { };
 #endif
         }
 

@@ -620,37 +620,15 @@ namespace Companion.Apps.Compass
             else ShowHome();
         }
 
-        private float _keyboardSeenAt = float.NegativeInfinity;
-        private bool _backHeld, _backPressed;
+        private PhoneBack _back;
 
-        // Unity hands Android's Back to scripts as the Escape key of a keyboard that it adds with the first key. Back goes
-        // down and up at once, so in that first frame the key is already up again and wasPressedThisFrame says no. Hence
-        // the events themselves are read.
-        private void OnInputEvent(UnityEngine.InputSystem.LowLevel.InputEventPtr input, UnityEngine.InputSystem.InputDevice device)
-        {
-            if (!(device is UnityEngine.InputSystem.Keyboard keys)) return;
-            if (!UnityEngine.InputSystem.InputControlExtensions.ReadValueFromEvent(keys.escapeKey, input, out float value)) return;
-            bool held = value >= 0.5f;
-            if (held && !_backHeld) _backPressed = true;
-            _backHeld = held;
-        }
-
-        // The system keyboard takes the first Back, to close itself.
-        private void ReadBackKey()
-        {
-            if (_keyboard.IsOpen) _keyboardSeenAt = Time.unscaledTime;
-            bool pressed = _backPressed;
-            _backPressed = false;
-            if (pressed && _rig.Traits.Device == CompanionDevice.AndroidPhone && Time.unscaledTime - _keyboardSeenAt > 0.3f) GoBack();
-        }
-
-        private void OnEnable() => UnityEngine.InputSystem.InputSystem.onEvent += OnInputEvent;
-        private void OnDisable() => UnityEngine.InputSystem.InputSystem.onEvent -= OnInputEvent;
+        private void OnEnable() => _back = new PhoneBack();
+        private void OnDisable() => _back.Dispose();
 
         private void Update()
         {
             if (_session == null) return;
-            ReadBackKey();
+            if (_back.TakePress(typing: _keyboard.IsOpen)) GoBack();
             _keyboard.Update();
             _search.TickTyping();
             _layers?.Update(_session.DevicePosition, _labels.Values);

@@ -75,11 +75,12 @@ namespace Companion.Apps.Scan
                 return;
             }
             Add(Mode.Help, "Back", "Back", UiIcon.Back, ButtonTone.Normal, theme, 0, 0, 3, () => Show(_helpFrom));
-            _helpNext = Add(Mode.Help, "NextTopic", "Next", UiIcon.Book, ButtonTone.Normal, theme, 0, 1, 3, () =>
+            _helpNext = Add(Mode.Help, "NextTopic", "Next", UiIcon.Swap, ButtonTone.Normal, theme, 0, 2, 3, () =>
             {
                 _helpTopic = (_helpTopic + 1) % HelpTopics.Length;
                 Show(Mode.Help);
-            }, 2);
+            });
+            AddLicencesEntry(Mode.Help, 0, 1, theme);
         }
 
         /// Start with the task in progress. Changing scan state while reading never changes pages.

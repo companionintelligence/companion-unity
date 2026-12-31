@@ -81,6 +81,7 @@ namespace Companion.Apps.Scan
             _settingsInfo = Add(Mode.Settings, "SettingsInfo", "Info", UiIcon.Settings, ButtonTone.Normal, theme,
                 0, 0, 1, () => Show(Mode.Connection));
             Add(Mode.Connection, "Back", "Back", UiIcon.Back, ButtonTone.Normal, theme, 0, 0, 3, () => Show(Mode.Settings));
+            AddLicencesEntry(Mode.Connection, 0, 1, theme);
 
             int col = 0;
             foreach (var name in new[] { "Back", "Place", "SettingsInfo", "AskCompanion" })

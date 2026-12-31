@@ -198,7 +198,7 @@ namespace Companion.Apps.Scan
         /// the app on this device (ScanApp.Help.cs). Moving is a headset's ray moving a tag, from the sheet's Move
         /// (ScanApp.TagSheet.cs). Place is where the scans go on the Scan server and where the last one is on Earth
         /// (ScanApp.Place.cs).
-        private enum Mode { Main, Consent, Settings, Tag, Placing, Status, Account, TagType, TagField, TagAdd, TagNewType, Help, Moving, Place, Ask, Models, FloorSync, Connection }
+        private enum Mode { Main, Consent, Settings, Tag, Placing, Status, Account, TagType, TagField, TagAdd, TagNewType, Help, Moving, Place, Ask, Models, FloorSync, Connection, Licences }
 
         private CompanionRig _rig;
         private DeviceTraits _traits;
@@ -1186,6 +1186,7 @@ namespace Companion.Apps.Scan
             }
             // The sign-in page shows its own buttons for its state (after the loop above showed them all).
             if (_accountPage != null) _accountPage.SetVisible(mode == Mode.Account);
+            if (_licencesPage != null) _licencesPage.SetVisible(mode == Mode.Licences);
             // Settings shows the detection address's buttons only on /detect (likewise after the loop).
             if (_settingsRows != null) _settingsRows.gameObject.SetActive(mode == Mode.Settings);
             if (mode == Mode.Settings) LayoutSettings();
@@ -1200,7 +1201,7 @@ namespace Companion.Apps.Scan
             _wrist?.Show(mode == Mode.Main);
             if (mode != Mode.Consent) _consentExpanded = false;
             _wrist?.HideSharing();
-            _panel.Body.gameObject.SetActive(!rows && mode != Mode.Account);
+            _panel.Body.gameObject.SetActive(!rows && mode != Mode.Account && mode != Mode.Licences);
             ShowHandHelp(mode == Mode.Help);
             // Every page's text is the panel's body size, and wraps at it. The consent page and the tag pages were a size
             // smaller: the words a person agrees to, and a tag's fields, in 8 mm text on the hand panel, whose body text is
@@ -1256,7 +1257,8 @@ namespace Companion.Apps.Scan
                 case Mode.Account: return UiIcon.Account;
                 case Mode.Ask: return UiIcon.Tagging;
                 case Mode.Models: return UiIcon.Server;
-                case Mode.Help: return UiIcon.Book;
+                case Mode.Help:
+                case Mode.Licences: return UiIcon.Book;
                 case Mode.Tag:
                 case Mode.TagType:
                 case Mode.TagField:
@@ -1537,7 +1539,7 @@ namespace Companion.Apps.Scan
         internal const string ConfirmDeleteHeldLabel = "Confirm delete";
 
         /// "Delete held", shown while scans are held on the device that can be deleted there (ScanCapture.DeleteHeldScans): on
-        /// Settings (LayoutSettings), or beside Back on the wrist's Info page, whose text says what holds them. It is made for
+        /// Settings (LayoutSettings), or beside Licences on the wrist's Info page, whose text says what holds them. It is made for
         /// the first one: most people never have any. Not while the account's Scan server is looked up, as they may be for it.
         private void RefreshDeleteHeld()
         {
@@ -1546,7 +1548,7 @@ namespace Companion.Apps.Scan
             bool show = !_findingServer && _capture.DeletableHeldScans > 0;
             if (_deleteHeld != null ? _deleteHeld.gameObject.activeSelf == show : !show) return;
             if (_deleteHeld == null)
-                _deleteHeld = Add(page, "DeleteHeld", "Delete held", UiIcon.Delete, ButtonTone.Caution, _panel.Theme, 0, 1, 3, OnDeleteHeld, 2);
+                _deleteHeld = Add(page, "DeleteHeld", "Delete held", UiIcon.Delete, ButtonTone.Caution, _panel.Theme, 0, 2, 3, OnDeleteHeld);
             _deleteHeld.gameObject.SetActive(show);
             if (page == Mode.Settings) LayoutSettings();
         }
@@ -2589,7 +2591,8 @@ namespace Companion.Apps.Scan
             if (!_buttons.TryGetValue(_mode, out List<Button> buttons)) return;
             string action = _mode == Mode.Account ? AccountPage.CancelName :
                             _mode == Mode.Consent ? "Decline" :
-                            _mode == Mode.Placing ? "Cancel" : "Back";
+                            _mode == Mode.Placing ? "Cancel" :
+                            _mode == Mode.Licences ? LicencesPage.BackName : "Back";
             foreach (Button button in buttons)
             {
                 if (button == null || button.name != action || !button.isActiveAndEnabled || !button.IsInteractable()) continue;
@@ -2738,6 +2741,9 @@ namespace Companion.Apps.Scan
                     break;
                 case Mode.Place:
                     RefreshPlace();
+                    break;
+                case Mode.Licences:
+                    _panel.Title.text = LicencesPage.Title;
                     break;
                 case Mode.Account:
                     // The page keeps itself up to date (AccountPage). Not RefreshMain: on headsets it would show the main

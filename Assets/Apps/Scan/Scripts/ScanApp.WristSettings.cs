@@ -145,7 +145,7 @@ namespace Companion.Apps.Scan
             return value.Substring(0, cut) + "…" + value.Substring(end);
         }
 
-        private void RefreshWristSettings(string withdrawal, string givenUp, string problem)
+        private void RefreshWristSettings(string withdrawal, string givenUp, string held, string problem)
         {
             bool connected = AskServer != null;
             bool signedIn = SignedInToPortal;
@@ -176,6 +176,7 @@ namespace Companion.Apps.Scan
             // The Info page shows the full message even after a sign-out or restart.
             string issue = !string.IsNullOrEmpty(withdrawal) ? "Deletion pending" :
                 !string.IsNullOrEmpty(givenUp) ? "Unsent scan" :
+                !string.IsNullOrEmpty(held) ? "Held scans" :
                 !string.IsNullOrEmpty(_buildProblem) ? "Check setup" : null;
             bool fallback = _notice == TypedAddressKeptNotice || _notice == TypedAddressClearedNotice;
             // A successfully changed address is already visible in its own row.

@@ -52,6 +52,8 @@ namespace Companion.Capture
         public int? PoseCount { get; set; }
         /// When the session's state was last written (UTC).
         public DateTime SavedAtUtc { get; set; }
+        /// When the scan began to record (UTC); null in a record from before 2026-12-30, which did not say.
+        public DateTime? StartedAtUtc { get; set; }
         /// Tries the server failed since the count last started: finalizes, sends of the owed model, and, past
         /// MaxAgeDays, sends of its waiting keyframes. One that got no answer, or a sign-in, is not counted.
         public int Attempts { get; set; }
@@ -66,6 +68,21 @@ namespace Companion.Capture
         /// scan waits on the device. A finished scan whose changed copy is given up is left so.
         public bool NothingLeft =>
             Named != null && Named == (GlbFilename ?? "") && string.IsNullOrEmpty(ModelFile) && QueuedFrames == 0;
+
+        /// The copies of the scan its server may have, each once: the one its finalize names, the one its session names, and
+        /// those a newer one replaced. A withdrawal asks for each by its name.
+        public List<string> Copies
+        {
+            get
+            {
+                var copies = new List<string>();
+                foreach (string name in new List<string>(Replaced ?? new List<string>()) { Named, GlbFilename })
+                {
+                    if (!string.IsNullOrEmpty(name) && !copies.Contains(name)) copies.Add(name);
+                }
+                return copies;
+            }
+        }
     }
 
     /// What one answer to a finalize means for a pending session.
@@ -176,6 +193,29 @@ namespace Companion.Capture
             if (scans.RemoveAll(s => s.SessionId == sessionId && (server == null || s.Server == server)) == 0) return false;
             Write(scans);
             return true;
+        }
+
+        /// Forgets every session <paramref name="match"/> picks.
+        public void RemoveAll(Predicate<PendingFinalize> match)
+        {
+            List<PendingFinalize> scans = All();
+            if (scans.RemoveAll(match) > 0) Write(scans);
+        }
+
+        /// The scan of <paramref name="scans"/> that began last, or null for none. One that does not say when it began was
+        /// kept by an earlier version, so it is older than each that does; among those the last one written counts.
+        public static PendingFinalize Newest(IEnumerable<PendingFinalize> scans)
+        {
+            PendingFinalize newest = null;
+            foreach (PendingFinalize scan in scans)
+            {
+                bool later = newest == null ||
+                             (scan.StartedAtUtc.HasValue == newest.StartedAtUtc.HasValue
+                                 ? (scan.StartedAtUtc ?? scan.SavedAtUtc) >= (newest.StartedAtUtc ?? newest.SavedAtUtc)
+                                 : scan.StartedAtUtc.HasValue);
+                if (later) newest = scan;
+            }
+            return newest;
         }
 
         /// Forgets <paramref name="sessionId"/> on <paramref name="server"/> once a finalize of it naming
@@ -320,12 +360,17 @@ namespace Companion.Capture
         /// MaxUnansweredDays before <paramref name="utcNow"/> on another server than <paramref name="server"/>, where the
         /// try goes: it cannot be tried. What waits for <paramref name="server"/> is not given up for its age here, but
         /// after its try (GiveUpAfterTry); null for none. A session that still owes its model gives up the model alone (it
-        /// joins <paramref name="modelsGivenUp"/>), as ForgetModel does; the others are dropped, and returned.
-        public List<PendingFinalize> Prune(DateTime utcNow, string server, ICollection<PendingFinalize> modelsGivenUp = null, Func<PendingFinalize, bool> eligible = null)
+        /// joins <paramref name="modelsGivenUp"/>), as ForgetModel does; the others are dropped, and returned. What
+        /// <paramref name="eligible"/> leaves out stays, except what <paramref name="held"/> names: a scan that waits for another
+        /// sign-in cannot be tried either, on whichever server, so its age ends it too.
+        public List<PendingFinalize> Prune(DateTime utcNow, string server, ICollection<PendingFinalize> modelsGivenUp = null,
+                                           Func<PendingFinalize, bool> eligible = null, Func<PendingFinalize, bool> held = null)
         {
             List<PendingFinalize> scans = All();
-            List<PendingFinalize> dropped = scans.FindAll(s => (eligible == null || eligible(s)) &&
-                (s.Attempts >= MaxAttempts || (s.Server != server && (utcNow - s.SavedAtUtc).TotalDays > MaxUnansweredDays)));
+            bool TooOld(PendingFinalize s) => (utcNow - s.SavedAtUtc).TotalDays > MaxUnansweredDays;
+            List<PendingFinalize> dropped = scans.FindAll(s =>
+                ((eligible == null || eligible(s)) && (s.Attempts >= MaxAttempts || (s.Server != server && TooOld(s)))) ||
+                (held != null && held(s) && TooOld(s)));
             if (dropped.Count == 0) return dropped;
             foreach (PendingFinalize scan in dropped.FindAll(s => !string.IsNullOrEmpty(s.ModelFile)))
             {
@@ -452,6 +497,11 @@ namespace Companion.Capture
                 }
                 if (scan.DetectionCount.HasValue) sb.Append(",\"detectionCount\":").Append(scan.DetectionCount.Value.ToString(CultureInfo.InvariantCulture));
                 if (scan.PoseCount.HasValue) sb.Append(",\"poseCount\":").Append(scan.PoseCount.Value.ToString(CultureInfo.InvariantCulture));
+                if (scan.StartedAtUtc.HasValue)
+                {
+                    sb.Append(",\"startedAt\":");
+                    JsonText.AppendString(sb, Utc(scan.StartedAtUtc.Value).ToString("o", CultureInfo.InvariantCulture));
+                }
                 sb.Append(",\"savedAt\":");
                 JsonText.AppendString(sb, Utc(scan.SavedAtUtc).ToString("o", CultureInfo.InvariantCulture));
                 sb.Append(",\"attempts\":").Append(scan.Attempts.ToString(CultureInfo.InvariantCulture));
@@ -475,6 +525,7 @@ namespace Companion.Capture
                 string server = Text(entry, "server");
                 if (string.IsNullOrEmpty(sessionId) || string.IsNullOrEmpty(server)) continue;
                 string changed = Text(entry, "changedAt");
+                string started = Text(entry, "startedAt");
                 string named = Text(entry, "named");
                 scans.RemoveAll(s => s.SessionId == sessionId);
                 scans.Add(new PendingFinalize
@@ -490,6 +541,7 @@ namespace Companion.Capture
                     Named = named == "" ? named : ModelName(named),
                     DetectionCount = Count(entry, "detectionCount"),
                     PoseCount = Count(entry, "poseCount"),
+                    StartedAtUtc = started != null ? When(started) : (DateTime?)null,
                     SavedAtUtc = When(Text(entry, "savedAt")),
                     Attempts = Count(entry, "attempts") ?? 0,
                     QueuedFrames = Count(entry, "queued") ?? 0,

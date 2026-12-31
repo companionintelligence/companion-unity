@@ -143,6 +143,9 @@ namespace Companion.Capture
         /// The sessions whose delete a server from before ?withScans=1 confirmed in this run (FramesOnly): what is
         /// confirmed of them later still says that a model made from them may be left.
         private readonly HashSet<string> _framesOnlySessions = new HashSet<string>();
+        /// The sessions whose delete a server confirmed in this run, with the scans made from them (SendDeletes): only of these
+        /// may anything say that they are deleted.
+        private readonly HashSet<string> _deletedSessions = new HashSet<string>();
         /// The sessions withdrawn in this run: no model of theirs is recorded or sent (KeepModel, SendModel).
         private readonly HashSet<string> _withdrawnThisRun = new HashSet<string>();
         /// Reads the models kept on the device (Models).
@@ -279,6 +282,7 @@ namespace Companion.Capture
                 {
                     SessionId = sessionId, Server = client.Address, Owner = client.QueueOwner, Stage = PendingStage.Finalizing, GlbFilename = _lastGlbFilename,
                     Named = LastFinalizeFailed ? null : _lastGlbFilename ?? "",
+                    StartedAtUtc = Withdrawable.Find(sessionId)?.StartedAtUtc ?? DateTime.UtcNow,
                     SavedAtUtc = DateTime.UtcNow, QueuedFrames = Queue.Count(client.Address, sessionId),
                 };
             }
@@ -332,7 +336,29 @@ namespace Companion.Capture
         public ScanServerClient Client => _client;
         public PoseSource RecordedPoseSource => _pose != null ? _pose.PoseSource : PoseSource.Head;
         public bool CanWithdraw => _phase == Phase.Preparing || _phase == Phase.Opening || _phase == Phase.Recording ||
-                                   _phase == Phase.Finalizing || _lastSessionId != null;
+                                   _phase == Phase.Finalizing || _lastSessionId != null || EarlierScan() != null;
+
+        /// Whether Withdraw would now delete a scan of an earlier run (EarlierScan), and when that one began (UTC), or null
+        /// when its record does not say.
+        public bool WithdrawsEarlierScan(out DateTime? beganUtc)
+        {
+            PendingFinalize earlier = EarlierScan();
+            beganUtc = earlier?.StartedAtUtc;
+            return earlier != null;
+        }
+
+        /// The newest scan of an earlier run that Withdraw can delete while there is none of this run: one that still has
+        /// something to send (Pending), or one a finalize landed for with no scan recorded since (Withdrawable). Only what the
+        /// sign-in in use may send to the server in use, as only that can be deleted there. Null when there is none, and
+        /// while the capture is not idle.
+        private PendingFinalize EarlierScan()
+        {
+            if (_phase != Phase.Idle || _sessionId != null || _lastSessionId != null || _client == null || !_client.IsUsable) return null;
+            List<PendingFinalize> scans = Pending.All();
+            scans.AddRange(Withdrawable.All());
+            return PendingFinalizeStore.Newest(scans.FindAll(scan =>
+                _client.CanResume(scan) && !_withdrawnThisRun.Contains(scan.SessionId) && !Withdrawals.HasSession(scan.SessionId, scan.Server)));
+        }
 
         /// True once a Withdraw has cancelled a new scan that was still starting (CancelStart), until the next Start.
         public bool StartCancelled { get; private set; }
@@ -389,7 +415,7 @@ namespace Companion.Capture
         }
         /// The server of the scan Withdraw would delete: the current one, or the last that went to a server. Null before
         /// one, and for a recording kept on the device.
-        public string LastScanServer => SessionId == null || IsLocal ? null : (_sessionClient ?? _client)?.Address;
+        public string LastScanServer => SessionId == null ? EarlierScan()?.Server : IsLocal ? null : (_sessionClient ?? _client)?.Address;
         /// The scan GLB the last session uploaded, until consent is withdrawn.
         public string LastGlbFilename => _lastGlbFilename;
         /// True while the last scan is not finalized: its finalize did not reach the server, or waits for keyframes or its
@@ -404,10 +430,27 @@ namespace Companion.Capture
         public bool LastChangesWait =>
             _sessionId == null && !_lastWasLocal && !string.IsNullOrEmpty(_lastSessionId) && Pending.Find(_lastSessionId)?.HasChanges == true;
         /// What Settings say while a withdrawal's deletes wait for their server to confirm them (PendingWithdrawalStore.Describe);
-        /// null once every server has. Until then nothing says the scan is deleted.
-        public string WithdrawalStatus =>
-            PendingWithdrawalStore.Describe(Withdrawals.All().FindAll(d => _client != null && _client.OwnerCurrent && d.Owner == _client.QueueOwner),
-                _client != null ? _client.Address : null, _confirming.ContainsKey);
+        /// null once every server has. Until then nothing says the scan is deleted. Those of the sign-in in use, and those the
+        /// app asks the server in use for, are named with their server. The others wait for another sign-in or server, and are
+        /// only counted (DescribeHeld).
+        public string WithdrawalStatus
+        {
+            get
+            {
+                if (_client == null) return null;
+                List<PendingDelete> all = Withdrawals.All();
+                string named = PendingWithdrawalStore.Describe(all.FindAll(IsNamed), _client.Address, _confirming.ContainsKey);
+                string held = PendingWithdrawalStore.DescribeHeld(all.FindAll(d => !IsNamed(d)));
+                return named == null || held == null ? named ?? held : named + "\n" + held;
+            }
+        }
+
+        /// True while a delete is kept that the sign-in in use may ask for. The others that WithdrawalStatus counts wait for
+        /// another one.
+        public bool WithdrawalWaits => _client != null && Withdrawals.All().Exists(IsNamed);
+
+        private bool IsNamed(PendingDelete delete) => _client.OwnerCurrent &&
+            (delete.Owner == _client.QueueOwner || (delete.Server == _client.Address && MayAsk(_client, delete)));
         /// The camera's path through the current or last walk, Unity's convention: sampled every pathIntervalSeconds while
         /// tracked, and at every keyframe.
         public IReadOnlyList<PoseF> CameraPath => _path;
@@ -417,11 +460,73 @@ namespace Companion.Capture
         public bool KeepsScreenAwake => _keepingAwake;
 
         /// Keyframes kept on this device because their upload failed, across scans: they go up when the server answers
-        /// again. A scan with keyframes waiting is finalized once they are on the server.
-        public int WaitingKeyframes => _waitingOnDevice;
+        /// again. A scan with keyframes waiting is finalized once they are on the server. Not those of held scans
+        /// (HeldUploads), which wait for something else.
+        public int WaitingKeyframes
+        {
+            get
+            {
+                if (_waitingOnDevice == 0) return 0;
+                int waiting = _waitingOnDevice;
+                foreach (PendingFinalize scan in HeldScans()) waiting -= scan.QueuedFrames;
+                return Math.Max(0, waiting);
+            }
+        }
 
-        /// Generic wording only. A later user must not see a previous user's identity or session details.
-        public string HeldUploads { get; private set; }
+        /// The scans on the device that may not be sent as the app is set up now: they were made with another sign-in, or for
+        /// another Scan server. The scan recording now is not among them.
+        private List<PendingFinalize> HeldScans() =>
+            _client == null ? new List<PendingFinalize>() : Pending.All().FindAll(scan => scan.SessionId != _sessionId && !_client.CanResume(scan));
+
+        /// That scans are held on the device (HeldScans), for the panel; null when none is. Generic wording only. A later user
+        /// must not see a previous user's identity or session details.
+        public string HeldUploads => ScanQueueOwner.HeldLine(HeldScans().Count);
+
+        /// What sends the held scans, for Settings: a line for each way. Null when none is held.
+        public string HeldScansStatus =>
+            _client == null ? null : ScanQueueOwner.DescribeHeld(HeldScans().ConvertAll(scan => scan.Owner), _client.QueueOwner);
+
+        /// How many held scans DeleteHeldScans would delete now. Not the last scan of this run, which Withdraw deletes, and
+        /// none while a scan starts, records or ends.
+        public int DeletableHeldScans =>
+            _phase == Phase.Idle && !_setupInFlight ? HeldScans().FindAll(scan => scan.SessionId != _lastSessionId).Count : 0;
+
+        /// Deletes the held scans from the device (DeletableHeldScans): their keyframes, models and records, which make room for
+        /// new scans. Nothing is asked of a server: each can hold another person's scan, and what it has of one stays there. Its
+        /// own sign-in can still withdraw that (Withdrawable). Returns how many were deleted: one whose files cannot be stays held.
+        public int DeleteHeldScans()
+        {
+            if (DeletableHeldScans == 0) return 0;
+            int deleted = 0;
+            foreach (PendingFinalize scan in HeldScans().FindAll(scan => scan.SessionId != _lastSessionId))
+            {
+                try
+                {
+                    string folder = ScanServer.IsFolderName(scan.SessionId) ? SessionFolder(scan.SessionId) : null;
+                    if (folder != null && Directory.Exists(folder)) Directory.Delete(folder, true);
+                }
+                catch (Exception e)
+                {
+                    Debug.LogWarning("[scan] the files of a held scan on the device could not be deleted: " + e.Message);
+                    continue;
+                }
+                KeepWithdrawable(scan, scan.GlbFilename);
+                Pending.Remove(scan.SessionId, scan.Server);
+                Queue.RemoveSession(scan.Server, scan.SessionId);
+                _givenUp.Forget(scan.SessionId);
+                deleted++;
+            }
+            _waitingOnDevice = Queue.Count();
+            ShowStatus();
+            return deleted;
+        }
+
+        /// The folder on the device with what a scan keeps there: its files, or a recording (LocalSessionRecorder).
+        internal static string SessionFolder(string sessionId) =>
+            Path.Combine(SessionsRootForTests ?? Path.Combine(Application.persistentDataPath, "scan-sessions"), sessionId);
+
+        /// Tests only: the folder that holds the scans' folders, in place of the persistent data folder's.
+        internal static string SessionsRootForTests;
 
         /// <summary>
         /// True while a scan records and its keyframes are kept on the device for a sign-in: its server refused one for want
@@ -561,7 +666,11 @@ namespace Companion.Capture
             StartCoroutine(Finalize(_run, _sessionId));
         }
 
-        /// Withdraws consent: nothing more is sent, the keyframe upload in flight is cancelled, and the session's frames, and
+        /// Withdraws consent. Of this run's scan, the one running or the last; without one, of the newest scan an earlier run left
+        /// (EarlierScan): the app may be finishing it by itself, or have finished it, and each further withdrawal takes the
+        /// next. The others stay on the device and on their server.
+        ///
+        /// Nothing more is sent, the keyframe upload in flight is cancelled, and the session's frames, and
         /// the scans uploaded from it, are deleted on the server (or the recording on the device). A scan upload whose body
         /// is all sent is let finish (ScanServerClient.CancelUploads): the server may have stored the scan, under a name
         /// only the reply carries, and the scan is deleted by that name once it comes back. The session's delete takes the
@@ -577,21 +686,32 @@ namespace Companion.Capture
                 CancelStart();
                 return;
             }
-            if (_phase == Phase.Idle && _lastSessionId == null) return;
+            string target = _sessionId ?? _lastSessionId ?? EarlierScan()?.SessionId;
+            if (_phase == Phase.Idle && target == null) return;
             _run++;
-            string target = _sessionId ?? _lastSessionId;
-            if (!string.IsNullOrEmpty(target)) _withdrawnThisRun.Add(target);
-            _givenUp.Forget(target); // the withdrawal speaks of the scan from here on
             bool local = (_local != null && _sessionId != null) || _lastWasLocal;
             string glb = _lastGlbFilename;
-            string[] older = _olderGlbs.FindAll(o => o.SessionId == target).ConvertAll(o => o.Name).ToArray();
+            List<string> older = _olderGlbs.FindAll(o => o.SessionId == target).ConvertAll(o => o.Name);
             _olderGlbs.RemoveAll(o => o.SessionId == target);
+            bool earlier = _sessionId == null && _lastSessionId == null;
+            if (earlier)
+            {
+                // An earlier run's: only its records name the copies the server may have.
+                foreach (PendingFinalize record in new[] { Pending.Find(target), Withdrawable.Find(target) })
+                {
+                    if (record != null) older.AddRange(record.Copies.FindAll(copy => !older.Contains(copy)));
+                }
+                glb = older.Count > 0 ? older[older.Count - 1] : null;
+                older.Remove(glb);
+            }
+            if (!string.IsNullOrEmpty(target)) _withdrawnThisRun.Add(target);
+            _givenUp.Forget(target); // the withdrawal speaks of the scan from here on
             _lastGlbFilename = null;
             _resaving = false;
             // A withdrawn scan is not finalized, so a finalize of it that failed no longer matters.
             LastFinalizeFailed = false;
             // The session's own server, not the one the settings name now: the server may have changed since Stop.
-            ScanServerClient client = _sessionClient ?? _client;
+            ScanServerClient client = earlier ? _client : _sessionClient ?? _client;
             _sessionId = null;
             _lastSessionId = target;
             _gate?.End();
@@ -615,7 +735,11 @@ namespace Companion.Capture
             }
             // A withdrawn session is not finalized, now or at a later launch, and its keyframes kept on the device are
             // never sent: they are deleted now.
-            if (!string.IsNullOrEmpty(target)) Pending.Remove(target);
+            if (!string.IsNullOrEmpty(target))
+            {
+                Pending.Remove(target);
+                Withdrawable.Remove(target);
+            }
             if (!string.IsNullOrEmpty(target) && !local && client != null)
             {
                 int kept = Queue.RemoveSession(client.Address, target);
@@ -623,10 +747,12 @@ namespace Companion.Capture
                 while (_gate != null && _gate.Waiting > 0) _gate.WaitingLost();
                 _waitingOnDevice = Queue.Count();
             }
-            // Said at once, so the press is answered before the delete is; Delete says how it went.
+            // Said at once, so the press is answered before the delete is; Delete says how it went. The server is asked only
+            // with the sign-in the scan was made with.
             SetStatus(string.IsNullOrEmpty(target)
                 ? "consent withdrawn: nothing had been sent"
                 : local ? "withdrawing consent: deleting the recording on the device…"
+                : client != null && !client.OwnerCurrent ? "withdrawing consent: nothing more is sent…"
                 : "withdrawing consent: deleting this scan's frames and model on the server…");
             StartCoroutine(Delete(_run, target, local, glb, client));
         }
@@ -746,9 +872,11 @@ namespace Companion.Capture
             {
                 ReleaseFrames();
                 _phase = Phase.Idle;
-                SetStatus(_client.OwnerCurrent
-                    ? "Scan queue full. Send pending scans from their original accounts and servers first."
-                    : ScanQueueOwner.Held);
+                SetStatus(!_client.OwnerCurrent ? ScanQueueOwner.Held
+                    : "Scan queue full: " + PendingFinalizeStore.MaxScans + " scans wait on this device. " +
+                      (HeldScans().Exists(scan => scan.SessionId != _lastSessionId) // not DeletableHeldScans: this start is not over yet
+                          ? "Settings say what sends the held ones, and can delete them."
+                          : "Start again once one of them is sent, or withdraw one."));
                 yield break;
             }
             _phase = Phase.Opening;
@@ -822,6 +950,8 @@ namespace Companion.Capture
             _sessionClient = client;
             // Kept until the session is finalized or withdrawn: a later launch finalizes it if this run cannot.
             Remember(sessionId, client, PendingStage.Recording, default);
+            // The finished scans before it stay on their server from here on: Withdraw is this one's.
+            if (client != null) Withdrawable.RemoveAll(scan => client.Owns(scan.Owner));
             _lastSessionId = null;
             _lastGlbFilename = null;
             _lastWasLocal = false;
@@ -958,6 +1088,12 @@ namespace Companion.Capture
             if (_phase == Phase.Idle) TryWaitingWhileIdle();
             if (_phase != Phase.Recording || _gate == null || _pose == null) return;
             if (_pause.IsAway) return; // no keyframes until the app is back
+            if (_local?.Problem != null)
+            {
+                // Nothing more can be written of a recording kept on the device: the walk ends, and says why (Finalize).
+                StopScan();
+                return;
+            }
             float now = Time.realtimeSinceStartup;
             LookForSignIn(now);
             if (_originChanged)
@@ -2072,11 +2208,14 @@ namespace Companion.Capture
                 _local.End(_profile.DeviceId);
                 string folder = _local.Folder;
                 int count = _local.Count;
+                string problem = _local.Problem;
                 _local = null;
                 _sessionId = null;
                 ReleaseFrames();
                 _phase = Phase.Idle;
-                SetStatus(count + " poses kept on the device in " + folder);
+                SetStatus(problem == null ? count + " poses kept on the device in " + folder
+                    : "the recording could not be written to the end (" + problem + "): is the device's storage full? What was written is in " +
+                      folder);
                 yield break;
             }
 
@@ -2441,7 +2580,7 @@ namespace Companion.Capture
                 if (local)
                 {
                     _local?.End(_profile.DeviceId);
-                    string folder = _local != null ? _local.Folder : Path.Combine(Application.persistentDataPath, "scan-sessions", sessionId);
+                    string folder = _local != null ? _local.Folder : SessionFolder(sessionId);
                     _local = null;
                     try
                     {
@@ -2461,20 +2600,32 @@ namespace Companion.Capture
                     while (client.ScanUploadLanding) yield return null;
                     var round = new DeleteRound();
                     yield return SendDeletes(client, DeletesFor(client).FindAll(d => d.SessionId == sessionId), round);
-                    List<PendingDelete> left = DeletesFor(client).FindAll(d => d.SessionId == sessionId);
+                    // Every delete still kept, those included that may not be asked for as another sign-in is in use now.
+                    List<PendingDelete> left = Withdrawals.On(client.Address).FindAll(d => d.SessionId == sessionId);
                     bool waits = left.Count > 0;
                     if (round.Refused.Count > 0)
                     {
                         SetStatus(Refusal(round) + (waits ? "; the app asks again for the rest" : ""));
+                    }
+                    else if (waits && !client.OwnerCurrent)
+                    {
+                        SetStatus("consent withdrawn: nothing more is sent, but " +
+                                  (round.Asked == 0 ? "nothing of this scan is deleted on the Scan server yet"
+                                                    : "the Scan server has not confirmed yet that this scan is deleted") +
+                                  ". The app asks for the delete once " + ScanQueueOwner.Returns(client.QueueOwner));
                     }
                     else if (waits)
                     {
                         SetStatus("consent withdrawn: nothing more is sent, but the server has not confirmed the delete yet, so the app asks " +
                                   "again " + WhenAsked(client, left) + ". Last answer: " + NotYet(round.Last));
                     }
-                    else if (round.FramesOnly > 0)
+                    else if (_framesOnlySessions.Contains(sessionId))
                     {
                         SetStatus(FramesOnlyLine(round.ScansConfirmed > 0));
+                    }
+                    else if (!_deletedSessions.Contains(sessionId))
+                    {
+                        SetStatus("consent withdrawn: nothing more is sent, but the server did not confirm that this scan is deleted");
                     }
                     else
                     {
@@ -2528,6 +2679,11 @@ namespace Companion.Capture
             if (kind == WithdrawnKind.Session && round.FramesOnly > 0) SetStatus("the server is too old to say whether " + what + " is gone");
             else if (round.Confirmed > 0) Debug.Log("[scan] " + what + " is deleted on the server");
             else if (round.Refused.Count > 0) SetStatus(Refusal(round));
+            else if (!client.OwnerCurrent)
+            {
+                SetStatus("the server has not confirmed yet that " + what + " is gone. The app asks for the delete once " +
+                          ScanQueueOwner.Returns(client.QueueOwner));
+            }
             else SetStatus("the server has not confirmed yet that " + what + " is gone, so the app asks again " +
                            WhenAsked(client, DeletesFor(client).FindAll(d => d.Kind == kind && d.Name == name)) +
                            ". Last answer: " + NotYet(round.Last));
@@ -2568,6 +2724,8 @@ namespace Companion.Capture
             public ApiResult Last;
             /// The deletes the server refused, as the status names them. They are not asked again.
             public readonly List<string> Refused = new List<string>();
+            /// The deletes that were sent, whatever came back. Not one stopped on the device (ApiResult.Unsent).
+            public int Asked;
 
             public int Confirmed => ScansConfirmed + SessionsConfirmed;
         }
@@ -2585,6 +2743,7 @@ namespace Companion.Capture
                 if (delete.Kind == WithdrawnKind.Scan) yield return client.DeleteScan(delete.Name, r => result = r);
                 // With the scans made from the session: one stored after its upload's reply was lost has no name to ask for.
                 else yield return client.DeleteSession(delete.Name, r => result = r, withScans: true);
+                if (!result.Unsent) round.Asked++;
                 DeleteVerdict verdict = PendingWithdrawalStore.Verdict(delete.Kind, result.Ok, result.Status, result.Body);
                 // No frame went to a cancelled start's session, so no model can be made from it: its frames are all of it.
                 bool unused = delete.Kind == WithdrawnKind.Session && _unusedSessions.Contains(delete.Name);
@@ -2593,7 +2752,11 @@ namespace Companion.Capture
                 if (verdict == DeleteVerdict.Done)
                 {
                     if (delete.Kind == WithdrawnKind.Scan) round.ScansConfirmed++;
-                    else round.SessionsConfirmed++;
+                    else
+                    {
+                        round.SessionsConfirmed++;
+                        _deletedSessions.Add(delete.Name);
+                    }
                     if (unused) round.Unused++;
                     // The session's delete left unsaid whether a model is left, and that still holds.
                     if (delete.ModelMayBeLeft || _framesOnlySessions.Contains(delete.SessionId)) round.FramesOnly++;
@@ -2668,7 +2831,7 @@ namespace Companion.Capture
             _askEveryOne.Remove(server);
             if (!client.OwnerCurrent && _client != null && _client != client && _client.Address == server)
                 ConfirmWithdrawals(_client, everyOne: true);
-            if (DeletesFor(client).Count > 0)
+            if (Withdrawals.On(server).Exists(d => MayAsk(client, d)))
             {
                 Debug.Log("[scan] a withdrawal's deletes on " + server + " wait for a sign-in, or were answered by something other " +
                           "than the delete itself: the app asks again when it is back in the foreground, when the person signs in, " +
@@ -2698,7 +2861,12 @@ namespace Companion.Capture
 
         // A withdrawal can outlive its original session and its queued photos. It still belongs to that account.
         private static List<PendingDelete> DeletesFor(ScanServerClient client) =>
-            client.OwnerCurrent ? Withdrawals.On(client.Address).FindAll(d => d.Owner == client.QueueOwner) : new List<PendingDelete>();
+            client.OwnerCurrent ? Withdrawals.On(client.Address).FindAll(d => MayAsk(client, d)) : new List<PendingDelete>();
+
+        /// Whether <paramref name="client"/>, with its sign-in in use, asks its server for <paramref name="delete"/>, kept there:
+        /// its own, one it takes over (ScanServerClient.Owns), or one kept before deletes noted an owner. Nobody else would ask
+        /// for such a one. The server deletes a scan only for a sign-in that may, so it refuses the others, and the delete stays.
+        private static bool MayAsk(ScanServerClient client, PendingDelete delete) => string.IsNullOrEmpty(delete.Owner) || client.Owns(delete.Owner);
 
         /// The deletes for <paramref name="client"/> to ask for in round <paramref name="round"/>: every one in the first, and
         /// with <paramref name="everyOne"/>, else those that neither wait for a sign-in nor were answered by something other
@@ -2895,6 +3063,42 @@ namespace Companion.Capture
             },
             (server, id) => new KeyframeQueue(QueueFolder).HasFrameFiles(server, id));
 
+        /// The settings key (PlayerPrefs on a device) that holds the scans with nothing left to send that Withdraw can still
+        /// delete.
+        internal const string WithdrawableKey = "Companion.Capture.Withdrawable";
+
+        /// The scans with nothing left to send that Withdraw can still delete on their server, also after a restart: each until
+        /// it is withdrawn, or another scan of the same sign-in records (BeginRecording). Kept as Pending's are, with nothing to
+        /// send in them.
+        internal static readonly PendingFinalizeStore Withdrawable = new PendingFinalizeStore(
+            () => ConfigOverrides.Store.GetString(WithdrawableKey),
+            text =>
+            {
+                ISettingsStore store = ConfigOverrides.Store;
+                if (string.IsNullOrEmpty(text)) store.DeleteKey(WithdrawableKey);
+                else store.SetString(WithdrawableKey, text);
+                store.Save();
+            });
+
+        /// Keeps <paramref name="scan"/>, a pending record about to go, in Withdrawable: its frames are on its server, and so is
+        /// the copy <paramref name="named"/>, if any. Null, or a scan withdrawn meanwhile: nothing is kept.
+        internal static void KeepWithdrawable(PendingFinalize scan, string named)
+        {
+            if (scan == null || Withdrawals.HasSession(scan.SessionId, scan.Server)) return;
+            // Full, the oldest makes room, whosever it is: Withdraw is for the last scan first.
+            List<PendingFinalize> kept = Withdrawable.All();
+            if (kept.Count >= PendingFinalizeStore.MaxScans && !kept.Exists(s => s.SessionId == scan.SessionId))
+            {
+                Withdrawable.Remove(kept[0].SessionId);
+            }
+            List<string> copies = scan.Copies;
+            Withdrawable.Put(new PendingFinalize
+            {
+                SessionId = scan.SessionId, Server = scan.Server, Owner = scan.Owner, Stage = PendingStage.Finalizing, GlbFilename = named,
+                Replaced = copies.FindAll(copy => copy != named), StartedAtUtc = scan.StartedAtUtc, SavedAtUtc = scan.SavedAtUtc,
+            });
+        }
+
         /// The settings key (PlayerPrefs on a device) that holds the deletes withdrawals asked for and the servers have not
         /// confirmed.
         internal const string PendingWithdrawalKey = "Companion.Capture.PendingWithdrawal";
@@ -2940,6 +3144,7 @@ namespace Companion.Capture
                 ModelFile = string.IsNullOrEmpty(finish.GlbFilename) ? earlier?.ModelFile : null,
                 DetectionCount = finish.DetectionCount ?? earlier?.DetectionCount,
                 PoseCount = finish.PoseCount ?? earlier?.PoseCount,
+                StartedAtUtc = earlier?.StartedAtUtc ?? DateTime.UtcNow,
                 SavedAtUtc = DateTime.UtcNow,
                 QueuedFrames = Queue.Count(client.Address, sessionId),
             });
@@ -2950,7 +3155,11 @@ namespace Companion.Capture
         private static bool Settle(string sessionId, ApiResult result, out PendingVerdict verdict)
         {
             verdict = PendingFinalizeStore.Verdict(result.Ok, result.Status, result.Body);
-            return Pending.Settle(sessionId, verdict);
+            PendingFinalize scan = Pending.Find(sessionId);
+            bool kept = Pending.Settle(sessionId, verdict);
+            // Given up, but the server has its frames.
+            if (!kept && verdict != PendingVerdict.Gone) KeepWithdrawable(scan, scan?.GlbFilename);
+            return kept;
         }
 
         /// Sends now what waits for a sign-in on the server the capture points at, as at a launch: the Scan app calls it
@@ -2988,7 +3197,6 @@ namespace Companion.Capture
                 return;
             }
             if (_client == null || !_client.IsUsable || !isActiveAndEnabled) return;
-            HeldUploads = null;
             if (Pending.All().Count == 0 && _waitingOnDevice == 0) return;
             _retrying = true;
             _retryingOn = _client;
@@ -3006,38 +3214,37 @@ namespace Companion.Capture
             // keyframes it kept on this device with the others nothing waits to finalize, below.
             foreach (PendingFinalize scan in Pending.All())
             {
-                if (!client.OwnerCurrent || scan.Owner != client.QueueOwner)
-                {
-                    if (string.IsNullOrEmpty(scan.Owner)) HeldUploads = ScanQueueOwner.Legacy;
-                    else if (HeldUploads == null) HeldUploads = ScanQueueOwner.Held;
-                    continue;
-                }
+                if (!client.OwnerCurrent || !client.Owns(scan.Owner)) continue;
                 if (Withdrawals.HasSession(scan.SessionId, scan.Server)) Pending.Remove(scan.SessionId, scan.Server);
             }
+            if (!onlyWaiting) SayWhatWaits(client);
             // What waits for a server that may not be sent to (SendingAllowed) is not given up for its age meanwhile.
             Func<string, bool> allowed = SendingAllowed;
             if (allowed != null) Pending.Defer(server => !allowed(server), DateTime.UtcNow);
             var modelsGivenUp = new List<PendingFinalize>();
             // What is given up is said at once and kept (SayGivenUp), as this try may not come to it again and no later one
             // knows of it.
-            List<PendingFinalize> droppedScans = Pending.Prune(DateTime.UtcNow, client.Address, modelsGivenUp,
-                scan => client.OwnerCurrent && scan.Owner == client.QueueOwner);
+            bool Own(PendingFinalize scan) => client.OwnerCurrent && client.Owns(scan.Owner);
+            List<PendingFinalize> droppedScans = Pending.Prune(DateTime.UtcNow, client.Address, modelsGivenUp, Own,
+                scan => client.OwnerCurrent && !Own(scan) && scan.SessionId != _sessionId && scan.SessionId != _lastSessionId);
             foreach (PendingFinalize dropped in droppedScans)
             {
                 int deleted = Queue.RemoveSession(dropped.Server, dropped.SessionId);
+                KeepWithdrawable(dropped, dropped.GlbFilename);
                 Debug.LogWarning("[scan] gave up finalizing session " + dropped.SessionId + " on " + dropped.Server + ": " +
                                  (dropped.Attempts >= PendingFinalizeStore.MaxAttempts
                                      ? "the server failed " + dropped.Attempts + " tries"
-                                     : "it waited " + PendingFinalizeStore.MaxUnansweredDays + " days for a server the app does not point at") +
+                                     : "it waited " + PendingFinalizeStore.MaxUnansweredDays +
+                                       " days for a server or a sign-in the app does not use") +
                                  (deleted > 0 ? "; the " + deleted + " keyframes it kept on this device are deleted" : ""));
-                _givenUp.Whole(dropped, GivenUpWhole(dropped, deleted));
+                _givenUp.Whole(dropped, Own(dropped) ? GivenUpWhole(dropped, deleted) : GivenUpHeld(deleted));
             }
             foreach (PendingFinalize scan in modelsGivenUp)
             {
                 Debug.LogWarning("[scan] gave up sending the model of session " + scan.SessionId + " on " + scan.Server +
                                  " (it waited too long or failed too often): it stays on this device, and the session is finalized " +
                                  "without it unless it is already");
-                _givenUp.Model(scan.SessionId, GivenUpModel(scan, ModelSend.GivenUp, WaitedTooLong));
+                _givenUp.Model(scan.SessionId, Own(scan) ? GivenUpModel(scan, ModelSend.GivenUp, WaitedTooLong) : GivenUpHeldModel);
             }
             if (droppedScans.Count + modelsGivenUp.Count > 0) SayGivenUp();
             // The keyframes of a scan that nothing waits to finalize any more (withdrawn, finalized from elsewhere, or
@@ -3098,6 +3305,7 @@ namespace Companion.Capture
                         _givenUp.Lost(scan.SessionId, lost);
                         SayGivenUp();
                     }
+                    if (Withdrawn(client, scan.SessionId)) continue; // meanwhile: what the withdrawal says stays
                     if (left > 0)
                     {
                         // As it is now: it is not as old once some of its keyframes have gone up (SetQueued).
@@ -3172,6 +3380,7 @@ namespace Companion.Capture
                 string earlier = null;
                 yield return client.FinalizeSession(scan.SessionId, now.FinalizeJson, r => result = r,
                                                     (copy, became, deleted) => earlier = NoteReplaced(earlier, copy, became, deleted));
+                if (Withdrawn(client, scan.SessionId)) continue;
                 if (result.Ok)
                 {
                     // The client has forgotten the session already: a finalize that lands leaves nothing pending.
@@ -3208,6 +3417,21 @@ namespace Companion.Capture
             TryEnded(client);
             // Asked for meanwhile: another server (SetClient), or a sign-in whose token the requests above did not carry.
             RetryIfAsked();
+        }
+
+        /// Says, before anything of it goes out, which scans of earlier runs the app now finishes on
+        /// <paramref name="client"/>'s server by itself, and that Withdraw stops that (EarlierScan). Not once this run has a
+        /// scan, as Withdraw is for that one then.
+        private void SayWhatWaits(ScanServerClient client)
+        {
+            PendingFinalize first = EarlierScan();
+            List<PendingFinalize> scans = Pending.All().FindAll(client.CanResume);
+            if (first == null || scans.Count == 0 || !MaySend(client)) return;
+            ReportRetry(scans.Count == 1 && scans[0].SessionId == first.SessionId
+                ? "a scan from last time is not finished: the app sends the rest of it when the server answers. Withdraw deletes it instead"
+                : (scans.Count == 1 ? "a scan from last time is not finished: the app sends the rest of it"
+                                    : scans.Count + " scans from last time are not finished: the app sends the rest of them") +
+                  " when the server answers. Withdraw deletes the scans from last time one by one, the newest first");
         }
 
         /// What the model owed for <paramref name="scan"/>, which an earlier run left, is, as RetryPending reports it.
@@ -3273,6 +3497,7 @@ namespace Companion.Capture
             }
             int deleted = Queue.RemoveSession(scan.Server, scan.SessionId);
             _waitingOnDevice = Queue.Count();
+            KeepWithdrawable(scan, scan.GlbFilename);
             Debug.LogWarning("[scan] gave up finalizing session " + scan.SessionId + why +
                              (deleted > 0 ? "; the " + deleted + " keyframes it kept on this device are deleted" : ""));
             _givenUp.Whole(scan, GivenUpWhole(scan, deleted));
@@ -3283,9 +3508,21 @@ namespace Companion.Capture
         private static string GivenUpWhole(PendingFinalize scan, int deleted) =>
             (scan.HasChanges ? LastTime(scan) + " are uploaded, but the session could not be updated ("
                              : "a scan from last time (session " + scan.SessionId + ") could not be finalized (") +
-            WaitedTooLong + "); given up" +
-            (deleted == 0 ? "" : deleted == 1 ? ", and the keyframe it kept on this device is deleted"
-                                              : ", and the " + deleted + " keyframes it kept on this device are deleted");
+            WaitedTooLong + "); given up" + WithKeyframes(deleted);
+
+        private static string WithKeyframes(int deleted) =>
+            deleted == 0 ? "" : deleted == 1 ? ", and the keyframe it kept on this device is deleted"
+                                             : ", and the " + deleted + " keyframes it kept on this device are deleted";
+
+        /// What the status says of a held scan given up for its age (HeldScans). It may be another person's: nothing names it.
+        private static string GivenUpHeld(int deleted) =>
+            "a scan held on this device waited more than " + PendingFinalizeStore.MaxUnansweredDays +
+            " days for its sign-in or Scan server; given up" + WithKeyframes(deleted);
+
+        /// The same of a held scan's model given up alone.
+        private static readonly string GivenUpHeldModel =
+            "the model of a scan held on this device waited more than " + PendingFinalizeStore.MaxUnansweredDays +
+            " days for its sign-in or Scan server; given up, it stays on this device";
 
         /// What the status says of the model <paramref name="scan"/> owed given up alone, for <paramref name="why"/>: with a
         /// copy on the server that is still to be named, what is given up is a change to that one.

@@ -293,6 +293,20 @@ namespace Companion.Capture.Tests
         }
 
         [Test]
+        public void Settings_OnlyCountTheDeletesOfAnotherSignIn_ByScan()
+        {
+            Assert.IsNull(PendingWithdrawalStore.DescribeHeld(new PendingDelete[0]));
+            PendingDelete session = Session("sess-1"), model = Scan("a.glb");
+            model.SessionId = "sess-1";
+            session.Owner = model.Owner = ScanQueueOwner.Configured("a-token");
+            string one = PendingWithdrawalStore.DescribeHeld(new[] { session, model });
+            Assert.AreEqual("Withdrawal not confirmed yet for 1 scan made with another sign-in or Scan server. The app asks for the delete once " +
+                            "that is in use again.", one);
+            StringAssert.StartsWith("Withdrawal not confirmed yet for 2 scans made with",
+                                    PendingWithdrawalStore.DescribeHeld(new[] { session, model, Session("sess-2") }));
+        }
+
+        [Test]
         public void Settings_SayWhatWaits_AndWhy_ButNeverThatItIsDeleted()
         {
             PendingDelete scan = Scan("a.glb");

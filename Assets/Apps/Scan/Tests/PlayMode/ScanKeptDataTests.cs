@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using Companion.Capture;
 using Companion.Capture.Tests.PlayMode;
+using Companion.Core.Auth;
 using Companion.Core.Devices;
 using Companion.Core.Settings;
 using Companion.Core.UI;
@@ -40,6 +41,7 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             _root = Path.Combine(Path.GetTempPath(), "companion-scan-kept-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(_root);
             DetectionPinner.SessionsRootForTests = _root;
+            ScanCapture.SessionsRootForTests = _root;
             _queueBefore = ScanCapture.QueueFolderForTests;
             ScanCapture.QueueFolderForTests = Path.Combine(_root, KeyframeQueue.FolderName);
             ScanCapture.SleepTimeoutForTests = _ => { };
@@ -57,6 +59,7 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             ScanCapture.SleepTimeoutForTests = null;
             ScanCapture.QueueFolderForTests = _queueBefore;
             DetectionPinner.SessionsRootForTests = null;
+            ScanCapture.SessionsRootForTests = null;
             _server.Dispose();
             if (Directory.Exists(_root)) Directory.Delete(_root, true);
             base.TearDown();
@@ -230,6 +233,248 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             Assert.Less((DateTime.UtcNow - ScanCapture.Pending.Find(earlier).SavedAtUtc).TotalDays, 1.0);
             _server.HoldSessions = false;
             yield return Until(() => app.Capture.CurrentPhase == ScanCapture.Phase.Recording, "the allowed scan to record");
+        }
+
+        [UnityTest]
+        public IEnumerator SigningIn_LeavesAWaitingScanItsTypedServer_AndItGoesThere()
+        {
+            // It was held as another account's scan, though the server and its key were the same, for as long as the person
+            // stayed signed in.
+            yield return LoadWithTheServerTyped();
+            ScanApp app = ScanTestScene.App();
+            app.Pinner.detect = false;
+            ScanConsent.Grant(app.Capture.ServerAddress);
+            _server.FailNextScanUploads(UploadPolicy.Attempts); // Stop's upload fails: the scan waits
+            string session = null;
+            yield return RecordAndStop(app, s => session = s);
+            Assert.IsNotNull(ScanCapture.Pending.Find(session));
+
+            yield return SignIn(app);
+            yield return Until(() => ScanCapture.Pending.Find(session) == null, "the waiting scan to go to its server", 30f);
+            CollectionAssert.AreEqual(new[] { session }, _server.Finalized);
+            Assert.IsNull(app.Capture.HeldUploads);
+        }
+
+        [UnityTest]
+        public IEnumerator Withdraw_AfterSigningIn_DeletesTheScanOnItsTypedServer()
+        {
+            // It said so, and had sent the server nothing.
+            yield return LoadWithTheServerTyped();
+            ScanApp app = ScanTestScene.App();
+            app.Pinner.detect = false;
+            ScanConsent.Grant(app.Capture.ServerAddress);
+            string session = null;
+            yield return RecordAndStop(app, s => session = s);
+            string model = UploadsOf(session).Single().StoredName;
+
+            yield return SignIn(app);
+            PressWithdraw(app);
+            yield return Until(() => app.Capture.CurrentPhase == ScanCapture.Phase.Idle, "the withdrawal");
+            CollectionAssert.AreEqual(new[] { session }, _server.Deleted);
+            CollectionAssert.AreEqual(new[] { model }, _server.DeletedScans);
+            yield return Until(() => Message(app) == "consent withdrawn: the session's frames and the scan's model are deleted on the server",
+                               "the panel to say so; it says " + Message(app), 2f);
+        }
+
+        [UnityTest]
+        public IEnumerator AfterARelaunch_WithdrawStopsWhatWaits_AndDeletesItOnTheDeviceAndTheServer()
+        {
+            yield return LoadWithTheServerTyped();
+            ScanApp app = ScanTestScene.App();
+            app.Pinner.detect = false;
+            string server = app.Capture.ServerAddress;
+            ScanConsent.Grant(server);
+            _server.FailNextScanUploads(1000); // the scan's model waits on the device
+            string session = null;
+            yield return RecordAndStop(app, s => session = s);
+            string folder = Path.Combine(_root, session);
+            Assert.IsTrue(Directory.Exists(folder));
+
+            yield return LoadWithTheServerTyped(EndTheApp());
+            app = ScanTestScene.App();
+            yield return Until(() => !app.Capture.IsSendingKept, "the launch's try to fail", 30f);
+            Assert.IsNotNull(ScanCapture.Pending.Find(session)?.ModelFile);
+            UnityEngine.UI.Button withdraw = app.ButtonsByPage()["Main"].Single(b => b.name == "Withdraw");
+            Assert.IsTrue(withdraw.interactable, "it can be withdrawn while the app still sends it");
+            Tap(app, "Main", "Withdraw");
+            StringAssert.Contains("for the scan of ", Message(app), "no scan is on screen, so the panel says which one goes");
+            Tap(app, "Main", "Withdraw");
+            Assert.IsTrue(ScanConsent.IsHeld(server));
+            Assert.IsNull(ScanCapture.Pending.Find(session));
+            yield return Until(() => app.Capture.CurrentPhase == ScanCapture.Phase.Idle, "the withdrawal");
+            CollectionAssert.AreEqual(new[] { session }, _server.Deleted);
+            Assert.IsFalse(Directory.Exists(folder), "its files on the device are gone too");
+            Assert.IsEmpty(_server.Uploads);
+            Assert.IsEmpty(_server.Finalized);
+            yield return Until(() => !withdraw.interactable, "Withdraw to have nothing left", 2f);
+        }
+
+        [UnityTest]
+        public IEnumerator WhileAScanIsHeld_ARefusedStart_AndARefusedDelete_AreStillSaid()
+        {
+            // The held scan's line stood in their place.
+            yield return LoadWithTheServerTyped(_ => ScanCapture.Pending.Put(HeldScan("sess-held")));
+            ScanApp app = ScanTestScene.App();
+            app.Pinner.detect = false;
+            ScanConsent.Grant(app.Capture.ServerAddress);
+            Assert.IsNotNull(app.Capture.HeldUploads);
+            var refusal = new MockScanServer.Stranger(400, "{\"error\":\"Not today\"}", "application/json");
+            _server.AnswerAs(refusal, call => call == "POST /sessions");
+            Tap(app, "Main", "Start");
+            yield return Until(() => app.Capture.Status.StartsWith("could not open a session"), "Start to be refused");
+            yield return Until(() => app.Status.Notice.Contains("could not open a session"), "the panel to say why; it says " + Message(app), 2f);
+            StringAssert.Contains(app.Capture.HeldUploads, app.Status.Notice);
+
+            _server.AnswerAs(null);
+            yield return RecordAndStop(app, _ => { });
+            _server.AnswerAs(refusal, call => call.StartsWith("DELETE "));
+            PressWithdraw(app);
+            yield return Until(() => app.Capture.CurrentPhase == ScanCapture.Phase.Idle, "the withdrawal");
+            yield return Until(() => app.Status.Notice.Contains("the server refused the delete of"), "the panel to say so; it says " + Message(app), 2f);
+        }
+
+        [UnityTest]
+        public IEnumerator ScansHeldOnTheDevice_AreCountedInSettings_AndCanBeDeletedThere()
+        {
+            // Nothing in the app deleted them, and eight of them refused every new scan.
+            const string held = "sess-held";
+            string folder = Path.Combine(_root, held);
+            yield return LoadWithTheServerTyped(_ =>
+            {
+                PendingFinalize scan = HeldScan(held);
+                var queue = new KeyframeQueue(ScanCapture.QueueFolderForTests);
+                Assert.IsTrue(queue.TryAdd(scan.Server, held, 0, new byte[] { 0xFF, 0xD8, 0xFF, 0xD9 }, "{\"index\":0}", null, out string why), why);
+                scan.QueuedFrames = 1;
+                scan.ModelFile = "scan.glb";
+                ScanCapture.Pending.Put(scan);
+                Directory.CreateDirectory(folder);
+                File.WriteAllText(Path.Combine(folder, "scan.glb"), "glTF");
+            });
+            ScanApp app = ScanTestScene.App();
+            app.Pinner.detect = false;
+            ScanConsent.Grant(app.Capture.ServerAddress);
+            string last = null;
+            yield return RecordAndStop(app, s => last = s);
+            Assert.IsNotNull(app.Capture.HeldUploads);
+            app.ShowForTests("Settings");
+            yield return Until(() => app.Panel.Body.text.Contains("1 scan"), "Settings to count it", 2f);
+            StringAssert.DoesNotContain(held, app.Panel.Body.text, "it may be another person's");
+
+            UnityEngine.UI.Button delete = app.ButtonsByPage()["Settings"].SingleOrDefault(b => b.name == "DeleteHeld");
+            Assert.IsNotNull(delete, "a button that deletes held scans");
+            Assert.IsTrue(delete.gameObject.activeInHierarchy);
+            delete.onClick.Invoke();
+            Assert.IsNotNull(ScanCapture.Pending.Find(held), "the first press only asks");
+            delete.onClick.Invoke();
+            Assert.IsNull(ScanCapture.Pending.Find(held));
+            Assert.AreEqual(0, new KeyframeQueue(ScanCapture.QueueFolderForTests).Count());
+            Assert.IsFalse(Directory.Exists(folder));
+            Assert.IsNull(app.Capture.HeldUploads);
+            // It may be another person's: no server is asked to delete it, now or later.
+            Assert.IsEmpty(ScanCapture.Withdrawals.All());
+            yield return Until(() => !delete.gameObject.activeInHierarchy, "the button to go with the last held scan", 2f);
+
+            Assert.IsTrue(app.Capture.CanWithdraw, "the last scan is as it was");
+            Assert.AreEqual(last, app.Capture.SessionId);
+            Assert.IsEmpty(_server.Deleted);
+        }
+
+        [UnityTest]
+        public IEnumerator WhatEarlierVersionsKept_ForTheTypedServer_StillGoesThere()
+        {
+            yield return LoadWithTheServerTyped();
+            ScanApp app = ScanTestScene.App();
+            app.Pinner.detect = false;
+            string server = app.Capture.ServerAddress;
+            ScanConsent.Grant(server);
+            yield return SignIn(app);
+            // Until 2026-12-29 nothing noted an owner, and then the account signed in was part of it for two days.
+            PortalSignIn portal = app.Account.Portal;
+            string account = ScanQueueOwner.Portal(portal.Origin, portal.Subject, "direct." + ScanQueueOwner.Configured(""));
+            var scans = new List<string>();
+            var withdrawn = new List<string>();
+            foreach (string owner in new[] { null, account })
+            {
+                scans.Add(_server.PlantSession());
+                ScanCapture.Pending.Put(new PendingFinalize
+                {
+                    Owner = owner, SessionId = scans.Last(), Server = server, Stage = PendingStage.Finalizing, SavedAtUtc = DateTime.UtcNow,
+                });
+                withdrawn.Add(_server.PlantSession());
+                ScanCapture.Withdrawals.Put(new PendingDelete
+                {
+                    Owner = owner, Kind = WithdrawnKind.Session, Name = withdrawn.Last(), SessionId = withdrawn.Last(), Server = server, SavedAtUtc = DateTime.UtcNow,
+                });
+            }
+            Assert.IsNull(app.Capture.HeldUploads);
+
+            app.Capture.RetryPendingNow();
+            yield return Until(() => ScanCapture.Pending.All().Count == 0 && ScanCapture.Withdrawals.All().Count == 0, "all of it to go", 30f);
+            CollectionAssert.AreEquivalent(scans, _server.Finalized);
+            CollectionAssert.AreEquivalent(withdrawn, _server.Deleted);
+            Assert.IsNull(app.Capture.WithdrawalStatus);
+        }
+
+        [UnityTest]
+        public IEnumerator DeleteHeld_CoversNoOtherButton_AndThePageStillShowsItsText(
+            [Values("desktop", "Quest", "Aura", "phone upright", "phone sideways")] string on, [Values] bool detect)
+        {
+            const int Long = ScreenTestSurface.PhoneLongSide, Short = ScreenTestSurface.PhoneShortSide;
+            if (on.StartsWith("phone"))
+            {
+                bool upright = on == "phone upright";
+                WorldUi.ScreenForTests = _surface = new ScreenTestSurface(upright ? Short : Long, upright ? Long : Short, ScreenTestSurface.PhonePixelsPerDp);
+            }
+            CompanionDevice device = on == "desktop" ? CompanionDevice.Editor : on == "Quest" ? CompanionDevice.Quest3
+                : on == "Aura" ? CompanionDevice.XrealAura : CompanionDevice.AndroidPhone;
+            yield return ScanTestScene.Load(device, ScanTestScene.TestServer, _ => ScanCapture.Pending.Put(HeldScan("sess-another-person")));
+            yield return ScanTestScene.WaitForButton("Settings");
+            ScanApp app = ScanTestScene.App();
+            app.Pinner.backend = detect ? DetectionPinner.Backend.Detect : DetectionPinner.Backend.Infer;
+            string page = on == "Quest" || on == "Aura" ? "Connection" : "Settings"; // a wrist's Settings page has no text
+            UnityEngine.UI.Button[] Shown() => app.ButtonsByPage()[page].Where(b => b.gameObject.activeInHierarchy).ToArray();
+            app.ShowForTests(page);
+            yield return null;
+            string[] without = Shown().Where(b => b.name != "DeleteHeld").Select(b => b.name).ToArray();
+            PendingFinalize typed = HeldScan("sess-held");
+            typed.Owner = ScanQueueOwner.Public; // for another Scan server
+            ScanCapture.Pending.Put(typed);
+            app.ShowForTests(page);
+            yield return Until(() => app.Panel.Body.text.Contains("made for another Scan server"), "the panel's own refresh");
+            Canvas.ForceUpdateCanvases();
+
+            UnityEngine.UI.Button[] shown = Shown();
+            Assert.AreEqual(1, shown.Count(b => b.name == "DeleteHeld"), string.Join(", ", shown.Select(b => b.name)));
+            CollectionAssert.IsSubsetOf(without, shown.Select(b => b.name).ToArray());
+            RectTransform content = app.Panel.Content;
+            Rect Box(Component c)
+            {
+                var t = (RectTransform)c.transform;
+                Vector2 a = content.InverseTransformPoint(t.TransformPoint(t.rect.min)), b = content.InverseTransformPoint(t.TransformPoint(t.rect.max));
+                return Rect.MinMaxRect(a.x, a.y, b.x, b.y);
+            }
+            for (int i = 0; i < shown.Length; i++)
+            {
+                Rect box = Box(shown[i]);
+                Assert.GreaterOrEqual(box.xMin, content.rect.xMin - 0.5f, shown[i].name);
+                Assert.LessOrEqual(box.xMax, content.rect.xMax + 0.5f, shown[i].name);
+                for (int j = 0; j < i; j++) Assert.IsFalse(box.Overlaps(Box(shown[j])), shown[i].name + " covers " + shown[j].name);
+                if (shown[i].name == "DeleteHeld") ScanTestScene.AssertAllShown(shown[i].GetComponent<IconButton>().Label);
+            }
+            StringAssert.Contains("1 scan made with a Companion Account", app.Panel.Body.text);
+            StringAssert.Contains("1 scan made for another Scan server", app.Panel.Body.text);
+            ScanTestScene.AssertAllShown(app.Panel.Body);
+
+            // Moving to another page puts the first press back.
+            UnityEngine.UI.Button delete = shown.Single(b => b.name == "DeleteHeld");
+            delete.onClick.Invoke();
+            StringAssert.Contains("This deletes 2 held scans from this device", app.Panel.Body.text);
+            ScanTestScene.AssertAllShown(app.Panel.Body);
+            ScanTestScene.AssertAllShown(delete.GetComponent<IconButton>().Label);
+            app.ShowForTests("Main");
+            app.ShowForTests(page);
+            Assert.AreEqual("Delete held", delete.GetComponent<IconButton>().Label.text);
+            Assert.AreEqual(2, ScanCapture.Pending.All().Count);
         }
 
         [UnityTest]
@@ -1031,6 +1276,24 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             // The refused upload and its retry in this fixture belong to one subject through token renewal.
             return new ScanServerClient(endpoints.Resolve(CompanionService.ScanServer), token ?? (() => ""),
                 () => token == null ? ScanQueueOwner.Public : "same-test-account");
+        }
+
+        /// A scan another account left on the device, for a server of its own.
+        private static PendingFinalize HeldScan(string session) => new PendingFinalize
+        {
+            Owner = ScanQueueOwner.Portal("https://portal.example.org", "someone-else", "urn:ci:device:other"), SessionId = session,
+            Server = "https://elsewhere.example.org:5173/", Stage = PendingStage.Finalizing, SavedAtUtc = DateTime.UtcNow,
+        };
+
+        /// Signs in to a Companion Account that has no Scan server, as the person does: the typed one stays in use.
+        private static IEnumerator SignIn(ScanApp app)
+        {
+            ScanTestScene.Portal.PickedMemory = PortalWithScanServers.Device;
+            app.Account.SignIn.Begin();
+            yield return Until(() => app.Account.SignIn.State == DeviceSignInState.ShowingCode, "the code");
+            ScanTestScene.Portal.Approve();
+            yield return Until(() => app.Account.SignIn.State == DeviceSignInState.SignedIn && app.AccountServerProblemForTests != null, "the sign-in");
+            Assert.IsFalse(app.ScanServerFromAccountForTests);
         }
 
         /// Points the app's capture at <paramref name="server"/>, as Settings do with a typed address.

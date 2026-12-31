@@ -313,6 +313,13 @@ namespace Companion.Apps.Scan
         private bool _confirmDelete;
         /// While Withdraw is armed by a first press (OnWithdraw), the time by which the second must come; -1 when it is not.
         private float _withdrawArmedUntil = -1f;
+        /// What the panel says while Withdraw is armed for a scan of an earlier run; null when it is for one of this run.
+        private string _withdrawEarlierNotice;
+        /// "Delete held" (RefreshDeleteHeld): null until a held scan is there to delete, when its first press stops waiting for a
+        /// second, and what the panel says meanwhile.
+        private Button _deleteHeld;
+        private float _deleteHeldArmedUntil = -1f;
+        private string _deleteHeldNotice;
         /// Withdraw was armed while a new scan was still starting, when it cancels only that start (ArmWithdraw, Refresh).
         private bool _withdrawArmedWhileStarting;
         /// When tag changes were last made while the scan was being sent again (UTC): they follow it (SendTagChanges). Null
@@ -485,16 +492,24 @@ namespace Companion.Apps.Scan
             string Owner()
             {
                 PortalSignIn portal = account != null ? account.Portal : null;
-                if (resource == null)
-                {
-                    string direct = ScanQueueOwner.Configured(configured);
-                    return portal != null && portal.HasSession
-                        ? ScanQueueOwner.Portal(portal.Origin, portal.Subject, "direct." + direct) : direct;
-                }
+                // A server typed or built in gets the configured token whoever is signed in, so a scan for it belongs to that
+                // token alone: signing in or out changes nothing for it.
+                if (resource == null) return ScanQueueOwner.Configured(configured);
                 return portal != null && portal.MemoryAudience == resource
                     ? ScanQueueOwner.Portal(portal.Origin, portal.Subject, resource) : null;
             }
-            var client = new ScanServerClient(server, token, Owner);
+            // Such a client takes over what earlier versions kept for its server: with no owner noted (until 2026-12-29), or
+            // under the account signed in at the time (until 2026-12-30), which has to be signed in for it. An account's takes
+            // over nothing.
+            bool Inherits(string owner)
+            {
+                if (resource != null) return false;
+                if (string.IsNullOrEmpty(owner)) return true;
+                PortalSignIn portal = account != null ? account.Portal : null;
+                return portal != null && portal.HasSession &&
+                       owner == ScanQueueOwner.Portal(portal.Origin, portal.Subject, "direct." + ScanQueueOwner.Configured(configured));
+            }
+            var client = new ScanServerClient(server, token, Owner, Inherits);
             // Each refusal names its client: one from a client replaced since says nothing of the server in use now.
             client.Unauthorized += refusal => OnScanServerUnauthorized(client, refusal);
             _client = client;
@@ -885,10 +900,15 @@ namespace Companion.Apps.Scan
             _editDetection.gameObject.SetActive(detect);
             _clearDetection.gameObject.SetActive(detect);
             if (_settingsRows != null) { LayoutWristSettings(detect); return; }
-            PlaceInGrid((RectTransform)_backend.transform, Mode.Settings, 1, 0, 3, detect ? 1 : phone ? 2 : 3);
+            // "Delete held", while it shows, is beside Companion Account on a phone. Elsewhere that row can hold Ask AI and Place
+            // already, so it ends the tagging service's row, on /detect in the place of the address's Clear.
+            bool held = _deleteHeld != null && _deleteHeld.gameObject.activeSelf;
+            if (held && !phone) _clearDetection.gameObject.SetActive(false);
+            PlaceInGrid((RectTransform)_backend.transform, Mode.Settings, 1, 0, 3, detect ? 1 : phone || held ? 2 : 3);
+            if (held) PlaceInGrid((RectTransform)_deleteHeld.transform, Mode.Settings, phone ? 2 : 1, phone && detect ? 1 : 2, 3, 1);
             if (!phone) return;
             PlaceInGrid((RectTransform)_withdraw.transform, Mode.Settings, detect ? 2 : 1, 2, 3, 1);
-            PlaceInGrid((RectTransform)_accountEntry.transform, Mode.Settings, 2, 0, 3, detect ? 2 : 3);
+            PlaceInGrid((RectTransform)_accountEntry.transform, Mode.Settings, 2, 0, 3, (detect ? 2 : 3) - (held ? 1 : 0));
         }
 
         /// Settings' "Companion Account" entry, across the top row (a phone on /detect has Withdraw beside it; a headset's has
@@ -1061,6 +1081,7 @@ namespace Companion.Apps.Scan
             button.onClick.AddListener(() =>
             {
                 if (button != _withdraw) DisarmWithdraw();
+                if (button != _deleteHeld) DisarmDeleteHeld();
             });
         }
 
@@ -1126,6 +1147,7 @@ namespace Companion.Apps.Scan
         {
             // Another page (or the same one anew) is something else than Withdraw's second press.
             DisarmWithdraw();
+            DisarmDeleteHeld();
             if (IsTagPage(mode) && !IsTagPage(_mode)) _editsBeforeTagPage = _pinner.EditCount;
             Mode was = _mode;
             if (was == Mode.FloorSync) CloseFloorSync();
@@ -1158,6 +1180,7 @@ namespace Companion.Apps.Scan
             // Settings shows the detection address's buttons only on /detect (likewise after the loop).
             if (_settingsRows != null) _settingsRows.gameObject.SetActive(mode == Mode.Settings);
             if (mode == Mode.Settings) LayoutSettings();
+            RefreshDeleteHeld();
             // The phone's main page has no card: its buttons are in the dock.
             if (_dock == null || mode != Mode.Main)
                 WorldUi.Stretch(_panel.Body.rectTransform, Vector2.zero, Vector2.one, new Vector2(0, ButtonsTop(mode)), _wrist != null ? new Vector2(0, -6) : Vector2.zero);
@@ -1373,10 +1396,18 @@ namespace Companion.Apps.Scan
         /// What an armed Withdraw reads, and what the panel says while it is armed. Withdraw means what it means on the web:
         /// it deletes what this device sent for the scan from the Scan server (and sends nothing more of it).
         internal const string ConfirmWithdrawLabel = "Confirm withdraw";
-        internal static readonly string WithdrawArmedNotice =
-            "Withdraw deletes what this device sent for this scan from the Scan server, and sends no more of it. Press " +
+        internal static readonly string WithdrawArmedNotice = WithdrawArmedNoticeFor("this scan");
+
+        private static string WithdrawArmedNoticeFor(string scan) =>
+            "Withdraw deletes what this device sent for " + scan + " from the Scan server, and sends no more of it. Press " +
             ConfirmWithdrawLabel + " within " + WithdrawConfirmSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture) +
             " seconds to go on.";
+
+        /// What an armed Withdraw says when the app was started again since the scan it deletes (ScanCapture.WithdrawsEarlierScan):
+        /// the panel shows none, so it says which, by when it began (null when an earlier version kept it and did not say).
+        internal static string WithdrawArmedEarlierNotice(DateTime? beganUtc) =>
+            WithdrawArmedNoticeFor(beganUtc is DateTime began
+                ? "the scan of " + began.ToLocalTime().ToString("d MMM, HH:mm", System.Globalization.CultureInfo.InvariantCulture) : "an earlier scan");
 
         /// What an armed Withdraw says on a headset that sends nothing (PosesOnly: the PICO 4 Pro), where it deletes the
         /// scan's recording kept on the headset (ScanCapture.WithdrawConsent).
@@ -1437,7 +1468,8 @@ namespace Companion.Apps.Scan
         {
             _withdrawArmedUntil = Time.unscaledTime + WithdrawConfirmSeconds;
             ShowWithdrawArmed(true);
-            _notice = PosesOnly ? WithdrawArmedKeptNotice : WithdrawArmedNotice;
+            _withdrawEarlierNotice = _capture.WithdrawsEarlierScan(out DateTime? began) ? WithdrawArmedEarlierNotice(began) : null;
+            _notice = PosesOnly ? WithdrawArmedKeptNotice : _withdrawEarlierNotice ?? WithdrawArmedNotice;
             _withdrawArmedWhileStarting = Phase == ScanCapture.Phase.Preparing || Phase == ScanCapture.Phase.Opening;
             if (_withdrawArmedWhileStarting) _notice = WithdrawArmedStartNotice;
             Refresh();
@@ -1450,7 +1482,7 @@ namespace Companion.Apps.Scan
             if (_withdrawArmedUntil < 0f) return false;
             _withdrawArmedUntil = -1f;
             ShowWithdrawArmed(false);
-            if (_notice == WithdrawArmedNotice || _notice == WithdrawArmedKeptNotice) _notice = "";
+            if (_notice == WithdrawArmedNotice || _notice == WithdrawArmedKeptNotice || _notice == _withdrawEarlierNotice) _notice = "";
             if (_notice == WithdrawArmedStartNotice) _notice = "";
             _withdrawArmedWhileStarting = false;
             return true;
@@ -1482,6 +1514,59 @@ namespace Companion.Apps.Scan
             _withdrawArmedWhileStarting = false;
             if (Phase == ScanCapture.Phase.Idle) DisarmWithdraw();
             else if (_notice == WithdrawArmedStartNotice) _notice = PosesOnly ? WithdrawArmedKeptNotice : WithdrawArmedNotice;
+        }
+
+        // ── Held scans ───────────────────────────────────────────────────────────────────────────────────────────────
+
+        internal const string ConfirmDeleteHeldLabel = "Confirm delete";
+
+        /// "Delete held", shown while scans are held on the device that can be deleted there (ScanCapture.DeleteHeldScans): on
+        /// Settings (LayoutSettings), or beside Back on the wrist's Info page, whose text says what holds them. It is made for
+        /// the first one: most people never have any. Not while the account's Scan server is looked up, as they may be for it.
+        private void RefreshDeleteHeld()
+        {
+            Mode page = _settingsRows != null ? Mode.Connection : Mode.Settings;
+            if (_mode != page) return;
+            bool show = !_findingServer && _capture.DeletableHeldScans > 0;
+            if (_deleteHeld != null ? _deleteHeld.gameObject.activeSelf == show : !show) return;
+            if (_deleteHeld == null)
+                _deleteHeld = Add(page, "DeleteHeld", "Delete held", UiIcon.Delete, ButtonTone.Caution, _panel.Theme, 0, 1, 3, OnDeleteHeld, 2);
+            _deleteHeld.gameObject.SetActive(show);
+            if (page == Mode.Settings) LayoutSettings();
+        }
+
+        /// Two presses, as Withdraw takes: the first says what the second does.
+        private void OnDeleteHeld()
+        {
+            if (_deleteHeldArmedUntil < 0f)
+            {
+                int scans = _capture.DeletableHeldScans;
+                _deleteHeldArmedUntil = Time.unscaledTime + WithdrawConfirmSeconds;
+                _notice = _deleteHeldNotice =
+                    "This deletes " + HeldScans(scans) + " from this device, with the photos and models not sent yet. What a Scan server " +
+                    "has of " + (scans == 1 ? "it" : "them") + " stays there. Press " + ConfirmDeleteHeldLabel + " within " +
+                    WithdrawConfirmSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture) + " seconds to go on.";
+                SetLabel(_deleteHeld, ConfirmDeleteHeldLabel);
+                Refresh();
+                return;
+            }
+            DisarmDeleteHeld();
+            int deleted = _capture.DeleteHeldScans(), left = _capture.DeletableHeldScans;
+            _notice = left > 0 ? HeldScans(left) + " could not be deleted from this device: try again"
+                               : HeldScans(deleted) + (deleted == 1 ? " is" : " are") + " deleted from this device";
+            Refresh();
+        }
+
+        private static string HeldScans(int count) => count == 1 ? "1 held scan" : count + " held scans";
+
+        /// Puts an armed "Delete held" back. True when it was armed.
+        private bool DisarmDeleteHeld()
+        {
+            if (_deleteHeldArmedUntil < 0f) return false;
+            _deleteHeldArmedUntil = -1f;
+            SetLabel(_deleteHeld, "Delete held");
+            if (_notice == _deleteHeldNotice) _notice = "";
+            return true;
         }
 
         /// Stop starts the upload, whose result ("finalized: …" or why not) is the next thing to say; an older notice (a
@@ -2499,6 +2584,7 @@ namespace Companion.Apps.Scan
             UpdateKeyboard();
             // Withdraw's time for a second press ran out: it is put back.
             if (_withdrawArmedUntil >= 0f && !WithdrawArmed && DisarmWithdraw()) Refresh();
+            if (_deleteHeldArmedUntil >= 0f && Time.unscaledTime >= _deleteHeldArmedUntil && DisarmDeleteHeld()) Refresh();
             // A change of Scan server waited for the scan to end (FollowScanServer).
             if (_serverChangeWaits && Phase == ScanCapture.Phase.Idle) FollowScanServer();
             // A look-up that found no Scan server for the account is asked again when its wait is over (LookAgainLater).
@@ -2741,12 +2827,12 @@ namespace Companion.Apps.Scan
             }
             else if (details)
             {
-                string message = LatestMessage();
+                string message = MessageAndHeld();
                 _status.SetNotice(message == _profile.Summary ? "Point with your free hand and pinch a button." : message);
             }
             else
             {
-                _status.SetNotice(LatestMessage());
+                _status.SetNotice(MessageAndHeld());
                 _wrist.Refresh(_capture, phase, _status, _scene?.PlaneCount ?? 0, _pinner.Book.Listed().Count(),
                     _pinner.detect, _notice, _clientServer.IsUsable, _health.IsReachable, !recording && MayAskAboutWalk(AskServer));
                 LayoutFloorSync(recording);
@@ -2797,7 +2883,7 @@ namespace Companion.Apps.Scan
             }
             else if (phase == ScanCapture.Phase.Recording && objects > 0) line += " · " + objects + (objects == 1 ? " object" : " objects");
             _dock.SetState(_status.Badge, _status.BadgeTone, line, tone);
-            _dock.ShowMessage(LatestMessage(), Time.unscaledTime);
+            _dock.ShowMessage(MessageAndHeld(), Time.unscaledTime);
         }
 
         /// The chip's line while the step at the start of a scan asks for movement (ScanCapture.DepthStep is Moving).
@@ -3098,10 +3184,23 @@ namespace Companion.Apps.Scan
                 string givenUp = _capture.GivenUp;
                 return givenUp.Length == 0 ? _notice : givenUp + "; " + _notice;
             }
-            if (Phase == ScanCapture.Phase.Idle && !string.IsNullOrEmpty(_capture.HeldUploads)) return _capture.HeldUploads;
             string fallback = TrackingFallbackLine();
             if (fallback != null && (string.IsNullOrEmpty(_capture.Status) || (_profile != null && _capture.Status == _profile.Summary))) return fallback;
             return _capture.Status;
+        }
+
+        /// That scans are held on the device, while the capture is idle. Null when none is, and while the account's Scan server
+        /// is looked up, as they may be for it.
+        private string HeldLine() => Phase == ScanCapture.Phase.Idle && !_findingServer ? _capture.HeldUploads : null;
+
+        /// The capture's latest message with the held scans' line under it. The line never stands in the message's place, which
+        /// may say why a scan did not start or that a delete was refused; only the start-up summary gives way to it. The app's
+        /// own notices show alone.
+        private string MessageAndHeld()
+        {
+            string latest = LatestMessage(), held = HeldLine();
+            if (held == null || !string.IsNullOrEmpty(_notice)) return latest;
+            return string.IsNullOrEmpty(latest) || latest == _profile.Summary ? held : latest + "\n" + held;
         }
 
         /// On a phone without AR tracking (the rig's 3DoF fallback), what that means for a scan; null otherwise.
@@ -3123,6 +3222,8 @@ namespace Companion.Apps.Scan
             bool firstWalk = HasQuestToolsRow && phase == ScanCapture.Phase.Idle && latest == _profile.Summary;
             if (firstWalk) sb.AppendLine("Start a scan. Look at the floor, each wall and the ceiling. Use Sync to align visits.");
             else if (!string.IsNullOrEmpty(latest)) sb.AppendLine(latest);
+            string held = HeldLine();
+            if (held != null) sb.AppendLine(held);
             string fallback = TrackingFallbackLine();
             if (fallback != null && latest != fallback) sb.AppendLine(fallback);
             if (!firstWalk && !posesOnly && phase != ScanCapture.Phase.Recording) sb.AppendLine(TagRule);
@@ -3223,6 +3324,9 @@ namespace Companion.Apps.Scan
             // C-01): the status line moves on, and nothing may say the scan is deleted before then.
             string withdrawal = _capture.WithdrawalStatus;
             if (withdrawal != null) sb.AppendLine(withdrawal);
+            string held = _findingServer ? null : _capture.HeldScansStatus;
+            if (held != null) sb.AppendLine(held);
+            RefreshDeleteHeld();
             sb.AppendLine("Companion Account: " + AccountLine());
             if (_mode == Mode.Connection && AskServer != null) sb.AppendLine("AI model: " + (AskSelectedModel ?? "Server default"));
             string memory = MemoryLine();
@@ -3250,7 +3354,7 @@ namespace Companion.Apps.Scan
             _withdraw.interactable = _capture.CanWithdraw;
             _panel.Body.text = sb.ToString();
             if (_settingsRows != null && _mode == Mode.Settings)
-                RefreshWristSettings(withdrawal, givenUp, problem);
+                RefreshWristSettings(withdrawal, givenUp, held, problem);
             else
             {
                 _steps?.Hide();

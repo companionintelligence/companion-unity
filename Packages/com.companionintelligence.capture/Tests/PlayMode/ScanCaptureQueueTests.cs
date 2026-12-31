@@ -444,7 +444,7 @@ namespace Companion.Capture.Tests.PlayMode
             yield return Until(() => !next.IsSendingKept, 30f, "the launch retry to finish");
             next.RetryPendingNow();
             yield return Until(() => !next.IsSendingKept, 30f, "the sign-in retry to finish");
-            Assert.AreEqual(ScanQueueOwner.Legacy, next.HeldUploads);
+            Assert.AreEqual(ScanQueueOwner.HeldLine(2), next.HeldUploads);
             Assert.IsEmpty(_server.Finalized, "neither the JPEG session nor the independent finalize may be sent");
             Assert.IsEmpty(Held(withFrame), "the server received an unowned JPEG");
             Assert.AreEqual(1, next.QueueForTests.Count());
@@ -467,7 +467,9 @@ namespace Companion.Capture.Tests.PlayMode
             yield return Until(() => !next.IsSendingKept, 30f, "the launch retry to finish");
             next.RetryPendingNow();
             yield return Until(() => !next.IsSendingKept, 30f, "the sign-in retry to finish");
-            Assert.AreEqual(ScanQueueOwner.Held, next.HeldUploads);
+            Assert.AreEqual(ScanQueueOwner.HeldLine(2), next.HeldUploads);
+            StringAssert.StartsWith("2 scans made with a Companion Account: sent once that account is signed in here", next.HeldScansStatus);
+            Assert.AreEqual(0, next.WaitingKeyframes, "held photos do not wait for the server");
             Assert.IsEmpty(Held(frames));
             Assert.IsEmpty(_server.Finalized);
             Assert.AreEqual(2, next.QueueForTests.Count());
@@ -502,6 +504,207 @@ namespace Companion.Capture.Tests.PlayMode
             Assert.IsTrue(ScanCapture.Withdrawals.HasSession(session, next.Client.Address));
             Assert.IsTrue(next.SetClient(ClientFor(_server, () => "renewed-token", () => "original")));
             yield return Until(() => _server.Deleted.Contains(session), 10f, "the original subject to complete the withdrawal");
+        }
+
+        /// The queue owner of the account `subject` on one device of one Portal, as the Scan app gives it.
+        private static string Account(string subject) => ScanQueueOwner.Portal("https://portal.example", subject, "urn:ci:device:test");
+
+        [UnityTest]
+        public IEnumerator WithdrawnAfterTheSignInChanged_AScanIsNotSaidToBeDeleted_UntilItsServerSaysSo([Values] bool whileRecording)
+        {
+            // The app said the frames and the model were deleted on the server, and had asked it for nothing: the delete is
+            // kept for the account the scan was made with, and another one was signed in by then.
+            UnityEngine.Object.DestroyImmediate(_capture.gameObject);
+            string subject = "first";
+            _capture = NewCapture(ClientFor(_server, () => "token-of-" + subject, () => Account(subject)));
+            yield return Recording();
+            string session = _capture.SessionId;
+            string server = _capture.ServerAddress;
+            if (!whileRecording)
+            {
+                _capture.StopScan();
+                yield return Until(() => _capture.CurrentPhase == ScanCapture.Phase.Idle, 20f, "the scan to end");
+            }
+
+            subject = "second";
+            if (!whileRecording) Assert.IsTrue(_capture.SetClient(ClientFor(_server, () => "token-of-" + subject, () => Account(subject))));
+            var said = new List<string>();
+            _capture.Changed += () => said.Add(_capture.Status);
+            _capture.WithdrawConsent();
+            yield return Until(() => _capture.CurrentPhase == ScanCapture.Phase.Idle, 10f, "the withdrawal");
+            yield return new WaitForSecondsRealtime(1f);
+            Assert.IsEmpty(_server.Deleted);
+            StringAssert.DoesNotContain("deleted on the server", _capture.Status, "the server was asked for nothing");
+            foreach (string line in said)
+            {
+                StringAssert.DoesNotContain("deleted on the server", line);
+                StringAssert.DoesNotContain("deleting this scan's frames and model on the server", line);
+            }
+            StringAssert.Contains("nothing of this scan is deleted on the Scan server yet", _capture.Status);
+            StringAssert.Contains("sign in again with the Companion Account it was made with", _capture.Status);
+            // Settings say that a delete is held, and nothing of whose it is.
+            Assert.IsNotNull(_capture.WithdrawalStatus);
+            foreach (string personal in new[] { session, server, "first" }) StringAssert.DoesNotContain(personal, _capture.WithdrawalStatus);
+
+            subject = "first";
+            Assert.IsTrue(_capture.SetClient(ClientFor(_server, () => "renewed-token", () => Account(subject))));
+            yield return Until(() => _server.Deleted.Contains(session), 10f, "the delete, once the first account is back");
+            yield return Until(() => _capture.WithdrawalStatus == null, 10f, "Settings to say no more of it");
+            StringAssert.Contains("the server confirms now that the withdrawn scan's", _capture.Status);
+        }
+
+        [UnityTest]
+        public IEnumerator ADeleteKeptBeforeDeletesHadAnOwner_IsAskedForAgain_AndEndsOnlyWhenTheServerConfirmsIt()
+        {
+            // Versions before 2026-12-29 kept deletes without the account they were made with. Nobody asked for them any more,
+            // and nothing said so.
+            UnityEngine.Object.DestroyImmediate(_capture.gameObject);
+            string session = _server.PlantSession();
+            string server = ClientFor(_server).Address;
+            ScanCapture.Withdrawals.Put(new PendingDelete
+            {
+                Kind = WithdrawnKind.Session, Name = session, SessionId = session, Server = server, SavedAtUtc = DateTime.UtcNow,
+            });
+            _server.RequiredToken = "its-own-account";
+            ScanCapture next = NewCapture(ClientFor(_server, () => "another-account", () => Account("second")));
+            string delete = "DELETE /sessions/" + session;
+            yield return Until(() => _server.Authorizations.Any(a => a.Key.StartsWith(delete)), 30f, "the launch to ask for it");
+            yield return new WaitForSecondsRealtime(0.5f);
+            Assert.IsEmpty(_server.Deleted);
+            Assert.IsNotNull(next.WithdrawalStatus, "refused for want of its sign-in, it is kept, and Settings say so");
+            Assert.IsTrue(ScanCapture.Withdrawals.HasSession(session, server));
+
+            Assert.IsTrue(next.SetClient(ClientFor(_server, () => "its-own-account", () => Account("first"))));
+            yield return Until(() => _server.Deleted.Contains(session), 30f, "the delete with a sign-in the server takes");
+            yield return Until(() => ScanCapture.Withdrawals.All().Count == 0, 10f, "the confirmed delete to be forgotten");
+            Assert.IsNull(next.WithdrawalStatus);
+        }
+
+        [UnityTest]
+        public IEnumerator AScanCutOffWhileItsKeyframesWait_CanBeWithdrawnAtTheNextLaunch_AndNoMoreOfItIsSent()
+        {
+            // The app sent the rest of the scan by itself at the next launch, and Withdraw could not be pressed.
+            yield return Recording();
+            string session = _capture.SessionId;
+            yield return LoseTheServer(2);
+            UnityEngine.Object.DestroyImmediate(_capture.gameObject); // the system ends the app
+            int sent = _server.Keyframes.Count(k => k.SessionId == session);
+
+            _capture = NewCapture(ClientFor(_server));
+            StringAssert.Contains("Withdraw", _capture.Status, "what waits is said before any of it is sent, and how to stop it");
+            Assert.IsTrue(_capture.CanWithdraw);
+            _capture.WithdrawConsent();
+            Assert.AreEqual(0, _capture.QueueForTests.Count(), "its keyframes on the device are deleted at once");
+            Assert.IsNull(ScanCapture.Pending.Find(session));
+            _server.Offline = false;
+            yield return Until(() => _server.Deleted.Contains(session), 60f, "the delete once the server answers");
+            yield return Until(() => _capture.CurrentPhase == ScanCapture.Phase.Idle, 10f, "the withdrawal to end");
+            yield return new WaitForSecondsRealtime(0.5f);
+            Assert.AreEqual(sent, _server.Keyframes.Count(k => k.SessionId == session), "none of its keyframes is sent any more");
+            Assert.IsEmpty(_server.Finalized);
+            Assert.IsFalse(_capture.CanWithdraw, "nothing is left to withdraw");
+        }
+
+        [UnityTest]
+        public IEnumerator TheLastScans_CanBeWithdrawnAfterARelaunch_TheNewestFirst_UntilANewScanRecords()
+        {
+            // One the launch finishes sending, and the last one, finished before it.
+            UnityEngine.Object.DestroyImmediate(_capture.gameObject);
+            string waited = LeftWaiting(2, 0.5);
+            _server.FailNextFinalizes(1000);
+            _capture = NewCapture(ClientFor(_server));
+            yield return Until(() => !_capture.IsSendingKept, 30f, "the launch's try to fail");
+            _server.FailNextFinalizes(0);
+            yield return Recording();
+            string last = _capture.SessionId;
+            _capture.StopScan();
+            yield return Until(() => _server.Finalized.Contains(last) && _capture.CurrentPhase == ScanCapture.Phase.Idle, 20f, "the last scan's finalize");
+
+            UnityEngine.Object.DestroyImmediate(_capture.gameObject);
+            _capture = NewCapture(ClientFor(_server));
+            yield return Until(() => _server.Finalized.Contains(waited) && !_capture.IsSendingKept, 30f, "the launch to finish the earlier scan");
+            Assert.IsTrue(_capture.CanWithdraw);
+            _capture.WithdrawConsent();
+            yield return Until(() => _capture.CurrentPhase == ScanCapture.Phase.Idle, 20f, "the first withdrawal");
+            CollectionAssert.AreEqual(new[] { last }, _server.Deleted, "the last scan first, as Withdraw does before a restart");
+            Assert.IsTrue(_capture.CanWithdraw, "then the one before it");
+            _capture.WithdrawConsent();
+            yield return Until(() => _capture.CurrentPhase == ScanCapture.Phase.Idle, 20f, "the second withdrawal");
+            CollectionAssert.AreEqual(new[] { last, waited }, _server.Deleted);
+            Assert.IsFalse(_capture.CanWithdraw);
+
+            // A finished scan stays on its server once another one records, as without a restart.
+            yield return Recording();
+            string kept = _capture.SessionId;
+            _capture.StopScan();
+            yield return Until(() => _server.Finalized.Contains(kept) && _capture.CurrentPhase == ScanCapture.Phase.Idle, 20f, "its finalize");
+            UnityEngine.Object.DestroyImmediate(_capture.gameObject);
+            _capture = NewCapture(ClientFor(_server));
+            yield return Recording();
+            string newest = _capture.SessionId;
+            _capture.StopScan();
+            yield return Until(() => _capture.CurrentPhase == ScanCapture.Phase.Idle, 20f, "the newest scan to end");
+            _capture.WithdrawConsent();
+            yield return Until(() => _capture.CurrentPhase == ScanCapture.Phase.Idle, 20f, "its withdrawal");
+            CollectionAssert.AreEqual(new[] { last, waited, newest }, _server.Deleted);
+            Assert.IsFalse(_capture.CanWithdraw);
+        }
+
+        [UnityTest]
+        public IEnumerator EightHeldScans_RefuseStart_AndTheStatusSaysWhereToDeleteThem()
+        {
+            // Start is still being set up when it finds the queue full, and nothing can be deleted then: the status said to
+            // withdraw one, which cannot be done with a held scan.
+            UnityEngine.Object.DestroyImmediate(_capture.gameObject);
+            for (int i = 0; i < PendingFinalizeStore.MaxScans; i++) LeftWaiting(1, 1, owner: Account("first"));
+            ScanCapture next = NewCapture(ClientFor(_server, () => "second", () => Account("second")));
+            yield return Until(() => !next.IsSendingKept, 30f, "the launch's try to end");
+            Assert.IsFalse(next.CanWithdraw);
+            next.StartScan();
+            yield return Until(() => next.CurrentPhase == ScanCapture.Phase.Idle, 10f, "the full queue to refuse Start");
+            StringAssert.StartsWith("Scan queue full", next.Status);
+            StringAssert.EndsWith("Settings say what sends the held ones, and can delete them.", next.Status);
+
+            yield return Until(() => next.DeletableHeldScans == PendingFinalizeStore.MaxScans, 5f, "the start to end");
+            Assert.AreEqual(PendingFinalizeStore.MaxScans, next.DeleteHeldScans());
+            next.StartScan();
+            yield return Until(() => next.CurrentPhase == ScanCapture.Phase.Recording, 20f, "a new scan to record");
+        }
+
+        [UnityTest]
+        public IEnumerator AnEarlierScan_WithdrawnWhileItsFinalizeIsOnItsWay_IsDeleted_AndNotOfferedAgain()
+        {
+            UnityEngine.Object.DestroyImmediate(_capture.gameObject);
+            string session = LeftWaiting(1, 1);
+            _server.HoldFinalizeReplies = true;
+            _capture = NewCapture(ClientFor(_server));
+            yield return Until(() => _server.Authorizations.Any(a => a.Key == "POST /sessions/" + session + "/finalize"), 30f, "the launch's finalize");
+            Assert.IsTrue(_capture.CanWithdraw);
+            _capture.WithdrawConsent();
+            _server.HoldFinalizeReplies = false;
+            yield return Until(() => _capture.CurrentPhase == ScanCapture.Phase.Idle && !_capture.IsSendingKept, 30f, "the withdrawal");
+            yield return new WaitForSecondsRealtime(1f);
+            CollectionAssert.AreEqual(new[] { session }, _server.Deleted);
+            Assert.AreEqual("consent withdrawn: the session's frames are deleted on the server", _capture.Status);
+            Assert.IsFalse(_capture.CanWithdraw);
+            Assert.IsEmpty(ScanCapture.Pending.All());
+            Assert.IsEmpty(ScanCapture.Withdrawable.All());
+        }
+
+        [UnityTest]
+        public IEnumerator AScanHeldForAnotherSignIn_IsGivenUpAfterThreeMonths_AndNothingOfItIsNamed()
+        {
+            // Held scans took room for ever: only the signed-in account's own were given up for their age.
+            UnityEngine.Object.DestroyImmediate(_capture.gameObject);
+            string old = LeftWaiting(2, PendingFinalizeStore.MaxUnansweredDays + 1, owner: Account("first"));
+            string recent = LeftWaiting(1, PendingFinalizeStore.MaxUnansweredDays - 1, owner: Account("first"));
+            ScanCapture next = NewCapture(ClientFor(_server, () => "second", () => Account("second")));
+            yield return Until(() => ScanCapture.Pending.Find(old) == null, 10f, "the held scan to be given up");
+            Assert.IsNotNull(ScanCapture.Pending.Find(recent));
+            Assert.AreEqual(1, next.QueueForTests.Count(), "its keyframes on the device went with it");
+            StringAssert.Contains("given up", next.Status);
+            StringAssert.DoesNotContain(old, next.Status);
+            Assert.IsFalse(_server.Authorizations.Any(a => a.Key.Contains(old)), "nothing of it was sent");
         }
 
         [UnityTest]

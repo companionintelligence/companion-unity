@@ -190,6 +190,46 @@ namespace Companion.Apps.Scan.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator AScanMadeSignedOut_HeldWhileTheAccountsServerIsUsed_SaysToSignOut()
+        {
+            // "Sign in to the original account and server to resume", though there was no account and the way out is to sign out.
+            yield return Load(PortalWithScanServers.App(PortalWithScanServers.Server));
+            ScanApp app = ScanTestScene.App();
+            string typed = app.Capture.ServerAddress;
+            yield return SignIn(app);
+            yield return Until(() => app.ScanServerFromAccountForTests, 2f, "the account's Scan server");
+            ScanCapture.Pending.Put(new PendingFinalize
+            {
+                Owner = ScanQueueOwner.Public, SessionId = "sess-signed-out", Server = typed, Stage = PendingStage.Finalizing, SavedAtUtc = DateTime.UtcNow,
+            });
+            app.Capture.RetryPendingNow();
+            yield return Until(() => app.Capture.HeldUploads != null, 2f, "the scan to be held");
+            StringAssert.DoesNotContain("original account", app.Capture.HeldUploads);
+            StringAssert.Contains("Settings", app.Capture.HeldUploads, "it says where to look");
+            yield return ShowSettings(app);
+            StringAssert.Contains("1 scan made without a Companion Account: sign out", app.Panel.Body.text);
+        }
+
+        [UnityTest]
+        public IEnumerator AScanOfTheAccountInUse_WhileThePortalDoesNotAnswer_IsNotSaidToNeedASignIn()
+        {
+            yield return Load(PortalWithScanServers.App(PortalWithScanServers.Server));
+            ScanApp app = ScanTestScene.App();
+            for (int i = 0; i < 5; i++) ScanTestScene.ScanServers.Replies.Enqueue(FakePortal.NoAnswer());
+            yield return SignIn(app);
+            yield return Until(() => app.AccountServerProblemForTests != null, 2f, "the look-up's answer");
+            PortalSignIn portal = app.Account.Portal;
+            ScanCapture.Pending.Put(new PendingFinalize
+            {
+                Owner = ScanQueueOwner.Portal(portal.Origin, portal.Subject, portal.MemoryAudience), SessionId = "sess-own",
+                Server = PortalWithScanServers.Server + "/", Stage = PendingStage.Finalizing, SavedAtUtc = DateTime.UtcNow,
+            });
+            yield return ShowSettings(app);
+            StringAssert.Contains("1 scan made with a Companion Account: sent once that account is signed in here and the same Scan server is found.", app.Panel.Body.text);
+            StringAssert.DoesNotContain("sign in with that account", app.Panel.Body.text, "the person is signed in with it");
+        }
+
+        [UnityTest]
         public IEnumerator ARefusalByTheAccountsServer_RenewsTheSignInOnce_ThenSaysTheServerDoesNotTakeIt()
         {
             yield return Load(PortalWithScanServers.App(PortalWithScanServers.Server));

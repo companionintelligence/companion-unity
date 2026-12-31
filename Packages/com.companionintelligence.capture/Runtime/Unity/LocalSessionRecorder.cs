@@ -16,14 +16,18 @@ namespace Companion.Capture
         public string SessionId { get; private set; }
         public string Folder { get; private set; }
         public int Count { get; private set; }
+        /// Why the recording is not whole: the first write that failed since Begin, as on a full disk. Null while none has. No
+        /// failed write is thrown: what it stopped, Stop or a withdrawal, would never end.
+        public string Problem { get; private set; }
 
         /// Opens a new local session; false (with a reason) when the folder cannot be written.
         public bool Begin(string device, out string error)
         {
             error = null;
             End(null);
+            Problem = null;
             SessionId = "local-" + DateTime.UtcNow.ToString("yyyyMMdd-HHmmss", System.Globalization.CultureInfo.InvariantCulture);
-            Folder = Path.Combine(Application.persistentDataPath, "scan-sessions", SessionId);
+            Folder = ScanCapture.SessionFolder(SessionId);
             try
             {
                 Directory.CreateDirectory(Folder);
@@ -42,10 +46,17 @@ namespace Companion.Capture
 
         public void Append(string poseRecordJson)
         {
-            if (_poses == null) return;
-            _poses.WriteLine(poseRecordJson);
-            Count++;
-            if (Count % 20 == 0) _poses.Flush();
+            if (_poses == null || Problem != null) return;
+            try
+            {
+                _poses.WriteLine(poseRecordJson);
+                Count++;
+                if (Count % 20 == 0) _poses.Flush();
+            }
+            catch (Exception e)
+            {
+                Problem = e.Message;
+            }
         }
 
         /// Writes a file beside the poses (the scene data, scene.json).
@@ -55,14 +66,21 @@ namespace Companion.Capture
             File.WriteAllText(Path.Combine(Folder, name), text ?? "", new UTF8Encoding(false));
         }
 
-        /// Closes the session and records when it ended.
+        /// Closes the session and records when it ended. The poses' file is closed whatever becomes of its last lines.
         public void End(string device)
         {
-            if (_poses == null) return;
-            _poses.Flush();
-            _poses.Dispose();
+            StreamWriter poses = _poses;
+            if (poses == null) return;
             _poses = null;
-            WriteSessionJson(device, DateTime.UtcNow);
+            try
+            {
+                poses.Dispose();
+                WriteSessionJson(device, DateTime.UtcNow);
+            }
+            catch (Exception e)
+            {
+                Problem = Problem ?? e.Message;
+            }
         }
 
         private void WriteSessionJson(string device, DateTime? finalizedAt)

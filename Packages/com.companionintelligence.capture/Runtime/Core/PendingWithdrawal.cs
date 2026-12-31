@@ -263,6 +263,17 @@ namespace Companion.Capture
             return sb.ToString();
         }
 
+        /// What the app's Settings say of <paramref name="deletes"/> it may not ask for now, as they wait for another sign-in or
+        /// Scan server: of how many scans, and nothing of whose or where, as another person may read it. Null for none.
+        public static string DescribeHeld(IEnumerable<PendingDelete> deletes)
+        {
+            var scans = new HashSet<(string, string)>();
+            foreach (PendingDelete delete in deletes) scans.Add((delete.Server, delete.SessionId ?? delete.Name));
+            return scans.Count == 0 ? null
+                : "Withdrawal not confirmed yet for " + (scans.Count == 1 ? "1 scan" : scans.Count.ToString(CultureInfo.InvariantCulture) + " scans") +
+                  " made with another sign-in or Scan server. The app asks for the delete once that is in use again.";
+        }
+
         private static string What(int scans, int sessions)
         {
             string models = scans == 0 ? null : scans == 1 ? "a scan's model" : scans.ToString(CultureInfo.InvariantCulture) + " scan models";

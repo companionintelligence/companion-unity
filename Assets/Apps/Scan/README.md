@@ -358,7 +358,7 @@ Help opens at **Menu** from the idle wrist, **Scanning** while recording and **S
 Use Previous and Next to browse all four pages without affecting a scan. **Menu** shows whether the panel is anchored and how to place it.
 **Sign in** covers the Portal QR on supported headsets and entering a code by hand. **Scanning** covers
 sharing, room coverage and saving. **Tags & data** covers moving pins, automatic tagging and withdrawal.
-The PICO 4 Pro instructions cover the local recording and its tags. Phone Help covers sign-in, scanning
+The PICO 4 Pro instructions cover the local recording and its tags, which go on the floor. Phone Help covers sign-in, scanning
 and touch controls, including holding a pin to move it.
 
 **Moving a tag with a ray** (G21, since 2026-12-06). A finger holds a phone's pin to move it (`DetectionPinner.holdToMove`);
@@ -511,7 +511,7 @@ the URP asset for the build only): before this the URP mobile asset's 0.8 and no
 | macOS | nothing: the session viewer | nothing | no |
 
 The planes the runtime finds are drawn lightly, so a person can see what the scan has found: a faint mint fill on a
-phone, a tablet, a Quest 3 and a PICO 4 Pro, and on an XREAL Aura small dots instead. The Aura's display adds light to
+phone, a tablet and a Quest 3, and on an XREAL Aura small dots instead. The PICO 4 Pro build finds no planes. The Aura's display adds light to
 the room, so a fill would cover the walls; its planes are a loose grid of round dots (`SurfaceDots`: one every 12 cm
 of the plane, about three pixels wide at any distance and round at any slant, fading out where neighbours would be
 less than six pixels apart on the screen, so a far wall is clear). The grid is the room's, not the plane's: a runtime

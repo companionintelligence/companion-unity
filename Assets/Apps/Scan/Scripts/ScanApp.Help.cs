@@ -220,15 +220,15 @@ namespace Companion.Apps.Scan
                     break;
                 case 2:
                     HelpRow(0, local ? UiIcon.Room : UiIcon.Server, local ? "On this headset only" : "Check Settings", local
-                        ? "Scan keeps your path and tags here. No photos are taken or sent."
+                        ? "Scan keeps your path and tags here. No photos are taken. Nothing is sent."
                         : aura && _portalPair != null
                             ? "Check the server address before starting. Use Account to switch servers."
                             : "Check the Scan server. If it’s offline, Scan may use the typed or built-in address.");
                     HelpRow(1, UiIcon.Record, "Start scan", local
                         ? "Choose Allow to record your path or Not now to cancel."
                         : "Choose Allow to send photos and room data as you scan, or Not now to cancel.");
-                    HelpRow(2, UiIcon.Room, "Cover the room", local
-                        ? "Follow a slow path. Add and edit tags before you stop."
+                    HelpRow(2, UiIcon.Room, local ? "Clear the space first" : "Cover the room", local
+                        ? "Scan doesn’t show your room. Clear the floor, stay in your play area and walk slowly."
                         : aura ? "Scan floor, walls and ceiling. For repeat visits, use Sync on two floor marks at least 60 cm apart."
                                : "Look down at the floor, sweep along the walls, then look up at the ceiling.");
                     HelpRow(3, UiIcon.Stop, aura ? "Stop & save" : "Stop scan", local
@@ -237,12 +237,15 @@ namespace Companion.Apps.Scan
                                : "Keep Scan open until SAVING changes to SAVED.");
                     break;
                 case 3:
-                    HelpRow(0, UiIcon.TagAdd, "Add tag", aura
+                    HelpRow(0, UiIcon.TagAdd, "Add tag", local
+                        ? "While scanning, aim at the floor" + (hands ? ", pull the trigger or pinch," : ", pull the trigger,") + " then choose a type."
+                        : aura
                         ? "While scanning, tap Add tag, point at the object and pinch. Choose its type."
                         : hands ? "While scanning, aim, pull the trigger or pinch, then choose a type."
                                 : "While scanning, aim at an object, pull the trigger and choose its type.");
                     HelpRow(1, UiIcon.Pin, "Move a tag", aura
                         ? "During a scan, select the pin, choose Move, point to its new spot and pinch."
+                        : local ? "During a scan, select the pin, choose Move, then aim at the floor and pull the trigger" + (hands ? " or pinch." : ".")
                         : hands ? "During a scan, select the pin, choose Move, then point and pull the trigger or pinch."
                                 : "During a scan, select the pin, choose Move, aim and pull the trigger.");
                     HelpRow(2, local ? UiIcon.Tag : UiIcon.Detect, local ? "Edit a tag" : "Check automatic tags", local

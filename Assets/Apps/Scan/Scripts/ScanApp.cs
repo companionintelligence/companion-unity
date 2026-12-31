@@ -2023,7 +2023,7 @@ namespace Companion.Apps.Scan
         {
             if (!BuildOverrides.IsUsableUrl(url, out string why)) return "not a server address: " + why;
             EndpointCheck check = CleartextPolicy.Evaluate(url.Trim(), CleartextPolicy.IsDevelopmentBuild, _endpoints.devCleartextHosts, ConfigOverrides.SourcePlayerPrefs);
-            return check.IsUsable ? null : check.ToString();
+            return check.IsUsable ? null : check.Message;
         }
 
         /// Why keyframes cannot go to /detect, in words; null when they can, or Tagging is /infer.
@@ -3038,7 +3038,7 @@ namespace Companion.Apps.Scan
         {
             if (posesOnly)
             {
-                _status.SetRow(ScanStatusView.Server, "not used: this headset keeps its poses on the device", StatusTone.Idle);
+                _status.SetRow(ScanStatusView.Server, "not used: scans stay on this headset", StatusTone.Idle);
                 return;
             }
             // While recording, the keyframe uploads are the freshest word on the connection.
@@ -3062,7 +3062,8 @@ namespace Companion.Apps.Scan
                     _status.SetRow(ScanStatusView.Server, _health.InFlight ? "checking…" : "not checked yet", StatusTone.Busy);
                     break;
                 default:
-                    _status.SetRow(ScanStatusView.Server, _health.Describe(), StatusTone.Bad);
+                    _status.SetRow(ScanStatusView.Server, _clientServer.Status == EndpointStatus.NotConfigured
+                                       ? "not set yet: see Settings" : _health.Describe(), StatusTone.Bad);
                     break;
             }
         }
@@ -3103,7 +3104,7 @@ namespace Companion.Apps.Scan
             int waiting = gate != null ? gate.Waiting : 0;
             if (posesOnly)
             {
-                _status.SetRow(ScanStatusView.Frames, poses + " poses" + (phase == ScanCapture.Phase.Recording ? " recorded" : ""),
+                _status.SetRow(ScanStatusView.Frames, poses == 0 && phase != ScanCapture.Phase.Recording ? "none yet" : poses + (poses == 1 ? " point" : " points") + " on your path",
                                phase == ScanCapture.Phase.Recording ? StatusTone.Live : StatusTone.Idle);
                 return;
             }
@@ -3294,7 +3295,9 @@ namespace Companion.Apps.Scan
             // Keep runtime notices and permission failures intact. The hardware source
             // belongs in diagnostics, while the idle wrist should suggest a first action.
             bool firstWalk = HasQuestToolsRow && phase == ScanCapture.Phase.Idle && latest == _profile.Summary;
-            if (firstWalk) sb.AppendLine("Start a scan. Look at the floor, each wall and the ceiling. Use Sync to align visits.");
+            if (posesOnly && phase == ScanCapture.Phase.Idle && latest == _profile.Summary)
+                sb.AppendLine("Start a scan to record where you go. It stays on this headset.");
+            else if (firstWalk) sb.AppendLine("Start a scan. Look at the floor, each wall and the ceiling. Use Sync to align visits.");
             else if (!string.IsNullOrEmpty(latest)) sb.AppendLine(latest);
             string held = HeldLine();
             if (held != null) sb.AppendLine(held);
@@ -3393,9 +3396,17 @@ namespace Companion.Apps.Scan
             // The lines below say why there is none.
             sb.AppendLine("Scan server: " + ServerShown(check, "not usable (see below)"));
             string answered = AccountServerCheckLine();
-            sb.AppendLine("From: " + source + (answered != null ? ". " + answered : ""));
-            sb.AppendLine("Connection: " + _health.Describe());
-            if (!check.IsUsable) sb.AppendLine(check.ToString());
+            if (check.Status == EndpointStatus.NotConfigured)
+            {
+                // Nothing to say of an address that is not there, but where one comes from.
+                sb.AppendLine(SignedInToPortal ? "Type the address of your Scan server." : "Sign in to your Companion Account, or type the address of your Scan server.");
+            }
+            else
+            {
+                sb.AppendLine("From: " + source + (answered != null ? ". " + answered : ""));
+                sb.AppendLine("Connection: " + _health.Describe());
+                if (!check.IsUsable) sb.AppendLine(check.Message);
+            }
             string accountServer = AccountServerLine();
             if (accountServer != null) sb.AppendLine(accountServer);
             if (_buildProblem != null) sb.AppendLine(_buildProblem);

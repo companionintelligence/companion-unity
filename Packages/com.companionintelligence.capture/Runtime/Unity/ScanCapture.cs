@@ -870,7 +870,8 @@ namespace Companion.Capture
                     yield break;
                 }
                 BeginRecording(_local.SessionId, null);
-                SetStatus("recording poses on the device (no camera frames here): " + _local.Folder);
+                Debug.Log("[scan] recording poses on the device (no camera frames here): " + _local.Folder);
+                SetStatus("recording where the headset goes. It stays on this headset");
                 yield break;
             }
 
@@ -2227,9 +2228,9 @@ namespace Companion.Capture
                 _sessionId = null;
                 ReleaseFrames();
                 _phase = Phase.Idle;
-                SetStatus(problem == null ? count + " poses kept on the device in " + folder
-                    : "the recording could not be written to the end (" + problem + "): is the device's storage full? What was written is in " +
-                      folder);
+                Debug.Log("[scan] " + count + " poses kept on the device in " + folder);
+                SetStatus(problem == null ? "the scan is kept on this headset"
+                    : "the recording could not be written to the end (" + problem + "): is the device's storage full? What was written is kept.");
                 yield break;
             }
 

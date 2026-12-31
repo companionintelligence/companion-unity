@@ -258,10 +258,14 @@ prints it.
 the Read-only capability and no scopes. Keys never go in an asset.
 
 Settings > Memory address and Memory key type them with the system keyboard instead (the key in its secure mode). They
-are kept in the shared settings store (`ConfigOverrides.Store`: PlayerPrefs on a device) under
-`Companion.Compass.MemoryUrl` and `Companion.Compass.MemoryApiKey`, used at once, and read again at the next launch. An
+are used at once and read again at the next launch. The address is kept in the shared settings store
+(`ConfigOverrides.Store`: PlayerPrefs on a device) under `Companion.Compass.MemoryUrl`. The key is kept where the sign-in
+is (`MemoryKeyStore`): in the Keychain on an iPhone, sealed with a key in the Android Keystore on Android, and in
+PlayerPrefs (`Companion.Compass.MemoryApiKey`, plain text) on a Mac. A key that an earlier version left in PlayerPrefs
+moves at the next start; an iPhone's backups from before that still hold it. When the Keychain or the Keystore refuses the
+key, it stays in PlayerPrefs, the log says why, and the next start tries again (`MemoryKeyStoreTests`). An
 intent extra or a command-line argument still wins over them; an environment variable does not (the order is the intent
-extra, the command line, then the shared settings store, then the environment). Settings says whether there is a key and where it came from, never the key, and the
+extra, the command line, then what Settings keeps, then the environment). Settings says whether there is a key and where it came from, never the key, and the
 key is never logged. An empty key removes it.
 
 ## Companion Account

@@ -289,7 +289,8 @@ is kept nowhere.
   PlayerPrefs, the mark with it, and the sign-in. If the Keychain refuses the delete, the install is not marked, the
   sign-ins stay in PlayerPrefs for that run (nothing is written to the Keychain that a later delete would take), and the
   next start tries again. On Android the key and the entries go with the app, so there the first start's delete finds
-  nothing; it runs the same, with the same mark.
+  nothing; it runs the same, with the same mark. The Memory key typed in Compass is kept under the same prefix
+  (`MemoryKeyStore`), so it goes with the sign-ins.
 - **When the Keychain refuses** (`errSecInteractionNotAllowed` before the first unlock, `errSecMissingEntitlement` in a
   build signed without Keychain access, ...): a refused move or write keeps the session in PlayerPrefs, where it is read
   from, and the log says why once per app, origin and run, with the OSStatus in words (`IosKeychain.Describe`); the next

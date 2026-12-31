@@ -56,7 +56,7 @@ namespace Companion.Apps.Compass
         /// <summary>The settings-store key a typed Memory address is kept under (read again at the next launch).</summary>
         public const string MemoryUrlPrefsKey = LaunchOptions.MemoryUrlPrefsKey;
 
-        /// <summary>The settings-store key a typed Memory key is kept under. The key is never logged or shown.</summary>
+        /// <summary>The settings-store key a typed Memory key is kept under without a keychain (<see cref="MemoryKeyStore"/>). The key is never logged or shown.</summary>
         public const string MemoryKeyPrefsKey = LaunchOptions.MemoryApiKeyPrefsKey;
         internal const string PausedMemoryPrefsKey = "Companion.Compass.ManualMemoryPaused";
 
@@ -360,6 +360,13 @@ namespace Companion.Apps.Compass
             _memoryKeySource = launch.MemoryApiKeySource;
             _typedUrl = url;
             _typedKey = launch.MemoryApiKey;
+            // The key typed in Settings comes after one given at launch and before the environment's, as the address does.
+            string kept = MemoryKeyStore.Read();
+            if (kept != null && _memoryKeySource != LaunchOptions.FromLaunch)
+            {
+                _typedKey = kept;
+                _memoryKeySource = LaunchOptions.FromSettings;
+            }
             _manualPaused = ConfigOverrides.GetOverride(PausedMemoryPrefsKey) != null;
             // Do not send a manual request while the Portal is still restoring its own account.
             // Mixing an override URL with a different source's key also needs fresh confirmation.
@@ -1150,8 +1157,8 @@ namespace Companion.Apps.Compass
         }
 
         /// <summary>
-        /// Keeps a typed key in the settings store (PlayerPrefs on a device) and uses it at once. The key is never logged
-        /// or shown; a blank one removes it.
+        /// Keeps a typed key (<see cref="MemoryKeyStore"/>) and uses it at once. The key is never logged or shown; a blank
+        /// one removes it.
         /// </summary>
         private void OnTypedMemoryKey(string text)
         {
@@ -1163,7 +1170,7 @@ namespace Companion.Apps.Compass
                 if (_mode == Mode.Settings) ShowSettings();
                 return;
             }
-            ConfigOverrides.SetOverride(MemoryKeyPrefsKey, key.Length > 0 ? key : null);
+            MemoryKeyStore.Write(key.Length > 0 ? key : null);
             if (key.Length == 0) PauseManualMemory();
             else
             {

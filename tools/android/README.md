@@ -43,9 +43,12 @@ These scripts run in Windows PowerShell 5.1, which every Windows PC has, and in 
 
 ## Simulators (no device)
 
-**The Aura build cannot run in Google's Android XR emulator.** The emulator runs Jetpack XR apps only. Google's
-OpenXR page says the Android XR emulator is not supported for Unity or OpenXR apps. Its XR Headset and XR Glasses
-devices also need a Canary build of Android Studio.
+**The Aura build does not run in Google's Android XR emulator on an Intel or AMD PC.** The emulator's image is x86-64
+there and has an OpenXR runtime for x86-64 apps, but the ARM64 build gets none (`XR_ERROR_RUNTIME_UNAVAILABLE`): the app
+says that OpenXR did not start, and it may crash. On a Mac with an Apple processor the image is ARM64, and an Aura build
+of Avatar has run in it. Google supports neither: its
+[OpenXR page](https://developer.android.com/develop/xr/openxr) says the emulator is not for Unity or OpenXR apps. Its XR
+Headset and XR Glasses devices also need a Canary build of Android Studio.
 
 The Aura build's simulator is therefore the Editor: `Assets/Apps/Scan/Tests/PlayMode/ScanPanelAuraInputTests.cs`.
 - It loads the Scan scene as the Aura, with the see-through rig and the hand panel.

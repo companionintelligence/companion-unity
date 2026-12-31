@@ -899,6 +899,7 @@ namespace Companion.Capture.Tests.PlayMode
                         if (_failKeyframes > 0)
                         {
                             _failKeyframes--;
+                            ReadAll(request.InputStream); // answered unread, Windows can reset the connection, and no 503 arrives
                             Reply(context, 503, "{\"error\":\"down for a moment\"}");
                             return;
                         }

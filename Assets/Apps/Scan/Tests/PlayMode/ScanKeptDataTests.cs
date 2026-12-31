@@ -1106,8 +1106,8 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             Assert.AreEqual(glbFilename, named);
         }
 
-        /// The panel's latest message, without the line on tags below it.
-        private static string Message(ScanApp app) => app.Status.Notice.Split('\n')[0];
+        /// The panel's latest message, without the line on tags below it, nor the carriage return its line ends with on Windows.
+        private static string Message(ScanApp app) => app.Status.Notice.Split('\n')[0].TrimEnd('\r');
 
         private static void DeleteTag(ScanApp app, string tag)
         {

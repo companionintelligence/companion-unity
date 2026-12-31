@@ -33,8 +33,12 @@ namespace Companion.Avatar.EditorTools
         private static readonly string[] BlendedCutout = { "_ALPHATEST_ON", "_SURFACE_TYPE_TRANSPARENT" };
 
         /// <summary>
-        /// Each shader with each set of keywords that a file can ask for. The first two shaders compile every variant by
-        /// themselves (multi_compile), so one material is enough; the others compile only what a material uses.
+        /// Each shader with each set of keywords that a VRM, or a GLB with metallic-roughness or unlit materials, can ask for.
+        /// The first two shaders compile every variant by themselves (multi_compile), so one material is enough; the others
+        /// compile only what a material uses. Left out, to keep the package small: glTFast's shader for the older
+        /// specular-glossiness materials (such a material then loses its textures), the one for clear coat (glTFast takes
+        /// the normal one in its place), and the keyword _TRANSMISSION, which glTFast sets where the render pipeline has an
+        /// opaque texture, here on a Mac only.
         /// </summary>
         public static IEnumerable<(string shader, string[] keywords)> Wanted()
         {

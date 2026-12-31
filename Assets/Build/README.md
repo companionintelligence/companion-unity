@@ -228,9 +228,12 @@ read (`StartUpCodeTests`).
 **The shader check.** Avatar loads VRM and GLB files at run time, and UniVRM and glTFast look their shaders up by name.
 Unity leaves out a shader that nothing in the build uses, and in the Editor nothing is missing. The avatar's scene
 therefore refers to `Assets/Apps/Avatar/Config/AvatarImportMaterials.asset`: one material for each shader and set of
-keywords that a file can need, written by `AvatarImportMaterialsWriter`. The other apps do not refer to it and carry none
-of it. The builder looks for the shaders' names in every finished Avatar package, records them in `importShaders`, and
-fails the build when one is missing (`ImportShadersTests`).
+keywords that a VRM, or a GLB with metallic-roughness or unlit materials, can need, written by
+`AvatarImportMaterialsWriter`. Three things a GLB can have are left out. In a release, one of the older
+specular-glossiness materials is drawn without its textures, clear coat looks like a normal surface, and glass
+(transmission) may look opaque on a Mac. The other apps do not refer to the asset. The builder looks for the shaders'
+names in every finished Avatar package, records them in `importShaders`, and fails the build when one is missing
+(`ImportShadersTests`).
 
 **The manifest check.**
 - Every Android build records the APK's SDK levels and features beside its permissions (`aapt2 dump badging`):

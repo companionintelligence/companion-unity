@@ -38,7 +38,7 @@ These scripts run in Windows PowerShell 5.1, which every Windows PC has, and in 
 | Depth | Android XR's environment depth, read per keyframe like the Quest's. Not checked on a device. | None yet. |
 | Scene | Planes, plus depth and plane raycasts for tags. | Planes, plus plane, feature-point and depth raycasts. |
 | Input | Hands: a ray and pinch per hand. The panel floats above the left hand. | Touch. The main actions sit in a bar along the screen's lower edge and the scan's state in a chip at the top. The other pages fill the screen while they are open. |
-| Permissions | Asked for at start: `SCENE_UNDERSTANDING_COARSE`, `SCENE_UNDERSTANDING_FINE`, `HAND_TRACKING`. Asked for at Start scan: `CAMERA`. | `CAMERA`. ARCore asks at start, and the app again at Start scan. |
+| Permissions | Asked for at start: `SCENE_UNDERSTANDING_COARSE`, `SCENE_UNDERSTANDING_FINE`, then `HAND_TRACKING` until it is answered. Asked for at Start scan: `CAMERA`. | `CAMERA`. ARCore asks at start, and the app again at Start scan. |
 | SDK | minSdk 30, targetSdk 36 (Unity's automatic target). The puck is API 34. | minSdk 26 (Unity 6.5 and later refuse lower), targetSdk 36. |
 
 ## Simulators (no device)

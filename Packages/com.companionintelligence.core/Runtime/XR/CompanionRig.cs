@@ -1,3 +1,4 @@
+using System.Collections;
 using System.Collections.Generic;
 using Companion.Core.Devices;
 using Companion.Core.UI;
@@ -180,6 +181,8 @@ namespace Companion.Core.XR
             Instance = this;
             Build(TraitsOverrideForTests ?? BuildIdentity.Traits);
         }
+
+        private IEnumerator Start() => HandTrackingPermission.AskOnce(Traits.Device);
 
         private void OnDestroy()
         {

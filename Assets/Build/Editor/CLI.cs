@@ -994,7 +994,8 @@ namespace Companion.Build
                                  "(Camera2) instead. Google documents no camera access for Android XR apps. A Companion-Scan probe " +
                                  "opened camera 0 with the ordinary CAMERA permission, in Home Space, with nobody wearing the glasses. " +
                                  "Nobody has checked it in a Full Space Unity app.";
-                    yield return "Head pose from OpenXR: no permission. Scene understanding (coarse, fine) and HAND_TRACKING are asked for at start.";
+                    yield return "Head pose from OpenXR: no permission. HAND_TRACKING is asked for once, after the start" +
+                                 (profile.Product == CompanionProduct.Scan ? ", and scene understanding (coarse, fine) at start." : ".");
                     if (profile.Product == CompanionProduct.Scan)
                     {
                         yield return "Scan: keyframe intrinsics are a focal-length estimate (camera 0 reports no calibration), and the pose is the head's (no lens pose).";

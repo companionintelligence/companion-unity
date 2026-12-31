@@ -437,8 +437,8 @@ a device that sends none is told that nothing is sent.
   Android builds compile without Meta's assembly.
 - **`CaptureProfile.ScenePermissions`** is what the room's scene model needs:
   - Quest: `com.oculus.permission.USE_SCENE`;
-  - Aura: `android.permission.SCENE_UNDERSTANDING_COARSE` and `_FINE`, and `HAND_TRACKING`, whose subsystem starts with
-    OpenXR.
+  - Aura: `android.permission.SCENE_UNDERSTANDING_COARSE` and `_FINE`. The rig asks for `HAND_TRACKING`, as in the other
+    apps.
 
   The app asks for them before it starts the scene managers, and again at Start, after the camera, for any nobody
   answered. The Aura asks for `CAMERA` at Start scan, as the other devices do.

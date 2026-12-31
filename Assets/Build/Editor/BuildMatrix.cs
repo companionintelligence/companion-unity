@@ -65,7 +65,7 @@ namespace Companion.Build
         /// The Aura: Android XR's support and session features, and hands. The Hand Interaction profile gives each hand its
         /// aim and pinch (the rig's rays), and Google's permission list asks no permission for it. XR Hands' joint
         /// subsystem and Meta's hand aim (the palm-up menu pinch) need HAND_TRACKING, which Android XR's manifest step adds
-        /// for the joint subsystem and the app asks for at start (Companion.Capture's CaptureProfile). Hand features make
+        /// for the joint subsystem and the rig asks for once (Companion.Core.XR's HandTrackingPermission). Hand features make
         /// <c>android.hardware.xr.input.hand_tracking</c> a required feature, which the Aura's puck reports. The Khronos
         /// Simple profile names no extension, so it adds no controller requirement. The see-through feature keeps the
         /// glasses from opening the app as VR with dimmed lenses (<see cref="SeeThroughFeature"/>).

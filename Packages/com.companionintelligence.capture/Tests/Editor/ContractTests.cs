@@ -279,15 +279,14 @@ namespace Companion.Capture.Tests
         }
 
         [Test]
-        public void TheAura_AsksForSceneUnderstandingAndHands_BeforeItsSceneManagersStart()
+        public void TheAura_AsksForSceneUnderstanding_BeforeItsSceneManagersStart()
         {
-            // Unity's Android XR docs: start the plane, raycast and occlusion managers only after the grant; XR Hands'
-            // subsystem starts with OpenXR, and the runtime logs an error every frame until HAND_TRACKING is granted.
+            // Unity's Android XR docs: start the plane, raycast and occlusion managers only after the grant. The hands are
+            // not the room's: a no to them must not read as a no to the room.
             CollectionAssert.AreEqual(new[]
             {
                 "android.permission.SCENE_UNDERSTANDING_COARSE",
                 "android.permission.SCENE_UNDERSTANDING_FINE",
-                "android.permission.HAND_TRACKING",
             }, CaptureProfile.ForDeviceId("aura").ScenePermissions);
             CollectionAssert.DoesNotContain(CaptureProfile.ForDeviceId("aura").ScenePermissions, "android.permission.HEAD_TRACKING",
                                             "OpenXR's head pose needs no permission; HEAD_TRACKING is Jetpack XR's");

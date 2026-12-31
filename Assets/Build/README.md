@@ -94,7 +94,9 @@ Interaction profile, so the list got no hand joints, no Meta hand aim and no HAN
 uses the joint subsystem since 2026-11-30, and the Khronos (PICO) list since 2026-12-30. On that route the builder also
 declares hands beside controllers in the manifest, as
 [PICO's own OpenXR plug-in](https://github.com/Pico-Developer/PICO-Unity-OpenXR-SDK/blob/main/Editor/PICOModifyAndroidManifest.cs)
-does. Hands on a PICO 4 Pro are still to be checked on the headset.
+does. Hands on a PICO 4 Pro are still to be checked on the headset. PICO's runtime asks for the hands by itself when an app
+starts with them and lacks the permission. After a no, the apps start without hands and are used with the controllers,
+until the permission is allowed in the headset's settings (core's `HandTrackingPermission`).
 Compass on Quest sets `android:installLocation="auto"` for Horizon Store validation. Check the signed APK
 with `aapt2 dump xmltree --file AndroidManifest.xml <apk>` and look for `installLocation` with value 0. Scan and Avatar
 on Quest set it too: [Meta's store requires it](https://developers.meta.com/horizon/resources/publish-mobile-manifest/) of
@@ -128,11 +130,13 @@ apps that take typing (Scan, Avatar's server addresses in Settings, Compass's ty
     lenses.
   - Android XR's camera feature stays off. Its only uses are passthrough, light estimation and dimming. It has no image
     capture. While no AR Camera Manager runs, it sets opaque.
+- **Hands, in every app.** The app asks for HAND_TRACKING shortly after it starts, until the person answers. After a no it
+  does not ask again; rays and pinches go on working, without the hands' outlines and the palm-up menu pinch
+  (core's `HandTrackingPermission`).
 - **What Scan adds.**
   - Android XR's planes, raycasts and occlusion. The occlusion is the environment depth each keyframe carries, read as on
     Quest.
-  - The app asks for SCENE_UNDERSTANDING_COARSE and _FINE, and for HAND_TRACKING, when it starts. It asks for CAMERA at
-    Start scan.
+  - The app asks for SCENE_UNDERSTANDING_COARSE and _FINE when it starts. It asks for CAMERA at Start scan.
   - Camera 0's frames come through WebCamTexture (Companion.Capture).
 - `tools/android/README.md` has the Aura and phone builds, what they capture, and their first-run checklists.
 

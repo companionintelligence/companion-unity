@@ -116,6 +116,15 @@ namespace Companion.Core.Tests
             Assert.AreEqual(1, _headset.Asked.Count);
         }
 
+        [Test]
+        public void WithoutXr_NothingIsAsked_SoTheMessageAboutItStaysInFront()
+        {
+            XrStart.StartedForTests = false;
+            try { Start(CompanionDevice.XrealAura); }
+            finally { XrStart.StartedForTests = null; }
+            CollectionAssert.IsEmpty(_headset.Asked);
+        }
+
         [TestCase(CompanionDevice.Pico4Pro, Description = "PICO's runtime asks by itself")]
         [TestCase(CompanionDevice.Quest3)]
         [TestCase(CompanionDevice.SteamFrame)]

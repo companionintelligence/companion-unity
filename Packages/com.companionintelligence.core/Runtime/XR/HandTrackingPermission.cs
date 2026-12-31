@@ -100,6 +100,8 @@ namespace Companion.Core.XR
         /// <summary>Asks on a device where the app does the asking, unless it is granted or was refused.</summary>
         public static IEnumerator AskOnce(CompanionDevice device)
         {
+            // Hands are no use without XR, and the question would cover the message about it.
+            if (XrStart.Failed(DeviceCatalog.Traits(device))) yield break;
             ISystem system = Current;
             if (device != CompanionDevice.XrealAura || system == null || system.IsGranted(AndroidXr) || IsRefused(device)) yield break;
             double start = system.Now, quietSince = start;

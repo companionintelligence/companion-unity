@@ -12,6 +12,7 @@ using Companion.Core.Settings;
 using Companion.Core.Tests.PlayMode;
 using NUnit.Framework;
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
 using UnityEngine.TestTools;
 using UnityEngine.UI;
@@ -154,6 +155,74 @@ namespace Companion.Avatar.Tests.PlayMode
             yield return Reconnect(new HttpReply { Status = 404, Error = "HTTP/1.1 404 Not Found", Text = "{\"error\":\"model not found\"}" });
             StringAssert.EndsWith("ollama pull " + _config.llm.settings.SafetyModel, _app.StatusShown);
             AssertWhole(_app.MainPanel.Body);
+        }
+
+        [UnityTest]
+        public IEnumerator AQuestionTheServerDidNotAnswer_KeepsALineInTheTranscript()
+        {
+            yield return StartAvatar(CompanionDevice.Quest3, Up);
+            const string question = "What is on the table?";
+            Assert.IsTrue(_app.Conversation.Ask(question));
+            yield return null;
+            Assert.AreEqual("You: " + question + "\nCompanion: A red mug.", _app.TranscriptShown);
+
+            // The same words again, with the server gone: the reply of before is not the answer to this one.
+            _server.Answer = null;
+            Assert.IsTrue(_app.Conversation.Ask(question));
+            yield return null;
+            Assert.AreEqual("You: " + question + "\n", _app.TranscriptShown, "it still waits");
+            _server.AnswerWaiting(Down(null));
+            yield return null;
+            StringAssert.Contains(OutOfReach, _app.StatusShown, "the notice");
+            float until = Time.realtimeSinceStartup + 15f;
+            while (_app.StatusShown.StartsWith("The companion could not answer") && Time.realtimeSinceStartup < until) yield return null;
+            StringAssert.DoesNotContain("could not answer", _app.StatusShown, "the notice is gone");
+            Assert.AreEqual("You: " + question + "\nNo answer: the LLM server could not be reached.", _app.TranscriptShown, "and the line stays");
+
+            _server.Answer = Up;
+            Assert.IsTrue(_app.Conversation.Ask(question));
+            yield return null;
+            Assert.AreEqual("You: " + question + "\nCompanion: A red mug.", _app.TranscriptShown);
+        }
+
+        [UnityTest]
+        public IEnumerator AReplyTheCheckHeldBack_IsNamedInTheTranscript()
+        {
+            yield return StartAvatar(CompanionDevice.Quest3, Up);
+            _server.Answer = call => new HttpReply { Status = 200, Text = "{\"response\":\"A red mug.\",\"message\":{\"content\":\"Yes\"},\"done\":true}" };
+            Assert.IsTrue(_app.Conversation.Ask("What is on the table?"));
+            yield return null;
+            Assert.AreEqual(ReplyVerdict.Blocked, ReplySafety.Last?.Verdict);
+            Assert.AreEqual("You: What is on the table?\nNo answer: the safety check held the reply back.", _app.TranscriptShown);
+        }
+
+        [UnityTest]
+        public IEnumerator WithoutServers_TheAppSaysWhatToDo_InPlainWords()
+        {
+            yield return StartAvatar(CompanionDevice.Quest3, Up);
+            Button talk = _app.MainPanel.Content.Find("Talk").GetComponent<Button>();
+            var pointer = new PointerEventData(EventSystem.current);
+            ExecuteEvents.Execute(talk.gameObject, pointer, ExecuteEvents.pointerDownHandler);
+            yield return null;
+            Assert.AreEqual("No speech server is set. Add its address in Settings.", _app.StatusShown);
+            ExecuteEvents.Execute(talk.gameObject, pointer, ExecuteEvents.pointerUpHandler);
+
+            _config.voice.settings.selfHostedBaseUrl = "https://speech.example.invalid";
+            _config.llm.settings.endpoint = string.Empty;
+            ExecuteEvents.Execute(talk.gameObject, pointer, ExecuteEvents.pointerDownHandler);
+            yield return null;
+            Assert.AreEqual("No LLM server is set. Add its address in Settings.", _app.StatusShown);
+            ExecuteEvents.Execute(talk.gameObject, pointer, ExecuteEvents.pointerUpHandler);
+            yield return new WaitForSecondsRealtime(6.5f);
+            Assert.AreEqual("No LLM server is set. Add its address in Settings.", _app.StatusShown, "and not that it is ready");
+        }
+
+        [UnityTest]
+        public IEnumerator AnAura_IsToldToUseItsHands_BeforeAnyIsSeen()
+        {
+            yield return StartAvatar(CompanionDevice.XrealAura, Up);
+            StringAssert.DoesNotContain("grip", _app.StatusShown, "it comes without controllers");
+            StringAssert.Contains("Hold to talk", _app.StatusShown);
         }
 
         // ── Helpers ──────────────────────────────────────────────────────────────────────────────────────────────────

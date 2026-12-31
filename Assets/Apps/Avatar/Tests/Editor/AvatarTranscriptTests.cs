@@ -38,6 +38,19 @@ namespace Companion.Avatar.Tests
         }
 
         [Test]
+        public void AQuestionWithoutAnAnswer_SaysWhy_AndNotAnEarlierReplyToTheSameWords()
+        {
+            var before = new AiReply("Name one colour.", "Blue.", "test-model");
+            Assert.AreEqual("You: Name one colour.\nNo answer: the LLM server could not be reached.",
+                            AvatarApp.TranscriptText("Name one colour.", before, "the LLM server could not be reached."));
+        }
+
+        [TestCase("the LLM server could not be reached (Cannot connect to destination host).", "the LLM server could not be reached.")]
+        [TestCase("the LLM server did not answer in time; it may still be loading llava:7b.", "the LLM server did not answer in time; it may still be loading llava:7b.")]
+        public void TheTranscript_GivesTheReasonWithoutItsTechnicalPart(string reason, string shown) =>
+            Assert.AreEqual(shown, AvatarApp.ShortReason(reason));
+
+        [Test]
         public void BeforeAnyQuestion_ThereIsNoTranscript()
         {
             Assert.AreEqual(string.Empty, AvatarApp.TranscriptText(string.Empty, null));
@@ -56,6 +69,8 @@ namespace Companion.Avatar.Tests
             Assert.AreEqual(hands, AvatarApp.HeadsetTalkHint(none, hand));
             Assert.AreEqual("Hold a grip button, or Hold to talk, and talk.", AvatarApp.HeadsetTalkHint(none, none), "nothing tracked yet: either");
             Assert.AreEqual("Hold a grip button, or Hold to talk, and talk.", AvatarApp.HeadsetTalkHint(controller, hand), "one of each: either");
+            Assert.AreEqual(hands, AvatarApp.HeadsetTalkHint(none, none, false), "glasses without controllers: no grip even before a hand is seen");
+            Assert.AreEqual("Hold a grip button and talk.", AvatarApp.HeadsetTalkHint(none, controller, false), "unless one is held after all");
         }
     }
 }

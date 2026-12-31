@@ -323,6 +323,26 @@ namespace Companion.Capture
             return count;
         }
 
+        /// Confirms deletion for an explicit device cleanup. A count from RemoveSession says how many
+        /// keyframes were present, even when a locked folder prevented their removal.
+        public bool TryRemoveSession(string server, string sessionId)
+        {
+            if (string.IsNullOrEmpty(server) || string.IsNullOrEmpty(sessionId)) return false;
+            string folder = SessionFolder(server, sessionId);
+            try
+            {
+                Directory.Delete(folder, true);
+                return true;
+            }
+            catch (DirectoryNotFoundException)
+            {
+                // A finalize-only scan may never have had a queue folder. A conflicting file is a failure.
+                return !File.Exists(folder);
+            }
+            catch (IOException) { return false; }
+            catch (UnauthorizedAccessException) { return false; }
+        }
+
         /// The sessions that have keyframes waiting. A folder that does not say whose it is, or holds none, is deleted.
         public List<QueuedSession> Sessions()
         {

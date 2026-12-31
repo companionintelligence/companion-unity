@@ -651,6 +651,31 @@ namespace Companion.Capture.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator DeleteHeld_WhenTheKeyframesCannotBeDeleted_KeepsTheScanForRetry()
+        {
+            UnityEngine.Object.DestroyImmediate(_capture.gameObject);
+            string session = LeftWaiting(1, 1, owner: Account("first"));
+            _capture = NewCapture(ClientFor(_server, () => "second", () => Account("second")));
+            yield return Until(() => !_capture.IsSendingKept && _capture.DeletableHeldScans == 1, 10f, "a held scan");
+
+            string folder = Directory.GetDirectories(_folder).Single();
+            string aside = _folder + ".held";
+            Directory.Move(folder, aside);
+            File.WriteAllText(folder, "blocked");
+            Assert.AreEqual(0, _capture.DeleteHeldScans());
+            Assert.AreEqual(1, _capture.DeletableHeldScans);
+            Assert.IsNotNull(ScanCapture.Pending.Find(session));
+
+            File.Delete(folder);
+            Directory.Move(aside, folder);
+            Assert.AreEqual(1, _capture.DeleteHeldScans());
+            Assert.AreEqual(0, _capture.DeletableHeldScans);
+            Assert.IsNull(ScanCapture.Pending.Find(session));
+            Assert.IsFalse(Directory.Exists(folder));
+            Assert.IsEmpty(_server.Deleted);
+        }
+
+        [UnityTest]
         public IEnumerator EightHeldScans_RefuseStart_AndTheStatusSaysWhereToDeleteThem()
         {
             // Start is still being set up when it finds the queue full, and nothing can be deleted then: the status said to

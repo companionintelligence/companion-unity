@@ -245,6 +245,25 @@ namespace Companion.Capture.Tests
         }
 
         [Test]
+        public void ExplicitCleanup_ReportsAnObstruction_AndConfirmsDeletionAfterRetry()
+        {
+            var queue = new KeyframeQueue(_folder);
+            Add(queue, "sess-a", 0);
+            string folder = Directory.GetDirectories(_folder).Single();
+            Directory.Move(folder, folder + ".held");
+            File.WriteAllText(folder, "blocked");
+            Assert.IsFalse(queue.TryRemoveSession(Server, "sess-a"));
+            File.Delete(folder);
+            Directory.Move(folder + ".held", folder);
+
+            Add(queue, "sess-a", 0, server: OtherServer);
+            Assert.IsTrue(queue.TryRemoveSession(Server, "sess-a"));
+            Assert.IsFalse(Directory.Exists(folder));
+            Assert.IsTrue(queue.TryRemoveSession(Server, "sess-a"), "already absent");
+            Assert.AreEqual(1, queue.Count(OtherServer, "sess-a"));
+        }
+
+        [Test]
         public void ASession_IsForgottenWhole_AndOnlyThosePendingAreKept()
         {
             var queue = new KeyframeQueue(_folder);

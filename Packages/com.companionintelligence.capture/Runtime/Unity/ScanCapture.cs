@@ -524,9 +524,10 @@ namespace Companion.Capture
                     Debug.LogWarning("[scan] the files of a held scan on the device could not be deleted: " + e.Message);
                     continue;
                 }
+                // A failed removal must remain visible to the person trying to delete it.
+                if (!Queue.TryRemoveSession(scan.Server, scan.SessionId)) continue;
                 KeepWithdrawable(scan, scan.GlbFilename);
                 Pending.Remove(scan.SessionId, scan.Server);
-                Queue.RemoveSession(scan.Server, scan.SessionId);
                 _givenUp.Forget(scan.SessionId);
                 deleted++;
             }

@@ -4,7 +4,7 @@ One Unity project for the Unity builds of Companion Scan, Companion Avatar and C
 apps share one set of packages and one build pipeline, and build for every device in the owner's kit that
 Unity supports.
 
-Created on 2026-11-25 by the planning session. It is the private GitHub repo `companionintelligence/companion-unity`, and
+Created on 2026-11-25 by the planning session. It is the public GitHub repo `companionintelligence/companion-unity`, and
 #1 to #4 merged into `main` on 2026-11-26. The licence and the final app ids are the owner's calls.
 
 ## Unity version

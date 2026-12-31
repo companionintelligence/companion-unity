@@ -1,4 +1,5 @@
 using System;
+using System.Threading.Tasks;
 using UnityEngine;
 
 namespace Companion.Avatar
@@ -7,8 +8,36 @@ namespace Companion.Avatar
     // then call from a single attached Android worker, including Dispose().
     public sealed class PocketEar : IDisposable
     {
-#if UNITY_ANDROID && !UNITY_EDITOR && COMPANION_POCKET_DEVICE
+#if UNITY_ANDROID && !UNITY_EDITOR && COMPANION_POCKET_EARS
         AndroidJavaObject _ear;
+        readonly object _gate = new object();
+        public Task<string> Transcribe(byte[] pcm)
+        {
+            if (pcm == null || pcm.Length == 0 || (pcm.Length & 1) != 0 || pcm.Length > 60 * 32000)
+                throw new ArgumentException("Invalid offline speech input", nameof(pcm));
+            var snapshot = (byte[])pcm.Clone();
+            return Task.Run(() =>
+            {
+                lock (_gate)
+                {
+                    if (AndroidJNI.AttachCurrentThread() != 0)
+                        throw new InvalidOperationException("Offline speech worker failed to attach");
+                    try
+                    {
+                        Start();
+                        for (int offset = 0; offset < snapshot.Length; offset += 65536)
+                        {
+                            var packet = new byte[Math.Min(65536, snapshot.Length - offset)];
+                            Buffer.BlockCopy(snapshot, offset, packet, 0, packet.Length);
+                            Feed(packet);
+                        }
+                        return Finish();
+                    }
+                    finally { AndroidJNI.DetachCurrentThread(); }
+                }
+            });
+        }
+
         public PocketEar()
         {
             using (var player = new AndroidJavaClass("com.unity3d.player.UnityPlayer"))
@@ -32,11 +61,15 @@ namespace Companion.Avatar
         public void Cancel() => Ear.Call("cancel");
         public void Dispose()
         {
-            if (_ear == null) return;
-            try { _ear.Call("close"); }
-            finally { _ear.Dispose(); _ear = null; }
+            lock (_gate)
+            {
+                if (_ear == null) return;
+                try { _ear.Call("close"); }
+                finally { _ear.Dispose(); _ear = null; }
+            }
         }
 #else
+        public Task<string> Transcribe(byte[] pcm) => throw new PlatformNotSupportedException();
         public PocketEar() => throw new PlatformNotSupportedException();
         public void Warm() => throw new PlatformNotSupportedException();
         public void Start() => throw new PlatformNotSupportedException();

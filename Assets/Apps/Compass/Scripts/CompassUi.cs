@@ -152,6 +152,10 @@ namespace Companion.Apps.Compass
         private float _pictureMaxMm = LargePictureMaxMm;
         private LicencesPage _licences;
         private Action _licencesBack;
+        private Action _back;
+
+        /// <summary>What the page's own Back (or Cancel) button does; null on a page that has neither.</summary>
+        public Action Back => _licences != null && _licences.Visible ? _licencesBack : _back;
 
         public WorldPanel Panel => _panel;
 
@@ -370,6 +374,7 @@ namespace Companion.Apps.Compass
             grid.constraintCount = columns;
             grid.cellSize = new Vector2((_panel.Content.rect.width - (columns - 1) * Gap) / columns, _rowHeight);
             _rows = (screen.List.Count + columns - 1) / columns;
+            _back = screen.Actions.Find(a => a.label == "Back").action ?? screen.Actions.Find(a => a.label == "Cancel").action;
             _actionCount = screen.Actions.Count;
             _actionColumns = screen.ActionColumns;
             _pictureShown = screen.HasPicture;

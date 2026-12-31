@@ -577,9 +577,35 @@ namespace Companion.Apps.Compass
             if (_mode == Mode.Search) _search?.RefreshLocalResults();
         }
 
+        /// <summary>
+        /// Android's Back, by key or by gesture: what the page's own Back or Cancel does, so one step at a time to Home. A
+        /// page that was put away comes back first. From Home, and from the page before it on the first start, it leaves
+        /// the app.
+        /// </summary>
+        internal void GoBack()
+        {
+            bool firstPage = _mode == Mode.Home || _mode == Mode.PlacesNotice;
+            if (firstPage) PhoneSystem.Leave();
+            else if (_ui.Minimised) _ui.Minimised = false;
+            else if (_ui.Back != null) _ui.Back();
+            else ShowHome();
+        }
+
+        private float _keyboardSeenAt = float.NegativeInfinity;
+
+        // Unity hands Android's Back to scripts as the Escape key. The system keyboard takes the first one, to close itself.
+        private void ReadBackKey()
+        {
+            if (_rig.Traits.Device != CompanionDevice.AndroidPhone) return;
+            if (_keyboard.IsOpen) _keyboardSeenAt = Time.unscaledTime;
+            var keys = UnityEngine.InputSystem.Keyboard.current;
+            if (keys != null && keys.escapeKey.wasPressedThisFrame && Time.unscaledTime - _keyboardSeenAt > 0.3f) GoBack();
+        }
+
         private void Update()
         {
             if (_session == null) return;
+            ReadBackKey();
             _keyboard.Update();
             _search.TickTyping();
             _layers?.Update(_session.DevicePosition, _labels.Values);

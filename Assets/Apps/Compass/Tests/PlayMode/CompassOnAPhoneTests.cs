@@ -186,6 +186,53 @@ namespace Companion.Apps.Compass.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator OnAPhone_AndroidsBack_ClosesOnePageAtATime_AndLeavesFromHome()
+        {
+            int left = 0;
+            PhoneSystem.Leave = () => left++;
+            Keyboard keys = InputSystem.AddDevice<Keyboard>(); // Unity reports Android's Back as the Escape key
+            IEnumerator Back()
+            {
+                Press(keys.escapeKey);
+                yield return null;
+                Release(keys.escapeKey);
+                yield return null;
+            }
+            yield return StartOnAPhone(placeCount: 4);
+
+            yield return Press("Filters");
+            yield return Press("Sources");
+            string sources = _app.Ui.Panel.Title.text;
+            yield return Back();
+            Assert.AreNotEqual(sources, _app.Ui.Panel.Title.text);
+            Assert.AreNotEqual("Companion Compass", _app.Ui.Panel.Title.text, "one step, not two");
+            yield return Back();
+            Assert.AreEqual("Companion Compass", _app.Ui.Panel.Title.text);
+
+            yield return Press("Settings");
+            yield return Press(LicencesPage.Title);
+            yield return Back();
+            Assert.AreEqual("Settings", _app.Ui.Panel.Title.text);
+            yield return Back();
+            Assert.AreEqual("Companion Compass", _app.Ui.Panel.Title.text);
+
+            yield return Press("Aim at a place");
+            yield return Press(ListButtons()[0]);
+            yield return Back(); // Cancel, on a page that has no Back
+            Assert.AreEqual("Companion Compass", _app.Ui.Panel.Title.text);
+
+            yield return Press("Position");
+            _app.Ui.Minimised = true;
+            yield return Back();
+            Assert.IsFalse(_app.Ui.Minimised);
+            Assert.AreEqual("Your position", _app.Ui.Panel.Title.text);
+            yield return Back();
+            Assert.AreEqual(0, left);
+            yield return Back();
+            Assert.AreEqual(1, left, "Home is the first page");
+        }
+
+        [UnityTest]
         public IEnumerator OnAPhone_ATrackingOriginChange_SaysNothingAboutARecentre()
         {
             yield return StartOnAPhone(placeCount: 0);

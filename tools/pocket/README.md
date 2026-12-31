@@ -19,13 +19,23 @@ common=(--project "$PWD" --model "$MODEL" --catalog "$AVATAR/apps/web/public/poc
         --license "$MODEL_LICENSE" --llama-license "$LLAMA_CPP_DIR/LICENSE")
 ```
 
-For Android phones and tablets, Quest 3, XREAL Aura and PICO, set `ANDROID_NDK_HOME` to NDK r27 or newer, `ANDROID_HOME` to the Android SDK and `JAVA_HOME` to a JDK. Use an ARM64 IL2CPP build with API 26 or later.
+For Android phones and tablets, Quest 3, XREAL Aura and PICO, set `ANDROID_NDK_HOME` to NDK r27 or newer, `ANDROID_HOME` to the Android SDK and `JAVA_HOME` to a JDK. Use an ARM64 IL2CPP build with API 26 or later. Follow the instructions in `packages/pocket-native/speech/README.md` in your matching Avatar checkout to obtain the pinned Flite archive. Set FLITE_TARBALL to its absolute path. Build the current C API with APK asset-offset support. Leave the default portable ARM64 target enabled when packaging for other devices.
 
 ```bash
 bash "$native/build-android.sh" "$OUT/arm64"
+python3 "$native/speech/build.py" "$FLITE_TARBALL" "$OUT/speech" arm64-v8a
+# Optional offline English dictation. Omit EARS_INPUT to leave dictation out.
+dictation=()
+if [[ -n "${EARS_INPUT:-}" ]]; then
+  bash "$native/ears/stage-android.sh" "$EARS_INPUT" "$OUT/ears"
+  dictation=(--ears "$OUT/ears" --ear-source "$AVATAR/apps/mobile/android/app/src/main/java/computer/ci/avatar/OfflineEar.java")
+fi
 python3 tools/pocket/stage.py "${common[@]}" --library "$OUT/arm64/libpocket_native.so" \
-  --android-jar "$ANDROID_HOME/platforms/android-35/android.jar" --javac "$JAVA_HOME/bin/javac"
+  --android-jar "$ANDROID_HOME/platforms/android-35/android.jar" --javac "$JAVA_HOME/bin/javac" \
+  --speech "$OUT/speech" "${dictation[@]}"
 ```
+
+The recognition staging script checks the SHA-256 hashes of the English Vosk model, Android AAR and license in EARS_INPUT. Keep the bundled Flite, Vosk and speech model notices. For manual builds with this option, add `COMPANION_POCKET_EARS` together with `COMPANION_POCKET_DEVICE`. The CLI detects the staging marker automatically.
 
 For an iPhone or iPad use a separate checkout and the iPhone device archive. The plugin source links AVFoundation and uses ARC.
 
@@ -34,15 +44,19 @@ bash "$native/build-apple.sh" iphoneos "$OUT"
 python3 tools/pocket/stage.py "${common[@]}" --ios --library "$OUT/libpocket-iphoneos.a"
 ```
 
-The staging tool writes explicit [Unity plugin import settings](https://docs.unity3d.com/6000.0/Documentation/Manual/plug-in-inspector.html) for each target and limits each plugin to the Avatar product. Build Avatar with the existing Unity CLI builder, the normal platform profile and both scenes in `Assets/Apps/Avatar/build-scenes.txt`. The builder checks that the model, catalog and plugins match the target and adds `COMPANION_POCKET_DEVICE` only for a staged Avatar player. When building manually, add that player define after staging. The ordinary unbundled player has no dependency on these native symbols. A staged install adds a Pocket control to the museum. Avoid changing products or platforms in the staged checkout. Android needs an extra 230 MB of private storage on first use. It copies the packaged GGUF to the app's no-backup directory, verifies its digest, then renames the completed file. Subsequent runs reuse the installed copy. iOS reads the signed file directly.
+The staging tool writes explicit [Unity plugin import settings](https://docs.unity3d.com/6000.0/Documentation/Manual/plug-in-inspector.html) for each target and limits each plugin to the Avatar product. Build Avatar with the existing Unity CLI builder, the normal platform profile and both scenes in `Assets/Apps/Avatar/build-scenes.txt`. The builder checks that the model, catalog and plugins match the target and adds `COMPANION_POCKET_DEVICE` only for a staged Avatar player. When building manually, add that player define after staging. The ordinary unbundled player has no dependency on these native symbols. A staged install adds a Pocket control to the museum. Avoid changing products or platforms in the staged checkout. The Android builder stores the GGUF uncompressed. On opening Pocket the app resolves its signed base or split APK and passes the asset offset to the worker. This avoids installing a second 229 MB model. If Android cannot provide a direct file descriptor, the worker uses a digest-verified file in the app's private no-backup directory. Allow extra room for this fallback and for extracting the optional speech recognizer on first use. iOS reads the signed file directly.
+
+## Verify Android packaging
+
+Run `python3 tools/pocket/check_apk.py /path/to/player.apk --ears` on the final ARM64 APK. Omit `--ears` for a build without dictation. The check verifies the offset and hash of the uncompressed GGUF, required runtime symbols, speech files, notices and alignment of the Pocket ELF libraries. Also use Android's zipalign and apksigner for the whole package. These checks cover packaging only.
 
 ## Test locally
 
-1. With networking off, select **Settings → Visit → Pocket → Start on this device**. The guide stops, the panel opens and the model loads on a worker thread. The camera, microphone and bridge remain off. XR users can fill the field with the two prompt buttons and press **Ask local**.
+1. With networking off, select **Settings → Visit → Pocket → Start on this device**. The guide stops, the panel opens and the model loads on a worker thread. The camera, microphone and bridge start off. Model loading prepares the default guide prompt. Android balances inference against rendering with up to three worker threads. XR users can fill the field with the two prompt buttons and press **Ask local**.
 2. Ask a general question, then ask a related follow-up. Try **Stop** mid-response, **Reset chat**, a different portrait and **Back to tour**. Reset, portrait changes and closing the panel invalidate prior output. Stopping an active generation clears its history.
-3. Check spoken words against the captions. This pack uses 38 credited still portraits and installed English system voices. A missing offline voice gives captions. Some devices have only a single usable voice. The separate local bridge provides animated portraits and photo questions.
+3. Check spoken words against the captions. The pack uses 38 credited still portraits. Android includes two offline US English voices, SLT and RMS. Switch voice using the Voice button. Each reply plays through the scene's Unity audio mixer. Missing audio falls back to captions. Apple uses installed voices. If dictation is included, tap **Dictate** to ask for microphone access, then tap it after granting access. Tap **Finish** to review a local draft, or **Stop** to discard. Capture ends after 12 seconds. Only **Ask local** submits the text. This test requires user consent and a microphone. An automated PCM test does not verify an actual headset microphone. The separate local bridge provides animated portraits and photo questions.
 4. Compare first install, process restart and subsequent turns. Measure launch to interactive, question to first generated phrase and question to audible speech separately. A reply marked **Museum label** comes from a curated exhibit description. Exclude it from generative model timings.
-5. Run Unity Edit Mode `PocketAvatarTests` and Play Mode `PocketLocalChatTests`. For a separate Mac check with .NET 8, run `python3 tools/pocket/smoke.py /path/to/libpocket_native.dylib "$MODEL"`. This uses the real C# worker and includes native generation, follow-up, cancellation and a character switch. It exercises neither the player UI nor the OS speech engine.
+5. Run Unity Edit Mode `PocketAvatarTests` and Play Mode `PocketLocalChatTests`. For a separate Mac check with .NET 8, run `python3 tools/pocket/smoke.py /path/to/libpocket_native.dylib "$MODEL"`. This uses the real C# worker and includes native generation, follow-up, cancellation and a character switch. For voice coverage, link the Mac Flite static archive with `xcrun clang -O3 -dynamiclib tools/pocket/PocketSpeech.c "$OUT/speech/macosx/libpocket_speech.a" -o "$OUT/libpocket_speech.dylib"` and pass the resulting dylib as the third argument to smoke.py. The test also checks samples for both voices and drops a canceled request. It exercises neither the player UI nor physical audio output.
 
 The app includes its fixed Unity safety prompt on each model call. This experimental local path has no server-side reply checker. Verify policy and device-specific safety behavior before distribution. Never count a cross-compiled plugin or the Mac harness as headset validation.
 

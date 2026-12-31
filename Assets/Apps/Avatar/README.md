@@ -179,7 +179,7 @@ The offline capture invokes the app’s button callbacks. The live capture drive
 
 ## Optional on-device Pocket pack
 
-[Build the offline pack](../../../tools/pocket/README.md) for Android ARM64, Quest 3, XREAL Aura, PICO, iPhone or iPad. In a staged player choose **Settings → Visit → Pocket → Start on this device**. A dedicated worker loads the bundled GGUF. The app offers 38 still portraits, four-turn context and installed English voices with caption fallback. The camera and microphone stay off. The separate portrait bridge below remains available in a dedicated scene for animation and photo questions.
+[Build the offline pack](../../../tools/pocket/README.md) for Android ARM64, Quest 3, XREAL Aura, PICO, iPhone or iPad. In a staged player choose **Settings → Visit → Pocket → Start on this device**. A dedicated worker loads the bundled GGUF. The app offers 38 still portraits, four-turn context and caption fallback. Android uses two bundled English voices and Apple uses installed voices. The camera stays off. Optional Android dictation starts only from **Dictate** after permission. Each transcript is a draft until **Ask local**. The separate portrait bridge below remains available in a dedicated scene for animation and photo questions.
 
 ## Optional local portrait
 

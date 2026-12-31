@@ -139,4 +139,26 @@ namespace Companion.Avatar.EditorTools
             return true;
         }
     }
+
+    // The Android app packages the final APK, so configure the launcher as well as Unity's library.
+    public sealed class PocketModelPackaging : IPostGenerateGradleAndroidProject
+    {
+        public int callbackOrder => 1110;
+        public void OnPostGenerateGradleAndroidProject(string path)
+        {
+            if (!File.Exists("Assets/StreamingAssets/Pocket/model.gguf")) return;
+            foreach (var folder in new[] { path, Path.Combine(path, "..", "launcher") })
+            {
+                var gradle = Path.Combine(folder, "build.gradle");
+                if (File.Exists(gradle)) KeepUncompressed(gradle);
+            }
+        }
+
+        public static void KeepUncompressed(string gradle)
+        {
+            const string setting = "android { androidResources { noCompress += 'gguf' } }";
+            if (!File.ReadAllText(gradle).Contains(setting))
+                File.AppendAllText(gradle, "\n" + setting + "\n");
+        }
+    }
 }

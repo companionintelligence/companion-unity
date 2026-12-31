@@ -8,6 +8,33 @@ namespace Companion.Avatar.Tests
 {
     public class PocketAvatarTests
     {
+        [TestCase(33, false, ' ', true)]
+        [TestCase(32, false, ' ', false)]
+        [TestCase(40, false, 's', false)]
+        [TestCase(40, true, ' ', false)]
+        public void FirstSpokenPhraseUsesAWordBoundary(int length, bool sent, char token, bool split)
+        {
+            Assert.AreEqual(split, PocketDeviceBrain.SplitBefore(length, sent, token));
+        }
+
+        [Test]
+        public void OfflineDictationClipsToSignedLittleEndianPcm()
+        {
+            CollectionAssert.AreEqual(new byte[] { 0, 128, 0, 192, 0, 0, 0, 64, 255, 127 },
+                PocketDictation.Pcm(new[] { -1.3f, -.5f, 0f, .5f, 1.5f }));
+        }
+
+        [TestCase(8, "PICO Emulator", 1)]
+        [TestCase(8, "sdk_gphone64_arm64", 1)]
+        [TestCase(8, "Quest 3", 3)]
+        [TestCase(6, "XREAL", 3)]
+        [TestCase(4, "Android", 2)]
+        [TestCase(0, null, 1)]
+        public void LocalWorkerLeavesCapacityForTheCompositor(int cores, string model, int expected)
+        {
+            Assert.AreEqual(expected, PocketDeviceBrain.ThreadBudget(cores, model));
+        }
+
         [TestCase("How were FLOPPIES used?", "1.44 MB")]
         [TestCase("What was a punched card?", "columns")]
         [TestCase("Can you explain tape?", "sequentially")]

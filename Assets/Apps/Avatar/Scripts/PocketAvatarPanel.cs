@@ -36,11 +36,20 @@ namespace Companion.Avatar
         InputField _message;
         Text _title, _status, _caption, _person, _action, _notice, _credit;
         Button _chat, _reset, _ask, _take, _speak, _forget, _stop, _go, _back, _next, _choose;
-        Button _intro, _followUp, _device;
+        Button _intro, _followUp, _device, _voiceChoice;
+        Text _voiceLabel;
+#if UNITY_ANDROID && !UNITY_EDITOR && COMPANION_POCKET_EARS
+        PocketDictation _dictation;
+        Button _dictate;
+        Text _dictateLabel;
+#endif
         Font _font;
         int _index;
         bool _selected, _upright, _badAddress;
         string _hint = "";
+        PocketAvatarClient.Character[] _lastCatalog;
+        string _lastId;
+        int _currentPerson = -1, _shownIndex = -1;
 
         void Awake()
         {
@@ -98,7 +107,11 @@ namespace Companion.Avatar
             _message = Field();
             _chat = Action("Ask local", 0, 301, 120, () => _client.AskLocal(_message.text), true);
             _speak = Action("Speak", 128, 301, 92, () => _client.Speak(_message.text));
-            _stop = Action("Stop", 228, 301, 82, _client.Stop);
+            _stop = Action("Stop", 228, 301, 82, () =>
+            {
+                if (_client.OnDevice) Clear();
+                _client.Stop();
+            });
             _reset = Action("Reset chat", 318, 301, 130, () =>
             {
                 if (!_client.ResetChat()) return;
@@ -114,7 +127,17 @@ namespace Companion.Avatar
             _take = Action("Take one photo", 0, 366, 214, () => { _hint = ""; _camera.Capture(); });
             _forget = Action("Discard", 224, 366, 224, Clear);
             if (PocketDevice.Available)
+            {
                 _device = Action("Start on this device", 0, 366, 448, StartDevice, true);
+                _voiceChoice = Action("Voice", 0, 366, 448, () => _client.SetVoice(1 - _client.VoiceIndex));
+                _voiceLabel = _voiceChoice.GetComponentInChildren<Text>();
+                _voiceChoice.gameObject.SetActive(false);
+#if UNITY_ANDROID && !UNITY_EDITOR && COMPANION_POCKET_EARS
+                _dictate = Action("Dictate", 0, 429, 132, ToggleDictation);
+                _dictateLabel = _dictate.GetComponentInChildren<Text>();
+                _dictate.gameObject.SetActive(false);
+#endif
+            }
             _preview = Image<RawImage>(_tools, "Review photo", Color.white);
             Position(_preview.rectTransform, 0, 423, 123, 123);
             _preview.gameObject.AddComponent<AspectRatioFitter>().aspectMode = AspectRatioFitter.AspectMode.WidthControlsHeight;
@@ -128,7 +151,47 @@ namespace Companion.Avatar
             _badAddress = false;
             _message.text = "";
             Clear();
-            if (!_client.ConnectDevice()) _hint = "The installed Pocket pack could not open.";
+            if (!_client.ConnectDevice()) { _hint = "The installed Pocket pack could not open."; return; }
+#if UNITY_ANDROID && !UNITY_EDITOR && COMPANION_POCKET_EARS
+            try { _dictation = new PocketDictation(); }
+            catch (Exception) { _hint = "Offline dictation unavailable. Type a question."; }
+#endif
+        }
+
+#if UNITY_ANDROID && !UNITY_EDITOR && COMPANION_POCKET_EARS
+        void ToggleDictation()
+        {
+            if (_dictation == null || !_client.CanAskLocal) return;
+            try { _hint = _dictation.Toggle(); }
+            catch (Exception)
+            {
+                _dictation.Cancel();
+                _hint = "Microphone unavailable. Type a question.";
+            }
+        }
+
+        void RefreshDictation()
+        {
+            if (!_dictate) return;
+            _dictate.gameObject.SetActive(_dictation != null && _client.OnDevice);
+            if (_dictation == null) return;
+            string notice = _dictation.Tick(out string text);
+            if (notice != null) _hint = notice;
+            if (!string.IsNullOrWhiteSpace(text))
+                _message.text = text.Substring(0, Math.Min(text.Length, _message.characterLimit));
+            _dictateLabel.text = _dictation.Listening ? "Finish" : "Dictate";
+            _dictate.interactable = _client.CanAskLocal && !_dictation.Waiting;
+            if (!_dictation.Busy) return;
+            _chat.interactable = _speak.interactable = _choose.interactable = _message.interactable = false;
+            if (_intro) _intro.interactable = _followUp.interactable = false;
+        }
+#endif
+        void DiscardDictation()
+        {
+#if UNITY_ANDROID && !UNITY_EDITOR && COMPANION_POCKET_EARS
+            _dictation?.Dispose();
+            _dictation = null;
+#endif
         }
 
         void Layout()
@@ -186,6 +249,9 @@ namespace Companion.Avatar
 
         void Clear()
         {
+#if UNITY_ANDROID && !UNITY_EDITOR && COMPANION_POCKET_EARS
+            _dictation?.Cancel();
+#endif
             _camera.Clear();
             _preview.texture = null;
             _hint = "";
@@ -195,6 +261,7 @@ namespace Companion.Avatar
         public void Close()
         {
             Clear();
+            DiscardDictation();
             _client.Disconnect();
             _portrait.texture = null;
             _message.text = "";
@@ -212,20 +279,31 @@ namespace Companion.Avatar
             if (_scaler && (Screen.height > Screen.width) != _upright) Layout();
             bool open = _client.Connected, ready = _client.Ready && !_client.CommandPending;
             _action.text = returnToMuseum != null ? "Back to tour" : open ? "Disconnect" : "Connect";
-            _status.text = !open ? (_badAddress ? "Set a local HTTP port in the inspector." : "Offline. Camera off.") :
+            if (!_client.OnDevice) _status.text = !open ? (_badAddress ? "Set a local HTTP port in the inspector." : "Offline. Camera off.") :
                 !string.IsNullOrEmpty(_client.Notice) ? _client.Notice :
                 !_client.LocalChat && _client.Ready ? _client.Phase + " · Local chat unavailable" :
                 _client.Phase ?? "Connecting…";
             _portrait.enabled = open && _client.FramesReceived > 0;
             _portrait.texture = _client.Portrait;
-            _caption.text = open ? _client.Transcript : "Use a local portrait bridge. Camera access is optional.";
+            if (!_client.OnDevice) _caption.text = open ? _client.Transcript : "Use a local portrait bridge. Camera access is optional.";
             var options = _client.Characters;
-            int current = Array.FindIndex(options, c => c.id == _client.CurrentId);
+            bool refresh = _lastCatalog != options || _lastId != _client.CurrentId;
+            if (refresh)
+            {
+                _lastCatalog = options;
+                _lastId = _client.CurrentId;
+                _currentPerson = Array.FindIndex(options, c => c.id == _lastId);
+            }
+            int current = _currentPerson;
             if (!_selected && current >= 0) _index = current;
             if (_index >= options.Length) _index = 0;
-            _title.text = current >= 0 ? options[current].name : "Pocket portrait";
-            _person.text = options.Length == 0 ? "Characters" :
-                (_index == current ? "" : "Choose ") + options[_index].name + "   " + (_index + 1) + " / " + options.Length;
+            if (refresh || _shownIndex != _index)
+            {
+                _shownIndex = _index;
+                _title.text = current >= 0 ? options[current].name : "Pocket portrait";
+                _person.text = options.Length == 0 ? "Characters" :
+                    (_index == current ? "" : "Choose ") + options[_index].name + "   " + (_index + 1) + " / " + options.Length;
+            }
             _next.interactable = _back.interactable = ready && options.Length > 1;
             _choose.interactable = ready && options.Length > 0 && _index != current &&
                 (!_client.OnDevice || _client.CanAskLocal);
@@ -238,7 +316,16 @@ namespace Companion.Avatar
             _reset.interactable = _client.CanResetChat;
             if (_intro) _intro.interactable = _followUp.interactable = _client.CanAskLocal;
             bool showDevice = _device && !open;
-            if (_device) _device.gameObject.SetActive(showDevice);
+            if (_device)
+            {
+                _device.gameObject.SetActive(showDevice);
+                _voiceChoice.gameObject.SetActive(_client.BundledVoice);
+                _voiceChoice.interactable = _client.CanAskLocal;
+                _voiceLabel.text = _client.VoiceIndex == 0 ? "Voice 1 · Switch to voice 2" : "Voice 2 · Switch to voice 1";
+            }
+#if UNITY_ANDROID && !UNITY_EDITOR && COMPANION_POCKET_EARS
+            RefreshDictation();
+#endif
             bool allowPhoto = !_client.OnDevice && !showDevice;
             _take.gameObject.SetActive(allowPhoto);
             _forget.gameObject.SetActive(allowPhoto);
@@ -247,11 +334,11 @@ namespace Companion.Avatar
             {
                 _preview.enabled = false;
                 _status.text = !string.IsNullOrEmpty(_client.Notice) ? _client.Notice :
-                    !showDevice ? "On this device · " + _client.Phase :
+                    !showDevice ? _client.Phase :
                     returnToMuseum != null ? "Museum · On-device chat" : "Choose on-device chat or a local bridge.";
-                _caption.text = showDevice ? "Chat with a still portrait and an installed voice. No server required." :
+                _caption.text = showDevice ? "Chat with a still portrait and a local voice. No server required." :
                     _client.Transcript;
-                _notice.text = _hint != "" ? _hint : "AI replies can be inaccurate. Camera and microphone off.";
+                _notice.text = _hint != "" ? _hint : "On-device AI can make mistakes. Camera and microphone off.";
                 return;
             }
             _take.interactable = ready && !_camera.Busy;

@@ -1,24 +1,19 @@
 package computer.ci.avatar;
 
 import android.content.Context;
-import android.os.Handler;
-import android.os.Looper;
-import android.speech.tts.TextToSpeech;
-import android.speech.tts.Voice;
+import android.content.pm.ApplicationInfo;
+import android.content.res.AssetFileDescriptor;
+import android.content.res.AssetManager;
+import android.system.Os;
 import java.io.*;
 import java.security.MessageDigest;
-import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.Locale;
-import java.util.Set;
 
-// Owned by one Unity PocketAvatarClient. No network, camera or microphone permissions.
+// Owned by one Unity PocketAvatarClient. Speech is bundled and needs no OS service.
 public final class PocketDevice {
+    private static final String MODEL = "Pocket/model.gguf";
     private volatile String path;
     private volatile boolean closed;
-    private TextToSpeech voice;
-    private boolean initialized;
-    private int sequence;
 
     public PocketDevice(Context context, String sha, long bytes) {
         Context app = context.getApplicationContext();
@@ -29,31 +24,45 @@ public final class PocketDevice {
                 path = "";
             }
         }, "Pocket model setup").start();
-        try {
-            // Setting the field and processing its asynchronous callback share a monitor.
-            synchronized (this) {
-                voice = new TextToSpeech(app, status -> new Handler(Looper.getMainLooper()).post(() -> {
-                    synchronized (PocketDevice.this) {
-                        initialized = !closed && status == TextToSpeech.SUCCESS;
-                    }
-                }));
-            }
-        } catch (RuntimeException unavailable) {
-            initialized = false;
-        }
     }
 
-    // null means preparing, empty means failed. Same-device package assets are the only input.
+    // null means preparing, empty means failed. Only trust a signed APK owned by this app.
     public String modelPath() { return path; }
 
+    static boolean appArchive(String file, String base, String[] splits) {
+        if (file == null || !file.endsWith(".apk")) return false;
+        if (file.equals(base)) return true;
+        if (splits != null) for (String split : splits) if (file.equals(split)) return true;
+        return false;
+    }
+
+    private String direct(Context app, long bytes) {
+        // The model hash is checked before packaging. Keep APK integrity protection and
+        // let the native worker read this entry in place, including split APKs.
+        try (AssetFileDescriptor asset = app.getAssets().openFd(MODEL)) {
+            int fd = asset.getParcelFileDescriptor().getFd();
+            String file = Os.readlink("/proc/self/fd/" + fd);
+            ApplicationInfo info = app.getApplicationInfo();
+            long offset = asset.getStartOffset();
+            if (appArchive(file, info.sourceDir, info.splitSourceDirs) && asset.getLength() == bytes &&
+                    offset > 0 && offset <= new File(file).length() - bytes)
+                return file + "@" + offset;
+        } catch (Exception unavailable) {
+            // Compressed assets or an inaccessible FD still work via the copy below.
+        }
+        return null;
+    }
+
     private String install(Context app, String sha, long bytes) throws Exception {
+        String source = direct(app, bytes);
+        if (source != null) return source;
         File folder = app.getNoBackupFilesDir();
         File model = new File(folder, "pocket-" + sha + ".gguf");
         if (model.isFile() && model.length() == bytes) return model.getAbsolutePath();
         File temp = File.createTempFile("pocket-", ".part", folder);
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            try (InputStream in = app.getAssets().open("Pocket/model.gguf");
+            try (InputStream in = app.getAssets().open(MODEL, AssetManager.ACCESS_STREAMING);
                  FileOutputStream out = new FileOutputStream(temp)) {
                 byte[] data = new byte[262144];
                 int n;
@@ -65,45 +74,12 @@ public final class PocketDevice {
             }
             StringBuilder actual = new StringBuilder();
             for (byte b : digest.digest()) actual.append(String.format(Locale.ROOT, "%02x", b & 255));
-            if (temp.length() != bytes || !sha.contentEquals(actual) || !temp.renameTo(model)) return "";
+            if (closed || temp.length() != bytes || !sha.contentEquals(actual) || !temp.renameTo(model)) return "";
             return model.getAbsolutePath();
         } finally {
             if (temp.exists()) temp.delete();
         }
     }
 
-    public synchronized boolean speak(String line, int index) {
-        if (closed || !initialized || voice == null) return false;
-        try {
-            ArrayList<Voice> available = new ArrayList<>();
-            Set<Voice> all = voice.getVoices();
-            if (all == null) return false;
-            for (Voice item : all) {
-                if (item.isNetworkConnectionRequired() || !"en".equals(item.getLocale().getLanguage())) continue;
-                Set<String> features = item.getFeatures();
-                if (features == null || !features.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED))
-                    available.add(item);
-            }
-            if (available.isEmpty()) return false;
-            available.sort(Comparator.comparing(Voice::getName));
-            Voice selected = available.get(index % available.size());
-            if (voice.setVoice(selected) != TextToSpeech.SUCCESS || !selected.equals(voice.getVoice())) return false;
-            return voice.speak(line, TextToSpeech.QUEUE_ADD, null, "pocket-" + (++sequence)) == TextToSpeech.SUCCESS;
-        } catch (RuntimeException unavailable) {
-            return false;
-        }
-    }
-
-    public synchronized void stop() {
-        if (voice != null) voice.stop();
-    }
-
-    public synchronized void close() {
-        closed = true;
-        if (voice != null) {
-            voice.stop();
-            voice.shutdown();
-            voice = null;
-        }
-    }
+    public void close() { closed = true; }
 }

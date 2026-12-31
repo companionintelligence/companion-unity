@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import io
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -19,24 +20,51 @@ DATA = "Assets/Apps/Avatar/Resources/PocketData"
 ROOT = "Assets/StreamingAssets/Pocket"
 
 
+def build_speech(speech, shared):
+    """Link the offline Android voices into one ARM64 library for Unity P/Invoke."""
+    ndk = Path(os.environ["ANDROID_NDK_HOME"])
+    tools = next((ndk / "toolchains/llvm/prebuilt").glob("*/bin"))
+    archive = speech / "arm64-v8a/libpocket_speech.a"
+    subprocess.run([tools / "aarch64-linux-android26-clang", "-shared",
+                    "-Wl,-soname,libpocket_speech.so", "-Wl,-z,defs",
+                    "-Wl,-z,max-page-size=16384", "-Wl,-z,common-page-size=16384",
+                    "-O3", "-fPIC", HERE / "PocketSpeech.c",
+                    archive, "-lm", "-o", shared], check=True)
+    subprocess.run([tools / "llvm-strip", "--strip-unneeded", shared], check=True)
+    symbols = subprocess.check_output([tools / "llvm-nm", "-D", "--defined-only", shared], text=True)
+    for method in ("pocket_unity_speak", "pocket_unity_free"):
+        if not re.search(rf" T {method}$", symbols, re.MULTILINE):
+            raise ValueError(f"Missing native speech entry point {method}")
+
+
 def android(args, dest):
     plugin = dest / "Android"
     plugin.mkdir(parents=True)
     with tempfile.TemporaryDirectory() as temporary:
         classes = Path(temporary)
+        extras = [args.ear_source] if args.ears else []
         subprocess.run([args.javac, "-source", "8", "-target", "8", "-Xlint:-options",
-                        "-cp", args.android_jar, "-d", classes, HERE / "PocketDevice.java"], check=True)
+                        "-cp", args.android_jar, "-d", classes, HERE / "PocketDevice.java", *extras], check=True)
         jar = io.BytesIO()
         with zipfile.ZipFile(jar, "w") as code:
             for file in classes.rglob("*.class"):
                 code.write(file, file.relative_to(classes))
+        speech = classes / "libpocket_speech.so"
+        build_speech(args.speech, speech)
         with zipfile.ZipFile(plugin / "PocketDevice.aar", "w", zipfile.ZIP_DEFLATED) as archive:
             archive.writestr("classes.jar", jar.getvalue())
             archive.writestr("AndroidManifest.xml", """<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="computer.ci.avatar.pocket">
   <uses-sdk android:minSdkVersion="26" />
-  <queries><intent><action android:name="android.intent.action.TTS_SERVICE" /></intent></queries>
 </manifest>""")
-            archive.writestr("proguard.txt", "-keep class computer.ci.avatar.PocketDevice { public *; }\n")
+            keep = "-keep class computer.ci.avatar.PocketDevice { public *; }\n"
+            if args.ears:
+                keep += "-keep class computer.ci.avatar.OfflineEar { *; }\n"
+                for name in ["libpocket_ears.so", "libvosk.so"]:
+                    archive.write(args.ears / "jniLibs/arm64-v8a" / name, "jni/arm64-v8a/" + name)
+                for name in ["VOSK-LICENSE", "VOSK-NOTICE", "en.zip"]:
+                    archive.write(args.ears / "assets/PocketEars" / name, "assets/PocketEars/" + name)
+            archive.writestr("proguard.txt", keep)
+            archive.write(speech, "jni/arm64-v8a/libpocket_speech.so")
             archive.write(args.library, "jni/arm64-v8a/libpocket_native.so")
     importer(plugin / "PocketDevice.aar", "a105c221ef3c4a5db458b6b9f205cec6", "Android: Android")
 
@@ -91,6 +119,8 @@ PluginImporter:
 
 
 def stage(args):
+    if bool(args.ears) != bool(args.ear_source) or (args.ears and not args.android_jar):
+        raise ValueError("Provide both --ears and --ear-source on Android only")
     if args.model.stat().st_size != SIZE:
         raise ValueError("Unexpected GGUF size")
     digest = hashlib.sha256()
@@ -112,6 +142,18 @@ def stage(args):
         data.mkdir(parents=True)
         root.mkdir(parents=True)
         if args.android_jar:
+            if not args.speech:
+                raise ValueError("Android needs --speech with the pinned offline voices")
+            for filename, sha in (
+                ("FLITE-LICENSE", "d31bceaf2823d56a8c9400f7bde3b17140e739e991eb4f203bdcf9827754ab59"),
+                ("FLITE-ACKNOWLEDGEMENTS", "33d8e0b091ef4ef119527465637432499d2a9c58853ae757f0bee389db240458"),
+            ):
+                notice = args.speech / filename
+                if hashlib.sha256(notice.read_bytes()).hexdigest() != sha:
+                    raise ValueError("Unexpected Flite notice")
+                shutil.copyfile(notice, root / (filename + ".txt"))
+            if args.ears:
+                (data / "offline-ear.txt").write_text("Local PCM transcription enabled.\n")
             android(args, plugin)
         else:
             ios(args, plugin)
@@ -141,6 +183,9 @@ if __name__ == "__main__":
     parser.add_argument("--library", type=Path, required=True)
     parser.add_argument("--license", type=Path, required=True)
     parser.add_argument("--llama-license", type=Path, required=True)
+    parser.add_argument("--speech", type=Path, help="Offline Flite build output, required for Android")
+    parser.add_argument("--ears", type=Path, help="Optional Android offline recognition staging directory")
+    parser.add_argument("--ear-source", type=Path, help="Matching OfflineEar.java")
     parser.add_argument("--javac", default="javac")
     platform = parser.add_mutually_exclusive_group(required=True)
     platform.add_argument("--android-jar", type=Path)

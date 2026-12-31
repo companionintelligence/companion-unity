@@ -11,6 +11,24 @@ namespace Companion.Avatar.Tests
     /// <summary>What <see cref="AvatarBuildHooks"/> puts into an iOS build of the avatar.</summary>
     public class AvatarBuildHooksTests
     {
+        [Test]
+        public void OfflineModelIsStoredOnceWithoutChangingOtherGradleSettings()
+        {
+            string file = Path.GetTempFileName();
+            try
+            {
+                const string existing = "android { androidResources { noCompress += 'xyz' } }";
+                File.WriteAllText(file, existing);
+                PocketModelPackaging.KeepUncompressed(file);
+                string first = File.ReadAllText(file);
+                StringAssert.StartsWith(existing, first);
+                StringAssert.Contains("noCompress += 'gguf'", first);
+                PocketModelPackaging.KeepUncompressed(file);
+                Assert.AreEqual(first, File.ReadAllText(file));
+            }
+            finally { File.Delete(file); }
+        }
+
         [TestCase(null, "1")]
         [TestCase("  ", "1")]
         [TestCase(" 7 ", "7")]

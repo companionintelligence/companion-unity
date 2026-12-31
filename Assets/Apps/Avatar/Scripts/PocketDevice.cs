@@ -25,6 +25,11 @@ namespace Companion.Avatar
         }
 
         public PocketDeviceBrain Brain { get; private set; }
+        public PocketSpeech Speech { get; private set; }
+#if UNITY_ANDROID && !UNITY_EDITOR && COMPANION_POCKET_DEVICE
+        string _name;
+        int _threads;
+#endif
         public Exception Failure { get; private set; }
 #if UNITY_ANDROID && !UNITY_EDITOR && COMPANION_POCKET_DEVICE
         AndroidJavaObject _device;
@@ -36,11 +41,14 @@ namespace Companion.Avatar
         [DllImport("__Internal")] static extern void PocketVoiceStop(IntPtr voice);
         [DllImport("__Internal")] static extern void PocketVoiceClose(IntPtr voice);
 #endif
-        public void Open()
+        public void Open(string name)
         {
             try
             {
 #if UNITY_ANDROID && !UNITY_EDITOR && COMPANION_POCKET_DEVICE
+                _name = name;
+                _threads = PocketDeviceBrain.ThreadBudget(SystemInfo.processorCount, SystemInfo.deviceModel);
+                Speech = new PocketSpeech();
                 _device = new AndroidJavaObject("computer.ci.avatar.PocketDevice",
                     UnityEngine.Android.AndroidApplication.currentContext, Digest, ModelSize);
 #elif (UNITY_IOS || UNITY_VISIONOS) && !UNITY_EDITOR && COMPANION_POCKET_DEVICE
@@ -64,7 +72,7 @@ namespace Companion.Avatar
                 string path = _device.Call<string>("modelPath");
                 if (path == null) return;
                 if (path.Length == 0) throw new IOException();
-                Brain = new PocketDeviceBrain(path);
+                Brain = new PocketDeviceBrain(path, _threads, _name);
             }
             catch (Exception ex) { Failure = ex; }
 #endif
@@ -75,7 +83,9 @@ namespace Companion.Avatar
             try
             {
 #if UNITY_ANDROID && !UNITY_EDITOR && COMPANION_POCKET_DEVICE
-                return _device != null && _device.Call<bool>("speak", line, index);
+                if (Speech == null) return false;
+                Speech.Speak(line, index % 2);
+                return true;
 #elif (UNITY_IOS || UNITY_VISIONOS) && !UNITY_EDITOR && COMPANION_POCKET_DEVICE
                 return _voice != IntPtr.Zero && PocketVoiceSpeak(_voice, line, index) == 1;
 #else
@@ -88,7 +98,7 @@ namespace Companion.Avatar
         public void Stop()
         {
 #if UNITY_ANDROID && !UNITY_EDITOR && COMPANION_POCKET_DEVICE
-            try { _device?.Call("stop"); } catch (AndroidJavaException) { }
+            Speech?.Stop();
 #elif (UNITY_IOS || UNITY_VISIONOS) && !UNITY_EDITOR && COMPANION_POCKET_DEVICE
             if (_voice != IntPtr.Zero) PocketVoiceStop(_voice);
 #endif
@@ -97,6 +107,7 @@ namespace Companion.Avatar
         public void Dispose()
         {
             Brain?.Dispose();
+            Speech?.Dispose();
 #if UNITY_ANDROID && !UNITY_EDITOR && COMPANION_POCKET_DEVICE
             try { _device?.Call("close"); } catch (AndroidJavaException) { }
             _device?.Dispose();

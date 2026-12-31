@@ -1,0 +1,74 @@
+#!/usr/bin/env python3
+"""Verify that a Unity Pocket QA APK can start from the package without a GGUF copy."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import struct
+import subprocess
+import tempfile
+import zipfile
+
+from stage import SHA, SIZE
+
+
+def verify(apk, tools, ears):
+    with zipfile.ZipFile(apk) as package, tempfile.TemporaryDirectory() as directory:
+        entries = package.namelist()
+        if len(entries) != len(set(entries)):
+            raise ValueError("Duplicate APK entries")
+        for name in ("FLITE-LICENSE.txt", "FLITE-ACKNOWLEDGEMENTS.txt",
+                     "LIQUID-LICENSE.txt", "LLAMA-CPP-LICENSE.txt"):
+            if not package.getinfo("assets/Pocket/" + name).file_size:
+                raise ValueError(f"Empty notice {name}")
+        model = package.getinfo("assets/Pocket/model.gguf")
+        if model.file_size != SIZE or model.compress_type != zipfile.ZIP_STORED:
+            raise ValueError("Model size or compression would prevent the fast path")
+        digest = hashlib.sha256()
+        with package.open(model) as stream:
+            for block in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(block)
+        if digest.hexdigest() != SHA:
+            raise ValueError("Model hash mismatch")
+        with apk.open("rb") as f:
+            f.seek(model.header_offset + 26)
+            offset = model.header_offset + 30 + sum(struct.unpack("<HH", f.read(4)))
+            f.seek(offset)
+            if f.read(4) != b"GGUF":
+                raise ValueError("Model header not found at APK offset")
+        libraries = {
+            "pocket_native": ["pocket_open", "pocket_prepare", "pocket_begin", "pocket_next",
+                              "pocket_reset", "pocket_close"],
+            "pocket_speech": ["pocket_unity_speak", "pocket_unity_free"]
+        }
+        if ears:
+            for name in ("VOSK-LICENSE", "VOSK-NOTICE", "en.zip"):
+                if not package.getinfo("assets/PocketEars/" + name).file_size:
+                    raise ValueError(f"Empty recognition asset {name}")
+            libraries.update({"pocket_ears": [], "vosk": []})
+        for name, expected in libraries.items():
+            library = Path(directory) / ("lib" + name + ".so")
+            library.write_bytes(package.read("lib/arm64-v8a/" + library.name))
+            segments = subprocess.check_output([tools / "llvm-readelf", "-W", "-l", library], text=True)
+            alignments = [int(row.split()[-1], 16) for row in segments.splitlines()
+                          if row.strip().startswith("LOAD ")]
+            if not alignments or min(alignments) < 16384:
+                raise ValueError(f"Bad ELF alignment for {library.name}")
+            symbols = subprocess.check_output([tools / "llvm-nm", "-D", "--defined-only", library], text=True)
+            exports = {line.split()[-1] for line in symbols.splitlines() if line.strip()}
+            missing = set(expected) - exports
+            if missing:
+                raise ValueError(f"{library.name} missing {missing}")
+        return {"gguf_offset": offset, "gguf_bytes": model.file_size,
+                "sha256": digest.hexdigest(), "verified_arm64": list(libraries)}
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("apk", type=Path)
+    parser.add_argument("--ears", action="store_true")
+    args = parser.parse_args()
+    ndk = Path(os.environ["ANDROID_NDK_HOME"])
+    tools = next((ndk / "toolchains/llvm/prebuilt").glob("*/bin"))
+    print(json.dumps(verify(args.apk, tools, args.ears), indent=2))

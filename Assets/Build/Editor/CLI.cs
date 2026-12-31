@@ -59,12 +59,15 @@ namespace Companion.Build
             bool android = Has(plugins + "Android/PocketDevice.aar");
             bool apple = Has(plugins + "iOS/libpocket_native.a");
             bool voice = Has(plugins + "iOS/PocketVoice.mm");
-            if (!(model || catalog || android || apple || voice)) return profile.Defines;
+            bool ears = Has("Assets/Apps/Avatar/Resources/PocketData/offline-ear.txt");
+            if (!(model || catalog || android || apple || voice || ears)) return profile.Defines;
             bool valid = profile.Target == BuildTarget.Android ? android && !apple && !voice :
                 profile.Target == BuildTarget.iOS && apple && voice && !android;
-            if (profile.Product != CompanionProduct.Avatar || !model || !catalog || !valid)
+            if (profile.Product != CompanionProduct.Avatar || !model || !catalog || !valid || (ears && !android))
                 throw new InvalidOperationException("The staged Pocket pack does not match this player. Use a clean build checkout.");
-            return profile.Defines.Concat(new[] { "COMPANION_POCKET_DEVICE" }).ToArray();
+            return profile.Defines.Concat(ears ?
+                new[] { "COMPANION_POCKET_DEVICE", "COMPANION_POCKET_EARS" } :
+                new[] { "COMPANION_POCKET_DEVICE" }).ToArray();
         }
 
         /// <summary>Entry point for <c>-executeMethod Companion.Build.CLI.Build</c>.</summary>

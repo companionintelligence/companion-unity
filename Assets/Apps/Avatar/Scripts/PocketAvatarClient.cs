@@ -37,6 +37,15 @@ namespace Companion.Avatar
         public bool Connected => _transport != null || OnDevice;
         public bool OnDevice => _device != null;
         PocketDevice _device;
+        bool _generating;
+        public bool BundledVoice => _device?.Speech != null;
+        public int VoiceIndex { get; private set; }
+        public bool SetVoice(int voice)
+        {
+            if (!BundledVoice || voice < 0 || voice > 1 || !CanAskLocal) return false;
+            VoiceIndex = voice;
+            return true;
+        }
         public bool ReadOnly { get; private set; }
         public bool Ready => Connected && _lastAudio >= 0 && !_stopping && Phase != "offline";
         public bool CommandPending => _command != null;
@@ -65,8 +74,9 @@ namespace Companion.Avatar
             _device = new PocketDevice();
             Phase = "Preparing on this device…";
             Portrait = new Texture2D(2, 2, TextureFormat.RGB24, false);
+            _device.Open(Characters[0].name);
+            if (BundledVoice) EnsureAudio();
             if (!ShowDevicePortrait(Characters[0].id)) { Disconnect(); return false; }
-            _device.Open();
             return true;
         }
 
@@ -75,6 +85,7 @@ namespace Companion.Avatar
             var asset = Resources.Load<TextAsset>(PocketDevice.Data + id);
             if (!asset || !Portrait.LoadImage(asset.bytes, false)) return false;
             CurrentId = id;
+            VoiceIndex = Array.FindIndex(Characters, item => item.id == id) % 2;
             FramesReceived++;
             Sequence++;
             return true;
@@ -83,7 +94,11 @@ namespace Companion.Avatar
         bool SpeakDevice(string text)
         {
             int index = Array.FindIndex(Characters, item => item.id == CurrentId);
-            if (index >= 0 && _device.Speak(text, index)) return true;
+            if (index >= 0 && _device.Speak(text, BundledVoice ? VoiceIndex : index))
+            {
+                if (BundledVoice) Phase = "speaking";
+                return true;
+            }
             Notice = "No installed offline voice. Captions only.";
             return false;
         }
@@ -121,9 +136,11 @@ namespace Companion.Avatar
                         SpeakDevice(update.text);
                         break;
                     case PocketDeviceBrain.Kind.Complete:
-                        Phase = "idle";
+                        _generating = false;
+                        if (!BundledVoice || Phase != "speaking") Phase = "idle";
                         break;
                     case PocketDeviceBrain.Kind.Failed:
+                        _generating = false;
                         Phase = "error";
                         Notice = "Could not answer locally. Please try again.";
                         break;
@@ -132,6 +149,38 @@ namespace Companion.Avatar
                         return;
                 }
             }
+            if (BundledVoice) PumpDeviceVoice();
+        }
+
+        void EnsureAudio()
+        {
+            if (_voice) return;
+            _voice = gameObject.AddComponent<AudioSource>();
+            _voice.playOnAwake = false;
+            _voice.spatialBlend = 0;
+        }
+
+        void PumpDeviceVoice()
+        {
+            if (_voice.isPlaying) return;
+            if (_voice.clip)
+            {
+                Destroy(_voice.clip);
+                _voice.clip = null;
+            }
+            if (_device.Speech.Read(out var chunk))
+            {
+                if (chunk.samples == null)
+                {
+                    Notice = "Local voice unavailable. Captions only.";
+                    return;
+                }
+                _voice.clip = AudioClip.Create("Pocket speech", chunk.samples.Length, 1, chunk.rate, false);
+                _voice.clip.SetData(chunk.samples, 0);
+                _voice.Play();
+                return;
+            }
+            if (!_device.Speech.Pending && !_generating && Phase == "speaking") Phase = "idle";
         }
 
         public bool Connect(string origin, bool readOnly = false)
@@ -147,12 +196,7 @@ namespace Companion.Avatar
             _lastAudio = -1;
             _availableAudio = 0;
             _nextFrame = _nextState = _nextCatalog = 0;
-            if (!readOnly && !_voice)
-            {
-                _voice = gameObject.AddComponent<AudioSource>();
-                _voice.playOnAwake = false;
-                _voice.spatialBlend = 0;
-            }
+            if (!readOnly) EnsureAudio();
             return true;
         }
 
@@ -171,6 +215,7 @@ namespace Companion.Avatar
             DropAudio();
             _device?.Dispose();
             _device = null;
+            _generating = false;
             _session?.Cancel();
             _session?.Dispose();
             _session = null;
@@ -220,6 +265,7 @@ namespace Companion.Avatar
             _device.Stop();
             Notice = Transcript = "";
             Phase = "thinking";
+            _generating = true;
             _device.Brain.Ask(person.name, text.Trim());
             return true;
         }
@@ -265,8 +311,15 @@ namespace Companion.Avatar
             if (OnDevice)
             {
                 _device.Stop();
+                if (_voice)
+                {
+                    _voice.Stop();
+                    if (_voice.clip) Destroy(_voice.clip);
+                    _voice.clip = null;
+                }
                 if (!Ready) return;
-                if (reset || Phase == "thinking" || Phase == "speaking") _device.Brain.Clear();
+                if (reset || _generating) _device.Brain.Clear();
+                _generating = false;
                 if (reset) Transcript = "";
                 Phase = "idle";
                 Notice = "";

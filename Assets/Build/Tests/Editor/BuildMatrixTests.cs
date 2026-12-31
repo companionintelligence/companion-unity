@@ -34,6 +34,9 @@ namespace Companion.Build.Tests
                 Install("Assets/Apps/Avatar/Resources/PocketData/catalog.json");
                 Install("Assets/Apps/Avatar/Plugins/Android/PocketDevice.aar");
                 CollectionAssert.Contains(CLI.PlayerDefines(avatar, dir), "COMPANION_POCKET_DEVICE");
+                CollectionAssert.DoesNotContain(CLI.PlayerDefines(avatar, dir), "COMPANION_POCKET_EARS");
+                Install("Assets/Apps/Avatar/Resources/PocketData/offline-ear.txt");
+                CollectionAssert.Contains(CLI.PlayerDefines(avatar, dir), "COMPANION_POCKET_EARS");
                 Assert.Throws<System.InvalidOperationException>(() => CLI.PlayerDefines(scan, dir));
                 Assert.Throws<System.InvalidOperationException>(() => CLI.PlayerDefines(mac, dir));
                 Install("Assets/Apps/Avatar/Plugins/iOS/PocketVoice.mm");

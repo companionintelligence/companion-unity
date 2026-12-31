@@ -24,6 +24,8 @@ namespace Companion.Avatar
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
         static extern IntPtr pocket_open([MarshalAs(UnmanagedType.LPUTF8Str)] string path, int threads);
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+        static extern int pocket_prepare(IntPtr ctx, [MarshalAs(UnmanagedType.LPUTF8Str)] string system);
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
         static extern int pocket_begin(IntPtr ctx, [MarshalAs(UnmanagedType.LPUTF8Str)] string system,
             [MarshalAs(UnmanagedType.LPUTF8Str)] string question, int maxTokens);
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
@@ -101,10 +103,32 @@ namespace Companion.Avatar
         }
 
 #endif
-        public PocketDeviceBrain(string path)
+        internal static int ThreadBudget(int cores, string model)
+        {
+#if COMPANION_POCKET_EMULATOR
+            return 1;
+#else
+            // A software emulator oversubscribes its host. Leave CPU time for XR compositing.
+            var device = (model ?? "").ToLowerInvariant();
+            if (device.Contains("emulator") || device.Contains("sdk_gphone") || device.Contains("goldfish"))
+                return 1;
+            return Math.Max(1, Math.Min(3, cores / 2));
+#endif
+        }
+
+        // A whitespace-prefixed token can contain only part of a word. Split before it.
+        internal static bool SplitBefore(int length, bool sent, char firstChar) =>
+            !sent && length >= 33 && firstChar == ' ';
+
+        static string Prompt(string name, string note) =>
+            SafetyPrompt.Text + " You are " + name +
+            ", a museum guide. Give one short sentence. Admit uncertainty. You cannot see or act." +
+            (note.Length == 0 ? "" : " Exhibit facts: " + note);
+
+        public PocketDeviceBrain(string path, int threads = 1, string initialName = null)
         {
 #if POCKET_NATIVE_ABI
-            new Thread(() => Run(path)) { IsBackground = true, Name = "Pocket device chat" }.Start();
+            new Thread(() => Run(path, threads, initialName)) { IsBackground = true, Name = "Pocket device chat" }.Start();
 #else
             throw new PlatformNotSupportedException();
 #endif
@@ -128,14 +152,20 @@ namespace Companion.Avatar
         }
 
 #if POCKET_NATIVE_ABI
-        void Run(string path)
+        void Run(string path, int threads, string initialName)
         {
             IntPtr ctx = IntPtr.Zero;
             try
             {
-                ctx = pocket_open(path, 1);
+                ctx = pocket_open(path, threads);
                 if (ctx == IntPtr.Zero) throw new InvalidOperationException();
                 _results.Enqueue(new Result(Kind.Ready, -1));
+                if (!string.IsNullOrEmpty(initialName) && _requests.Count == 0 && Volatile.Read(ref _version) == 0)
+                {
+                    // Optional optimization, older plugins still support normal generation.
+                    try { if (pocket_prepare(ctx, Prompt(initialName, "")) != 0) Forget(ctx); }
+                    catch (EntryPointNotFoundException) { }
+                }
                 foreach (var job in _requests.GetConsumingEnumerable())
                 {
                     if (Volatile.Read(ref _version) != job.version) continue;
@@ -170,10 +200,7 @@ namespace Companion.Avatar
                 _results.Enqueue(new Result(Kind.Complete, version));
                 return true;
             }
-            string prompt = SafetyPrompt.Text + " You are " + name +
-                ", a museum guide. Answer in one short, plain spoken sentence. Say when unsure. " +
-                "You cannot see the visitor or take actions." +
-                (_note.Length == 0 ? "" : " Relevant exhibit facts. Use these when answering about this exhibit. " + _note);
+            string prompt = Prompt(name, _note);
             if (pocket_begin(ctx, prompt, question, 60) != 0) return false;
             var output = new byte[4096];
             var chars = new char[4098];
@@ -185,12 +212,22 @@ namespace Companion.Avatar
                 int n = pocket_next(ctx, output, output.Length);
                 if (n < 0 || n > output.Length) return false;
                 int count = decoder.GetChars(output, 0, n, chars, 0, n == 0);
+                if (count > 0 && SplitBefore(part.Length, sent, chars[0]))
+                {
+                    string phrase = part.ToString().Trim();
+                    part.Clear();
+                    if (phrase.Length > 0)
+                    {
+                        sent = true;
+                        _results.Enqueue(new Result(Kind.Sentence, version, phrase));
+                    }
+                }
                 part.Append(chars, 0, count);
                 // A token may end at the dot in "3.5". Never read its two halves separately.
                 bool numberDot = part.Length >= 2 && part[part.Length - 1] == '.' &&
                     char.IsDigit(part[part.Length - 2]);
                 if (n == 0 || (count > 0 && !numberDot && (".!?\n".IndexOf(chars[count - 1]) >= 0 ||
-                    (!sent && part.Length >= 24 && chars[count - 1] == ','))))
+                    (!sent && part.Length >= 16 && chars[count - 1] == ','))))
                 {
                     var sentence = part.ToString().Trim();
                     part.Clear();

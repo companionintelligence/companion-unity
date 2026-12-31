@@ -150,6 +150,8 @@ namespace Companion.Apps.Compass
         private bool _pictureShown;
         private bool _pictureLarge;
         private float _pictureMaxMm = LargePictureMaxMm;
+        private LicencesPage _licences;
+        private Action _licencesBack;
 
         public WorldPanel Panel => _panel;
 
@@ -166,6 +168,9 @@ namespace Companion.Apps.Compass
 
         /// <summary>The lead line above the body (<see cref="Screen.Lead"/>); inactive on a screen without one.</summary>
         public Text Lead => _lead;
+
+        /// <summary>The licences (<see cref="ShowLicences"/>); null until they are first shown.</summary>
+        internal LicencesPage Licences => _licences;
 
         /// <summary>
         /// Counts the screens shown. Something that finishes loading after its screen was shown (a photo, a page of
@@ -222,6 +227,9 @@ namespace Companion.Apps.Compass
             WorldPanel panel = headset
                 ? WorldPanel.Create("Companion Compass", new Vector2(HeadsetWidth, 640), display, viewer, HeadsetStyle)
                 : WorldPanel.Create("Companion Compass", PanelMm, display, viewer);
+            // The canvas takes its scaler's scale at the end of the frame. The first screen is laid out before that, and its text,
+            // measured at another scale, could lose its last line.
+            panel.Canvas.scaleFactor = panel.Canvas.GetComponent<CanvasScaler>().dynamicPixelsPerUnit;
             panel.distance = headset ? HeadsetDistance : 1.1f;
             panel.drop = headset ? 0.52f : 0.25f;
             // A level optical view can lose the controls below the lower edge of the display.
@@ -337,6 +345,7 @@ namespace Companion.Apps.Compass
         public void Show(Screen screen)
         {
             ScreenVersion++;
+            if (_licences != null) _licences.SetVisible(false);
             ShowScreenParts(true);
             _home = Headset && screen.Home;
             if (Headset) _chip.ShowShortcuts(_home && !_chip.Guiding);
@@ -370,6 +379,26 @@ namespace Companion.Apps.Compass
             _picture.enabled = screen.Picture != null;
             _caption.text = screen.Caption ?? string.Empty;
             LayOut();
+        }
+
+        /// <summary>
+        /// Shows the licence notices (core's <see cref="LicencesPage"/>) in place of a screen's parts, until the next screen;
+        /// <paramref name="back"/> is what its Back does.
+        /// </summary>
+        public void ShowLicences(Action back)
+        {
+            Show(new Screen { Title = LicencesPage.Title });
+            ShowScreenParts(false);
+            if (_licences == null)
+            {
+                _licences = LicencesPage.Create(_panel.Content, _panel.Theme, Headset
+                    ? new AccountPage.Metrics(92f, HeadsetGap, 33, 38f, 22f, 24, 54, 78)
+                    : new AccountPage.Metrics(ActionsHeight, PartGap, 22, 0f, 0f, 17, 30, LeadFontSize));
+                _licences.Closed += () => _licencesBack?.Invoke();
+            }
+            _licencesBack = back;
+            _licences.Open();
+            SetHeight(Headset ? 640f : PanelMm.y);
         }
 
         /// <summary>
@@ -409,6 +438,7 @@ namespace Companion.Apps.Compass
         /// </summary>
         private void LayOut()
         {
+            if (_licences != null && _licences.Visible) return; // it has the content to itself, whatever the hidden status says
             float width = _panel.Content.rect.width;
             int columns = Headset && _actionCount > 5
                 ? (_actionCount <= 6 ? 3 : 4)

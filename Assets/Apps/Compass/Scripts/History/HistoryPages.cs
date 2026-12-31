@@ -544,7 +544,7 @@ namespace Companion.Apps.Compass
         /// </summary>
         public void ShowPhotosHere()
         {
-            var screen = new CompassUi.Screen { Title = "Photos here", Body = "Gathering photos from your Memory and Wikipedia…" };
+            var screen = new CompassUi.Screen { Title = "Photos here", Body = "Gathering photos from your Memory" + (_media.UseWikipedia ? " and Wikipedia…" : "…") };
             screen.Actions.Add(("Back", ShowHereBefore));
             Show(Page.Photos, screen);
             GatherPhotosAsync(_ui.ScreenVersion).Forget();
@@ -558,7 +558,7 @@ namespace Companion.Apps.Compass
             HereBefore known = here.HasValue ? HereAt(here.Value) : null;
             if (known != null)
                 items.AddRange(known.Events.Events.Where(e => e.HasPicture).Select(e => PhotoItem.FromMemory(e, _memory, _media)));
-            if (here.HasValue)
+            if (here.HasValue && _media.UseWikipedia)
             {
                 List<Place> articles = _feed.Places()
                     .Where(p => p.Source == PlaceSource.Wikipedia)
@@ -574,7 +574,8 @@ namespace Companion.Apps.Compass
             if (_ui.ScreenVersion != version) return;
             if (items.Count == 0)
             {
-                var none = new CompassUi.Screen { Title = "Photos here", Body = "No photos near here yet: none of your memories here has one, and no Wikipedia article nearby has a picture." };
+                var none = new CompassUi.Screen { Title = "Photos here", Body = "No photos near here yet: none of your memories here has one, and " +
+                    (_media.UseWikipedia ? "no Wikipedia article nearby has a picture." : "Wikipedia is off.") };
                 none.Actions.Add(("Back", ShowHereBefore));
                 Show(Page.Photos, none);
                 return;

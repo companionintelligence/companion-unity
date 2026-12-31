@@ -44,6 +44,7 @@ namespace Companion.Geo.Unity
         SourceState State { get; }
         /// <summary>A line for diagnostics: why it is unavailable, or what it last gave.</summary>
         string Status { get; }
+        /// <summary>Called again when the app comes back to the front while <see cref="SourceState.NeedsPermission"/>: it must not ask twice.</summary>
         void Start();
         void Stop();
         /// <summary>The readings that arrived since the last call, oldest first; called on Unity's main thread.</summary>
@@ -82,6 +83,39 @@ namespace Companion.Geo.Unity
             Screen = screen;
             DeclinationDeg = declinationDeg;
             ExpectedFieldMicroTesla = expectedFieldMicroTesla;
+        }
+    }
+
+    /// <summary>This app's page in the system settings, where a person gives back a location permission they refused.</summary>
+    public static class LocationSettings
+    {
+        /// <summary>Opens the page; false where there is none (the Editor, a desktop) or the system would not open it.</summary>
+        public static bool Open()
+        {
+#if UNITY_ANDROID && !UNITY_EDITOR
+            try
+            {
+                using (var player = new AndroidJavaClass("com.unity3d.player.UnityPlayer"))
+                using (AndroidJavaObject activity = player.GetStatic<AndroidJavaObject>("currentActivity"))
+                using (var uris = new AndroidJavaClass("android.net.Uri"))
+                using (AndroidJavaObject app = uris.CallStatic<AndroidJavaObject>("parse", "package:" + Application.identifier))
+                using (var page = new AndroidJavaObject("android.content.Intent", "android.settings.APPLICATION_DETAILS_SETTINGS", app))
+                {
+                    activity.Call("startActivity", page);
+                }
+                return true;
+            }
+            catch (AndroidJavaException e)
+            {
+                Debug.LogWarning("[Geo] The system settings did not open: " + e.Message);
+                return false;
+            }
+#elif UNITY_IOS && !UNITY_EDITOR
+            Application.OpenURL("app-settings:");
+            return true;
+#else
+            return false;
+#endif
         }
     }
 

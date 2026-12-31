@@ -14,6 +14,8 @@ namespace Companion.Geo.Unity
     /// fails, as Compass does, so one busy server never blanks the world; so do the memories' places and pins, asked for
     /// apart (one may be refused while the other is not) and reported as one source, "Memories". Overpass gets at most two
     /// queries in flight, each asked of its servers in turn until one answers, and Compass's backoff when none does.
+    /// Wikipedia and Overpass are asked around a rounded position (<see cref="Rounded"/>), the user's own server around the
+    /// exact one.
     /// </summary>
     public sealed class PlaceFeed
     {
@@ -229,8 +231,16 @@ namespace Companion.Geo.Unity
             Changed?.Invoke();
         }
 
-        private async Task WikipediaAsync(GeoPoint centre, CancellationToken cancel)
+        /// <summary>
+        /// Where the public services are asked around: the position to three decimals, within 80 m of the true one, which is
+        /// enough to list what is near.
+        /// </summary>
+        internal static GeoPoint Rounded(GeoPoint here) =>
+            new GeoPoint(Math.Round(here.LatitudeDeg, 3), Math.Round(here.LongitudeDeg, 3), 0);
+
+        private async Task WikipediaAsync(GeoPoint here, CancellationToken cancel)
         {
+            GeoPoint centre = Rounded(here);
             int position = _positionGeneration;
             string url = WikipediaGeoSearch.BuildUrl(centre.LatitudeDeg, centre.LongitudeDeg, Math.Min(RadiusM * 2, WikipediaGeoSearch.MaxRadiusM),
                 WikipediaGeoSearch.DefaultLimit, Language);
@@ -246,8 +256,9 @@ namespace Companion.Geo.Unity
             else Store("Wikipedia", result.Places);
         }
 
-        private async Task OverpassAsync(GeoPoint centre, CancellationToken cancel)
+        private async Task OverpassAsync(GeoPoint here, CancellationToken cancel)
         {
+            GeoPoint centre = Rounded(here);
             int position = _positionGeneration;
             if (_backoff.IsBlocked(DateTime.UtcNow))
             {

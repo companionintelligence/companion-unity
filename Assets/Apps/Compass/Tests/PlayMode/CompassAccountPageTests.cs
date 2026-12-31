@@ -5,6 +5,7 @@ using Companion.Core.Auth;
 using Companion.Core.Net;
 using Companion.Core.Settings;
 using Companion.Core.Tests.PlayMode;
+using Companion.Core.UI;
 using Companion.Core.XR;
 using Companion.Geo.Unity;
 using NUnit.Framework;
@@ -182,6 +183,20 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             _app.TypedMemoryKeyForTests(FakeMemoryServer.Key);
             Assert.IsTrue(_app.Memory.IsConfigured, "entering the key explicitly reconnects");
             Assert.IsNull(_settings.GetString(CompassApp.PausedMemoryPrefsKey));
+        }
+
+        [UnityTest]
+        public IEnumerator Settings_ShowsTheLicences_AndTheirBackTakesTheRay()
+        {
+            yield return StartCompass(Portal);
+            var controller = _driver.AddTouchPlusController(right: true);
+            yield return Press(controller, "Settings");
+            yield return Press(controller, LicencesPage.Title);
+            Assert.AreEqual(LicencesPage.Title, Title);
+            Assert.IsNull(Find("Memory key"), "in place of Settings");
+            yield return Press(controller, LicencesPage.BackName);
+            Assert.AreEqual("Settings", Title);
+            Assert.IsNotNull(Find("Memory key"));
         }
 
         [UnityTest]

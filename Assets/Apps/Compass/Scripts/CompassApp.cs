@@ -63,6 +63,12 @@ namespace Companion.Apps.Compass
         /// <summary>Whether the person allowed approximate location only (tests put their own in).</summary>
         internal static Func<bool> ApproximateLocationOnly = () => AndroidLocationSource.ApproximateOnly;
 
+        /// <summary>Set once the person has answered <see cref="ShowPlacesNotice"/>.</summary>
+        internal const string PlacesNoticePrefsKey = "Companion.Compass.PlacesNotice";
+
+        /// <summary>Opens this app's page in the system settings (tests put their own in).</summary>
+        internal static Func<bool> OpenLocationSettings = LocationSettings.Open;
+
         private enum Mode
         {
             Home,
@@ -76,6 +82,8 @@ namespace Companion.Apps.Compass
             Search,
             Filters,
             Diagnostics,
+            PlacesNotice,
+            Licences,
         }
 
         private CompassPortal _portal;
@@ -129,6 +137,9 @@ namespace Companion.Apps.Compass
         private bool _isHeadset;
         private enum HomeStep { Position, North, Explore, Guide }
         private HomeStep _shownStep;
+        private bool _shownLocationOff;
+        // The person knows where their position goes: until then neither public service is asked (ConfigureFeed).
+        private bool _placesTold;
         private HomeStep Step => !_session.Estimate.HasPosition ? HomeStep.Position :
             !_session.Estimate.HasYaw ? HomeStep.North : _selected == null ? HomeStep.Explore : HomeStep.Guide;
         private bool IsSteamFrame => _rig.Traits.Device == CompanionDevice.SteamFrame;
@@ -170,7 +181,9 @@ namespace Companion.Apps.Compass
 
             _filters = new CompassFilters((settings != null ? settings.placeRadiusM : 5000) / 1000.0);
             _filters.Load();
+            _placesTold = ConfigOverrides.GetOverride(PlacesNoticePrefsKey) != null;
             _feed = new PlaceFeed();
+            _media = new CompassMedia();
             ConfigureFeed();
             _filters.Changed += OnFiltersChanged;
             _feed.Changed += RefreshPlaceViews;
@@ -186,7 +199,6 @@ namespace Companion.Apps.Compass
                 _ui.Chip.SearchRequested += () => { _ui.Minimised = false; OpenSearch(); };
                 _ui.Chip.FiltersRequested += () => { _ui.Minimised = false; OpenFilters(); };
             }
-            _media = new CompassMedia();
             _viewer = new PhotoViewer(_ui);
             // The ground under the viewer: a headset's tracked floor, a phone's lowest AR plane, else eye height.
             _ground = new GroundModel(_session, _rig, _isHeadset, traits.UsesArFoundation ? GroundModel.AddPhonePlanes(_rig) : null);
@@ -570,7 +582,8 @@ namespace Companion.Apps.Compass
                     _nextDepthCheck = Time.unscaledTime + 1f;
                     _depthSource.Active = _session.Estimate.IsPlaced && _labels.Values.Any(l => l.Band == PinBand.Near);
                 }
-                if (_mode == Mode.Home) _ui.SetBody(HomeBody());
+                if (_mode == Mode.Home && _shownLocationOff != LocationOff) ShowHome();
+                else if (_mode == Mode.Home) _ui.SetBody(HomeBody());
                 else if (_mode == Mode.Diagnostics) _ui.SetBody(PositionDetails());
                 else if (_mode == Mode.Account) _accountPage.Tick();
             }
@@ -707,14 +720,18 @@ namespace Companion.Apps.Compass
 
         // ---- Filters ------------------------------------------------------------------------------------------------
 
+        private bool BuildUsesWikipedia => settings == null || settings.wikipedia;
+        private bool BuildUsesOpenStreetMap => settings == null || settings.openStreetMap;
+
         /// <summary>The feed asks what the filters and the build's switches allow, as far as the filters' radius.</summary>
         private void ConfigureFeed()
         {
             DateTime now = DateTime.UtcNow;
             _feed.Memory = (settings == null || settings.memories) && _filters.Has(CompassFilters.Source.Memories) ? _memory : null;
             _feed.RadiusM = _filters.RadiusM;
-            _feed.UseWikipedia = (settings == null || settings.wikipedia) && _filters.Has(CompassFilters.Source.Wikipedia);
-            _feed.UseOverpass = settings == null || settings.openStreetMap;
+            _media.UseWikipedia = _filters.Has(CompassFilters.Source.Wikipedia);
+            _feed.UseWikipedia = _placesTold && BuildUsesWikipedia && _media.UseWikipedia;
+            _feed.UseOverpass = _placesTold && BuildUsesOpenStreetMap;
             _feed.OverpassParts = _filters.OverpassParts;
             _feed.MemoriesSinceUtc = _filters.MemoriesSinceUtc(now);
             _feed.MemoriesUntilUtc = _filters.MemoriesUntilUtc;
@@ -812,9 +829,61 @@ namespace Companion.Apps.Compass
 
         // ---- Screens ---------------------------------------------------------------------------------------------
 
+        /// <summary>
+        /// Once, in place of Home and before either is asked: the public services that Compass sends the position to, each
+        /// with its switch, which is the one in Filters.
+        /// </summary>
+        private void ShowPlacesNotice()
+        {
+            _mode = Mode.PlacesNotice;
+            _ui.ReticleVisible = false;
+            var names = new List<string>();
+            var screen = new CompassUi.Screen { Title = "Finding places near you", Primary = "Continue" };
+            void Service(string name, string sentTo, params CompassFilters.Source[] sources)
+            {
+                bool on = sources.Any(_filters.Has);
+                names.Add(sentTo);
+                if (on) screen.Checked.Add(screen.List.Count);
+                screen.List.Add((name, () =>
+                {
+                    _filters.Set(!on, sources);
+                    ShowPlacesNotice();
+                }));
+            }
+            if (BuildUsesWikipedia) Service("Wikipedia", "Wikipedia", CompassFilters.Source.Wikipedia);
+            if (BuildUsesOpenStreetMap)
+                Service("OpenStreetMap", "an OpenStreetMap service (overpass-api.de)", CompassFilters.Source.OsmNature,
+                    CompassFilters.Source.OsmInfrastructure, CompassFilters.Source.OsmBuildings);
+            screen.Body = "To find places, Compass sends your position, rounded to about 100 m, to " + string.Join(" and ", names) +
+                          ". It sends it again after 500 m or 15 minutes. Turn off what you don't want here, or later in Filters > Sources.";
+            screen.Actions.Add(("Continue", () =>
+            {
+                _placesTold = true;
+                ConfigOverrides.SetOverride(PlacesNoticePrefsKey, "1");
+                OnFiltersChanged();
+                ShowHome();
+            }));
+            _ui.Show(screen);
+        }
+
+        /// <summary>No position, and a source that could give one waits for the person's permission.</summary>
+        private bool LocationOff => !_session.Estimate.HasPosition && _session.LocationSources.Any(s => s.State == SourceState.NeedsPermission);
+
+        private void OpenSystemSettings()
+        {
+            _message = OpenLocationSettings() ? null : "The system settings did not open. Open them yourself and allow location for Compass.";
+            ShowHome();
+        }
+
         private void ShowHome()
         {
+            if (!_placesTold && (BuildUsesWikipedia || BuildUsesOpenStreetMap))
+            {
+                ShowPlacesNotice();
+                return;
+            }
             _mode = Mode.Home;
+            _shownLocationOff = LocationOff;
             _ui.ReticleVisible = false;
             var screen = new CompassUi.Screen { Title = "Companion Compass", Body = HomeBody(), Home = _isHeadset };
             if (_isHeadset)
@@ -842,9 +911,15 @@ namespace Companion.Apps.Compass
                     screen.ListColumns = 2;
                     screen.List.Add(("Companion Account", ShowAccount));
                 }
+                if (_shownLocationOff)
+                {
+                    screen.ListColumns = 2;
+                    screen.List.Add(("Location settings", OpenSystemSettings));
+                }
             }
             else
             {
+                if (_shownLocationOff) screen.Actions.Add(("Location settings", OpenSystemSettings));
                 if (_selected != null) screen.Actions.Add(("Clear destination", ClearDestination));
                 if (!_isDesktop)
                 {
@@ -953,11 +1028,23 @@ namespace Companion.Apps.Compass
                 screen.ListColumns = 1;
                 screen.List.Add(("Companion Account", ShowAccount));
             }
-            else screen.Actions.Add(("Companion Account", ShowAccount));
+            else
+            {
+                screen.ActionColumns = 3;
+                screen.Actions.Add(("Companion Account", ShowAccount));
+            }
             screen.Actions.Add(("Memory address", TypeMemoryAddress));
             screen.Actions.Add(("Memory key", TypeMemoryKey));
+            screen.Actions.Add((LicencesPage.Title, ShowLicences));
             screen.Actions.Add(("Back", ShowHome));
             _ui.Show(screen);
+        }
+
+        /// <summary>The licence notices of the code and content by others in Compass; Back returns to Settings.</summary>
+        private void ShowLicences()
+        {
+            _mode = Mode.Licences;
+            _ui.ShowLicences(ShowSettings);
         }
 
         /// <summary>
@@ -1175,6 +1262,7 @@ namespace Companion.Apps.Compass
                     return "Set your position before refreshing places. Choose Enter coordinates.";
                 string hint = Step switch
                 {
+                    HomeStep.Position when _shownLocationOff => "Location is off for Compass. Allow it in the system settings, or enter latitude and longitude with your controller.",
                     HomeStep.Position => "Set your position to see nearby places. Enter latitude and longitude with your controller.",
                     HomeStep.North => IsSteamFrame
                         ? "Now find north. Turn to face north, then confirm below."
@@ -1201,6 +1289,7 @@ namespace Companion.Apps.Compass
         private string NextStep()
         {
             RegistrationEstimate e = _session.Estimate;
+            if (!e.HasPosition && _shownLocationOff) return "Location is off for Compass. Allow it in the system settings, or set your position under Position.";
             if (!e.HasPosition)
                 return ApproximateLocationOnly()
                     ? "Waiting for your position. Only approximate location is allowed, so this can take 10 minutes. Precise location is in the system settings."

@@ -123,6 +123,26 @@ namespace Companion.Geo.Unity
             foreach (IHeadingSource s in _headings) s.Start();
         }
 
+        // Back from the system settings, where the person may have allowed location: a source that waits for it looks again.
+        private void OnApplicationPause(bool paused)
+        {
+            if (!paused) StartAllowedSources();
+        }
+
+        private void OnApplicationFocus(bool focused)
+        {
+            if (focused) StartAllowedSources();
+        }
+
+        private void StartAllowedSources()
+        {
+            if (!isActiveAndEnabled) return;
+            foreach (ILocationSource s in _locations)
+            {
+                if (s.State == SourceState.NeedsPermission) s.Start();
+            }
+        }
+
         private void Start()
         {
             // After the app has set the tracking space and viewer (AddComponent runs OnEnable before it can).

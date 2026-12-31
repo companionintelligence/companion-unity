@@ -1,6 +1,6 @@
 # Companion Compass on a headset
 
-Point a controller at an action and press the trigger. The highlighted button on Home tells you what to do next. Public places work without an account.
+Point a controller at an action and press the trigger. On the first start, choose which public services may get your position, rounded to about 100 m, then **Continue**. The highlighted button on Home tells you what to do next. Public places work without an account.
 
 | Previous Home | Revised Home |
 | --- | --- |

@@ -14,7 +14,7 @@ any app here that needs to know where on earth it is.
 | `Tests/Editor/` | `Companion.Geo.Tests` | NUnit tests for `Runtime/`, run by Unity's Test Runner and by the .NET runner below |
 | `Tests/Fixtures~/geo-vectors/` | | The shared geo test vectors, copied from companion-compass at a known commit (`SOURCE.md`) |
 | `Tests/Fixtures~/memory-schema/` | | The slice of Companion Memory's committed GraphQL schema that Compass uses (no descriptions), cut at a named commit: `MemorySchemaTests` checks every document against it |
-| `Tests~/DotNet/` | | A .NET 8 runner for the engine-free tests, and the WMM table generator |
+| `Tests~/DotNet/` | | A runner for the engine-free tests on .NET 8 or later, and the WMM table generator |
 
 `Runtime/` is a port of Companion Compass's `src/utils/geo.ts`, `enu.ts`, `declination.ts` (WMM2025) and `sun.ts`,
 held to the same shared vectors, with Compass's own tests ported beside new ones. Unity's axes are x east, y up,
@@ -38,6 +38,19 @@ The position is the weighted mean of what each fix says, older fixes weighing le
 the OS's network location, the user's own CI-Server position trail (their phone, for a headset) or a hand-set
 position. Heights are real only with a trusted vertical fix; otherwise a place with no height is drawn at eye level.
 
+## What leaves the device
+
+`PlaceFeed` asks Wikipedia and Overpass about the position rounded to 3 decimals, about 100 m, and only the person's own
+Memory about the exact one. For a walking route, Compass itself (`WalkingPages`) sends the exact position and the
+destination to the public Valhalla service at openstreetmap.de, and asks before each request.
+
+`GeoWeb` follows no redirect with a request that carries a sign-in, a key, a question or a position: another server
+than the one checked would get it. Only public pages and pictures without headers are followed where they moved
+(`CompassRedirectTests`).
+
+A phone's location permission is asked once each time the session starts. When the person allows it later, in the system
+settings, `GeoSession` starts the source as the app comes back.
+
 ## Builds
 
 `Companion.Geo.Unity` compiles into the Editor and into builds that define `COMPANION_PRODUCT_COMPASS` only (its
@@ -57,7 +70,7 @@ cd "Packages/com.companionintelligence.geo/Tests~/DotNet" && dotnet run -c Relea
 ```
 
 The runner compiles `Runtime/` (not `Runtime/Unity/`) and `Tests/Editor/` against the `nunit.framework.dll` inside the
-Unity editor (`-p:UnityEditor=<Unity.app>` picks another editor). In Unity, the same tests are in the Test Runner under
+Unity editor (`-p:UnityEditor=<Unity.app>` picks another; on Windows, the folder with `Unity.exe`). In Unity, the same tests are in the Test Runner under
 `Companion.Geo.Tests`.
 
 ## Licences and sources

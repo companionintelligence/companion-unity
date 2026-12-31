@@ -22,6 +22,9 @@ namespace Companion.Geo.Unity
     /// The app's manifest must carry ACCESS_FINE_LOCATION and ACCESS_COARSE_LOCATION; Compass's build step adds them
     /// to Compass builds only (Assets/Apps/Compass/Editor). Unity adds them by itself only for its own location
     /// service, which this does not use.
+    ///
+    /// The permission is asked for once per start. A person who refuses it and allows it later in the system settings gets
+    /// their position on coming back: <see cref="GeoSession"/> calls <see cref="Start"/> again, which asks nothing twice.
     /// </summary>
     public sealed class AndroidLocationSource : ILocationSource
     {
@@ -29,6 +32,11 @@ namespace Companion.Geo.Unity
         private readonly bool _useGnss;
         private readonly long _minTimeMs;
         private readonly List<string> _requested = new List<string>();
+        // The permission, its request and the listening: Android's, or a test's. None off Android.
+        private readonly Func<bool> _allowed;
+        private readonly Action<Action> _ask;
+        private readonly Action _begin;
+        private bool _asked;
         private string _status = "not started";
         private volatile SourceState _state = SourceState.Unavailable;
 #if COMPANION_GEO_ANDROID
@@ -44,6 +52,19 @@ namespace Companion.Geo.Unity
         {
             _useGnss = useGnss;
             _minTimeMs = minTimeMs;
+#if COMPANION_GEO_ANDROID
+            _allowed = () => HasPermission;
+            _ask = AskForPermission;
+            _begin = Begin;
+#endif
+        }
+
+        /// <summary>Tests only: Android's permission, its dialog (which calls back once per permission) and the listening.</summary>
+        internal AndroidLocationSource(Func<bool> allowed, Action<Action> ask, Action begin)
+        {
+            _allowed = allowed;
+            _ask = ask;
+            _begin = begin;
         }
 
         public string Name => "Android location";
@@ -70,27 +91,43 @@ namespace Companion.Geo.Unity
 
         public void Start()
         {
-#if COMPANION_GEO_ANDROID
-            if (_state == SourceState.Running || _state == SourceState.Starting) return;
-            if (!HasPermission)
+            if (_allowed == null)
             {
-                _state = SourceState.NeedsPermission;
-                _status = "waiting for the location permission";
-                var callbacks = new PermissionCallbacks();
-                callbacks.PermissionGranted += _ => Begin();
-                callbacks.PermissionDenied += _ =>
-                {
-                    _state = SourceState.NeedsPermission;
-                    _status = "location permission refused";
-                };
-                Permission.RequestUserPermissions(new[] { Permission.FineLocation, Permission.CoarseLocation }, callbacks);
+                _state = SourceState.Unavailable;
+                _status = "Android only";
                 return;
             }
-            Begin();
-#else
-            _state = SourceState.Unavailable;
-            _status = "Android only";
-#endif
+            if (_state == SourceState.Running || _state == SourceState.Starting) return;
+            if (_allowed())
+            {
+                BeginOnce();
+                return;
+            }
+            _state = SourceState.NeedsPermission;
+            if (_asked) return;
+            _asked = true;
+            _status = "waiting for the location permission";
+            _ask(Answered);
+        }
+
+        /// <summary>One of the two permissions was answered. Either is enough: precise, or approximate alone.</summary>
+        private void Answered()
+        {
+            if (!_asked) return; // stopped meanwhile
+            if (_allowed())
+            {
+                BeginOnce();
+                return;
+            }
+            _state = SourceState.NeedsPermission;
+            _status = "location permission refused";
+        }
+
+        private void BeginOnce()
+        {
+            if (_state == SourceState.Running || _state == SourceState.Starting) return;
+            _state = SourceState.Starting;
+            _begin();
         }
 
         /// <summary>The person allowed approximate location but not precise: a new position every 10 minutes, good to a few
@@ -121,6 +158,7 @@ namespace Companion.Geo.Unity
             }
             _requested.Clear();
 #endif
+            _asked = false;
             _state = SourceState.Unavailable;
             _status = "stopped";
         }
@@ -128,11 +166,18 @@ namespace Companion.Geo.Unity
         public bool TryDequeue(out LocationReading reading) => _queue.TryDequeue(out reading);
 
 #if COMPANION_GEO_ANDROID
+        private static void AskForPermission(Action answered)
+        {
+            var callbacks = new PermissionCallbacks();
+            callbacks.PermissionGranted += _ => answered();
+            callbacks.PermissionDenied += _ => answered();
+            Permission.RequestUserPermissions(new[] { Permission.FineLocation, Permission.CoarseLocation }, callbacks);
+        }
+
         private void Begin()
         {
             try
             {
-                _state = SourceState.Starting;
                 using (var version = new AndroidJavaClass("android.os.Build$VERSION")) _sdk = version.GetStatic<int>("SDK_INT");
                 using (var player = new AndroidJavaClass("com.unity3d.player.UnityPlayer"))
                 using (AndroidJavaObject activity = player.GetStatic<AndroidJavaObject>("currentActivity"))

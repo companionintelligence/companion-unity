@@ -17,8 +17,8 @@ This folder holds only what the Compass app uses; the geodesy, placement and pla
 | `Scripts/Search/` | `CompassFilters` (what shows, kept between launches), `FiltersPages`, `SearchPages` (search and a place's card) and `GuideArrow` |
 | `Scripts/Pins/` | `GroundModel` (where the ground is), `EnvironmentDepthSource` and `DepthSnapshot` (environment depth for near pins), `OffscreenArrow` |
 | `Editor/` | Build hooks (Android location permissions and optional features; iOS CoreLocation, CoreMotion and usage string) and the scene maker. The geo package's iOS plug-in comes in by its own `COMPANION_PRODUCT_COMPASS` define constraint |
-| `Tests/Editor/` | Edit-mode tests for the build hooks, the launch options, the picture cache, headers and EXIF orientation (`CompassMediaTests`), the filters and their credit (`CompassFiltersTests`), and the pins' bands, stacking, depth reading, a phone's ground and short status line (`CompassPinsEditTests`). The categories' colours and icons, and the cards' size and haze by distance (`CompassPlaceStyleTests`). The Companion Account against an in-memory CI Portal and Memory gateway: the token on Memory calls and its renewal, the Memory found from the token, the pins and the list of kinds where Memory's history scope refuses them (the pins from search) and where it reads them, and the account page's buttons (`CompassPortalTests`) |
-| `Tests/PlayMode/` | Play-mode tests on a Quest rig pressed with a controller's ray: the sign-in page (a code, the approval, the Memory read with the sign-in, sign-out), and the position and north (the moves, Forget, a typed position, Home's messages, a recentre, the list fitting the panel). The pins' bands, stacking without overlaps, a pin underfoot, a label 60 m away pressed through the panel, and the status band fitting its text (`CompassPinsTests`). The panel minimised and brought back (its button, the Menu chip, the left menu button, the palm-up pinch, a label), and the categories on the cards, the place's page and the Categories legend (`CompassMenuAndCategoryTests`). A phone's layout, sources and start (`CompassOnAPhoneTests`). History, photos and the typed key against `FakeMemoryServer`, a mock Companion Memory in memory (`CompassHistoryTests`), search, select and filter (`CompassSearchFilterTests`), and pictures of the pages (`CompassScreenshotTests`, written as PNGs when `COMPASS_SCREENSHOT_DIR` is set) |
+| `Tests/Editor/` | Edit-mode tests for the build hooks, the launch options, the picture cache, headers and EXIF orientation (`CompassMediaTests`), the filters and their credit (`CompassFiltersTests`), which requests follow a redirect (`CompassRedirectTests`), and the pins' bands, stacking, depth reading, a phone's ground and short status line (`CompassPinsEditTests`). The categories' colours and icons, and the cards' size and haze by distance (`CompassPlaceStyleTests`). The Companion Account against an in-memory CI Portal and Memory gateway: the token on Memory calls and its renewal, the Memory found from the token, the pins and the list of kinds where Memory's history scope refuses them (the pins from search) and where it reads them, and the account page's buttons (`CompassPortalTests`) |
+| `Tests/PlayMode/` | Play-mode tests on a Quest rig pressed with a controller's ray: the sign-in page (a code, the approval, the Memory read with the sign-in, sign-out), and the position and north (the moves, Forget, a typed position, Home's messages, a recentre, the list fitting the panel, the page before the first request for places, a refused location). The pins' bands, stacking without overlaps, a pin underfoot, a label 60 m away pressed through the panel, and the status band fitting its text (`CompassPinsTests`). The panel minimised and brought back (its button, the Menu chip, the left menu button, the palm-up pinch, a label), and the categories on the cards, the place's page and the Categories legend (`CompassMenuAndCategoryTests`). A phone's layout, sources and start, the page before the first request for places, a refused location and the licences (`CompassOnAPhoneTests`). History, photos and the typed key against `FakeMemoryServer`, a mock Companion Memory in memory (`CompassHistoryTests`), search, select and filter (`CompassSearchFilterTests`), and pictures of the pages (`CompassScreenshotTests`, written as PNGs when `COMPASS_SCREENSHOT_DIR` is set) |
 
 ## Per device
 
@@ -52,6 +52,21 @@ covered by `BuildMatrixTests.SteamFrame_UsesKhronosOpenXR_WithValveUtilitiesOnly
 Hardware checks remain open for cold launch, both controller rays, signed coordinate entry, north after recentering,
 label selection, keyboard access, tracking, readability and sustained frame rate. No SteamVR desktop player or
 [Valve compatibility rating](https://partner.steamgames.com/doc/steamhardware/steamframe/compat) is implied.
+
+## The first start
+
+Before Compass asks Wikipedia or OpenStreetMap for places, a page says that it sends them the position, rounded to about
+100 m, with a switch for each. The switches are the ones in **Filters > Sources**, and nothing goes to either service
+until **Continue**. The page comes once (`Companion.Compass.PlacesNotice`), so also once after an update from a version
+without it; the filters stay as they were
+(`CompassOnAPhoneTests.OnAPhone_NothingGoesToWikipediaOrOpenStreetMap_BeforeThePersonIsTold`). While Wikipedia is off it
+is not asked for a picture either: a place that Compass already had shows none.
+
+A phone asks for the location permission at each start until it is allowed; Android shows no question after two refusals.
+While it is refused, Home says so and **Location settings** opens the system's page for the app. Once it is allowed
+there, the position starts as Compass comes back.
+
+**Settings > Licences** shows the notices of the code and content by others in the app.
 
 ## Your position
 

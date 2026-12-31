@@ -567,7 +567,8 @@ namespace Companion.Apps.Compass
                 Title = Short(place.Name, 40), Body = CardBody(), TitleIcon = PlaceStyle.Icon(PlaceStyle.Marker(place)),
                 TitleIconColour = PlaceStyle.Colour(PlaceStyle.Marker(place)),
             };
-            bool picture = place.Source == PlaceSource.Wikipedia || (place.Source == PlaceSource.Memory && CompassFilters.IsEvent(place) && _memory.IsConfigured);
+            bool picture = (place.Source == PlaceSource.Wikipedia && _media.UseWikipedia) ||
+                           (place.Source == PlaceSource.Memory && CompassFilters.IsEvent(place) && _memory.IsConfigured);
             if (picture) screen.PictureExpected = true;
             if (_ui.Headset)
             {

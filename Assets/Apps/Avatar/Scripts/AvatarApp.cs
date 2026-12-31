@@ -55,6 +55,10 @@ namespace Companion.Avatar
         private InputAction _menu;
         private bool _talking;
         private bool _placed;
+        // Without AR a phone's view turns with its own heading some time after the start; see FollowTheFallback.
+        private bool _placedWithoutAr;
+        private float _withoutArSince = -1f;
+        private float _turnedAt = -1f;
         private AvatarModelUrlLoader _avatarModelLoader;
         private string _toast;
         private float _toastUntil;
@@ -309,6 +313,35 @@ namespace Companion.Avatar
             _placed = true;
         }
 
+        /// <summary>Seconds from the attitude sensor's first reading, whose heading can still swing, to the placing.</summary>
+        private const float HeadingSettlesIn = 0.5f;
+        /// <summary>Seconds to wait for that first reading; the view's height has changed even when none comes.</summary>
+        private const float ReadingComesIn = 3f;
+
+        /// <summary>
+        /// On a phone without AR the view follows the phone's attitude sensor once <see cref="PhoneTrackingFallback"/>
+        /// has taken over, some 20 s after the start. Its heading is another than the one the avatar was placed for, so
+        /// the avatar was then out of view until Recenter: it is placed once more. After that it stays where it is.
+        /// </summary>
+        private void FollowTheFallback()
+        {
+            if (_placedWithoutAr || !_placed || CompanionRig.Instance == null) return;
+            PhoneTrackingFallback fallback = CompanionRig.Instance.Fallback;
+            if (fallback == null || fallback.Current != PhoneTrackingFallback.Mode.ThreeDof) return;
+            AttitudeSensor sensor = AttitudeSensor.current;
+            if (sensor != null && sensor.enabled)
+            {
+                Quaternion attitude = sensor.attitude.ReadValue();
+                bool read = attitude.x != 0f || attitude.y != 0f || attitude.z != 0f || attitude.w != 0f;
+                float now = Time.unscaledTime;
+                if (_withoutArSince < 0f) _withoutArSince = now;
+                if (read && _turnedAt < 0f) _turnedAt = now;
+                if (read ? now - _turnedAt < HeadingSettlesIn : now - _withoutArSince < ReadingComesIn) return;
+            }
+            _placedWithoutAr = true;
+            PlaceAvatar();
+        }
+
         private void BuildMainPanel()
         {
             var traits = Traits;
@@ -464,6 +497,7 @@ namespace Companion.Avatar
         {
             if (PhoneBack.Pressed) GoBack();
             if (!_placed && Viewer != null && Time.frameCount > 2) PlaceAvatar();
+            FollowTheFallback();
 
             // Push to talk with a controller grip or Space; not while a panel takes the input. A page opened while the
             // button is still held (a second finger) ends the recording too: its release may never come.

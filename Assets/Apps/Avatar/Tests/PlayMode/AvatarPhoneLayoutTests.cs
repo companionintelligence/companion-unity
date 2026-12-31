@@ -363,6 +363,34 @@ namespace Companion.Avatar.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator WithoutAr_TheAvatarIsPlacedAgainOnce_WhenThePhonesOwnHeadingTurnsTheView()
+        {
+            var sensor = InputSystem.AddDevice<AttitudeSensor>();
+            yield return Load(ScreenTestSurface.Phone(true), keepFallback: true);
+            PhoneTrackingFallback fallback = CompanionRig.Instance.Fallback;
+            Transform camera = CompanionRig.Instance.Camera.transform;
+            Transform avatar = Object.FindAnyObjectByType<AvatarRig>().transform;
+            Assert.Less(AngleTo(camera, avatar), 5f, "in front at the start");
+
+            // The phone has no AR: the view follows the phone's own attitude from now on. It faces another way than the
+            // view did, held upright.
+            InputSystem.EnableDevice(sensor);
+            fallback.SetModeForTests(PhoneTrackingFallback.Mode.ThreeDof, "no AR in this test");
+            camera.GetComponent<UnityEngine.InputSystem.XR.TrackedPoseDriver>().enabled = false;
+            camera.localPosition = new Vector3(0f, 1.5f, 0f);
+            Turn(sensor, 120f);
+            yield return null;
+            yield return null;
+            Assert.Greater(AngleTo(camera, avatar), 60f, "the view has turned away from the avatar");
+            yield return Until(() => AngleTo(camera, avatar) < 5f, "the avatar in front of the phone again");
+            Assert.AreEqual(1.5f - 1.4f, avatar.position.y, 0.01f, "on the floor of the new view");
+
+            Turn(sensor, 200f);
+            yield return new WaitForSecondsRealtime(1.5f);
+            Assert.Greater(AngleTo(camera, avatar), 60f, "after that it stays where it is when the person turns");
+        }
+
+        [UnityTest]
         public IEnumerator TalkIsOff_WhileSettingsIsOpen()
         {
             var keyboard = InputSystem.AddDevice<Keyboard>();
@@ -400,7 +428,7 @@ namespace Companion.Avatar.Tests.PlayMode
         /// <paramref name="firstRun"/>; <paramref name="servers"/> keeps LLM and speech addresses in the settings, as typed
         /// there before (without them Settings opens by itself).
         /// </summary>
-        private IEnumerator Load(ScreenTestSurface surface, bool servers = true, bool firstRun = false)
+        private IEnumerator Load(ScreenTestSurface surface, bool servers = true, bool firstRun = false, bool keepFallback = false)
         {
             _touch = InputSystem.AddDevice<Touchscreen>();
             _surface = surface;
@@ -423,7 +451,8 @@ namespace Companion.Avatar.Tests.PlayMode
             Assert.AreSame(_settings, ConfigOverrides.Store, "the Editor's own settings are never touched");
             Assert.AreEqual(CompanionDevice.IPhone, CompanionRig.Instance.Traits.Device);
             // With no AR session the rig would fall back to the webcam after 20 s: no camera starts in a test.
-            if (CompanionRig.Instance.Fallback != null) Object.Destroy(CompanionRig.Instance.Fallback);
+            if (keepFallback) CompanionRig.Instance.Fallback.StopAllCoroutines();
+            else if (CompanionRig.Instance.Fallback != null) Object.Destroy(CompanionRig.Instance.Fallback);
             _app = Object.FindAnyObjectByType<AvatarApp>();
             // The app builds its screens in Start, places the avatar a few frames later, and canvases lay out after that.
             for (int i = 0; i < 6; i++) yield return null;
@@ -451,6 +480,18 @@ namespace Companion.Avatar.Tests.PlayMode
             Release(keyboard.escapeKey, queueEventOnly: true);
             yield return null;
         }
+
+        /// <summary>The attitude of a phone held upright and turned to <paramref name="heading"/> degrees.</summary>
+        private void Turn(AttitudeSensor sensor, float heading)
+        {
+            // The inverse of PhoneTrackingFallback.AttitudeToUnity.
+            Quaternion q = Quaternion.Inverse(Quaternion.Euler(90f, 0f, 0f)) * Quaternion.Euler(0f, heading, 0f);
+            Set(sensor.attitude, new Quaternion(q.x, q.y, -q.z, -q.w), queueEventOnly: true);
+        }
+
+        /// <summary>Degrees, over the floor, between where the camera looks and where the avatar stands.</summary>
+        private static float AngleTo(Transform camera, Transform avatar) =>
+            Vector3.Angle(Vector3.ProjectOnPlane(camera.forward, Vector3.up), Vector3.ProjectOnPlane(avatar.position - camera.position, Vector3.up));
 
         private IEnumerator TypeServer(SettingId id, string url, string picture)
         {

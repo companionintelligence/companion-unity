@@ -46,18 +46,18 @@ namespace Companion.AI.Tests
         {
             var model = Release();
             Assert.IsTrue(model.TrySetEndpoint(SettingId.LlmEndpoint, "https://llm.example.lan", out _));
-            Assert.AreEqual("Address set. The server has not answered yet.", Row(model, SettingId.LlmEndpoint).Detail);
+            Assert.AreEqual("The server has not answered yet. Its address was typed here.", Row(model, SettingId.LlmEndpoint).Detail);
 
             model.SetServerModelsProblem("Cannot connect to destination host");
             Assert.AreEqual("Not working: Cannot connect to destination host.", Row(model, SettingId.LlmEndpoint).Detail);
             Assert.IsTrue(Row(model, SettingId.LlmEndpoint).IsWarning);
 
             model.SetServerModels(new[] { "llava:7b" });
-            Assert.AreEqual("The server answered.", Row(model, SettingId.LlmEndpoint).Detail);
+            Assert.AreEqual("The server answered. Its address was typed here.", Row(model, SettingId.LlmEndpoint).Detail);
             Assert.IsFalse(Row(model, SettingId.LlmEndpoint).IsWarning);
 
             Assert.IsTrue(model.TrySetEndpoint(SettingId.LlmEndpoint, "https://other.example.lan", out _));
-            Assert.AreEqual("Address set. The server has not answered yet.", Row(model, SettingId.LlmEndpoint).Detail, "another server");
+            StringAssert.StartsWith("The server has not answered yet.", Row(model, SettingId.LlmEndpoint).Detail, "another server");
         }
 
         [Test]
@@ -65,8 +65,7 @@ namespace Companion.AI.Tests
         {
             var model = Release();
             Assert.IsTrue(model.TrySetEndpoint(SettingId.SpeechServer, "https://speech.example.lan", out _));
-            StringAssert.DoesNotContain("OK", Row(model, SettingId.SpeechServer).Detail);
-            StringAssert.Contains("not tried", Row(model, SettingId.SpeechServer).Detail);
+            StringAssert.StartsWith("Not tried until you talk", Row(model, SettingId.SpeechServer).Detail);
         }
 
         [Test]

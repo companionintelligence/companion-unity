@@ -169,7 +169,7 @@ namespace Companion.AI
 
                 string speechDetail = cloud
                     ? "Not used while the cloud provider is selected."
-                    : stt.IsUsable ? "Address set. It is not tried until you talk or a reply is spoken."
+                    : stt.IsUsable ? "Not tried until you talk or a reply is spoken: " + stt.Url
                     : stt.Status == EndpointStatus.NotConfigured ? TypeAddress("speech server") : stt.Message;
                 rows.Add(new SettingRow(SettingId.SpeechServer, SettingKind.Endpoint, "Speech server",
                     string.IsNullOrEmpty(baseUrl) ? NotSet : baseUrl, speechDetail, !cloud && !stt.IsUsable));
@@ -531,6 +531,9 @@ namespace Companion.AI
             return new SettingRow(SettingId.ReplyCheck, SettingKind.Info, label, model, detail, false);
         }
 
+        private static string AddressFrom(string source) =>
+            source == ConfigOverrides.SourcePlayerPrefs ? "Its address was typed here." : "Its address comes from the " + source + ".";
+
         /// <summary>
         /// The LLM server's address, and whether a server answers there, as far as its model list has told: an address that
         /// can be used says nothing yet about the server.
@@ -540,9 +543,8 @@ namespace Companion.AI
             string value = check.Url.IsValid ? check.Url.ToString() : NotSet;
             string detail = check.Status == EndpointStatus.NotConfigured ? TypeAddress("Ollama server")
                 : !check.IsUsable ? check.Message
-                : _serverModels != null ? "The server answered."
                 : _serverModelsProblem != null ? "Not working: " + _serverModelsProblem.TrimEnd('.') + "."
-                : "Address set. The server has not answered yet.";
+                : (_serverModels != null ? "The server answered. " : "The server has not answered yet. ") + AddressFrom(check.Source);
             return new SettingRow(SettingId.LlmEndpoint, SettingKind.Endpoint, "LLM server", value, detail,
                 !check.IsUsable || _serverModelsProblem != null);
         }

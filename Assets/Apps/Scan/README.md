@@ -219,7 +219,8 @@ and the change is proposed for core (part 1 of the proposals patch).
   While scans are held, the panel says how many under its latest message, and Settings (Info on a headset's Settings)
   say what sends them, without naming an account, a server or a session. **Delete held** there deletes them from the
   device in two presses, which makes room when eight waiting scans keep a new one from starting. What a Scan server
-  already has of them stays there, and their own sign-in can still withdraw it. A held scan is given up after 90 days.
+  already has of them stays there, and their own sign-in can still withdraw it. A held scan is given up after 90 days,
+  but not while a Companion Account is signed in and its Scan server is not found yet: it may be that account's own.
   While the Portal does not say where the account's Scan server is, a scan left by an earlier run waits in the same way:
   it counts as held, and Withdraw cannot delete it until the server is found
   (`ScanQueueOwner`, `ScanCapture.DeleteHeldScans`; `ScanKeptDataTests`, `ScanAccountServerTests`).
@@ -385,7 +386,8 @@ Aura, light inks on darker fills, since the glasses draw black as nothing, are p
 part 1 of the proposals patch).
 Withdraw takes two presses: the first turns it red and makes it read "Confirm withdraw" for 4 seconds, with a line
 under the rows (on a phone, on Settings) saying it deletes what this device sent for this scan from the Scan server; a
-second press within them withdraws, and any other button, page, panel move or the time running out puts it back
+second press within them withdraws, and any other button, page, panel move, a change of Scan server or the time running
+out puts it back; a second press that would delete another scan than the line named asks again
 (`ScanApp.OnWithdraw`; `ScanNoticeTests`). With no scan made since the app started, Withdraw is for the newest scan an
 earlier run left, and that line says when it began (`ScanCapture.WithdrawsEarlierScan`). Until 2026-12-05 one press on the headsets' main page withdrew. Every
 page's text is the panel's body size (9 mm on the hand panel): the consent page and the tag pages were a size
@@ -558,7 +560,8 @@ when the server no longer has the session, or when eight newer scans wait to be 
 waits is tried first, however old, and one error of the Scan server's own never ends it. After 90 days a try that gets
 no answer ends it, and so does a web front that says the server is down. A server that asks for a sign-in never ends it.
 What waits for a server that Settings no longer name, or for another sign-in (Held uploads, above), cannot be tried, and
-is given up after 90 days. What a retry gives up is
+is given up after 90 days, though a scan held for another sign-in is not while the signed-in account's Scan server is
+still to be found. What a retry gives up is
 said on the status line, and on the Settings page, until the next scan starts. Any other answer that is not
 the Scan server's own (a network's sign-in page, another machine that has its address now) is none of these: what waits
 goes on waiting. A proxy in front of a Scan server that answers is the exception: its 413 gives up the model, or a

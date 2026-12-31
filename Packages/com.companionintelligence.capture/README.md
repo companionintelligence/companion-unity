@@ -249,7 +249,8 @@ a device that sends none is told that nothing is sent.
     for its server (`ScanServerClient`'s `inherits`): the Scan app's client for a typed or built-in server does so for
     records without a key, and, while the same account is signed in, for those kept under it on 2026-12-29 and 30.
     What the owner in use may not send is held (`HeldUploads`, and `HeldScansStatus` with what sends it). It takes room in
-    the queue until it is sent, deleted from the device (`DeleteHeldScans`), or given up after 90 days. See
+    the queue until it is sent, deleted from the device (`DeleteHeldScans`), or given up after 90 days, which the app can
+    put off (`HeldMayEnd`: the Scan app does while the signed-in account's Scan server is not in use yet). See
     `ScanCaptureQueueTests` for the relaunch and account-switch cases.
     Kept keyframes go up oldest first: between later keyframes, in the upload's slot; at Stop, before the scan's model;
     while the capture is idle, 30 s after the last try ended (a server that does not answer holds each keyframe of a

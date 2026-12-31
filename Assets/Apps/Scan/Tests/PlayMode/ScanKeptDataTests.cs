@@ -7,7 +7,9 @@ using Companion.Capture;
 using Companion.Capture.Tests.PlayMode;
 using Companion.Core.Auth;
 using Companion.Core.Devices;
+using Companion.Core.Net;
 using Companion.Core.Settings;
+using Companion.Core.Tests.PlayMode;
 using Companion.Core.UI;
 using Companion.Core.XR;
 using Companion.Perception;
@@ -377,6 +379,136 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             Assert.IsTrue(app.Capture.CanWithdraw, "the last scan is as it was");
             Assert.AreEqual(last, app.Capture.SessionId);
             Assert.IsEmpty(_server.Deleted);
+        }
+
+        /// Each start uses the typed server until the Portal has said where the account's is, and the account's own scans
+        /// count as held meanwhile: one of 91 days lost its record and its photos there, untried.
+        [UnityTest]
+        public IEnumerator AHeldScan_IsNotGivenUpForItsAge_UntilTheServerOfTheSignInKeptIsFound([Values] bool thePortalAnswers)
+        {
+            yield return LoadWithTheSignInKept(() =>
+            {
+                foreach (PendingFinalize scan in new[] { ScanOfTheAccount("sess-own", 91), HeldScan("sess-other") })
+                {
+                    var queue = new KeyframeQueue(ScanCapture.QueueFolderForTests);
+                    Assert.IsTrue(queue.TryAdd(scan.Server, scan.SessionId, 0, new byte[] { 0xFF, 0xD8, 0xFF, 0xD9 }, "{\"index\":0}", null, out string why), why);
+                    scan.QueuedFrames = 1;
+                    scan.SavedAtUtc = DateTime.UtcNow.AddDays(-91);
+                    ScanCapture.Pending.Put(scan);
+                }
+            }, thePortalAnswers ? null : FakePortal.NoAnswer());
+            ScanApp app = ScanTestScene.App();
+            void AssertBothKept(string when)
+            {
+                CollectionAssert.AreEquivalent(new[] { "sess-own", "sess-other" }, ScanCapture.Pending.All().Select(s => s.SessionId), when);
+                Assert.AreEqual(2, new KeyframeQueue(ScanCapture.QueueFolderForTests).Count(), when);
+            }
+            AssertBothKept("while the server is looked up");
+            // The retry on the account's server says what it gave up before it tries what is left.
+            PendingFinalize own = null;
+            app.Capture.Changed += () =>
+            {
+                if (app.Capture.ServerAddress == PortalWithScanServers.Server && ScanCapture.Pending.Find("sess-other") == null)
+                    own = own ?? ScanCapture.Pending.Find("sess-own");
+            };
+            ScanTestScene.ScanServers.ReleaseLookups();
+            if (!thePortalAnswers)
+            {
+                yield return Until(() => app.AccountServerProblemForTests != null, "the look-up to fail");
+                app.Capture.RetryPendingNow();
+                yield return Until(() => !app.Capture.IsSendingKept, "the retry to end");
+                AssertBothKept("while the Portal does not answer");
+                app.LookupTimePassesForTests(ScanApp.LookupAgainFirstSeconds);
+            }
+            yield return Until(() => app.ScanServerFromAccountForTests, "the account's Scan server");
+            Assert.IsNotNull(own, "this account's scan is left for its try");
+            Assert.IsNull(ScanCapture.Pending.Find("sess-other"), "the rule holds again for a scan that is not this account's");
+        }
+
+        /// The panel asked about one scan, and the second press deleted another one, on the server found meanwhile.
+        [UnityTest]
+        public IEnumerator Withdraw_AsksAgain_WhenTheAccountsServerIsFoundBetweenItsPresses()
+        {
+            PendingFinalize typed = ScanOfTheAccount("sess-typed", 3), own = ScanOfTheAccount("sess-own", 1);
+            typed.Owner = ScanQueueOwner.Public;
+            typed.Server = ScanTestScene.TestServer;
+            yield return LoadWithTheSignInKept(() =>
+            {
+                ScanCapture.Withdrawable.Put(typed);
+                ScanCapture.Withdrawable.Put(own);
+            });
+            ScanApp app = ScanTestScene.App();
+            Tap(app, "Main", "Withdraw");
+            Assert.IsTrue(app.WithdrawArmedForTests);
+            Assert.AreEqual(ScanApp.WithdrawArmedEarlierNotice(typed.StartedAtUtc), Message(app));
+
+            ScanTestScene.ScanServers.ReleaseLookups();
+            yield return Until(() => app.ScanServerFromAccountForTests, "the account's Scan server", 3f);
+            Assert.IsFalse(app.WithdrawArmedForTests, "another server puts it back");
+            Tap(app, "Main", "Withdraw");
+            Assert.IsEmpty(ScanCapture.Withdrawals.All(), "nothing is deleted that the panel did not name");
+            Assert.AreEqual(ScanApp.WithdrawArmedEarlierNotice(own.StartedAtUtc), Message(app), "it names the scan it is for now");
+        }
+
+        [UnityTest]
+        public IEnumerator Withdraw_AsksAgain_WhenItWouldDeleteAnotherScanThanItNamed()
+        {
+            PendingFinalize named = HeldScan("sess-named"), other = HeldScan("sess-before");
+            yield return LoadWithTheServerTyped();
+            ScanApp app = ScanTestScene.App();
+            foreach (PendingFinalize scan in new[] { named, other })
+            {
+                scan.Owner = ScanQueueOwner.Public;
+                scan.Server = app.Capture.ServerAddress;
+                scan.StartedAtUtc = DateTime.UtcNow.AddDays(scan == named ? -1 : -3);
+                ScanCapture.Withdrawable.Put(scan);
+            }
+            Tap(app, "Main", "Withdraw");
+            ScanCapture.Withdrawable.Remove("sess-named"); // as when it is withdrawn from elsewhere
+            Tap(app, "Main", "Withdraw");
+            Assert.IsEmpty(ScanCapture.Withdrawals.All());
+            Assert.IsNotNull(ScanCapture.Withdrawable.Find("sess-before"));
+            Assert.IsTrue(app.WithdrawArmedForTests);
+            Assert.AreEqual(ScanApp.WithdrawArmedEarlierNotice(other.StartedAtUtc), Message(app));
+            Tap(app, "Main", "Withdraw");
+            yield return Until(() => app.Capture.CurrentPhase == ScanCapture.Phase.Idle, "the withdrawal");
+            Assert.IsNull(ScanCapture.Withdrawable.Find("sess-before"), "asked for by name, it goes");
+        }
+
+        [UnityTest]
+        public IEnumerator DeleteHeld_AsksAgain_WhenTheServerChanges_OrMoreIsHeldByTheSecondPress()
+        {
+            yield return LoadWithTheServerTyped(_ => ScanCapture.Pending.Put(HeldScan("sess-held")));
+            ScanApp app = ScanTestScene.App();
+            app.ShowForTests("Settings");
+            yield return Until(() => app.ButtonsByPage()["Settings"].Any(b => b.name == "DeleteHeld"), "Delete held", 2f);
+            IconButton delete = app.ButtonsByPage()["Settings"].Single(b => b.name == "DeleteHeld").GetComponent<IconButton>();
+            Tap(app, "Settings", "DeleteHeld");
+            Assert.AreEqual(ScanApp.ConfirmDeleteHeldLabel, delete.Label.text);
+
+            ScanCapture.Pending.Put(HeldScan("sess-later"));
+            Tap(app, "Settings", "DeleteHeld");
+            Assert.AreEqual(2, ScanCapture.Pending.All().Count, "it asked about one of them");
+            StringAssert.Contains("This deletes 2 held scans from this device", app.Panel.Body.text);
+
+            // The account's Scan server takes the typed one's place.
+            ScanTestScene.ScanServers.Apps.Add(PortalWithScanServers.App(PortalWithScanServers.Server));
+            ScanTestScene.Portal.PickedMemory = PortalWithScanServers.Device;
+            app.Account.SignIn.Begin();
+            yield return Until(() => app.Account.SignIn.State == DeviceSignInState.ShowingCode, "the code");
+            ScanTestScene.ScanServers.HoldLookups = true;
+            ScanTestScene.Portal.Approve();
+            yield return Until(() => ScanTestScene.ScanServers.HeldLookups > 0, "the look-up");
+            app.ShowForTests("Settings");
+            Tap(app, "Settings", "DeleteHeld");
+            Assert.AreEqual(ScanApp.ConfirmDeleteHeldLabel, delete.Label.text);
+            ScanTestScene.ScanServers.ReleaseLookups();
+            yield return Until(() => app.ScanServerFromAccountForTests, "the account's Scan server", 3f);
+            Assert.AreEqual("Delete held", delete.Label.text);
+            Tap(app, "Settings", "DeleteHeld");
+            Assert.AreEqual(2, ScanCapture.Pending.All().Count, "the first press for this server only asks");
+            Tap(app, "Settings", "DeleteHeld");
+            Assert.IsEmpty(ScanCapture.Pending.All());
         }
 
         [UnityTest]
@@ -1282,7 +1414,46 @@ namespace Companion.Apps.Scan.Tests.PlayMode
         private static PendingFinalize HeldScan(string session) => new PendingFinalize
         {
             Owner = ScanQueueOwner.Portal("https://portal.example.org", "someone-else", "urn:ci:device:other"), SessionId = session,
-            Server = "https://elsewhere.example.org:5173/", Stage = PendingStage.Finalizing, SavedAtUtc = DateTime.UtcNow,
+            Server = "https://elsewhere.example.org:5173", Stage = PendingStage.Finalizing, SavedAtUtc = DateTime.UtcNow,
+        };
+
+        /// A start with a typed server and a sign-in kept from an earlier run, whose Scan server the Portal lists. The look-up
+        /// waits for ReleaseLookups, and gets <paramref name="first"/> the first time when given.
+        private static IEnumerator LoadWithTheSignInKept(Action prepare, HttpReply first = null)
+        {
+            EndpointUrl.TryParse(ScanTestScene.TestPortal, out EndpointUrl portalUrl, out _);
+            string kept = FakePortal.Jwt("{\"sub\":\"user-1\",\"aud\":[\"" + DeviceClientIds.Scan + "\",\"" + PortalSignIn.MemoryAudiencePrefix +
+                                         PortalWithScanServers.Device + "\"],\"azp\":\"" + DeviceClientIds.Scan + "\",\"email\":\"someone@example.org\"," +
+                                         "\"email_verified\":true}");
+            yield return ScanTestScene.Load(CompanionDevice.Quest3, ScanTestScene.TestServer,
+                settings =>
+                {
+                    SettingsSignInStore.For(settings, DeviceClientIds.Scan, portalUrl).Session = new ShellSession
+                    {
+                        token = kept, refreshToken = "kept-refresh-for-tests", scope = PortalSignIn.DefaultScope,
+                        expiresAtUnixMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + 3600 * 1000L,
+                    };
+                    prepare();
+                },
+                portal =>
+                {
+                    portal.AcceptedToken = kept;
+                    portal.HoldLookups = true;
+                    if (first != null) portal.Replies.Enqueue(first);
+                    portal.Apps.Add(PortalWithScanServers.App(PortalWithScanServers.Server));
+                });
+            yield return ScanTestScene.WaitForButton("Settings");
+            ScanApp app = ScanTestScene.App();
+            Assert.IsTrue(app.Account.Portal.HasSession);
+            Assert.IsFalse(app.ScanServerFromAccountForTests, "the typed server, while the look-up is out");
+        }
+
+        /// A scan LoadWithTheSignInKept's account left on the device, begun <paramref name="days"/> ago.
+        private static PendingFinalize ScanOfTheAccount(string session, int days) => new PendingFinalize
+        {
+            Owner = ScanQueueOwner.Portal(ScanTestScene.TestPortal, "user-1", PortalSignIn.MemoryAudiencePrefix + PortalWithScanServers.Device),
+            SessionId = session, Server = PortalWithScanServers.Server, Stage = PendingStage.Finalizing,
+            SavedAtUtc = DateTime.UtcNow.AddDays(-days), StartedAtUtc = DateTime.UtcNow.AddDays(-days),
         };
 
         /// Signs in to a Companion Account that has no Scan server, as the person does: the typed one stays in use.

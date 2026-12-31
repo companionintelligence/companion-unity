@@ -222,7 +222,7 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             ScanCapture.Pending.Put(new PendingFinalize
             {
                 Owner = ScanQueueOwner.Portal(portal.Origin, portal.Subject, portal.MemoryAudience), SessionId = "sess-own",
-                Server = PortalWithScanServers.Server + "/", Stage = PendingStage.Finalizing, SavedAtUtc = DateTime.UtcNow,
+                Server = PortalWithScanServers.Server, Stage = PendingStage.Finalizing, SavedAtUtc = DateTime.UtcNow,
             });
             yield return ShowSettings(app);
             StringAssert.Contains("1 scan made with a Companion Account: sent once that account is signed in here and the same Scan server is found.", app.Panel.Body.text);

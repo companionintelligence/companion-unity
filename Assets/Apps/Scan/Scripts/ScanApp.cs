@@ -315,11 +315,15 @@ namespace Companion.Apps.Scan
         private float _withdrawArmedUntil = -1f;
         /// What the panel says while Withdraw is armed for a scan of an earlier run; null when it is for one of this run.
         private string _withdrawEarlierNotice;
+        /// The scan the first press asked about (ScanCapture.WithdrawTarget): the second deletes no other one.
+        private string _withdrawArmedFor;
         /// "Delete held" (RefreshDeleteHeld): null until a held scan is there to delete, when its first press stops waiting for a
         /// second, and what the panel says meanwhile.
         private Button _deleteHeld;
         private float _deleteHeldArmedUntil = -1f;
         private string _deleteHeldNotice;
+        /// The held scans its first press asked about: the second deletes none besides.
+        private List<string> _deleteHeldArmedFor;
         /// Withdraw was armed while a new scan was still starting, when it cancels only that start (ArmWithdraw, Refresh).
         private bool _withdrawArmedWhileStarting;
         /// When tag changes were last made while the scan was being sent again (UTC): they follow it (SendTagChanges). Null
@@ -424,6 +428,7 @@ namespace Companion.Apps.Scan
             ScanServerClient client = NewScanClient();
             // What waits on the device for a server the person withdrew from stays there until scanning is allowed for it again.
             _capture.SendingAllowed = server => !ScanConsent.IsHeld(server);
+            _capture.HeldMayEnd = HeldScansMayEnd;
             // The pinner reads the models earlier runs left: set before Configure, whose retry pass then sends them.
             _pinner = gameObject.AddComponent<DetectionPinner>();
             _capture.Models = _pinner;
@@ -1425,14 +1430,15 @@ namespace Companion.Apps.Scan
         /// Withdraw deletes what this device sent for the scan, so it takes two presses. The first arms it: the danger fill,
         /// "Confirm withdraw", and a notice that says what it does, for <see cref="WithdrawConfirmSeconds"/>. A second press
         /// within them withdraws. Anything else puts it back (DisarmWithdraw): another button, another page, the hand panel
-        /// moved or hidden, or the time running out.
+        /// moved or hidden, another Scan server, or the time running out. When it would delete another scan than the first
+        /// press asked about, it asks again.
         /// <para>Once withdrawn, what the panel says next is the withdrawal's own (deleting, then deleted or why not), never an
         /// older notice: before 2026-12-01 a tag edit's notice stayed and hid the confirmation. It says deleted only once the
         /// server confirms it; until then Settings says the withdrawal is not confirmed yet.</para>
         /// </summary>
         private void OnWithdraw()
         {
-            if (!WithdrawArmed)
+            if (!WithdrawArmed || _capture.WithdrawTarget != _withdrawArmedFor)
             {
                 ArmWithdraw();
                 return;
@@ -1467,6 +1473,7 @@ namespace Companion.Apps.Scan
         private void ArmWithdraw()
         {
             _withdrawArmedUntil = Time.unscaledTime + WithdrawConfirmSeconds;
+            _withdrawArmedFor = _capture.WithdrawTarget;
             ShowWithdrawArmed(true);
             _withdrawEarlierNotice = _capture.WithdrawsEarlierScan(out DateTime? began) ? WithdrawArmedEarlierNotice(began) : null;
             _notice = PosesOnly ? WithdrawArmedKeptNotice : _withdrawEarlierNotice ?? WithdrawArmedNotice;
@@ -1512,8 +1519,13 @@ namespace Companion.Apps.Scan
         {
             if (!_withdrawArmedWhileStarting || Phase == ScanCapture.Phase.Preparing || Phase == ScanCapture.Phase.Opening) return;
             _withdrawArmedWhileStarting = false;
-            if (Phase == ScanCapture.Phase.Idle) DisarmWithdraw();
-            else if (_notice == WithdrawArmedStartNotice) _notice = PosesOnly ? WithdrawArmedKeptNotice : WithdrawArmedNotice;
+            if (Phase == ScanCapture.Phase.Idle)
+            {
+                DisarmWithdraw();
+                return;
+            }
+            _withdrawArmedFor = _capture.WithdrawTarget;
+            if (_notice == WithdrawArmedStartNotice) _notice = PosesOnly ? WithdrawArmedKeptNotice : WithdrawArmedNotice;
         }
 
         // ── Held scans ───────────────────────────────────────────────────────────────────────────────────────────────
@@ -1535,12 +1547,14 @@ namespace Companion.Apps.Scan
             if (page == Mode.Settings) LayoutSettings();
         }
 
-        /// Two presses, as Withdraw takes: the first says what the second does.
+        /// Two presses, as Withdraw takes: the first says what the second does. When more is held by then, it asks again.
         private void OnDeleteHeld()
         {
-            if (_deleteHeldArmedUntil < 0f)
+            List<string> held = _capture.DeletableHeldSessions;
+            if (_deleteHeldArmedUntil < 0f || held.Exists(session => !_deleteHeldArmedFor.Contains(session)))
             {
-                int scans = _capture.DeletableHeldScans;
+                int scans = held.Count;
+                _deleteHeldArmedFor = held;
                 _deleteHeldArmedUntil = Time.unscaledTime + WithdrawConfirmSeconds;
                 _notice = _deleteHeldNotice =
                     "This deletes " + HeldScans(scans) + " from this device, with the photos and models not sent yet. What a Scan server " +
@@ -1932,9 +1946,12 @@ namespace Companion.Apps.Scan
         internal const string TypedAddressKeptNotice = "the typed address is kept: Scan uses it while your Companion Account lists no Scan server";
         internal const string TypedAddressClearedNotice = "the typed address is cleared: the build's address is used when your Companion Account lists no Scan server";
 
-        /// Points the capture and tagging at <paramref name="client"/>'s server, and checks its health at once.
+        /// Points the capture and tagging at <paramref name="client"/>'s server, and checks its health at once. What Withdraw and
+        /// Delete held would delete depends on the server, so an armed one is put back.
         private void UseClient(ScanServerClient client)
         {
+            DisarmWithdraw();
+            DisarmDeleteHeld();
             _capture.SetClient(client);
             _pinner.SetInferClient(new InferClient(client));
             _checkHealthNow = true;
@@ -2234,6 +2251,11 @@ namespace Companion.Apps.Scan
         }
 
         // ── The Companion Account's Scan server ──────────────────────────────────────────────────────────────────────
+
+        /// Whether a scan held on the device may be given up for its age (ScanCapture.HeldMayEnd): with nobody signed in, or once
+        /// the capture uses the signed-in account's Scan server, so that this account's own scans are not among the held ones.
+        private bool HeldScansMayEnd() =>
+            _account?.Portal?.HasSession != true || (ClientFromAccount && _capture.Client == _client);
 
         /// The look-up key of a sign-in addressed to no device (the person picked no Scan server).
         private const string NoAudience = "(none)";

@@ -223,6 +223,11 @@ namespace Companion.Capture
         /// try.
         public Func<string, bool> SendingAllowed { get; set; }
 
+        /// Whether a held scan (HeldScans) may be given up for its age now. The Scan app answers false while a sign-in is kept
+        /// and its Scan server is not in use yet: the capture points at another server meanwhile, where the person's own scans
+        /// count as held, and each of those is tried before its age ends it. Null: yes. Set before Configure.
+        public Func<bool> HeldMayEnd { get; set; }
+
         /// What waits on the device for <paramref name="server"/> may go to it again after being held (SendingAllowed):
         /// its time to go up counts from now, however long it was held.
         public void SendingResumes(string server) => Pending.Defer(s => s == server, DateTime.UtcNow);
@@ -337,6 +342,11 @@ namespace Companion.Capture
         public PoseSource RecordedPoseSource => _pose != null ? _pose.PoseSource : PoseSource.Head;
         public bool CanWithdraw => _phase == Phase.Preparing || _phase == Phase.Opening || _phase == Phase.Recording ||
                                    _phase == Phase.Finalizing || _lastSessionId != null || EarlierScan() != null;
+
+        /// The session of the scan Withdraw would delete now, this run's or an earlier one's (EarlierScan). Null for none, and
+        /// while a new scan starts, when Withdraw cancels only that start.
+        public string WithdrawTarget =>
+            _phase == Phase.Preparing || _phase == Phase.Opening ? null : _sessionId ?? _lastSessionId ?? EarlierScan()?.SessionId;
 
         /// Whether Withdraw would now delete a scan of an earlier run (EarlierScan), and when that one began (UTC), or null
         /// when its record does not say.
@@ -488,8 +498,12 @@ namespace Companion.Capture
 
         /// How many held scans DeleteHeldScans would delete now. Not the last scan of this run, which Withdraw deletes, and
         /// none while a scan starts, records or ends.
-        public int DeletableHeldScans =>
-            _phase == Phase.Idle && !_setupInFlight ? HeldScans().FindAll(scan => scan.SessionId != _lastSessionId).Count : 0;
+        public int DeletableHeldScans => DeletableHeldSessions.Count;
+
+        /// The sessions of those scans.
+        public List<string> DeletableHeldSessions =>
+            _phase == Phase.Idle && !_setupInFlight
+                ? HeldScans().FindAll(scan => scan.SessionId != _lastSessionId).ConvertAll(scan => scan.SessionId) : new List<string>();
 
         /// Deletes the held scans from the device (DeletableHeldScans): their keyframes, models and records, which make room for
         /// new scans. Nothing is asked of a server: each can hold another person's scan, and what it has of one stays there. Its
@@ -686,7 +700,7 @@ namespace Companion.Capture
                 CancelStart();
                 return;
             }
-            string target = _sessionId ?? _lastSessionId ?? EarlierScan()?.SessionId;
+            string target = WithdrawTarget;
             if (_phase == Phase.Idle && target == null) return;
             _run++;
             bool local = (_local != null && _sessionId != null) || _lastWasLocal;
@@ -3225,8 +3239,9 @@ namespace Companion.Capture
             // What is given up is said at once and kept (SayGivenUp), as this try may not come to it again and no later one
             // knows of it.
             bool Own(PendingFinalize scan) => client.OwnerCurrent && client.Owns(scan.Owner);
+            bool heldMayEnd = HeldMayEnd == null || HeldMayEnd();
             List<PendingFinalize> droppedScans = Pending.Prune(DateTime.UtcNow, client.Address, modelsGivenUp, Own,
-                scan => client.OwnerCurrent && !Own(scan) && scan.SessionId != _sessionId && scan.SessionId != _lastSessionId);
+                scan => heldMayEnd && client.OwnerCurrent && !Own(scan) && scan.SessionId != _sessionId && scan.SessionId != _lastSessionId);
             foreach (PendingFinalize dropped in droppedScans)
             {
                 int deleted = Queue.RemoveSession(dropped.Server, dropped.SessionId);

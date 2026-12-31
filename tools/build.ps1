@@ -169,9 +169,14 @@ elseif (Test-Path $record) {
 else {
   Write-Output "${stem}: no build record in $Out"
 }
-# Compile errors, or a missing license, from the last log. The lines holding the access token are never printed.
+# From the last log: what the builder said when it left no record, then compile errors or a missing license. The builder's
+# own lines start with its name. The lines holding the access token are never printed.
 $last = Get-ChildItem $Out -Filter "$stem.unity-*.log" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1
 if ($last) {
+  if ($code -ne 0 -and -not $recorded) {
+    Select-String -Path $last.FullName -Pattern '^\[Companion\.Build\] ' | Where-Object { $_.Line -notmatch 'token|hubSessionId' } |
+      Select-Object -Last 5 | ForEach-Object { '  ' + $_.Line.Trim() }
+  }
   Select-String -Path $last.FullName -Pattern 'error CS\d+|No valid Unity Editor license found' | Where-Object { $_.Line -notmatch 'accessToken|hubSessionId' } |
     Select-Object -First 15 | ForEach-Object { '  ' + $_.Line.Trim() }
 }

@@ -21,6 +21,9 @@ from pathlib import Path
 
 TOOLS = Path(__file__).resolve().parent
 POWERSHELL = shutil.which('powershell')
+# Git's own bash: a plain "bash" can be the one of the Windows Subsystem for Linux, which knows no Windows paths.
+GIT = shutil.which('git')
+BASH = next((str(p) for p in ([folder / 'bin/bash.exe' for folder in Path(GIT).resolve().parents] if GIT else []) if p.exists()), None)
 
 # One program for every stand-in: it notes its arguments as Windows parsed them, and acts by its own file name.
 STAND_IN = r'''
@@ -42,11 +45,15 @@ static class StandIn {
     }
     if (me == "adb") {
       if (all.EndsWith("sys.boot_completed")) { if (run < 2) { Console.Error.WriteLine("adb.exe: device not found"); return 1; } Console.WriteLine("1"); }
-      if (all.Contains("logcat -d")) Console.WriteLine("[CompanionRig] Built\n[scan] Companion Scan");
+      if (all.Contains(" install ") && Env("INSTALL") == "refused") { Console.Error.WriteLine("adb.exe: failed to install app.apk: Failure [INSTALL_FAILED_NO_MATCHING_ABIS]"); return 1; }
+      if (all.Contains(" am start ") && Env("START") == "refused") { Console.WriteLine("Error type 3\nError: Activity class does not exist."); return 0; }
+      if (all.EndsWith("companion-screen.xml") && all.Contains(" cat ")) Console.WriteLine("<node index=\"0\" text=\"Compass\" bounds=\"[0,0][100,100]\" /><node text=\"CONTINUE\" class=\"Button\" bounds=\"[800,1200][1000,1300]\" />");
+      if (all.Contains("logcat -d") && Env("QUIET") != "1") Console.WriteLine("[CompanionRig] Built\n[scan] Companion Scan\n[PhoneTrackingFallback] ThreeDof");
       return 0;
     }
     if (me != "unity") return 0;
     string outDir = a[Array.IndexOf(a, "-out") + 1], stem = "companion-" + a[Array.IndexOf(a, "-product") + 1] + "-" + a[Array.IndexOf(a, "-device") + 1];
+    if (Env("SAYS") != "") File.WriteAllText(a[Array.IndexOf(a, "-logFile") + 1], Env("SAYS"));
     if (Env("RECORD") == "1") File.WriteAllText(Path.Combine(outDir, stem + ".build.json"), "{\"result\":\"Succeeded\",\"sizeBytes\":1,\"sha256\":\"abc\",\"version\":\"0.2.4\",\"buildNumber\":\"32\",\"signing\":\"release\",\"signerSha256\":\"cafe\"}");
     if (Env("PACKAGES") == "1" && run == 0) { // the builder's first pass: it keeps the manifest, lists the files and puts an SDK in
       string project = a[Array.IndexOf(a, "-projectPath") + 1], manifest = Path.Combine(project, "Packages/manifest.json"), backup = Path.Combine(project, "Library/CompanionBuild/packages");
@@ -183,6 +190,27 @@ class WindowsScriptTests(unittest.TestCase):
         self.assertIn('no build record', result.stdout)
         self.assertEqual(1, result.returncode)
 
+    # Unity's log starts with its command line, which holds the access token of the signed-in account.
+    REFUSED = ('COMMAND LINE ARGUMENTS:\n-accessToken secret-one\n[Licensing] -hubSessionId secret-two\nInitialize engine\n'
+               '[Companion.Build] with an accessToken secret-three\n'
+               '[Companion.Build] A release build for Android needs the key that signs it.\nUnityEngine.Debug:LogError (object)\n')
+
+    def test_a_refused_build_says_why_and_shows_no_token(self):
+        result = self.build(self.folder / 'out', STAND_IN_CODES='2', STAND_IN_SAYS=self.REFUSED)
+        self.assertEqual(2, result.returncode)
+        self.assertIn('A release build for Android needs the key that signs it.', result.stdout)
+        self.assertNotIn('secret', result.stdout + result.stderr)
+
+    @unittest.skipUnless(BASH, "Git for Windows' bash only")
+    def test_the_shell_script_says_why_too(self):
+        env = {**os.environ, 'UNITY': str(self.programs / 'Unity.exe'), 'STAND_IN_LOG': str(self.log), 'STAND_IN_CODES': '2',
+               'STAND_IN_SAYS': self.REFUSED}
+        result = subprocess.run([BASH, str(self.project / 'tools/build.sh'), 'scan', 'android', str(self.folder / 'out')],
+                                env=env, capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
+        self.assertEqual(2, result.returncode, result.stdout + result.stderr)
+        self.assertIn('A release build for Android needs the key that signs it.', result.stdout)
+        self.assertNotIn('secret', result.stdout + result.stderr)
+
     def test_success_with_only_an_older_record_is_a_failure_that_says_so(self):
         out = self.folder / 'out'
         out.mkdir()
@@ -265,19 +293,54 @@ class WindowsScriptTests(unittest.TestCase):
                                  PATH=f"{self.programs}{os.pathsep}{os.environ['PATH']}")
         self.assertIn('is not installed; pass -Apk', result.stdout, result.stderr)
 
-        # The emulator's start, with nothing to wait for and no look at the adb servers that run on this PC. The home
-        # folder is a new one that has the virtual device already.
-        home = self.folder / 'home'
-        device = home / '.android/avd/Companion_Scan_Phone_API35.avd'
-        device.mkdir(parents=True)
-        (device / 'config.ini').write_text('', encoding='ascii')
-        command = (f"function Start-Sleep {{}}; function Get-CimInstance {{}}; & '{self.project / 'tools/android/phone-emulator.ps1'}' "
-                   f"-Apk '{apk}' -Out '{self.folder / 'phone'}' -Sdk '{self.sdk}'")
-        env = {**os.environ, 'USERPROFILE': str(home), 'STAND_IN_LOG': str(self.log)}
-        result = subprocess.run([POWERSHELL, '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', command],
-                                env=env, capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
+        result = self.emulator()
         self.assertEqual(1, len(self.calls('emulator')), result.stderr)
         self.assertIn('emulator-screen.png', result.stdout, result.stderr)
+
+    def emulator(self, home='home/.android/avd', running='', **environment):
+        """The emulator's start, with nothing to wait for and no look at real adb servers. The virtual device
+        is there already."""
+        device = self.folder / home / 'Companion_Scan_Phone_API35.avd'
+        device.mkdir(parents=True)
+        (device / 'config.ini').write_text('', encoding='ascii')
+        apk = self.folder / 'app.apk'
+        apk.write_bytes(b'')
+        command = (f"function Start-Sleep {{}}; function Get-CimInstance {{ {running} }}; & '{self.project / 'tools/android/phone-emulator.ps1'}' "
+                   f"-Apk '{apk}' -Out '{self.folder / 'phone'}' -Sdk '{self.sdk}' -StartupSeconds 3")
+        env = {**os.environ, 'USERPROFILE': str(self.folder / 'home'), 'STAND_IN_LOG': str(self.log)}
+        for name in ('ANDROID_AVD_HOME', 'ANDROID_USER_HOME'):
+            env.pop(name, None)
+        return subprocess.run([POWERSHELL, '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', command],
+                              env={**env, **environment}, capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
+
+    def test_the_emulators_device_is_found_where_androids_tools_keep_it(self):
+        result = self.emulator(home='devices', ANDROID_AVD_HOME=str(self.folder / 'devices'))
+        self.assertEqual(1, len(self.calls('emulator')), result.stdout + result.stderr)
+        self.assertIn('emulator-screen.png', result.stdout, result.stderr)
+
+    def test_the_emulator_script_stops_when_the_app_is_not_installed_or_not_started(self):
+        for number, (step, reason) in enumerate({'INSTALL': 'INSTALL_FAILED_NO_MATCHING_ABIS', 'START': 'Activity class does not exist'}.items()):
+            result = self.emulator(home=f'devices {number}', ANDROID_AVD_HOME=str(self.folder / f'devices {number}'), **{f'STAND_IN_{step}': 'refused'})
+            self.assertNotEqual(0, result.returncode)
+            self.assertIn(reason, ' '.join(result.stderr.split()))
+            self.assertFalse(any('swipe' in call for call in self.calls('adb')), 'nothing is pressed in another app')
+            self.log.unlink()
+
+    def test_the_emulator_script_presses_the_systems_button_where_it_is(self):
+        self.emulator()
+        presses = [call for call in self.calls('adb') if 'swipe' in call]
+        self.assertTrue(presses)
+        self.assertEqual({('900', '1250', '900', '1250', '300')}, {tuple(call[-6:-1]) for call in presses})
+
+    def test_the_emulator_script_writes_its_log_when_the_app_says_nothing(self):
+        result = self.emulator(STAND_IN_QUIET='1')
+        self.assertIn('no line of the app', result.stdout, result.stderr)
+        self.assertIn('emulator-screen.png', result.stdout, result.stderr)
+
+    def test_the_emulator_script_uses_its_own_sdks_adb_when_that_one_runs(self):
+        own = self.sdk / 'platform-tools/adb.exe'
+        self.emulator(running=f"[pscustomobject]@{{ ExecutablePath = 'C:\\nowhere\\adb.exe' }}; [pscustomobject]@{{ ExecutablePath = '{own}' }}")
+        self.assertTrue(self.calls('adb'))
 
 
 if __name__ == '__main__':

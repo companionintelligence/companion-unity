@@ -53,6 +53,11 @@ for attempt in 1 2; do
       rm -rf "$backup"
       echo "companion-$product-$device: restored Packages/manifest.json and removed the vendor SDK's files after the failed run"
     fi
+    if [ "$code" -ne 0 ] && [ -f "$log" ]; then
+      # What the builder said, such as why it refused a release: its own lines start with its name. Unity's command line,
+      # which holds an access token, is never printed.
+      grep '^\[Companion\.Build\] ' "$log" | grep -viE 'token|hubSessionId' | tail -n 5 | sed 's/^/  /' || true
+    fi
     echo "companion-$product-$device: exit $code (log: $log)"
     exit "$code"
   fi

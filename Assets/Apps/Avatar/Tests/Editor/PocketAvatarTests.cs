@@ -1,0 +1,96 @@
+using System;
+using System.IO;
+using NUnit.Framework;
+using UnityEngine;
+using Object = UnityEngine.Object;
+
+namespace Companion.Avatar.Tests
+{
+    public class PocketAvatarTests
+    {
+        [TestCase(null, false)]
+        [TestCase("", false)]
+        [TestCase("http://localhost:1234", false)]
+        [TestCase("http://127.0.0.1", false)]
+        [TestCase("http://127.0.0.1:0", false)]
+        [TestCase("http://127.0.0.1:65536", false)]
+        [TestCase("http://127.0.0.1:1234@outside.test", false)]
+        [TestCase("http://127.0.0.1:1234/other", false)]
+        [TestCase("http://127.0.0.1:1234?url=whatever", false)]
+        [TestCase("https://127.0.0.1:443", false)]
+        [TestCase("http://127.0.0.1:61773", true)]
+        [TestCase("http://127.0.0.1:65535/", true)]
+        public void RequiresAnExplicitLocalPort(string origin, bool valid) =>
+            Assert.AreEqual(valid, PocketProtocol.ValidOrigin(origin));
+
+        [Test]
+        public void VoiceRequiresCompleteMonoPcmAt24k()
+        {
+            using var data = new MemoryStream();
+            using var w = new BinaryWriter(data);
+            w.Write(0x46464952); w.Write(40); w.Write(0x45564157); w.Write(0x20746d66); w.Write(16);
+            w.Write((short)1); w.Write((short)1); w.Write(24000); w.Write(48000); w.Write((short)2);
+            w.Write((short)16); w.Write(0x61746164); w.Write(4); w.Write(short.MinValue); w.Write((short)16384);
+            byte[] wave = data.ToArray();
+            CollectionAssert.AreEqual(new[] {-1f, .5f}, PocketProtocol.DecodeWave(wave));
+            foreach (int index in new[] {0, 4, 8, 16, 20, 22, 24, 28, 32, 34, 36, 40})
+            {
+                byte[] broken = (byte[])wave.Clone();
+                broken[index] ^= 1;
+                Assert.IsNull(PocketProtocol.DecodeWave(broken));
+            }
+            Assert.IsNull(PocketProtocol.DecodeWave(new byte[42]));
+        }
+
+        [Test]
+        public void SyntheticPortraitDimensionsAreCheckedBeforeDecoding()
+        {
+            var image = new Texture2D(512, 512, TextureFormat.RGB24, false);
+            try
+            {
+                image.Apply();
+                byte[] good = image.EncodeToJPG(70);
+                Assert.IsTrue(PocketProtocol.Portrait(good));
+                Assert.IsFalse(PocketProtocol.Portrait(new byte[] {255, 216, 255, 218}));
+                Assert.IsFalse(PocketProtocol.Portrait(null));
+            }
+            finally { Object.DestroyImmediate(image); }
+        }
+
+        [Test]
+        public void SyntheticStillRotatesAndResizesWithoutUsingACamera()
+        {
+            var pixels = new Color32[1024 * 512];
+            pixels[0] = new Color32(255, 0, 0, 255);
+            var still = PocketStillCamera.Snapshot(pixels, 1024, 512, 90, false);
+            try
+            {
+                Assert.AreEqual(256, still.width);
+                Assert.AreEqual(512, still.height);
+                Assert.AreEqual(1f, still.GetPixel(0, 511).r);
+                Assert.LessOrEqual(still.EncodeToJPG(82).Length, PocketProtocol.StillLimit);
+            }
+            finally { Object.DestroyImmediate(still); }
+        }
+
+        [Test]
+        public void ClientAndCameraStartOff()
+        {
+            var host = new GameObject("Optional portrait");
+            try
+            {
+                var client = host.AddComponent<PocketAvatarClient>();
+                var camera = host.AddComponent<PocketStillCamera>();
+                Assert.IsFalse(client.Connected);
+                Assert.IsFalse(client.Speak("test"));
+                Assert.IsFalse(client.Select("mara"));
+                Assert.IsFalse(client.Ask("question", Array.Empty<byte>()));
+                Assert.IsFalse(camera.Busy);
+                Assert.IsNull(camera.Still);
+                Assert.IsFalse(client.Connect("http://localhost:80"));
+                Assert.IsFalse(client.Connected);
+            }
+            finally { Object.DestroyImmediate(host); }
+        }
+    }
+}

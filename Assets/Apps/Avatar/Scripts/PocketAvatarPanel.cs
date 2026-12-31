@@ -1,0 +1,260 @@
+using System;
+using UnityEngine;
+using UnityEngine.EventSystems;
+using UnityEngine.UI;
+#if ENABLE_INPUT_SYSTEM
+using UnityEngine.InputSystem.UI;
+#endif
+
+namespace Companion.Avatar
+{
+    /// <summary>
+    /// Optional screen panel for a dedicated Pocket scene. Add to an empty GameObject,
+    /// configure an explicit local HTTP port, and press Connect. No automatic camera access.
+    /// </summary>
+    [AddComponentMenu("Companion Avatar/Pocket portrait panel")]
+    [RequireComponent(typeof(PocketAvatarClient), typeof(PocketStillCamera))]
+    public sealed class PocketAvatarPanel : MonoBehaviour
+    {
+        [SerializeField, Tooltip("For example http://127.0.0.1:61773 on this device. No discovery or external URLs.")]
+        string localOrigin = "";
+
+        static readonly Color Ink = new Color32(9, 24, 27, 255);
+        static readonly Color Jade = new Color32(145, 237, 211, 255);
+        static readonly Color Slate = new Color32(32, 58, 65, 255);
+        static readonly Color Muted = new Color32(177, 201, 206, 255);
+        PocketAvatarClient _client;
+        PocketStillCamera _camera;
+        Canvas _canvas;
+        CanvasScaler _scaler;
+        RectTransform _stage, _tools;
+        RawImage _portrait, _preview;
+        InputField _message;
+        Text _title, _status, _caption, _person, _action, _notice;
+        Button _ask, _take, _speak, _forget, _stop, _go, _back, _next, _choose;
+        Font _font;
+        int _index;
+        bool _selected, _upright, _badAddress;
+        string _hint = "";
+
+        void Awake()
+        {
+            _client = GetComponent<PocketAvatarClient>();
+            _camera = GetComponent<PocketStillCamera>();
+            _font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            var screen = new GameObject("Pocket portrait", typeof(RectTransform), typeof(Canvas),
+                typeof(CanvasScaler), typeof(GraphicRaycaster));
+            screen.transform.SetParent(transform, false);
+            _canvas = screen.GetComponent<Canvas>();
+            _canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+            _scaler = screen.GetComponent<CanvasScaler>();
+            _scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+            _scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.Expand;
+            if (!EventSystem.current)
+            {
+                var events = new GameObject("Portrait input", typeof(EventSystem));
+                events.transform.SetParent(screen.transform, false);
+#if ENABLE_INPUT_SYSTEM
+                events.AddComponent<InputSystemUIInputModule>();
+#else
+                events.AddComponent<StandaloneInputModule>();
+#endif
+            }
+
+            var bg = Image<Image>(screen.transform, "Gallery", Ink);
+            Stretch(bg.rectTransform);
+            _stage = Rect(bg.transform, "Portrait", 0, 0, 560, 560);
+            _portrait = Image<RawImage>(_stage, "Live frame", Color.white);
+            Stretch(_portrait.rectTransform);
+            _tools = Rect(bg.transform, "Controls", 0, 0, 448, 560);
+            _title = Label(_tools, "Pocket portrait", 0, 0, 268, 46, 29, Color.white);
+            _go = Action("Connect", 286, 0, 162, Toggle, true);
+            _action = _go.GetComponentInChildren<Text>();
+            _status = Label(_tools, "", 0, 49, 448, 30, 17, Muted);
+            _back = Action("<", 0, 86, 46, () => Browse(-1));
+            _next = Action(">", 402, 86, 46, () => Browse(1));
+            _choose = Action("Choose", 55, 86, 338, Choose);
+            _person = _choose.GetComponentInChildren<Text>();
+            _caption = Label(_tools, "", 0, 143, 448, 79, 19, Color.white);
+            _message = Field();
+            _speak = Action("Speak", 0, 301, 214, () => _client.Speak(_message.text), true);
+            _stop = Action("Stop", 224, 301, 224, _client.Stop);
+            _take = Action("Take one photo", 0, 366, 214, () => { _hint = ""; _camera.Capture(); });
+            _forget = Action("Discard", 224, 366, 224, Clear);
+            _preview = Image<RawImage>(_tools, "Review photo", Color.white);
+            Position(_preview.rectTransform, 0, 423, 123, 123);
+            _preview.gameObject.AddComponent<AspectRatioFitter>().aspectMode = AspectRatioFitter.AspectMode.WidthControlsHeight;
+            _notice = Label(_tools, "", 140, 420, 308, 70, 16, Muted);
+            _ask = Action("Send photo + question", 140, 500, 308, Ask, true);
+            Layout();
+        }
+
+        void Layout()
+        {
+            _upright = Screen.height > Screen.width;
+            _scaler.referenceResolution = _upright ? new Vector2(480, 1060) : new Vector2(1080, 610);
+            _stage.sizeDelta = _upright ? new Vector2(448, 448) : new Vector2(560, 560);
+            _stage.anchoredPosition = _upright ? new Vector2(0, 292) : new Vector2(-250, 0);
+            _tools.anchoredPosition = _upright ? new Vector2(0, -234) : new Vector2(292, 0);
+        }
+
+        void Toggle()
+        {
+            if (_client.Connected) Close();
+            else _badAddress = !_client.Connect(localOrigin);
+        }
+
+        void Browse(int step)
+        {
+            int n = _client.Characters.Length;
+            if (n == 0) return;
+            _index = (_index + n + step) % n;
+            _selected = true;
+        }
+
+        void Choose()
+        {
+            if (_index >= _client.Characters.Length) return;
+            Clear();
+            if (_client.Select(_client.Characters[_index].id)) _selected = false;
+        }
+
+        void Ask()
+        {
+            if (!_camera.Still) return;
+            byte[] frame = _camera.Still.EncodeToJPG(82);
+            if (_client.Ask(_message.text, frame)) Clear();
+            else _hint = "Check the question or retake the photo.";
+            Array.Clear(frame, 0, frame.Length);
+        }
+
+        void Clear()
+        {
+            _camera.Clear();
+            _preview.texture = null;
+            _hint = "";
+        }
+
+        /// <summary>Also call this before hiding the parent view with a custom navigation system.</summary>
+        public void Close()
+        {
+            Clear();
+            _client.Disconnect();
+            _portrait.texture = null;
+            _message.text = "";
+            _selected = false;
+            _index = 0;
+        }
+
+        void Update()
+        {
+            if (!_canvas.enabled)
+            {
+                if (_client.Connected || _camera.Busy || _camera.Still) Close();
+                return;
+            }
+            if ((Screen.height > Screen.width) != _upright) Layout();
+            bool open = _client.Connected, ready = _client.Ready && !_client.CommandPending;
+            _action.text = open ? "Disconnect" : "Connect";
+            _status.text = !open ? (_badAddress ? "Set a local HTTP port in the inspector." : "Offline. Camera off.") :
+                !string.IsNullOrEmpty(_client.Notice) ? _client.Notice : _client.Phase ?? "Connecting…";
+            _portrait.enabled = open && _client.FramesReceived > 0;
+            _portrait.texture = _client.Portrait;
+            _caption.text = open ? _client.Transcript : "Use a local portrait bridge. Camera access is optional.";
+            var options = _client.Characters;
+            int current = Array.FindIndex(options, c => c.id == _client.CurrentId);
+            if (!_selected && current >= 0) _index = current;
+            if (_index >= options.Length) _index = 0;
+            _title.text = current >= 0 ? options[current].name : "Pocket portrait";
+            _person.text = options.Length == 0 ? "Characters" :
+                (_index == current ? "" : "Choose ") + options[_index].name + "   " + (_index + 1) + " / " + options.Length;
+            _next.interactable = _back.interactable = ready && options.Length > 1;
+            _choose.interactable = ready && options.Length > 0 && _index != current;
+            _message.interactable = open;
+            _stop.interactable = open;
+            _speak.interactable = ready && !string.IsNullOrWhiteSpace(_message.text);
+            _take.interactable = ready && !_camera.Busy;
+            _forget.interactable = _camera.Busy || _camera.Still;
+            _preview.enabled = _camera.Still;
+            _preview.texture = _camera.Still;
+            if (_camera.Still)
+            {
+                float aspect = _camera.Still.width / (float)_camera.Still.height;
+                _preview.rectTransform.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal, 123 * Mathf.Min(1, aspect));
+                _preview.GetComponent<AspectRatioFitter>().aspectRatio = aspect;
+            }
+            _ask.interactable = _speak.interactable && _camera.Still;
+            _notice.text = _hint != "" ? _hint : _camera.Message != "" ? _camera.Message :
+                "Take one photo for review. Send it only to a local bridge you trust.";
+        }
+
+        void OnEnable() { if (_canvas) _canvas.enabled = true; }
+        void OnDisable() { if (_canvas) { Close(); _canvas.enabled = false; } }
+        void OnApplicationPause(bool paused) { if (paused && _canvas) Close(); }
+
+        InputField Field()
+        {
+            var bg = Image<Image>(_tools, "Question", Slate);
+            Position(bg.rectTransform, 0, 230, 448, 60);
+            var field = bg.gameObject.AddComponent<InputField>();
+            field.textComponent = Label(bg.transform, "", 13, 0, 422, 60, 19, Color.white);
+            field.placeholder = Label(bg.transform, "Text to speak or a question about the photo", 13, 0, 422, 60, 17, Muted);
+            field.characterLimit = 400;
+            return field;
+        }
+
+        Button Action(string name, int x, int y, int width, UnityEngine.Events.UnityAction pressed, bool primary = false)
+        {
+            var bg = Image<Image>(_tools, name, primary ? Jade : Slate);
+            Position(bg.rectTransform, x, y, width, 46);
+            var button = bg.gameObject.AddComponent<Button>();
+            button.targetGraphic = bg;
+            button.onClick.AddListener(pressed);
+            Label(bg.transform, name, 4, 0, width - 8, 46, 18, primary ? Ink : Color.white).alignment = TextAnchor.MiddleCenter;
+            return button;
+        }
+
+        Text Label(Transform p, string value, int x, int y, int w, int h, int fontSize, Color color)
+        {
+            var t = Image<Text>(p, "Label", color);
+            Position(t.rectTransform, x, y, w, h);
+            t.supportRichText = false;
+            t.raycastTarget = false;
+            t.alignment = TextAnchor.MiddleLeft;
+            t.font = _font;
+            t.fontSize = fontSize;
+            t.text = value;
+            return t;
+        }
+
+        static T Image<T>(Transform parent, string name, Color color) where T : Graphic
+        {
+            var component = Rect(parent, name, 0, 0, 0, 0).gameObject.AddComponent<T>();
+            component.color = color;
+            return component;
+        }
+
+        static RectTransform Rect(Transform p, string name, float x, float y, float w, float h)
+        {
+            var rt = (RectTransform)new GameObject(name, typeof(RectTransform)).transform;
+            rt.SetParent(p, false);
+            rt.anchoredPosition = new Vector2(x, y);
+            rt.sizeDelta = new Vector2(w, h);
+            return rt;
+        }
+
+        static void Position(RectTransform r, float x, float y, float w, float h)
+        {
+            r.anchorMin = r.anchorMax = r.pivot = Vector2.up;
+            r.anchoredPosition = new Vector2(x, -y);
+            r.sizeDelta = new Vector2(w, h);
+        }
+
+        static void Stretch(RectTransform r)
+        {
+            r.anchorMin = Vector2.zero;
+            r.anchorMax = Vector2.one;
+            r.offsetMin = r.offsetMax = Vector2.zero;
+        }
+    }
+}

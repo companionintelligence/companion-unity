@@ -176,3 +176,18 @@ The sixteen exhibits, stories, quizzes and 36 narration clips work offline. The 
 | `COMPANION_MUSEUM_LIVE=1` | Ask two scripted questions per room through the private bridge. A missing live answer or audio fails the run. Omit for a narrated offline tour. |
 
 The offline capture invokes the app’s button callbacks. The live capture drives its tour and question methods directly. It renders 20 frames per second of simulated time, skips inference waits and animates the jaw from the exported speech samples. Each WAV is named for its first frame. Delay it by that number times 50 milliseconds when assembling the video. Use bridge traces for latency measurements.
+
+## Optional local portrait
+
+Add **Companion Avatar → Pocket portrait panel** to an empty GameObject in a dedicated scene. Set **Local Origin** in the Inspector to the bridge on that device, for example `http://127.0.0.1:61773`. Press **Connect** in the running scene. The default field is empty. The panel does not discover servers or open a camera at launch.
+
+- Browse the bridge’s character list with the arrows. Press the character name to switch. Each character uses its configured voice. The catalog can change without rebuilding Unity.
+- Type a line and press **Speak** for voice playback. **Stop** immediately silences local audio and requests cancellation. Historical audio is skipped on connection and after stopping.
+- Press **Take one photo** to request camera permission. The camera closes as soon as it has one frame. Review that still, type your question, then press **Send photo + question**. **Discard**, switching characters or closing the panel clears the preview. On focus loss the app releases the camera and clears the photo. Only use a trusted bridge configured for local processing. Unity cannot control what a separate bridge does after receipt.
+- Configure camera permission declarations and usage descriptions for each platform before shipping. Verify camera orientation, focus, permissions, denial and reentry on that device. This path uses Unity’s standard webcam API. An XR passthrough layer alone does not provide access to camera pixels.
+
+To put the portrait on a museum display instead, add `PocketAvatarClient`, call `Connect(origin, readOnly: true)` and bind `Portrait` to an unlit material after `FramesReceived` becomes positive. The same texture is updated in place. Read-only mode requests frames, state and the catalog, without issuing commands or downloading audio. Disconnect when the display closes. If custom navigation hides a panel without disabling its GameObject, call `PocketAvatarPanel.Close()` first.
+
+The native HTTP transport accepts only the IPv4 loopback literal and an explicit port. It disables redirects, proxies and cookies. It uses one pending request per poll type, requests a new upright 512 × 512 JPEG at most about 25 times per second, and checks state around six times per second. New spoken clips use 24 kHz signed mono PCM WAV. A submitted still has a maximum edge of 512 pixels and a 350 KiB JPEG limit. This integration does not enable remote HTTP access, install the bridge or include model weights. The normal Avatar scenes and their existing speech paths remain unchanged.
+
+Run the Unity Edit Mode tests filtered to `Companion.Avatar.Tests.PocketAvatarTests`. They use generated data and require no microphone or real camera.

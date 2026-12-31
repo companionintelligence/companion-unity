@@ -6,7 +6,7 @@ using UnityEngine;
 namespace Companion.Capture
 {
     /// Keeps a capture on the device, in the server's keyframe shape: `poses.jsonl` (one pose-only record per line,
-    /// KeyframeRecord.ToPoseJson) and `session.json`, under Application.persistentDataPath/scan-sessions/<id>/. Used where
+    /// KeyframeRecord.ToPoseJson) and `session.json`, in a folder of its own in ScanFolders.Sessions. Used where
     /// a device gives no camera frames (PICO 4 Pro): the server's keyframe route needs an image, so nothing is uploaded.
     /// Pull a recording with `adb pull /sdcard/Android/data/<app id>/files/scan-sessions/`.
     public sealed class LocalSessionRecorder : IDisposable

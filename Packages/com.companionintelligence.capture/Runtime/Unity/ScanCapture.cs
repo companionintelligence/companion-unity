@@ -523,7 +523,7 @@ namespace Companion.Capture
 
         /// The folder on the device with what a scan keeps there: its files, or a recording (LocalSessionRecorder).
         internal static string SessionFolder(string sessionId) =>
-            Path.Combine(SessionsRootForTests ?? Path.Combine(Application.persistentDataPath, "scan-sessions"), sessionId);
+            Path.Combine(SessionsRootForTests ?? ScanFolders.Sessions, sessionId);
 
         /// Tests only: the folder that holds the scans' folders, in place of the persistent data folder's.
         internal static string SessionsRootForTests;
@@ -2183,8 +2183,8 @@ namespace Companion.Capture
         /// try), before the next is sent.
         internal event Action KeptKeyframeLandedForTests;
 
-        /// Keyframes whose upload failed, in the app's data folder (KeyframeQueue.FolderName).
-        private static string QueueFolder => QueueFolderForTests ?? Path.Combine(Application.persistentDataPath, KeyframeQueue.FolderName);
+        /// Keyframes whose upload failed, in the app's data folder, or a phone's internal storage (ScanFolders).
+        private static string QueueFolder => QueueFolderForTests ?? ScanFolders.Queue;
 
         private KeyframeQueue Queue => _queue ?? (_queue = new KeyframeQueue(QueueFolder, folderMade: ExcludeFromBackup)
         {

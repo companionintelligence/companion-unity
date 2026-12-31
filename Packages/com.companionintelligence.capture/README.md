@@ -227,7 +227,11 @@ a device that sends none is told that nothing is sent.
     for the plug-in.
   - A keyframe whose upload failed after its tries is kept on the device (`KeyframeQueue`), as it was to go up: its
     JPEG, its meta and its depth map, in a folder per session under `Application.persistentDataPath/scan-queue`, which
-    iOS leaves out of iCloud and computer backups (`Device.SetNoBackupFlag`). The meta is kept as written, so a kept
+    iOS leaves out of iCloud and computer backups (`Device.SetNoBackupFlag`). On an Android phone that folder and
+    `scan-sessions` are in the app's internal storage instead (`ScanFolders`), as other apps can read
+    `persistentDataPath` there on Android 9 and older. The first start after an update moves what an earlier version
+    left there, all of it or, without the room for it, nothing (`FolderMove`), before anything is counted or sent.
+    Tests: `FolderMoveTests`, and the perception package's `ScanFoldersTests`. The meta is kept as written, so a kept
     keyframe goes up with the same record (`intrinsics.source`, `perFrame`, `depth`) as it would have the first time
     (`ScanCaptureArDepthTests.AKeptKeyframe_GoesUpAsItWasToGo_WithItsIntrinsicsAndDepth`). It waits until the server has
     it, which only the contract's reply for that keyframe says (`ScanServer.IsKeyframeReply`), or refuses it for good

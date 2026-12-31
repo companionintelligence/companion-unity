@@ -525,12 +525,20 @@ camera no scan starts, and the next Start waits for the open prompt or asks agai
 launch are treated the same, and asked again at Start after the camera's, so that they are answered before the scan
 records. Tests: `ScanPermissionTests`.
 
-On every device that sends keyframes, one whose upload failed waits in the app's persistent data folder, under
-`scan-queue/`, until the server takes it; the scan is finalized once the server has them all. A scan whose model has not
-reached the server is finalized once the model is there too.
+On every device that sends keyframes, one whose upload failed waits on the device, in the folder `scan-queue/`, until
+the server takes it; the scan is finalized once the server has them all. A scan whose model has not reached the server
+is finalized once the model is there too.
 
-The files on a device are under the app's persistent data folder, `scan-sessions/<session id>/`. On Android:
-`adb pull /sdcard/Android/data/com.companionintelligence.scan.unity/files/scan-sessions/`. On an iPhone the folder is in
+Each scan's files on a device are in `scan-sessions/<session id>/`. Both folders are in the app's persistent data folder,
+but on an Android phone or tablet they are in the app's internal storage, under `no_backup/`: there, on Android 9 and
+older, any app with the storage permission can read the persistent data folder. The first start after an update from a
+version that kept them there moves them, before anything is sent (`ScanFolders` in the capture package).
+
+To copy the files off a headset:
+`adb pull /sdcard/Android/data/com.companionintelligence.scan.unity/files/scan-sessions/`. From an Android phone, with a
+development build only:
+`adb exec-out run-as com.companionintelligence.scan.unity tar c no_backup/scan-sessions > scan-sessions.tar`.
+On an iPhone the folder is in
 the app's Documents: in Xcode, Window > Devices and Simulators, select the phone, then Scan Unity under Installed
 Apps, and Download Container from the … menu under the list. The files are in the saved `.xcappdata` (Show Package
 Contents) under `AppData/Documents/scan-sessions/`.

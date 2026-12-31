@@ -58,8 +58,8 @@ namespace Companion.Capture
     /// it. A keyframe's meta is written last, through a temporary name, so a keyframe cut off while
     /// it was being written is never listed: its stray files are deleted when the session is next listed.
     ///
-    /// Engine-free: ScanCapture keeps it under Application.persistentDataPath, in a folder excluded from iCloud backup on
-    /// iOS (the folderMade callback). Main thread only.
+    /// Engine-free: ScanCapture keeps it where ScanFolders says, in a folder excluded from iCloud backup on iOS (the
+    /// folderMade callback). Main thread only.
     public sealed class KeyframeQueue
     {
         /// The queue's folder under the app's data folder.

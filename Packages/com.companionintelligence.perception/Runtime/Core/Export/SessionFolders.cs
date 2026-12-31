@@ -7,7 +7,7 @@ using Companion.Capture;
 namespace Companion.Perception.Export
 {
     /// <summary>
-    /// The scans' folders on the device, <c>scan-sessions/&lt;session id&gt;/</c> under the app's persistent data folder: each
+    /// The scans' folders on the device, <c>scan-sessions/&lt;session id&gt;/</c> in the capture package's ScanFolders.Sessions: each
     /// holds the session's <c>extras.json</c> and, when DetectionPinner keeps one, a copy of the GLB and sidecar it sent.
     /// The server keeps every scan it was sent; the device keeps the newest <see cref="MaxSessions"/> sessions, none last
     /// written more than <see cref="MaxAgeDays"/> days ago, so a recent scan can still be pulled off the device. A scan whose
@@ -38,7 +38,7 @@ namespace Companion.Perception.Export
         /// Until then the folder holds the only copy of the model: it never goes, and it does not count towards MaxSessions,
         /// as a local recording.
         /// </summary>
-        public const string NotUploadedMarker = "not-uploaded";
+        public const string NotUploadedMarker = FolderMove.NotUploadedMarker;
 
         /// <summary>What the marker says, for a person who finds it in the app's container.</summary>
         public const string NotUploadedText =

@@ -451,8 +451,18 @@ namespace Companion.Avatar
 
         private void OnMenu(InputAction.CallbackContext _) => ToggleSettings();
 
+        /// <summary>
+        /// Android's Back closes what lies in front, one step for each press: in Settings its page, then the address being
+        /// typed, then Settings. On the main screen, and on the first-run notice, which only Understood closes, it leaves.
+        /// </summary>
+        private void GoBack()
+        {
+            if (IsNoticeOpen || settings == null || !settings.GoBack()) PhoneBack.LeaveApp();
+        }
+
         private void Update()
         {
+            if (PhoneBack.Pressed) GoBack();
             if (!_placed && Viewer != null && Time.frameCount > 2) PlaceAvatar();
 
             // Push to talk with a controller grip or Space; not while a panel takes the input. A page opened while the

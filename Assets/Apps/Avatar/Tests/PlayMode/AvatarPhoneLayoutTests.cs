@@ -79,6 +79,8 @@ namespace Companion.Avatar.Tests.PlayMode
         {
             SceneManager.sceneLoaded -= KeepSettingsAndModelOffline;
             CompanionRig.TraitsOverrideForTests = null;
+            PhoneBack.DeviceForTests = null;
+            PhoneBack.LeaveForTests = null;
             foreach (GameObject root in SceneManager.GetActiveScene().GetRootGameObjects()) Object.DestroyImmediate(root);
             QuestInputDriver.DestroyEventSystems();
             WorldUi.ScreenForTests = null;
@@ -284,6 +286,83 @@ namespace Companion.Avatar.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator AndroidsBack_ClosesOneThingAtATime_AndThenLeavesTheApp()
+        {
+            var keyboard = InputSystem.AddDevice<Keyboard>();
+            int left = 0;
+            PhoneBack.DeviceForTests = CompanionDevice.AndroidPhone;
+            PhoneBack.LeaveForTests = () => left++;
+            yield return Load(ScreenTestSurface.Phone(true));
+            AvatarSettingsPanel settings = _app.SettingsPanel;
+            yield return Tap(_app.Dock.Settings, "Settings");
+
+            var row = (RectTransform)settings.Scroll.content.Find(SettingId.LlmEndpoint.ToString());
+            yield return ScrollTo(row);
+            yield return Tap(row.Find("Edit").GetComponent<Button>(), "Edit");
+            Assert.IsTrue(settings.Editor.gameObject.activeInHierarchy);
+            yield return PressBack(keyboard);
+            Assert.IsFalse(settings.Editor.gameObject.activeInHierarchy, "Back puts the address field away");
+            Assert.IsTrue(settings.IsOpen, "and nothing more");
+            Assert.AreEqual(Llm, _settings.GetString(AiKeys.LlmEndpoint.PrefsKey), "the address stays as it was");
+
+            settings.OpenLicences();
+            yield return PressBack(keyboard);
+            Assert.IsFalse(settings.LicencesPage.Visible, "Back closes the licences");
+            Assert.IsTrue(settings.IsOpen && settings.Scroll.gameObject.activeInHierarchy, "and shows the rows again");
+
+            settings.OpenAccount();
+            yield return PressBack(keyboard);
+            Assert.IsFalse(settings.AccountPage.Visible, "Back closes the sign-in page");
+            Assert.IsTrue(settings.IsOpen);
+
+            yield return PressBack(keyboard);
+            Assert.IsFalse(settings.IsOpen, "Back closes Settings");
+            Assert.IsTrue(_app.Dock.Visible);
+            Assert.AreEqual(0, left, "the app stayed in front until now");
+
+            yield return PressBack(keyboard);
+            Assert.AreEqual(1, left, "with nothing left to close, Back leaves the app");
+        }
+
+        [UnityTest]
+        public IEnumerator AndroidsBack_OnTheFirstRunNotice_LeavesTheApp_AndTheNoticeStays()
+        {
+            var keyboard = InputSystem.AddDevice<Keyboard>();
+            int left = 0;
+            PhoneBack.DeviceForTests = CompanionDevice.AndroidPhone;
+            PhoneBack.LeaveForTests = () => left++;
+            yield return Load(ScreenTestSurface.Phone(true), firstRun: true);
+            yield return PressBack(keyboard);
+            Assert.AreEqual(1, left);
+            Assert.IsTrue(_app.IsNoticeOpen, "only Understood closes the notice");
+        }
+
+        [UnityTest]
+        public IEnumerator AndroidsBack_InTheMuseum_GoesFromAnExhibitToTheRoom_AndThenToAvatar()
+        {
+            var keyboard = InputSystem.AddDevice<Keyboard>();
+            int left = 0;
+            PhoneBack.DeviceForTests = CompanionDevice.AndroidPhone;
+            PhoneBack.LeaveForTests = () => left++;
+            yield return Load(ScreenTestSurface.Phone(true));
+            MuseumRoute.Open(MuseumRoute.Museum);
+            for (int i = 0; i < 600 && SceneManager.GetActiveScene().path != MuseumRoute.Museum; i++) yield return null;
+            yield return null;
+            var guide = Object.FindAnyObjectByType<MuseumGuide>();
+            guide.View(1);
+            yield return PressBack(keyboard);
+            Assert.AreEqual(-1, guide.Selected, "from the exhibit back to the room");
+
+            CompanionRig.TraitsOverrideForTests = DeviceCatalog.Traits(CompanionDevice.IPhone);
+            yield return PressBack(keyboard);
+            for (int i = 0; i < 600 && SceneManager.GetActiveScene().path != ScenePath; i++) yield return null;
+            Assert.AreEqual(ScenePath, SceneManager.GetActiveScene().path, "from the room back to Avatar");
+            if (CompanionRig.Instance.Fallback != null) Object.Destroy(CompanionRig.Instance.Fallback);
+            yield return null;
+            Assert.AreEqual(0, left, "the app stayed in front");
+        }
+
+        [UnityTest]
         public IEnumerator TalkIsOff_WhileSettingsIsOpen()
         {
             var keyboard = InputSystem.AddDevice<Keyboard>();
@@ -361,6 +440,16 @@ namespace Companion.Avatar.Tests.PlayMode
                 foreach (LanguageModelBackend backend in root.GetComponentsInChildren<LanguageModelBackend>(true))
                     backend.Configure(backend.Config, _transport);
             }
+        }
+
+        /// <summary>Android's Back as Unity reports it: a press of Escape.</summary>
+        private IEnumerator PressBack(Keyboard keyboard)
+        {
+            Press(keyboard.escapeKey, queueEventOnly: true);
+            yield return null;
+            yield return null;
+            Release(keyboard.escapeKey, queueEventOnly: true);
+            yield return null;
         }
 
         private IEnumerator TypeServer(SettingId id, string url, string picture)

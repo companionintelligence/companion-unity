@@ -21,6 +21,11 @@ namespace Companion.Avatar
         internal const string Avatar = "Assets/Apps/Avatar/Scenes/Avatar.unity";
         static AsyncOperation loading;
 
+        /// <summary>The museum was opened from Avatar's Settings, so Back returns there; else it is the app's start.</summary>
+        internal static bool FromAvatar { get; private set; }
+
+        internal static bool Loading => loading != null && !loading.isDone;
+
         public static bool Available(string path)
         {
 #if UNITY_EDITOR
@@ -32,7 +37,8 @@ namespace Companion.Avatar
 
         public static void Open(string path)
         {
-            if ((loading != null && !loading.isDone) || !Available(path)) return;
+            if (Loading || !Available(path)) return;
+            FromAvatar = path == Museum;
 #if UNITY_EDITOR
             loading = UnityEditor.SceneManagement.EditorSceneManager.LoadSceneAsyncInPlayMode(
                 path, new LoadSceneParameters(LoadSceneMode.Single));
@@ -276,6 +282,29 @@ namespace Companion.Avatar
                 else drive.gameObject.SetActive(key.Contains("_off_") ? !Running :
                     Running && (motion == false || !key.Contains("_blink_") || Mathf.Sin(Time.time * 5f) > -.15f));
             }
+        }
+
+        void Update()
+        {
+            if (!InHeadset && PhoneBack.Pressed) GoBack();
+        }
+
+        /// <summary>Android's Back: from an exhibit to the room, from the room to Avatar, or out of an app that began here.</summary>
+        void GoBack()
+        {
+            if (MuseumRoute.Loading) return; // a second press while Avatar opens
+            if (Selected >= 0)
+            {
+                View(-1);
+                return;
+            }
+            if (!MuseumRoute.FromAvatar || !MuseumRoute.Available(MuseumRoute.Avatar))
+            {
+                PhoneBack.LeaveApp();
+                return;
+            }
+            Stop();
+            MuseumRoute.Open(MuseumRoute.Avatar);
         }
 
         void PlaceCamera(float blend)

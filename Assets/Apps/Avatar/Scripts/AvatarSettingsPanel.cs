@@ -214,6 +214,24 @@ namespace Companion.Avatar
             if (_panel != null) _panel.gameObject.SetActive(false);
         }
 
+        /// <summary>
+        /// Android's Back: closes the sign-in page or the licences, else the address being typed, else the panel. False when
+        /// the panel is not open. The pages' own buttons are pressed, so a sign-in under way is cancelled as Cancel does.
+        /// </summary>
+        public bool GoBack()
+        {
+            if (!IsOpen) return false;
+            if (_accountPage != null && _accountPage.Visible) _accountPage.CancelButton.onClick.Invoke();
+            else if (_licencesPage != null && _licencesPage.Visible) _licencesPage.BackButton.onClick.Invoke();
+            else if (_editor.gameObject.activeSelf)
+            {
+                EndEdit();
+                SetNotice(string.Empty);
+            }
+            else Close();
+            return true;
+        }
+
         private void OnEnable()
         {
             ReplySafety.Changed += RefreshIfOpen;

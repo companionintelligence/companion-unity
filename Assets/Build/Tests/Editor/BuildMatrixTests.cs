@@ -84,9 +84,9 @@ namespace Companion.Build.Tests
         [TestCase(CompanionProduct.Compass, CompanionDevice.SteamFrame, AndroidPreferredInstallLocation.PreferExternal)]
         [TestCase(CompanionProduct.Compass, CompanionDevice.XrealAura, AndroidPreferredInstallLocation.PreferExternal)]
         [TestCase(CompanionProduct.Compass, CompanionDevice.AndroidPhone, AndroidPreferredInstallLocation.PreferExternal)]
-        [TestCase(CompanionProduct.Avatar, CompanionDevice.Quest3, AndroidPreferredInstallLocation.PreferExternal)]
-        [TestCase(CompanionProduct.Scan, CompanionDevice.Quest3, AndroidPreferredInstallLocation.PreferExternal)]
-        public void OnlyCompassQuest_OverridesPreferredInstallLocation(
+        [TestCase(CompanionProduct.Avatar, CompanionDevice.Quest3, AndroidPreferredInstallLocation.Auto)]
+        [TestCase(CompanionProduct.Scan, CompanionDevice.Quest3, AndroidPreferredInstallLocation.Auto)]
+        public void OnlyQuestBuilds_OverridePreferredInstallLocation(
             CompanionProduct product, CompanionDevice device, AndroidPreferredInstallLocation expected)
         {
             var profile = BuildMatrix.Get(product, device);
@@ -631,6 +631,7 @@ namespace Companion.Build.Tests
                 var record = Record(compass);
                 record.CheckPackage(compass, BuildResult.Succeeded, xcode, Given, new string[0]);
                 CollectionAssert.AreEqual(new[] { "CompanionGeoLocation.mm" }, record.productPlugins);
+                CollectionAssert.AreEqual(new[] { "Companion.Core.CoreRuntime.Install" }, record.startUp, "and its start-up methods");
                 Assert.AreEqual("Failed", record.result);
                 StringAssert.Contains("has no", record.errors.Single());
             }
@@ -740,6 +741,7 @@ namespace Companion.Build.Tests
                             writer.Write(text);
                     }
                 }
+                StartUpCodeTests.AddCore(apk);
                 return apk;
             }
             string root = TempPath(target == BuildTarget.iOS ? "companion-scan-ios-" : "companion-scan-macos-");
@@ -748,6 +750,7 @@ namespace Companion.Build.Tests
                 : Path.Combine(root, "Contents", "Resources", "Data", "StreamingAssets");
             Directory.CreateDirectory(folder);
             if (text != null) File.WriteAllText(Path.Combine(folder, name), text);
+            if (target == BuildTarget.iOS) StartUpCodeTests.AddCore(root);
             return root;
         }
 

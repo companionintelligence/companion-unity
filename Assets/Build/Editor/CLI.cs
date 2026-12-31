@@ -455,6 +455,8 @@ namespace Companion.Build
             /// <c>overridesInApk</c> until 2026-12-02, when only Android builds were checked.
             /// </summary>
             public bool overridesInPackage;
+            /// <summary>Android and iOS builds: our start-up methods that the package lists and its compiled code has (<see cref="CheckStartUp"/>).</summary>
+            public string[] startUp = new string[0];
             /// <summary>Android builds: the manifest's SDK levels (0 when unknown) and features (aapt2 dump badging).</summary>
             public int minSdk;
             public int targetSdk;
@@ -577,7 +579,11 @@ namespace Companion.Build
                 // read; the Xcode project and the macOS app are folders.
                 bool package = profile.Target == BuildTarget.Android ? File.Exists(location) : Directory.Exists(location);
                 if (unityResult == BuildResult.Succeeded && package)
+                {
                     CheckOverrides(profile.Target, location, given);
+                    // The macOS app is Mono's, which strips no code.
+                    if (profile.Target != BuildTarget.StandaloneOSX) CheckStartUp(location);
+                }
                 // A step logs its problem as an error too, which Read may already have taken from the build report.
                 foreach (var problem in postBuildProblems ?? Enumerable.Empty<string>())
                 {
@@ -650,6 +656,40 @@ namespace Companion.Build
             {
                 result = "Failed";
                 errors = errors.Concat(new[] { error }).ToArray();
+            }
+
+            /// <summary>
+            /// Records which of our start-up methods the package can run, and fails the build for each one that it lists but
+            /// whose code was stripped (<see cref="StartUpCode"/>): the app would lack what that method sets up and not say so.
+            /// Core has such methods in every app, so a package without any was not read as it should be. A package or a list
+            /// that cannot be read fails the build too, with the reason, and the checks after this one still run.
+            /// </summary>
+            public void CheckStartUp(string package)
+            {
+                StartUpCode.Method[] methods;
+                byte[] names;
+                try
+                {
+                    methods = StartUpCode.OwnMethods(package);
+                    names = StartUpCode.Names(package);
+                }
+                catch (Exception problem)
+                {
+                    Fail("The package's start-up methods could not be checked: " + problem.Message);
+                    return;
+                }
+                if (methods.Length == 0 || names == null)
+                {
+                    Fail("The package's start-up methods could not be checked: no " +
+                         (names == null ? StartUpCode.NamesFile : StartUpCode.ListFile + " that names one of ours") + ".");
+                    return;
+                }
+                startUp = methods.Where(m => m.IsIn(names)).Select(m => m.ToString()).ToArray();
+                foreach (var method in methods.Where(m => !m.IsIn(names)))
+                {
+                    Fail("Code stripping removed " + method + ", which should run at start-up. If nothing else uses " + method.assemblyName +
+                         ", add [assembly: AlwaysLinkAssembly] to it.");
+                }
             }
 
             /// <summary>
@@ -872,7 +912,7 @@ namespace Companion.Build
             return false;
         }
 
-        static int IndexOf(byte[] data, int length, byte[] part)
+        internal static int IndexOf(byte[] data, int length, byte[] part)
         {
             for (int i = 0; i + part.Length <= length; i++)
             {

@@ -553,6 +553,13 @@ None of this has run on a device. Each check answers what the code cannot.
     building the room mesh: a scan records`, then `no longer building` at Stop). The map is 4:3, so it goes only with
     a 4:3 camera image: with a 16:9 ARKit camera format every keyframe goes without it, and its `depthMissing` says the
     map is not the picture's shape. An iPhone without LiDAR says `camera only` and sends neither.
+26. **Quest 3, Space Setup.** A release build shows Space Setup on the main panel (code stripping left it out until
+    2026-12-30). Press it while no scan runs: the log shows `[scan] Space Setup requested` and the headset's own set-up
+    opens. Add a table there, delete another piece of furniture and come back: the real room and the panel are in view
+    again, the log shows `[scan] restarted the scene managers after Space Setup`, the panel no longer says that Space
+    Setup is starting, and its Room line counts the new layout without a restart of the app. Leave the set-up half-way
+    as well: the panel works and the room is the one the headset kept. While a scan records the button is grey. The
+    next scan's sidecar has `sceneGraph.roomSetup.started: true` and `xr.supportedRefreshRatesHz`.
 
 ## Running the tests
 

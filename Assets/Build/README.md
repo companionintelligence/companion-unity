@@ -96,7 +96,9 @@ declares hands beside controllers in the manifest, as
 [PICO's own OpenXR plug-in](https://github.com/Pico-Developer/PICO-Unity-OpenXR-SDK/blob/main/Editor/PICOModifyAndroidManifest.cs)
 does. Hands on a PICO 4 Pro are still to be checked on the headset.
 Compass on Quest sets `android:installLocation="auto"` for Horizon Store validation. Check the signed APK
-with `aapt2 dump xmltree --file AndroidManifest.xml <apk>` and look for `installLocation` with value 0.
+with `aapt2 dump xmltree --file AndroidManifest.xml <apk>` and look for `installLocation` with value 0. Scan and Avatar
+on Quest set it too: [Meta's store requires it](https://developers.meta.com/horizon/resources/publish-mobile-manifest/) of
+every app. Google Play, Android XR, PICO and Steam name no value, so the other builds keep the project's `preferExternal`.
 
 Quest development builds also carry the Meta XR Core SDK (for XR Operator), whose own manifest step
 (`OVRGradleGeneration`, callback order 99999) removes the hand-tracking permission and feature, and the overlay
@@ -205,6 +207,14 @@ python3 tools/test_check_compass_pico.py
 Check the [SDK licence](https://github.com/Pico-Developer/PICO-Unity-Integration-SDK/blob/e0740bf309b26a0b9adae33c506514569bfe5d38/LICENSE.md)
 and distribution rights before sharing the APK. Confirm the publisher signature, app ID if present,
 controller input and tracking on a PICO 4 Pro before submitting.
+
+**The start-up check.** Unity lists every `[RuntimeInitializeOnLoadMethod]` in the package. Code stripping first drops an
+assembly that no scene, asset or other code uses, with its start-up method, and says nothing: Scan's Quest release had no
+Space Setup button that way (2026-12-30). Such an assembly needs `[assembly: AlwaysLinkAssembly]`.
+`tools/test_start_up_assemblies.py` finds a missing one in the sources, for all 21 builds and without Unity; CI and
+`tools/gate.sh` run it. The builder compares the list with the compiled code of every finished Android package and Xcode
+project, records our start-up methods in `startUp`, and fails the build when one is gone or the package cannot be
+read (`StartUpCodeTests`).
 
 **The manifest check.**
 - Every Android build records the APK's SDK levels and features beside its permissions (`aapt2 dump badging`):

@@ -67,6 +67,7 @@ jobs:
         id: tooling
         run: |
           python3 -E -s -B tools/test_check_isolation.py
+          python3 -E -s -B tools/test_start_up_assemblies.py
           python3 -E -s -B tools/test_check_compass_pico.py
           python3 -E -s -B tools/test_compare_compass_xr_payload.py
           python3 -E -s -B tools/test_check_compass_xr_resume.py

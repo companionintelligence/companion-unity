@@ -1495,6 +1495,8 @@ namespace Companion.Apps.Scan
 
         // ── Space Setup ──────────────────────────────────────────────────────────────────────────────────────────────
 
+        internal const string SpaceSetupNotice = "Space Setup is starting; the room's layout reloads when you come back";
+
         private void OnSpaceSetup()
         {
             IXrPlatformExtras extras = XrPlatform.Extras;
@@ -1513,7 +1515,7 @@ namespace Companion.Apps.Scan
             }
             _sceneCaptureRequested = extras.RequestSceneCapture();
             if (_sceneCaptureRequested) _pinner.RoomSetupStarted = true;
-            _notice = _sceneCaptureRequested ? "Space Setup is starting; the room's layout reloads when you come back" : "Space Setup could not be started";
+            _notice = _sceneCaptureRequested ? SpaceSetupNotice : "Space Setup could not be started";
             Refresh();
         }
 
@@ -1537,7 +1539,9 @@ namespace Companion.Apps.Scan
             FindAccountServerAgain();
             bool granted = (_roomRefused.Count > 0 || _roomUnanswered.Count > 0) &&
                            _profile.ScenePermissions.All(RuntimePermissions.IsGranted);
-            if (!granted && !_sceneCaptureRequested) return;
+            // Never in the middle of a scan, which goes on after a short pause: the headset may have accepted Space Setup and
+            // not opened it, or opened it after Start. The request then waits for the next return without a scan.
+            if (!granted && (!_sceneCaptureRequested || Phase != ScanCapture.Phase.Idle)) return;
             if (granted)
             {
                 _roomRefused.Clear();
@@ -1545,6 +1549,7 @@ namespace Companion.Apps.Scan
                 _notice = "";
             }
             _sceneCaptureRequested = false;
+            if (_notice == SpaceSetupNotice) _notice = RoomNotice(); // it is over, finished or not
             RestartSceneManagers(granted);
             Refresh();
         }

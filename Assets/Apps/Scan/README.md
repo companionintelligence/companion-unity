@@ -479,7 +479,8 @@ the URP asset for the build only): before this the URP mobile asset's 0.8 and no
    What an earlier Withdraw holds stays held, also when an Allow released it and no scan has recorded since. Changing the
    server in Settings holds nothing (`ScanConsentTests`, `ScanKeptDataTests`).
 6. Space Setup (only while idle: it pauses the app for longer than a scan waits, which would end the scan) runs
-   Meta's scene capture; the scene managers restart when the app comes back, so the new layout loads.
+   Meta's scene capture; the scene managers restart when the app comes back, so the new layout loads
+   (`ScanSpaceSetupTests`).
 
 ## What a scan does, per device
 

@@ -80,9 +80,10 @@ namespace Companion.Build
             }
         }
 
-        // Horizon rejects both the project's preferExternal default and an omitted installLocation.
+        // Horizon rejects both the project's preferExternal default and an omitted installLocation, for every app
+        // (https://developers.meta.com/horizon/resources/publish-mobile-manifest/). The other stores ask for no value.
         internal static AndroidPreferredInstallLocation InstallLocation(BuildProfile profile, AndroidPreferredInstallLocation current) =>
-            profile.Product == CompanionProduct.Compass && profile.Device == CompanionDevice.Quest3
+            profile.Device == CompanionDevice.Quest3
                 ? AndroidPreferredInstallLocation.Auto
                 : current;
 

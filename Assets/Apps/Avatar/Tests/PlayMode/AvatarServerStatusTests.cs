@@ -197,6 +197,18 @@ namespace Companion.Avatar.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator AReplyThatCouldNotBeChecked_IsNamedInTheTranscript()
+        {
+            yield return StartAvatar(CompanionDevice.Quest3, Up);
+            // The check answers neither Yes nor No.
+            _server.Answer = call => new HttpReply { Status = 200, Text = "{\"response\":\"A red mug.\",\"message\":{\"content\":\"Perhaps\"},\"done\":true}" };
+            Assert.IsTrue(_app.Conversation.Ask("What is on the table?"));
+            yield return null;
+            Assert.AreEqual(ReplyVerdict.Unavailable, ReplySafety.Last?.Verdict);
+            Assert.AreEqual("You: What is on the table?\nNo answer: the reply could not be checked.", _app.TranscriptShown);
+        }
+
+        [UnityTest]
         public IEnumerator WithoutServers_TheAppSaysWhatToDo_InPlainWords()
         {
             yield return StartAvatar(CompanionDevice.Quest3, Up);

@@ -25,6 +25,7 @@ namespace Companion.AI.Avatar
         private Transform _defaultAvatarRoot;
         private Transform _runtimeAvatarRoot;
 
+        public AvatarFacePlayer Expressions { get; } = new AvatarFacePlayer();
         public Transform AvatarRoot => avatarRoot;
         public Transform Head { get; private set; }
         public SkinnedMeshRenderer Face { get; private set; }
@@ -52,6 +53,9 @@ namespace Companion.AI.Avatar
             "Head, body and facial rig ready";
 
         private void Awake() => EnsureAvatar();
+        private void Start() => Expressions.Bind(Face, GetComponent<AvatarLipSync>());
+        private void LateUpdate() => Expressions.LateUpdate();
+        private void OnDisable() => Expressions.Stop();
 
         public void Configure(GameObject prefab, Transform root = null)
         {
@@ -68,7 +72,13 @@ namespace Companion.AI.Avatar
                 instance.name = avatarPrefab.name;
                 avatarRoot = instance.transform;
             }
-            if (avatarRoot == null) return;
+            if (avatarRoot == null)
+            {
+                Head = null;
+                Face = null;
+                Expressions.Bind(null, null);
+                return;
+            }
 
             if (_runtimeAvatarRoot == null && _defaultAvatarRoot == null) _defaultAvatarRoot = avatarRoot;
             BindRig();
@@ -115,6 +125,7 @@ namespace Companion.AI.Avatar
 
             Head = headOverride != null ? headOverride : FindHead(avatarRoot);
             Face = FindFace(avatarRoot);
+            Expressions.Bind(Face, GetComponent<AvatarLipSync>());
             AvatarVrmLipSyncDrivers.BindBlink(avatarRoot);
         }
 

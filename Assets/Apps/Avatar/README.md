@@ -112,6 +112,36 @@ Before release, listen and watch on a Quest and each supported Android XR headse
 uLipSync path with the amplitude fallback and record the device, build and observations. The
 [speech and animation roadmap](ROADMAP.md) records the alternative timing paths and MetaHuman track.
 
+## June and the shared facial controls
+
+June raises her brows, softens her eyes and lifts her cheeks during museum narration and spoken answers.
+The museum samples those movements from the playing clip. A question ending in `?` gets a stronger
+brow lift at the end. The offline camera samples the same curves at each captured audio frame.
+These local cues do not wait for a model, require a separate service or alter the voice.
+
+For a custom performance, send one `ci.face.v1` frame to `rig.Expressions.TryApply(json)` on the main
+thread when its audio is due. The host supplies timing and transport. Convert a clip position to the
+stream clock with `(long)source.timeSamples * FaceFrameReceiver.SampleRate / source.clip.frequency`.
+An example pose followed by a release after half a second is shown below.
+
+```jsonl
+{"schema":"ci.face.v1","generation":1,"sample":0,"state":"pose","weights":{"browInnerUp":0.22,"cheekSquintLeft":0.1}}
+{"schema":"ci.face.v1","generation":1,"sample":12000,"state":"stop","weights":{}}
+```
+
+* Use one increasing positive 32-bit generation per utterance and increasing nonnegative 32-bit sample offsets at 24 kHz.
+  A stop can share the final pose's sample and retires the generation. Call `rig.Expressions.Stop()` on interruption.
+  Call `rig.Expressions.ResetSession()` only when replacing a stream and discarding old messages.
+* Use the exact 52 names in [FaceFrameReceiver](../../../Packages/com.companionintelligence.ai/Runtime/AI/Avatar/FaceFrameReceiver.cs).
+  Each pose replaces the previous set. Values are finite numbers from 0 to 1. A malformed or late
+  frame returns false and leaves the current pose intact.
+* The player binds the rig's selected face mesh by name, preferring a direct match over a qualified
+  name like `Head.eyeBlinkLeft`. Unsupported shapes are skipped. Inspect `rig.Expressions.BoundChannels`
+  when importing another rig. June has 52. VRM presets without matching morphs keep their existing drivers.
+* A streamed pose takes priority over the local museum cues. A stronger natural blink still closes
+  the eyes. While speech is playing, lip sync owns the mouth, jaw and tongue. The layer never writes
+  Oculus visemes. Stop, disable and model changes release the layer without clearing other animation.
+
 ## Night Shift
 
 Open `Scenes/NightShift.unity` or use **Companion → Avatar → Build Night Shift**. Pass `-product avatar -nightShift` to the existing build CLI for this scene. A regular Avatar build keeps the default scene. The operator uses an adapted Microsoft Rocketbox Female 07 model with a separate hair primitive, an idle pose and 67 facial controls. See Bay07/NOTICE.txt.

@@ -1,0 +1,451 @@
+{
+  "channels": [
+    "jawForward",
+    "jawLeft",
+    "jawRight",
+    "jawOpen",
+    "mouthClose",
+    "mouthFunnel",
+    "mouthPucker",
+    "mouthLeft",
+    "mouthRight",
+    "mouthSmileLeft",
+    "mouthSmileRight",
+    "mouthFrownLeft",
+    "mouthFrownRight",
+    "mouthDimpleLeft",
+    "mouthDimpleRight",
+    "mouthStretchLeft",
+    "mouthStretchRight",
+    "mouthRollLower",
+    "mouthRollUpper",
+    "mouthShrugLower",
+    "mouthShrugUpper",
+    "mouthPressLeft",
+    "mouthPressRight",
+    "mouthLowerDownLeft",
+    "mouthLowerDownRight",
+    "mouthUpperUpLeft",
+    "mouthUpperUpRight",
+    "tongueOut",
+    "eyeBlinkLeft",
+    "eyeBlinkRight",
+    "eyeSquintLeft",
+    "eyeSquintRight",
+    "eyeWideLeft",
+    "eyeWideRight",
+    "eyeLookDownLeft",
+    "eyeLookDownRight",
+    "eyeLookInLeft",
+    "eyeLookInRight",
+    "eyeLookOutLeft",
+    "eyeLookOutRight",
+    "eyeLookUpLeft",
+    "eyeLookUpRight",
+    "browDownLeft",
+    "browDownRight",
+    "browInnerUp",
+    "browOuterUpLeft",
+    "browOuterUpRight",
+    "cheekPuff",
+    "cheekSquintLeft",
+    "cheekSquintRight",
+    "noseSneerLeft",
+    "noseSneerRight"
+  ],
+  "cases": [
+    {
+      "name": "all 52",
+      "frame": {
+        "schema": "ci.face.v1",
+        "generation": 1,
+        "sample": 0,
+        "state": "pose",
+        "weights": {
+          "jawForward": 0.015625,
+          "jawLeft": 0.03125,
+          "jawRight": 0.046875,
+          "jawOpen": 0.0625,
+          "mouthClose": 0.078125,
+          "mouthFunnel": 0.09375,
+          "mouthPucker": 0.109375,
+          "mouthLeft": 0.125,
+          "mouthRight": 0.140625,
+          "mouthSmileLeft": 0.15625,
+          "mouthSmileRight": 0.171875,
+          "mouthFrownLeft": 0.1875,
+          "mouthFrownRight": 0.203125,
+          "mouthDimpleLeft": 0.21875,
+          "mouthDimpleRight": 0.234375,
+          "mouthStretchLeft": 0.25,
+          "mouthStretchRight": 0.265625,
+          "mouthRollLower": 0.28125,
+          "mouthRollUpper": 0.296875,
+          "mouthShrugLower": 0.3125,
+          "mouthShrugUpper": 0.328125,
+          "mouthPressLeft": 0.34375,
+          "mouthPressRight": 0.359375,
+          "mouthLowerDownLeft": 0.375,
+          "mouthLowerDownRight": 0.390625,
+          "mouthUpperUpLeft": 0.40625,
+          "mouthUpperUpRight": 0.421875,
+          "tongueOut": 0.4375,
+          "eyeBlinkLeft": 0.453125,
+          "eyeBlinkRight": 0.46875,
+          "eyeSquintLeft": 0.484375,
+          "eyeSquintRight": 0.5,
+          "eyeWideLeft": 0.515625,
+          "eyeWideRight": 0.53125,
+          "eyeLookDownLeft": 0.546875,
+          "eyeLookDownRight": 0.5625,
+          "eyeLookInLeft": 0.578125,
+          "eyeLookInRight": 0.59375,
+          "eyeLookOutLeft": 0.609375,
+          "eyeLookOutRight": 0.625,
+          "eyeLookUpLeft": 0.640625,
+          "eyeLookUpRight": 0.65625,
+          "browDownLeft": 0.671875,
+          "browDownRight": 0.6875,
+          "browInnerUp": 0.703125,
+          "browOuterUpLeft": 0.71875,
+          "browOuterUpRight": 0.734375,
+          "cheekPuff": 0.75,
+          "cheekSquintLeft": 0.765625,
+          "cheekSquintRight": 0.78125,
+          "noseSneerLeft": 0.796875,
+          "noseSneerRight": 0.8125
+        }
+      },
+      "accept": true
+    },
+    {
+      "name": "duplicate",
+      "frame": {
+        "schema": "ci.face.v1",
+        "generation": 1,
+        "sample": 0,
+        "state": "pose",
+        "weights": {}
+      },
+      "accept": false
+    },
+    {
+      "name": "invalid browinnerup 0.2",
+      "frame": {
+        "schema": "ci.face.v1",
+        "generation": 1,
+        "sample": 2,
+        "state": "pose",
+        "weights": {
+          "cheekPuff": 1,
+          "browinnerup": 0.2
+        }
+      },
+      "accept": false
+    },
+    {
+      "name": "invalid JawOpen 0",
+      "frame": {
+        "schema": "ci.face.v1",
+        "generation": 1,
+        "sample": 2,
+        "state": "pose",
+        "weights": {
+          "cheekPuff": 1,
+          "JawOpen": 0
+        }
+      },
+      "accept": false
+    },
+    {
+      "name": "invalid eyeBlinkLeft -1",
+      "frame": {
+        "schema": "ci.face.v1",
+        "generation": 1,
+        "sample": 2,
+        "state": "pose",
+        "weights": {
+          "cheekPuff": 1,
+          "eyeBlinkLeft": -1
+        }
+      },
+      "accept": false
+    },
+    {
+      "name": "invalid jawOpen 1.001",
+      "frame": {
+        "schema": "ci.face.v1",
+        "generation": 1,
+        "sample": 2,
+        "state": "pose",
+        "weights": {
+          "cheekPuff": 1,
+          "jawOpen": 1.001
+        }
+      },
+      "accept": false
+    },
+    {
+      "name": "invalid jawOpen 1",
+      "frame": {
+        "schema": "ci.face.v1",
+        "generation": 1,
+        "sample": 2,
+        "state": "pose",
+        "weights": {
+          "cheekPuff": 1,
+          "jawOpen": "1"
+        }
+      },
+      "accept": false
+    },
+    {
+      "name": "invalid jawOpen True",
+      "frame": {
+        "schema": "ci.face.v1",
+        "generation": 1,
+        "sample": 2,
+        "state": "pose",
+        "weights": {
+          "cheekPuff": 1,
+          "jawOpen": true
+        }
+      },
+      "accept": false
+    },
+    {
+      "name": "invalid AK_jawOpen 0.2",
+      "frame": {
+        "schema": "ci.face.v1",
+        "generation": 1,
+        "sample": 2,
+        "state": "pose",
+        "weights": {
+          "cheekPuff": 1,
+          "AK_jawOpen": 0.2
+        }
+      },
+      "accept": false
+    },
+    {
+      "name": "invalid jawOpen None",
+      "frame": {
+        "schema": "ci.face.v1",
+        "generation": 1,
+        "sample": 2,
+        "state": "pose",
+        "weights": {
+          "cheekPuff": 1,
+          "jawOpen": null
+        }
+      },
+      "accept": false
+    },
+    {
+      "name": "extra field",
+      "frame": {
+        "schema": "ci.face.v1",
+        "generation": 1,
+        "sample": 2,
+        "state": "pose",
+        "weights": {},
+        "other": 0
+      },
+      "accept": false
+    },
+    {
+      "name": "old schema",
+      "frame": {
+        "schema": "ci.face.v0",
+        "generation": 1,
+        "sample": 2,
+        "state": "pose",
+        "weights": {}
+      },
+      "accept": false
+    },
+    {
+      "name": "typo",
+      "frame": {
+        "schema": "ci.face.v1",
+        "generation": 1,
+        "sample": 2,
+        "state": "Pose",
+        "weights": {}
+      },
+      "accept": false
+    },
+    {
+      "name": "noninteger",
+      "frame": {
+        "schema": "ci.face.v1",
+        "generation": 1,
+        "sample": 2.3,
+        "state": "pose",
+        "weights": {}
+      },
+      "accept": false
+    },
+    {
+      "name": "zero generation",
+      "frame": {
+        "schema": "ci.face.v1",
+        "generation": 0,
+        "sample": 0,
+        "state": "pose",
+        "weights": {}
+      },
+      "accept": false
+    },
+    {
+      "name": "bad generation",
+      "frame": {
+        "schema": "ci.face.v1",
+        "generation": 2147483648,
+        "sample": 0,
+        "state": "pose",
+        "weights": {}
+      },
+      "accept": false
+    },
+    {
+      "name": "negative sample",
+      "frame": {
+        "schema": "ci.face.v1",
+        "generation": 1,
+        "sample": -1,
+        "state": "pose",
+        "weights": {}
+      },
+      "accept": false
+    },
+    {
+      "name": "partial bounds",
+      "frame": {
+        "schema": "ci.face.v1",
+        "generation": 1,
+        "sample": 2,
+        "state": "pose",
+        "weights": {
+          "jawOpen": 0,
+          "eyeBlinkLeft": 1
+        }
+      },
+      "accept": true
+    },
+    {
+      "name": "late pose",
+      "frame": {
+        "schema": "ci.face.v1",
+        "generation": 1,
+        "sample": 1,
+        "state": "pose",
+        "weights": {}
+      },
+      "accept": false
+    },
+    {
+      "name": "late stop",
+      "frame": {
+        "schema": "ci.face.v1",
+        "generation": 1,
+        "sample": 1,
+        "state": "stop",
+        "weights": {}
+      },
+      "accept": false
+    },
+    {
+      "name": "nonempty stop",
+      "frame": {
+        "schema": "ci.face.v1",
+        "generation": 1,
+        "sample": 2,
+        "state": "stop",
+        "weights": {
+          "jawOpen": 0
+        }
+      },
+      "accept": false
+    },
+    {
+      "name": "same sample stop",
+      "frame": {
+        "schema": "ci.face.v1",
+        "generation": 1,
+        "sample": 2,
+        "state": "stop",
+        "weights": {}
+      },
+      "accept": true
+    },
+    {
+      "name": "retired",
+      "frame": {
+        "schema": "ci.face.v1",
+        "generation": 1,
+        "sample": 3,
+        "state": "pose",
+        "weights": {}
+      },
+      "accept": false
+    },
+    {
+      "name": "skip to stop",
+      "frame": {
+        "schema": "ci.face.v1",
+        "generation": 3,
+        "sample": 0,
+        "state": "stop",
+        "weights": {}
+      },
+      "accept": true
+    },
+    {
+      "name": "older",
+      "frame": {
+        "schema": "ci.face.v1",
+        "generation": 2,
+        "sample": 10,
+        "state": "pose",
+        "weights": {}
+      },
+      "accept": false
+    },
+    {
+      "name": "empty",
+      "frame": {
+        "schema": "ci.face.v1",
+        "generation": 4,
+        "sample": 0,
+        "state": "pose",
+        "weights": {}
+      },
+      "accept": true
+    },
+    {
+      "name": "max",
+      "frame": {
+        "schema": "ci.face.v1",
+        "generation": 2147483647,
+        "sample": 2147483647,
+        "state": "pose",
+        "weights": {
+          "browInnerUp": 0.5
+        }
+      },
+      "accept": true
+    },
+    {
+      "name": "end",
+      "frame": {
+        "schema": "ci.face.v1",
+        "generation": 2147483647,
+        "sample": 2147483647,
+        "state": "stop",
+        "weights": {}
+      },
+      "accept": true
+    }
+  ]
+}

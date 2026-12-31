@@ -51,6 +51,7 @@ namespace Companion.AI.Avatar
 
         /// <summary>True when the phoneme lip sync (uLipSync) drives the mouth.</summary>
         public bool UsesPhonemes { get; private set; }
+        internal bool OwnsMouth => isActiveAndEnabled && audioSource && audioSource.isPlaying;
 
         public void Configure(AudioSource source, SkinnedMeshRenderer face)
         {

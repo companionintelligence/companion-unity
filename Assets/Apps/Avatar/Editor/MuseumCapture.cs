@@ -186,6 +186,7 @@ namespace Companion.Avatar.EditorTools
                     app.View(0);
                 // Batch rendering and wall-clock playback run at different rates.
                 // Drive the same amplitude fallback from the exact WAV frame being captured.
+                if (pcm != null) app.SampleNarration(samplesPerSecond * i / Rate, pcm.Length, samplesPerSecond);
                 if (pcm != null && jaw >= 0)
                 {
                     int first = samplesPerSecond * i / Rate;

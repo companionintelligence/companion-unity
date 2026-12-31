@@ -103,6 +103,7 @@ namespace Companion.Avatar
         MuseumCatalogue manifest;
         readonly List<Material> paints = new List<Material>();
         readonly List<Transform> drives = new List<Transform>();
+        readonly Dictionary<string, float> expression = new Dictionary<string, float>(7);
         Vector3 eye, aim;
         AvatarBodyMotion body;
         string endpoint, session;
@@ -319,9 +320,43 @@ namespace Companion.Avatar
         {
             if (!InHeadset) PlaceCamera(motion ? 1f - Mathf.Exp(-Time.deltaTime * 9f) : 1f);
             ApplyMotion(Time.deltaTime);
+            if (speech.isPlaying && speech.clip)
+                SampleNarration(speech.timeSamples, speech.clip.samples, speech.clip.frequency);
+            else june.Expressions.SampleLocal(null);
             body.Tick(Time.deltaTime, Waiting ? AvatarMotionState.Thinking :
                 speech.isPlaying ? AvatarMotionState.Speaking : AvatarMotionState.Idle);
         }
+
+        // Both the guide and the offline camera sample the same expressions from the audio clock.
+        // No timing depends on frame rate, inference speed or an additional request to the voice server.
+        public void SampleNarration(int frame, int total, int rate)
+        {
+            if (frame < 0 || frame >= total || rate <= 0)
+            {
+                june.Expressions.SampleLocal(null);
+                return;
+            }
+
+            float t = (float)frame / rate;
+            float left = (float)(total - frame) / rate;
+            float envelope = Smooth(t / .18f) * Smooth(left / .24f);
+            float greeting = Smooth(1f - Mathf.Abs(t - .36f) / .48f);
+            float emphasis = Smooth(1f - Mathf.Abs(t - .44f * (t + left)) / .39f);
+            float close = Smooth(1f - Mathf.Abs(left - .42f) / .46f);
+            bool question = Caption != null && Caption.EndsWith("?", StringComparison.Ordinal);
+            float warmth = envelope * (.055f + .12f * greeting + (question ? .04f : .095f) * close);
+            float curiosity = envelope * (.14f * greeting + .12f * emphasis + (question ? .23f : .035f) * close);
+            expression["browInnerUp"] = curiosity;
+            expression["browOuterUpLeft"] = curiosity * .64f;
+            expression["browOuterUpRight"] = curiosity * .46f;
+            expression["cheekSquintLeft"] = warmth;
+            expression["cheekSquintRight"] = warmth * .92f;
+            expression["eyeSquintLeft"] = warmth * .38f;
+            expression["eyeSquintRight"] = warmth * .36f;
+            june.Expressions.SampleLocal(expression);
+        }
+
+        static float Smooth(float t) => Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(t));
 
         public void Ask(string question)
         {
@@ -401,6 +436,7 @@ namespace Companion.Avatar
             cancellation = null;
             if (Waiting) Caption = "Question cancelled.";
             Waiting = false;
+            if (june) june.Expressions.Stop();
             if (speech) { speech.Stop(); speech.clip = null; }
             if (generated) Destroy(generated);
             generated = null;

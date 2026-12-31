@@ -22,6 +22,9 @@ def verify(apk, tools, ears):
                      "LIQUID-LICENSE.txt", "LLAMA-CPP-LICENSE.txt"):
             if not package.getinfo("assets/Pocket/" + name).file_size:
                 raise ValueError(f"Empty notice {name}")
+        metadata = package.getinfo("assets/bin/Data/Managed/Metadata/global-metadata.dat")
+        if not metadata.file_size or metadata.compress_type != zipfile.ZIP_STORED:
+            raise ValueError("Missing or compressed IL2CPP metadata")
         model = package.getinfo("assets/Pocket/model.gguf")
         if model.file_size != SIZE or model.compress_type != zipfile.ZIP_STORED:
             raise ValueError("Model size or compression would prevent the fast path")
@@ -68,7 +71,7 @@ def verify(apk, tools, ears):
             missing = set(expected) - exports
             if missing:
                 raise ValueError(f"{library.name} missing {missing}")
-        return {"gguf_offset": offset, "gguf_bytes": model.file_size,
+        return {"il2cpp_metadata_bytes": metadata.file_size, "gguf_offset": offset, "gguf_bytes": model.file_size,
                 "sha256": digest.hexdigest(), "verified_arm64": list(libraries)}
 
 

@@ -157,7 +157,9 @@ namespace Companion.Avatar.EditorTools
         public static void KeepUncompressed(string gradle)
         {
             string current = File.ReadAllText(gradle);
-            foreach (var extension in new[] { "gguf", "voskpack" })
+            // IL2CPP reads global-metadata.dat before managed code can run. Keep the
+            // metadata available directly from the APK alongside the local models.
+            foreach (var extension in new[] { "gguf", "voskpack", "dat" })
             {
                 string setting = "android { androidResources { noCompress += '" + extension + "' } }";
                 if (!current.Contains(setting))

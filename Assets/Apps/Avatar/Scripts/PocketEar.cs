@@ -11,6 +11,19 @@ namespace Companion.Avatar
 #if UNITY_ANDROID && !UNITY_EDITOR && COMPANION_POCKET_EARS
         AndroidJavaObject _ear;
         readonly object _gate = new object();
+        // A visitor can opt into warming the recognizer without capture. Serialize
+        // this with transcription and disposal on the same attached-worker gate.
+        public Task WarmAsync() => Task.Run(() =>
+        {
+            lock (_gate)
+            {
+                if (AndroidJNI.AttachCurrentThread() != 0)
+                    throw new InvalidOperationException("Offline speech worker failed to attach");
+                try { Warm(); }
+                finally { AndroidJNI.DetachCurrentThread(); }
+            }
+        });
+
         public Task<string> Transcribe(byte[] pcm)
         {
             if (pcm == null || pcm.Length == 0 || (pcm.Length & 1) != 0 || pcm.Length > 60 * 32000)
@@ -71,6 +84,7 @@ namespace Companion.Avatar
 #else
         public Task<string> Transcribe(byte[] pcm) => throw new PlatformNotSupportedException();
         public PocketEar() => throw new PlatformNotSupportedException();
+        public Task WarmAsync() => Task.FromException(new PlatformNotSupportedException());
         public void Warm() => throw new PlatformNotSupportedException();
         public void Start() => throw new PlatformNotSupportedException();
         public void Feed(byte[] pcm) => throw new PlatformNotSupportedException();

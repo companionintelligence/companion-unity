@@ -24,6 +24,7 @@ namespace Companion.Avatar.Tests
                 StringAssert.StartsWith(existing, first);
                 StringAssert.Contains("noCompress += 'gguf'", first);
                 StringAssert.Contains("noCompress += 'voskpack'", first);
+                StringAssert.Contains("noCompress += 'dat'", first);
                 PocketModelPackaging.KeepUncompressed(file);
                 Assert.AreEqual(first, File.ReadAllText(file));
             }

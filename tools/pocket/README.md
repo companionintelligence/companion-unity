@@ -147,3 +147,14 @@ cc -std=c11 -D_DARWIN_C_SOURCE -D_DEFAULT_SOURCE -pthread -I"$JAVA_HOME/include"
 The app includes its fixed Unity safety prompt on each model call. This experimental local path has no server-side reply checker. Verify policy and device-specific safety behavior before distribution. Never count a cross-compiled plugin or the Mac harness as headset validation.
 
 **Talking avatar by [Steve Darlow](https://darlow.me), [Pocket Avatar](https://github.com/kerpopule/pocket-avatar).**
+
+### Auditing recognizer preload on Android
+
+For a trace build that emits the PocketQA speech markers, add
+`--require-speech-handoff` to `cold_gate.py`. The checker requires exactly
+one each of `speech-begin`, `speech-loaded` and `speech-adopted` in that order
+before `ear-ready` and `heard`. A `speech-lazy` fallback fails the check even
+if it happened to meet the latency target. Baseline players without these
+diagnostic markers use the default checks. This verifies reuse in a fresh
+process. Proving a full disk miss also requires independent file residency
+evidence across the guest and host.

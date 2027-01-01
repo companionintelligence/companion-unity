@@ -67,7 +67,7 @@ def audio(raw, fixture):
     return chunks
 
 
-def measure(launch, trace, raw, fixture, guide, voice, restore=None, expected=None):
+def measure(launch, trace, raw, fixture, guide, voice, restore=None, expected=None, *, require_speech_handoff=False):
     starts = re.findall(r'^epoch=(\d+\.\d+)$', launch, re.M)
     need(len(starts) == 1 and re.findall(r'^LaunchState: (\w+)$', launch, re.M) == ['COLD']
          and 'Status: ok' in launch.splitlines(), 'expected one process-cold launch')
@@ -89,6 +89,15 @@ def measure(launch, trace, raw, fixture, guide, voice, restore=None, expected=No
     need(len(pids) == 1, 'expected one process')
     for key in (*BOOT, 'stt-start', 'heard', 'stt-finish', 'done', 'saved'):
         need(len(events.get(key, [])) == 1, 'missing or repeated ' + key)
+    if require_speech_handoff:
+        # An expired preload may silently fall back to opening a second model.
+        # Only count an adoption observed in this process before recognition.
+        stages = ('speech-begin', 'speech-loaded', 'speech-adopted', 'ear-ready', 'heard')
+        need('speech-lazy' not in events and
+             all(len(events.get(key, [])) == 1 for key in stages),
+             'missing or repeated speech handoff, or lazy load')
+        times = [events[key][0][0] for key in stages]
+        need(times == sorted(times), 'unexpected speech handoff order')
     if restore is not None:
         need(restore > 0 and len(events.get('adopted', [])) == 1 and
              [fields.strip() for _, fields in events.get('seq-restore', [])] ==
@@ -127,7 +136,7 @@ def measure(launch, trace, raw, fixture, guide, voice, restore=None, expected=No
                 activeReply=reply + leading - visitor - active_end)
 
 
-def gate(samples, fixture, restore, expected=None):
+def gate(samples, fixture, restore, expected=None, *, require_speech_handoff=False):
     results = []
     for i, item in enumerate(samples):
         row = dict(index=i, passed=False)
@@ -136,7 +145,8 @@ def gate(samples, fixture, restore, expected=None):
             d = Path(directory)
             need(re.fullmatch('[a-z0-9_-]+', guide) and voice.isdigit(), 'invalid selection')
             ms = measure((d/'launch.log').read_text(), (d/'run.log').read_text(),
-                         (d/'synthetic.bin').read_bytes(), fixture, guide, int(voice), restore, expected)
+                         (d/'synthetic.bin').read_bytes(), fixture, guide, int(voice), restore, expected,
+                         require_speech_handoff=require_speech_handoff)
             row.update(ms=ms, passed=all(0 <= v < LIMIT_MS for v in ms.values()))
         except OSError:
             row['error'] = 'missing or unreadable evidence'
@@ -151,9 +161,12 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--fixture', type=Path, required=True)
     parser.add_argument('--restore', type=int, help='Require this exact compiled prefix byte count')
+    parser.add_argument('--require-speech-handoff', action='store_true',
+                        help='Require QA speech preload and adoption before recognition')
     parser.add_argument('--expected', help='Exact recognized words for the synthetic fixture')
     parser.add_argument('sample', nargs='+', metavar='GUIDE:VOICE_INDEX:DIR')
     args = parser.parse_args()
-    result = gate(args.sample, args.fixture.read_bytes(), args.restore, args.expected)
+    result = gate(args.sample, args.fixture.read_bytes(), args.restore, args.expected,
+                  require_speech_handoff=args.require_speech_handoff)
     print(json.dumps(result, indent=2))
     sys.exit(0 if result['passed'] else 1)

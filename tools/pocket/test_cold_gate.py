@@ -38,6 +38,22 @@ class ColdGateTests(unittest.TestCase):
         self.assertEqual(measure(LAUNCH, trace, raw, FIXTURE, 'june', 0, 101, 'secret transcript'), dict(
             interactive=210, selectedPrompt=205, recognizer=260, scheduledReply=1000, activeReply=1002))
 
+    def test_trace_only_speech_handoff(self):
+        trace, raw = sample()
+        def handoff(log):
+            return measure(LAUNCH, log, raw, FIXTURE, 'june', 0, 101,
+                           require_speech_handoff=True)
+        def marker(ms, stage):
+            return f'1700000000.{ms} 500 510 I Unity : [PocketQA] speech-{stage}\n'
+        adopted = marker(110, 'begin') + marker(200, 'loaded') + marker(251, 'adopted')
+        good = adopted + trace
+        self.assertEqual(handoff(good)['activeReply'], 1002)
+        for log in (trace, adopted + good, marker(252, 'lazy') + good,
+                    good.replace('.251', '.261'), good.replace('.200', '.105'),
+                    good.replace('speech-loaded', 'missing')):
+            with self.subTest(log=log), self.assertRaisesRegex(ValueError, 'speech handoff'):
+                handoff(log)
+
     def test_transcript(self):
         trace, raw = sample()
         with self.assertRaisesRegex(ValueError, 'recognition mismatch'):

@@ -458,6 +458,7 @@ namespace Companion.Apps.Scan
             if (_dock != null) _back = new PhoneBack();
             _feedback = new ScanFeedback(_rig, this);
             _capture.Changed += NoteRecording;
+            _capture.DepthAccepted += InspectDepth;
             _capture.Changed += Refresh;
             Refresh();
             StartCoroutine(WatchServerHealth());
@@ -2634,6 +2635,7 @@ namespace Companion.Apps.Scan
                 if (target == _anchor.Hand) _anchor.SetPinned(false);
                 else MoveMenuTo(target);
             }
+            UpdateDepthMarker();
             CheckAskFocus();
             UpdateWristRecall();
             HandlePhoneBack();
@@ -2663,6 +2665,7 @@ namespace Companion.Apps.Scan
             EndInspection();
             _back?.Dispose();
             InvalidateAskRequests();
+            if (_capture != null) _capture.DepthAccepted -= InspectDepth;
             if (_floorInk != null) Destroy(_floorInk);
             if (_agentOrb != null)
             {
@@ -2897,7 +2900,7 @@ namespace Companion.Apps.Scan
             {
                 _status.SetNotice(MessageAndHeld());
                 _wrist.Refresh(_capture, phase, _status, _scene?.PlaneCount ?? 0, _pinner.Book.Listed().Count(),
-                    _pinner.detect, _notice, _clientServer.IsUsable, _health.IsReachable, !recording && MayAskAboutWalk(AskServer));
+                    _pinner.detect, _notice, _clientServer.IsUsable, _health.IsReachable, !recording && MayAskAboutWalk(AskServer), _depthGuide.Cue);
                 LayoutFloorSync(recording);
                 RefreshWristEntry();
                 LayoutQuickAsk(recording);
@@ -3299,6 +3302,9 @@ namespace Companion.Apps.Scan
             // Keep runtime notices and permission failures intact. The hardware source
             // belongs in diagnostics, while the idle wrist should suggest a first action.
             bool firstWalk = HasQuestToolsRow && phase == ScanCapture.Phase.Idle && latest == _profile.Summary;
+            if (HasQuestToolsRow && phase == ScanCapture.Phase.Recording && _depthGuide.Cue != null &&
+                _capture.WaitingKeyframes == 0 && _status.Tone(ScanStatusView.Frames) != StatusTone.Bad)
+                sb.AppendLine(_depthGuide.Cue);
             if (posesOnly && phase == ScanCapture.Phase.Idle && latest == _profile.Summary)
                 sb.AppendLine("Start a scan to record where you go. It stays on this headset.");
             else if (firstWalk) sb.AppendLine("Start a scan. Look at the floor, each wall and the ceiling. Use Sync to align visits.");

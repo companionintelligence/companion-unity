@@ -53,6 +53,7 @@ namespace Companion.Capture
         private int _framesReceived;
         private int _framesIncomplete;
         private int _framesKept;
+        internal double LastFrameTime { get; private set; }
         private string _incompleteWhy;
         private string _frameError;
         /// Set once reading the runtime's texture directly has failed and reading a copy of it worked: the copy is read
@@ -223,13 +224,14 @@ namespace Companion.Capture
                     if (keywords[i] == LinearDepthKeyword) _linear = true;
                 }
             }
+            LastFrameTime = Time.realtimeSinceStartupAsDouble;
             _framesKept++;
             _hasFrame = true;
         }
 
         /// Reads the newest depth frame's left-eye view, and calls back once with its PNG and record, or with nulls when
         /// there is none to give (Problem says why).
-        public IEnumerator Capture(Action<byte[], KeyframeDepthRecord> done)
+        public IEnumerator Capture(Action<byte[], KeyframeDepthRecord> done, Action<ushort[], int> onSamples = null)
         {
             _problem = null;
             if (_readbackPending)
@@ -250,6 +252,7 @@ namespace Companion.Capture
             XRFov fov = _fov;
             XRNearFarPlanes planes = _planes;
             long? timestampNs = _timestampNs;
+            int sequence = _framesKept;
             bool linear = _linear;
             int width = texture.width;
             int height = texture.height;
@@ -320,7 +323,9 @@ namespace Companion.Capture
                 NearM = planes.nearZ > 0 ? planes.nearZ : (double?)null,
                 FarM = float.IsInfinity(planes.farZ) || planes.farZ <= planes.nearZ ? (double?)null : planes.farZ,
             };
-            done(Png16.Encode(width, height, samples), record);
+            byte[] png = Png16.Encode(width, height, samples);
+            onSamples?.Invoke(samples, sequence);
+            done(png, record);
         }
 
         /// Copies the left slice of the depth array into _copy (RFloat, width x height) with the slice shader. Null when it

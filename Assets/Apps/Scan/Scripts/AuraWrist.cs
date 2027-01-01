@@ -188,7 +188,7 @@ namespace Companion.Apps.Scan
         }
 
         public void Refresh(ScanCapture scan, ScanCapture.Phase phase, ScanStatusView status, int planes,
-                            int tags, bool detect, string notice, bool configured, bool reachable, bool savedForAsk)
+                            int tags, bool detect, string notice, bool configured, bool reachable, bool savedForAsk, string depthCue = null)
         {
             var gate = scan.Gate;
             int waiting = Mathf.Max(gate?.Waiting ?? 0, scan.WaitingKeyframes);
@@ -224,6 +224,7 @@ namespace Companion.Apps.Scan
                 : lost > 0 ? "Some photos failed. Check Details."
                 : offline ? "Reconnect to the server in Settings."
                 : recording && status.Tone(ScanStatusView.Frames) == StatusTone.Bad ? "Check camera access on the puck."
+                : recording && !string.IsNullOrEmpty(depthCue) ? depthCue
                 : recording && planes == 0 ? "Look down at the floor, then up."
                 : recording ? "Move slowly. Keep each view connected."
                 : phase != ScanCapture.Phase.Idle ? "Hold still while Scan connects."

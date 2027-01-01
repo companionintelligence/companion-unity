@@ -67,6 +67,7 @@ namespace Companion.Capture
         /// The headset's environment depth, read once per keyframe while a scan records (profile.EnvironmentDepth); null
         /// where there is none.
         private EnvironmentDepthCapture _depth;
+        private double _depthGuideReset;
         /// A phone's or tablet's environment depth, read once per keyframe while a scan records
         /// (profile.ArDepthImage) and kept with the picture, to place what the detector finds in it; null where there is
         /// none. An iPhone's goes up with its keyframe too (profile.SendsArDepth).
@@ -195,6 +196,10 @@ namespace Companion.Capture
 
         /// The frame, its index and session for live detection. Aura dispatches the upload first.
         public event Action<CapturedFrame, int, string> KeyframeCaptured;
+
+        /// Live, acknowledged headset depth only. No replay of the offline queue. Read samples synchronously
+        /// without retaining them. The sequence identifies the sensor view even on runtimes without timestamps.
+        public event Action<KeyframeDepthRecord, ushort[], int, int> DepthAccepted;
 
         /// Called when the phase or the status line changes.
         public event Action Changed;
@@ -978,6 +983,7 @@ namespace Companion.Capture
             _originChanged = false;
             _trackedPose = false;
             _gate.Begin();
+            _depthGuideReset = Time.realtimeSinceStartupAsDouble;
             _depth?.SetActive(client != null);
             _arDepth?.SetActive(client != null);
             _depthStep.Begin(Time.realtimeSinceStartup, KeyframesCarryDepth);
@@ -1116,6 +1122,7 @@ namespace Companion.Capture
             {
                 _originChanged = false;
                 OriginChanges++;
+                _depthGuideReset = Time.realtimeSinceStartupAsDouble;
                 _gate.OriginChanged(now);
                 SetStatus("the tracking origin moved (recentred): keyframes from here are epoch " + _gate.Epoch);
             }
@@ -1130,6 +1137,7 @@ namespace Companion.Capture
                 _nextPathSample = now + Mathf.Max(0.05f, pathIntervalSeconds);
                 AddPathSample(pose);
             }
+            if (_depth != null && !_trackedPose) _depthGuideReset = Time.realtimeSinceStartupAsDouble;
             _trackedPose = tracked && PoseMath.IsRigid(pose);
             GateDecision decision = _gate.Check(now, _uploadInFlight || _captureInFlight, tracked, pose);
             if (decision == GateDecision.LimitReached)
@@ -1238,11 +1246,14 @@ namespace Companion.Capture
             byte[] png = null;
             KeyframeDepthRecord record = null;
             string unavailable = null;
+            ushort[] samples = null;
+            int sequence = 0;
+            double observedAt = _depth.LastFrameTime;
             IEnumerator read = _depth.Capture((p, r) =>
             {
                 png = p;
                 record = r;
-            });
+            }, (values, serial) => { samples = values; sequence = serial; });
             yield return _profile.DeviceId == "aura"
                 ? EnvironmentDepthCapture.BoundedReadback(read, () => Time.realtimeSinceStartupAsDouble, why => unavailable = why)
                 : read;
@@ -1258,7 +1269,14 @@ namespace Companion.Capture
                 context.DepthMissing = unavailable ?? _depth.Problem ?? "no valid depth view for this tracking epoch";
                 Debug.LogWarning("[scan] keyframe " + index + " goes without depth: " + context.DepthMissing);
             }
-            yield return Upload(sessionId, index, frame.Jpeg, Meta(index, frame, epoch, context), context.Depth != null ? png : null, dispatched);
+            yield return Upload(sessionId, index, frame.Jpeg, Meta(index, frame, epoch, context), context.Depth != null ? png : null, dispatched,
+                () =>
+                {
+                    // A slow upload remains saved, but a delayed or pre-reset observation cannot steer the wearer.
+                    if (context.Depth != null && samples != null && _phase == Phase.Recording && HasCurrentTracking &&
+                        _gate.Epoch == epoch && observedAt > _depthGuideReset && Time.realtimeSinceStartupAsDouble - observedAt <= 2)
+                        DepthAccepted?.Invoke(record, samples, sequence, epoch);
+                });
         }
 
         /// The depth map an iPhone or iPad with LiDAR sends with its keyframe (CaptureProfile.SendsArDepth): ARKit's scene
@@ -1309,7 +1327,7 @@ namespace Companion.Capture
             return DeviceStatus.Apply(context);
         }
 
-        private IEnumerator Upload(string sessionId, int index, byte[] jpeg, string meta, byte[] depthPng = null, Action dispatched = null)
+        private IEnumerator Upload(string sessionId, int index, byte[] jpeg, string meta, byte[] depthPng = null, Action dispatched = null, Action accepted = null)
         {
             // Withdrawn since the picture was taken (UploadWithDepth reads the depth map first): neither sent nor kept.
             if (sessionId != _sessionId)
@@ -1337,6 +1355,8 @@ namespace Companion.Capture
             if (result.Ok)
             {
                 _gate.UploadSucceeded();
+                try { accepted?.Invoke(); }
+                catch (Exception e) { Debug.LogException(e); }
                 Changed?.Invoke();
                 yield break;
             }

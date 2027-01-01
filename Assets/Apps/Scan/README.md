@@ -430,6 +430,21 @@ keyframe upload, the upload, the session's finalize, or the server going away).
 The builder renders Quest builds at render scale 1.25 with 4x MSAA (Companion.Build's `BuildMatrix.QuestRender`, set on
 the URP asset for the build only): before this the URP mobile asset's 0.8 and no MSAA made everything look soft.
 
+### Check a surface from a second angle
+
+On Quest 3 and XREAL Aura, an amber ring can appear during a walk when a depth reading
+differs from the measured room plane. If the area is clear, look at the ring from the side.
+Keep the ring in view. A mint ring and **Depth checked at ring** mean the new readings
+agree at that spot. This check does not measure the rest of the wall or repair the 3D model.
+
+The [depth guide](Scripts/ScanDepthGuide.cs) uses depth maps that the server accepted during this walk.
+It checks the centre of a nearly straight-on view for a consistent 4–12 cm difference over nine samples.
+It then reprojects the original spot using the sensor pose and intrinsics. Confirmation requires at least
+12 cm of lateral movement and a 5° change in viewing angle. All 25 samples around the projection must
+agree with the original plane to within 3 cm. Missing depth, an offline queue or a photo alone cannot
+confirm a spot. The ring expires after 20 seconds or when the target or tracking changes.
+[Replay tests](Tests/Editor/ScanDepthGuideTests.cs) cover walls, floors, ceilings and false confirmations.
+
 ### Ask about a selected tag
 
 During a signed-in walk on Quest 3 or XREAL Aura, open a supported tag, choose **Ask AI**,

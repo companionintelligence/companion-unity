@@ -9,6 +9,31 @@ using NUnit.Framework;
 
 namespace Companion.AI.Tests
 {
+    public class SpeechOnsetTests
+    {
+        [TestCase(16000, 1)]
+        [TestCase(44100, 2)]
+        [TestCase(48000, 1)]
+        public void LoadsOnceAfterTwoFreshWindows_NotOnSilenceOrOneTransient(int rate, int channels)
+        {
+            var onset = new SpeechOnset(rate, channels);
+            int frames = rate / 50;
+            Assert.AreEqual(frames * channels, onset.Window.Length);
+            float[] levels = { 0, 0.005f, 0.2f, 0, 0.03f, 0.03f };
+            for (int i = 0; i < levels.Length; i++)
+            {
+                Assert.AreEqual(i * frames, onset.Offset);
+                Assert.IsFalse(onset.Available((i + 1) * frames - 1));
+                Assert.IsTrue(onset.Available((i + 1) * frames));
+                for (int j = 0; j < onset.Window.Length; j++) onset.Window[j] = levels[i];
+                Assert.AreEqual(i == levels.Length - 1, onset.Advance());
+            }
+            Assert.IsFalse(onset.Available(rate));
+            Assert.IsFalse(onset.Advance());
+            Assert.IsTrue(new SpeechOnset(rate, channels).Available(frames), "each recording gets its own window");
+        }
+    }
+
     /// <summary>Where speech goes (self-hosted by default, cloud only after the opt-in) and which credential goes with it.</summary>
     public class SpeechSettingsTests
     {

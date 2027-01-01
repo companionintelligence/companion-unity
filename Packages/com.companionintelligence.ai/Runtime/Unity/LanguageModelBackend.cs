@@ -8,7 +8,7 @@ namespace Companion.AI.Unity
     /// <summary>
     /// The language model and its reply check as a component: an <see cref="OllamaClient"/> and a
     /// <see cref="GuardianChecker"/> on the same server, both over <see cref="UnityHttpTransport"/>, configured by an
-    /// <see cref="LlmConfig"/>. At start, and whenever <see cref="Reconnect"/> runs (a new server or model), it loads both
+    /// <see cref="LlmConfig"/>. At start (optionally on speech), and whenever <see cref="Reconnect"/> runs (a new server or model), it loads both
     /// models at their context windows, so the first question does not wait for the loads and its check does not time out.
     /// A server that cannot be reached is tried again until it can (<see cref="WarmUpRetry"/>).
     /// </summary>
@@ -17,6 +17,10 @@ namespace Companion.AI.Unity
         [SerializeField] private LlmConfig config;
         [Tooltip("Load both models on the server at start.")]
         [SerializeField] private bool warmUpOnStart = true;
+
+        [Tooltip("Wait for speech instead of loading both models at launch. Overrides Warm Up On Start.")]
+        [SerializeField] private bool warmUpOnSpeech;
+        public bool WarmUpOnSpeech => warmUpOnSpeech;
 
         private OllamaClient _client;
         private GuardianChecker _checker;
@@ -81,9 +85,20 @@ namespace Companion.AI.Unity
             }
         }
 
+        private void Awake()
+        {
+            if (Array.IndexOf(Environment.GetCommandLineArgs(), "-companionLoadOnSpeech") >= 0)
+                warmUpOnSpeech = true;
+        }
+
         private void Start()
         {
-            if (warmUpOnStart) Reconnect();
+            if (warmUpOnStart && !warmUpOnSpeech) Reconnect();
+        }
+
+        internal void OnSpeech()
+        {
+            if (warmUpOnSpeech) WarmUp.OnSpeech();
         }
 
         private void Update() => _warmUp?.Tick();

@@ -192,15 +192,16 @@ namespace Companion.Avatar
         }
 
         /// <summary>
-        /// A test of the whole loop in a player, from the command line (<c>-companionAsk "question"</c>): once the warm-up
-        /// has answered, the question goes through the same conversation and reply check as a spoken one, and the outcome
+        /// A test of the whole loop in a player, from the command line (<c>-companionAsk "question"</c>): after any launch
+        /// warm-up the question goes through the same conversation and reply check as a spoken one, and the outcome
         /// is logged. Nothing else changes: the AI notice stays as it is.
         /// </summary>
         private System.Collections.IEnumerator AskFromCommandLine(string question)
         {
             var llm = conversation != null ? conversation.LanguageModel : null;
             float until = Time.realtimeSinceStartup + 150f;
-            while (llm != null && llm.WarmUpProblem == WarmUpRetry.NotYet && Time.realtimeSinceStartup < until) yield return null;
+            while (llm != null && !llm.WarmUpOnSpeech && llm.WarmUpProblem == WarmUpRetry.NotYet &&
+                   Time.realtimeSinceStartup < until) yield return null;
 
             ReplySafety.Changed += () => Debug.Log("[AvatarApp] Reply check: " + ReplySafety.Last);
             AiReplies.Recorded += reply => Debug.Log("[AvatarApp] Spoken reply (" + reply.Model + "): " + reply.Reply);

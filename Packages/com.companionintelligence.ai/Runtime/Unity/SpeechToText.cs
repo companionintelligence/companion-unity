@@ -29,6 +29,7 @@ namespace Companion.AI.Unity
         private PlatformPermissions _platform;
         private PermissionTracker _permissions;
         private AudioClip _clip;
+        private SpeechOnset _onset;
         private string _device;
         private double _startedAt;
         private bool _awaitingPermission;
@@ -185,6 +186,20 @@ namespace Companion.AI.Unity
             return Mathf.Clamp(wanted, min, max);
         }
 
+        internal bool SpeechStarted()
+        {
+            if (State != Phase.Listening || _clip == null || _device == null) return false;
+            _onset ??= new SpeechOnset(_clip.frequency, _clip.channels);
+            int written = Microphone.GetPosition(_device);
+            // Bound work after a long headset frame. A failed read leaves normal transcription alone.
+            for (int i = 0; i < 4 && _onset.Available(written); i++)
+            {
+                if (!_clip.GetData(_onset.Window, _onset.Offset)) break;
+                if (_onset.Advance()) return true;
+            }
+            return false;
+        }
+
         private void Update()
         {
             _platform?.Pump();
@@ -208,6 +223,7 @@ namespace Companion.AI.Unity
 
         private void DropClip()
         {
+            _onset = null;
             if (_clip != null) Destroy(_clip);
             _clip = null;
         }

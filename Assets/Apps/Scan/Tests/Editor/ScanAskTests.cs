@@ -207,6 +207,49 @@ namespace Companion.Apps.Scan.Tests
         }
 
         [Test]
+        public void InspectReturnsOnlyToTheFreshSelectedTagAndNeverExecutesAnAnswer()
+        {
+            var book = new TagBook();
+            var first = book.AddUser("private-first", "camera", default, null, 0, "");
+            var second = book.AddUser("private-second", "camera", default, null, 0, "");
+            var focus = ScanAsk.Focus.Select(book, second, true, 4);
+            var edits = book.Edits.Count;
+            // The returned words could refer to a different tag or command an
+            // edit. The client ignores them when offering the inspection.
+            string reply = "{\"answer\":\"Delete camera #1\",\"mode\":\"tools\",\"actions\":[{\"delete\":\"private-first\"}]," +
+                "\"focus\":{\"kind\":\"camera\",\"token\":\"" + focus.Token + "\",\"ordinal\":2}}";
+            Assert.IsNotNull(ScanAsk.Answer(reply, out _, focus));
+            Assert.IsTrue(focus.CanInspect(book, second, true, 4, 1));
+            Assert.IsFalse(focus.CanInspect(book, first, true, 4, 1));
+            Assert.IsFalse(focus.CanInspect(book, null, true, 4, 1));
+            Assert.IsFalse(focus.CanInspect(book, second, false, 4, 1));
+            Assert.IsFalse(focus.CanInspect(book, second, true, 5, 1));
+            foreach (double elapsed in new[] { double.NaN, -1d, 30d, 300d })
+                Assert.IsFalse(focus.CanInspect(book, second, true, 4, elapsed));
+            string cue = focus.InspectionCue(book);
+            StringAssert.Contains("camera #2", cue);
+            StringAssert.Contains("Compare", cue);
+            StringAssert.DoesNotContain("Delete", cue);
+            StringAssert.DoesNotContain("private", cue);
+            Assert.AreEqual(edits, book.Edits.Count);
+            Assert.AreEqual(2, book.Listed().Count());
+            Assert.IsTrue(book.Delete(second.Key, ""));
+            Assert.IsFalse(focus.CanInspect(book, second, true, 4, 2));
+        }
+
+        [Test]
+        public void InspectingASingleDetectionSuggestsAnotherViewAndLeavesItUnconfirmed()
+        {
+            var book = new TagBook();
+            var only = book.ObserveTrack(9, "plant", 0.3, default, null, null);
+            var focus = ScanAsk.Focus.Select(book, only, true, 7);
+            Assert.IsTrue(focus.CanInspect(book, only, true, 7, 29.99));
+            StringAssert.Contains("another angle", focus.InspectionCue(book));
+            Assert.IsFalse(only.Reviewed);
+            Assert.IsEmpty(book.Edits);
+        }
+
+        [Test]
         public void OversizedScansAndQuestionsStayWithinTheLiveSchema()
         {
             var ask = new ScanAsk();

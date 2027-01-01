@@ -10,7 +10,7 @@ namespace Companion.Apps.Scan
     {
         private ScanStepView _steps;
         private Button _modelNext, _modelApply, _modelBack, _questionNext, _askNow, _chooseModel, _askBack, _quickAsk;
-        private Button _typeQuestion, _quickModel, _askStop;
+        private Button _typeQuestion, _quickModel, _askStop, _inspectAnswer;
         private readonly Button[] _modelRows = new Button[3];
         private Mode _askReturn = Mode.Settings;
         private Mode _modelReturn = Mode.Ask;
@@ -119,6 +119,7 @@ namespace Companion.Apps.Scan
                 }
                 AskOrClear();
             });
+            _inspectAnswer = Key(Mode.Ask, "InspectTag", "Inspect", UiIcon.Tag, ButtonTone.Normal, 1, 1, InspectAnswer);
             _typeQuestion = Key(Mode.Ask, "TypeQuestion", "Type", UiIcon.Keyboard, ButtonTone.Normal, 1, 1, ComposeQuestion);
             _askStop = Add(Mode.Ask, "AskStop", "Stop & save", UiIcon.Stop, ButtonTone.Danger, theme, 1, 2, 3, () =>
             {
@@ -364,6 +365,9 @@ namespace Companion.Apps.Scan
             bool next = available && !_asking && (!answer || _response.Count > 1);
             bool login = _offeringLogin = CanOfferAskLogin;
             _askStop.gameObject.SetActive(Recording);
+            bool inspect = answer && available && InspectionTarget(_askFocus) != null;
+            _inspectAnswer.gameObject.SetActive(inspect);
+            if (inspect) PlaceInGrid((RectTransform)_inspectAnswer.transform, Mode.Ask, 1, next ? 1 : 0, 3, next ? 1 : 2);
             _typeQuestion.gameObject.SetActive(canType);
             _typeQuestion.interactable = !typing;
             _questionNext.interactable = !typing;
@@ -372,7 +376,7 @@ namespace Companion.Apps.Scan
             _panel.Body.gameObject.SetActive(false);
             PlaceInGrid((RectTransform)_askBack.transform, Mode.Ask, 0, 0, available || login ? 3 : 2, 1);
             PlaceInGrid((RectTransform)_chooseModel.transform, Mode.Ask, 0, 1, available || login ? 3 : 2, 1);
-            PlaceInGrid((RectTransform)_questionNext.transform, Mode.Ask, 1, 0, canType ? (Recording ? 3 : 2) : (Recording ? 3 : 1), canType || !Recording ? 1 : 2);
+            PlaceInGrid((RectTransform)_questionNext.transform, Mode.Ask, 1, 0, canType ? (Recording ? 3 : 2) : (Recording ? 3 : 1), canType || inspect || !Recording ? 1 : 2);
             if (canType) PlaceInGrid((RectTransform)_typeQuestion.transform, Mode.Ask, 1, 1, Recording ? 3 : 2, 1);
             Tone(_chooseModel, available || login ? ButtonTone.Normal : ButtonTone.Primary);
             _chooseModel.interactable = server != null && !_asking && !typing;
@@ -380,7 +384,7 @@ namespace Companion.Apps.Scan
             _askNow.GetComponent<IconButton>().SetIcon(login ? UiIcon.Account : _asking ? UiIcon.Close : answer ? UiIcon.Check : UiIcon.Tagging);
             SetLabel(_askNow, login ? "Sign in" : _asking ? "Cancel" : answer ? "Done" :
                 _askFailure == ScanAsk.FocusUnsupported ? "Ask room" : _askFailure != null ? "Retry" : "Ask Hub");
-            SetLabel(_questionNext, answer ? $"Next page   {_responsePage + 1} / {_response.Count}" : "Next question");
+            SetLabel(_questionNext, answer ? (inspect ? "Next " : "Next page   ") + $"{_responsePage + 1} / {_response.Count}" : "Next question");
             float bottom = ButtonsTop(Recording || next ? Mode.Ask : Mode.Account);
             if (answer)
             {

@@ -1160,6 +1160,7 @@ namespace Companion.Apps.Scan
         /// scan's state, which would send the placing page back to the main one while no scan records.
         private void Show(Mode mode, bool refresh)
         {
+            EndInspection();
             // Another page (or the same one anew) is something else than Withdraw's second press.
             DisarmWithdraw();
             DisarmDeleteHeld();
@@ -2659,6 +2660,7 @@ namespace Companion.Apps.Scan
 
         private void OnDestroy()
         {
+            EndInspection();
             _back?.Dispose();
             InvalidateAskRequests();
             if (_floorInk != null) Destroy(_floorInk);

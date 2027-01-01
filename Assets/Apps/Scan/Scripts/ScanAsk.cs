@@ -132,6 +132,16 @@ namespace Companion.Apps.Scan
                 return true;
             }
 
+            // Inspection is always a local, read-only action. Neither the
+            // model's prose nor a server action can select an arbitrary pin.
+            internal bool CanInspect(TagBook book, TaggedObject pinned, bool tracked, int epoch, double secondsSinceAsk) =>
+                pinned == _item && secondsSinceAsk >= 0 && secondsSinceAsk < 30 && IsCurrent(book, tracked, epoch);
+
+            internal string InspectionCue(TagBook book) =>
+                book.Listed().Any(other => other != _item && Kind(other) == Category)
+                    ? $"Compare {Label} with the other tags. Look for a detail that sets it apart."
+                    : $"Check {Label} from another angle before confirming its type.";
+
             internal bool MatchesGroup(IEnumerable<TaggedObject> group) => group.ElementAtOrDefault(Ordinal - 1) == _item;
 
             internal bool MatchesFields(Dictionary<string, object> fields) =>

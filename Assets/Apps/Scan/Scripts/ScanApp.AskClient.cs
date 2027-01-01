@@ -20,7 +20,8 @@ namespace Companion.Apps.Scan
         private string _askSession, _askSubject, _askGrant;
         private ScanCapture.Phase _askPhase;
         private ScanAsk.Room _stoppedRoom;
-        private ScanAsk.Focus _askFocus;
+        private ScanAsk.Focus _askFocus, _inspectingFocus;
+        private PinView _inspectionPin;
         private const string FocusChanged = "Tracking or tag changed. Select a tag again.";
         private int _stoppedEdits;
         private CancellationTokenSource _askPending;
@@ -43,6 +44,7 @@ namespace Companion.Apps.Scan
 
         private void ForgetAskRoom()
         {
+            EndInspection();
             _askSession = _askGrant = null;
             _stoppedRoom = null;
             _askFocus = null;
@@ -76,6 +78,7 @@ namespace Companion.Apps.Scan
             if (_askServer != null && _askServer != _capture.Client) ObserveAskAccount();
             var phase = _capture.CurrentPhase;
             if (_askPhase == phase) return;
+            EndInspection();
             _askPhase = phase;
             _askFocus = null;
             _questionDraft = null;
@@ -121,7 +124,7 @@ namespace Companion.Apps.Scan
                 Refresh();
                 return;
             }
-            _askReturn = Mode.Tag;
+            _askReturn = Mode.Main;
             _questionDraft = null;
             _tagQuestionIndex = 0;
             Show(Mode.Ask);
@@ -130,8 +133,42 @@ namespace Companion.Apps.Scan
         private bool CurrentFocus(ScanAsk.Focus focus) => focus == _askFocus && (focus == null ||
             (Recording && focus.IsCurrent(_pinner.Book, _capture.HasCurrentTracking, _capture.Gate?.Epoch ?? -1)));
 
+        private PinView InspectionTarget(ScanAsk.Focus focus)
+        {
+            if (focus == null || !Recording) return null;
+            var item = TagItem;
+            return focus.CanInspect(_pinner.Book, item, _capture.HasCurrentTracking, _capture.Gate?.Epoch ?? -1,
+                UnityEngine.Time.unscaledTime - _askingSince) ? _pinner.InspectionPin(item) : null;
+        }
+
+        private void InspectAnswer()
+        {
+            if (_mode != Mode.Ask || _response.Count == 0 || !MayAskAboutWalk(AskServer)) return;
+            var pin = InspectionTarget(_askFocus);
+            if (pin == null) { Refresh(); return; }
+            var focus = _askFocus;
+            ResetTagPages();
+            Show(Mode.Tag, false);
+            _inspectingFocus = focus;
+            _inspectionPin = pin;
+            pin.SetInspecting(true);
+            Refresh();
+        }
+
+        private void EndInspection()
+        {
+            if (_inspectionPin != null) _inspectionPin.SetInspecting(false);
+            _inspectionPin = null;
+            _inspectingFocus = null;
+        }
+
         private void CheckAskFocus()
         {
+            if (_inspectingFocus != null && (_inspectionPin == null || _inspectionPin != InspectionTarget(_inspectingFocus)))
+            {
+                EndInspection();
+                Refresh();
+            }
             if (_askFocus == null || CurrentFocus(_askFocus)) return;
             // Cancel even while the model picker or keyboard is open. No
             // automatic retry with a more general room-only interpretation.

@@ -435,7 +435,11 @@ the URP asset for the build only): before this the URP mobile asset's 0.8 and no
 During a signed-in walk on Quest 3 or XREAL Aura, open a supported tag, choose **Ask AI**,
 and check the selected label and number. Choose **Ask Hub** to submit “Which one did I select?”,
 type a question or use **Next question**. Changing models keeps the selection. **Back** returns
-to the tag. Opening **Ask** from the main menu starts a room question without a selection.
+to the main menu. Opening **Ask** from there starts a room question without a selection.
+
+After the reply, **Inspect** opens the exact tag, lights its pin and suggests a check.
+The cue lasts up to 30 seconds from sending the question and disappears if the pin is lost,
+moved or no longer matches. Only a person can confirm or edit the tag.
 
 The number counts tags of this type in first-seen order. Two tags can describe the same object.
 The client sends a known category, ordinal and temporary random reference with the normal Ask

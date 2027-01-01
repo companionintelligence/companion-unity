@@ -1697,6 +1697,7 @@ namespace Companion.Apps.Scan
             _panel.Title.text = TagTitle(item);
             _panel.SetTitleIcon(TagIcons.For(item.Label));
             var sb = new StringBuilder();
+            if (_inspectingFocus != null) sb.AppendLine(_inspectingFocus.InspectionCue(_pinner.Book));
             if (!string.IsNullOrEmpty(_notice)) sb.AppendLine(_notice);
             if (!editable)
             {

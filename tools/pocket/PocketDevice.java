@@ -5,6 +5,7 @@ import android.content.pm.ApplicationInfo;
 import android.content.res.AssetFileDescriptor;
 import android.content.res.AssetManager;
 import android.system.Os;
+import android.os.ParcelFileDescriptor;
 import java.io.*;
 import java.security.MessageDigest;
 import java.util.Locale;
@@ -64,6 +65,54 @@ public final class PocketDevice {
                 // Compatible with older packs. Unity still has its usual open path.
             }
         }, "Pocket model launch").start();
+    }
+
+    // Launchers may opt in for a measured local-mode startup. No automatic startup,
+    // input from an Intent, change to normal prepare(), or fallback copy.
+    public static void prepareWithReadAhead(Context context, int threads, int portrait) {
+        if (threads < 1 || threads > 3) throw new IllegalArgumentException("threads");
+        Context app = context.getApplicationContext();
+        new Thread(() -> {
+            try {
+                System.loadLibrary("pocket_launch");
+                String libs = app.getApplicationInfo().nativeLibraryDir;
+                if (libs != null) {
+                    hintFile(new File(libs, "libunity.so"), true);
+                    hintFile(new File(libs, "libil2cpp.so"), true);
+                }
+                try (AssetFileDescriptor fd = app.getAssets().openFd(
+                        "bin/Data/Managed/Metadata/global-metadata.dat")) {
+                    advisePages(fd.getParcelFileDescriptor().getFd(), fd.getStartOffset(), fd.getLength(), false);
+                } catch (IOException compressedOrMissing) { /* Ordinary Unity asset reads. */ }
+
+                // Only hint known large files in the already-installed English speech pack.
+                // No unpack, decoder construction, directory scan or reads of speech history.
+                Class.forName("computer.ci.avatar.OfflineEar", false, app.getClassLoader());
+                File dir = new File(app.getNoBackupFilesDir(),
+                        "ears-v2-30f26242c4eb449f948e42cb302dd7a686cb29a3423a8367f99ff41780942498");
+                if (dir.isDirectory()) {
+                    for (String name : new String[]{"am/final.mdl", "graph/HCLr.fst",
+                            "graph/Gr.fst", "ivector/final.ie", "ivector/final.dubm"})
+                        hintFile(new File(dir, name), false);
+                }
+            } catch (ClassNotFoundException | LinkageError | SecurityException unavailable) {
+                // Older native or speech packs need no special handling.
+            }
+        }, "Pocket launch hints").start();
+        prepare(app, threads, portrait);
+    }
+
+    private static native void advisePages(int fd, long offset, long bytes, boolean engine);
+
+    private static void hintFile(File file, boolean engine) {
+        try {
+            if (!file.isFile() || !file.getCanonicalFile().equals(file.getAbsoluteFile())) return;
+            try (ParcelFileDescriptor fd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)) {
+                long bytes = fd.getStatSize();
+                if (engine) bytes = Math.min(bytes, 24L * 1024 * 1024);
+                if (bytes >= 128 * 1024) advisePages(fd.getFd(), 0, bytes, engine);
+            }
+        } catch (IOException | SecurityException unsupported) { /* Hints are optional. */ }
     }
 
     private static byte[] launchPrompt(AssetManager assets, int portrait) {

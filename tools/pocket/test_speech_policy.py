@@ -18,6 +18,12 @@ class SpeechPolicyTest(unittest.TestCase):
             harness.write_text('''package computer.ci.avatar;
 public class TestPolicy {
     public static void main(String[] args) {
+        for (int threads : new int[]{-1, 0, 4}) {
+            try {
+                PocketDevice.prepareWithReadAhead(null, threads, 0);
+                throw new AssertionError("accepted invalid thread count");
+            } catch (IllegalArgumentException expected) { }
+        }
         for (int delay : new int[]{-1, 0, 300, 5000})
             PocketDevice.prepareRecognition(null, delay);
     }

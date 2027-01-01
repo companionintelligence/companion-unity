@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 import zipfile
 
-from align_debug_apk import debug_signer, payloads
+from align_debug_apk import debug_signer, payloads, store_startup
 from check_apk import check_compiled_guide, mapped_model_offset
 from stage import SHA
 
@@ -55,6 +55,31 @@ class PocketAlignmentTests(unittest.TestCase):
         self.assertEqual(payloads(self.apk), payloads(other))
         self.package(other, b"GGUFx")
         self.assertNotEqual(payloads(self.apk), payloads(other))
+
+    def test_store_only_initial_assets(self):
+        root = "assets/bin/Data/"
+        initial = {root + name for name in ("Resources/unity default resources",
+                   "Resources/unity_builtin_extra", "globalgamemanagers",
+                   "globalgamemanagers.assets.split2", "level0", "level2",
+                   "sharedassets0.assets", "sharedassets1.assets.split11")}
+        untouched = {root + name for name in ("Resources/other", "level20", "level3",
+                     "sharedassets2.assets", "globalgamemanagers.assets.splitA")}
+        untouched.update({"META-INF/services/runtime", "classes.dex", "other/level0"})
+        with zipfile.ZipFile(self.apk, "w", zipfile.ZIP_DEFLATED) as src:
+            for name in initial | untouched | {"META-INF/CERT.SF"}:
+                src.writestr(name, name.encode())
+        output = self.apk.with_name("stored.apk")
+        before = payloads(self.apk)
+        store_startup(self.apk, output)
+        self.assertEqual(payloads(self.apk), before)
+        after = payloads(output)
+        self.assertEqual(set(after), initial | untouched)
+        for name in initial:
+            self.assertEqual(after[name], (zipfile.ZIP_STORED, before[name][1]))
+        for name in untouched:
+            self.assertEqual(after[name], before[name])
+        with self.assertRaises(FileExistsError):
+            store_startup(self.apk, output)
 
     def test_signed_assets_must_match_compilation(self):
         with zipfile.ZipFile(self.apk, "w") as package:

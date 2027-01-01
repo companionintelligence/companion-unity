@@ -60,6 +60,22 @@ computer.ci.avatar.PocketDevice.prepare(applicationContext, threads, portraitInd
 
 Use one thread on emulators. Other Android builds use half the reported core count rounded down and clamped to one through three threads. This hook starts a worker and returns immediately. The worker opens the signed, uncompressed model and prepares the selected guide's system prompt. The build hook generates `Pocket/launch.txt` from the same catalog and compiled safety instructions as the player. Only the bundled guide prefix is eligible. The hook takes no visitor text or chat history, generates no answers and requests no camera or microphone access.
 
+To test Android storage contention, replace that call with
+`PocketDevice.prepareWithReadAhead(applicationContext, threads, portraitIndex)`.
+Use the same explicit opt-in and call only once per launch. A separate worker
+requests read-ahead of up to 24 MiB per extracted Unity library, uncompressed
+IL2CPP metadata and five known large files in the installed English speech pack.
+Only app-owned files are eligible. The hints skip unavailable packs and unsupported
+layouts. They never extract files, drop pages or wait on the UI thread. Rebuild
+the AAR including the native launch library. Older packs still open normally.
+Compare CPU, frame times, memory and cold input readiness before shipping.
+
+On a private emulator build, test Unity's `-job-worker-count 2` separately
+against the default. Pass this fixed setting via the Unity player command
+line before startup and verify the actual job threads. Keep the local model
+at one thread. This is a Unity scheduling experiment independent of the
+model thread count. Other players and hardware require their own trials.
+
 With an Android speech pack that provides `OfflineEar.prepare(Context)`, the same explicit native launch also starts the English recognizer model on a separate worker. The first speech worker can claim that handle while it loads. An unclaimed model expires 30 seconds after opening. Recognition still needs an explicit start. The preload opens no microphone and creates no decoder. Older speech packs keep their usual lazy behavior. To measure this change, restage the AAR with the updated `--ear-source` and rebuild the Android player. Compare `ear-ready` and `panel-frame` separately. The additional worker can contend with Unity on low-core targets.
 
 For scheduling experiments, the four-argument Android overload
@@ -105,6 +121,12 @@ For private QA, use a fresh output name. The helper checks the original signer a
 python3 tools/pocket/align_debug_apk.py player.apk player-aligned.apk
 python3 tools/pocket/check_apk.py player-aligned.apk --ears --require-mmap
 ```
+
+To test the compression cost separately, pass `--store-startup` to the debug
+helper. It stores early manager, scene and resource entries without compression
+and preserves all other payload compression modes. It verifies the SHA-256
+of every uncompressed payload. Budget extra disk space for the larger APK
+and temporary files. The default keeps the existing layout policy.
 
 For a separately signed distribution APK, use the existing signing pipeline. Run `zipalign -P 16 64 unsigned.apk aligned.apk` before signing, pass `--alignment-preserved true` to a supporting `apksigner sign`, and verify the final signed file with `zipalign -c -P 16 64` and `check_apk.py --require-mmap`. Store-generated split APKs can differ. Inspect the actual delivered APK before relying on alignment. The ordinary buffered path stays available for unaligned assets. Eligibility does not prove a mapped load or a latency bound. On Android, compare the APK mapping and native heap rows from `dumpsys meminfo -d` after a real first turn.
 

@@ -66,3 +66,24 @@ void *pocket_launch_take(const char *path, int threads) {
     pthread_mutex_unlock(&lock);
     return ctx;
 }
+
+#if defined(__ANDROID__)
+#include <fcntl.h>
+#include <sys/stat.h>
+
+// A hint on an already-open, application-owned file. Keep both the range
+// and each kernel request bounded. Unsupported files use normal demand I/O.
+JNIEXPORT void JNICALL Java_computer_ci_avatar_PocketDevice_advisePages(
+        JNIEnv *env, jclass type, jint fd, jlong start, jlong length, jboolean engine) {
+    (void)env; (void)type;
+    struct stat st;
+    const off_t chunk = (engine ? 4 : 2) * 1024 * 1024;
+    const jlong limit = (engine ? 24 : 32) * 1024 * 1024;
+    if (fd < 0 || start < 0 || length <= 0 || length > limit || fstat(fd, &st) ||
+        !S_ISREG(st.st_mode) || start > st.st_size - length) return;
+    for (off_t i = 0; i < length; i += chunk) {
+        off_t bytes = length - i < chunk ? length - i : chunk;
+        if (posix_fadvise(fd, start + i, bytes, POSIX_FADV_WILLNEED)) break;
+    }
+}
+#endif

@@ -48,6 +48,7 @@ public final class PocketDevice {
         if (threads < 1 || threads > 3) throw new IllegalArgumentException("threads");
         Context app = context.getApplicationContext();
         new Thread(() -> {
+            prepareRecognition(app);
             String source = direct(app, 229313568L);
             if (source == null) return; // The normal streaming copy handles this case.
             try {
@@ -74,6 +75,17 @@ public final class PocketDevice {
     }
 
     private static native void preloadGuide(String source, int threads, byte[] prompt);
+
+    // The speech pack is optional. stage.py preserves the full OfflineEar
+    // API when included. Never wait for its model on the Unity thread.
+    static void prepareRecognition(Context app) {
+        try {
+            Class.forName("computer.ci.avatar.OfflineEar")
+                    .getMethod("prepare", Context.class).invoke(null, app);
+        } catch (ReflectiveOperationException | LinkageError | SecurityException unavailable) {
+            // No speech pack or an older implementation. Keep lazy loading.
+        }
+    }
 
     private static String direct(Context app, long bytes) {
         // The model hash is checked before packaging. Keep APK integrity protection and

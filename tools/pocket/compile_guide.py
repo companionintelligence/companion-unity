@@ -13,6 +13,7 @@ import tempfile
 import zipfile
 
 from check_apk import verify
+from bound_prefetch import LOADER_SHA, build_loader
 from stage import SHA
 
 # The sequence format is internal to llama.cpp. Use the pinned CPU-only build
@@ -87,6 +88,10 @@ def build(args):
                             f'-DPOCKET_GUIDE_PREFIX_HEADER="{tmp}/guide.h"', source.with_name("test_guide.cpp"),
                             *host, "-o", tmp / "check"], check=True)
             subprocess.run([tmp / "check", args.model], input=payload, check=True)
+        if args.bound_prefetch:
+            # Resolve the modified translation unit before the static library.
+            compiler = tools / "aarch64-linux-android26-clang++"
+            device.insert(0, build_loader(llama, args.device, compiler, tmp))
         output = args.out / "libpocket_native.so"
         trace = ["-include", source.with_name("guide_trace.h")] if args.qa_trace else []
         subprocess.run([tools / "aarch64-linux-android26-clang++", *flags, *trace, "-O3", "-fPIC", "-shared",
@@ -100,6 +105,8 @@ def build(args):
                   launch_sha256=hashlib.sha256(launch).hexdigest(), llama_header_sha256=LLAMA_HEADER_SHA,
                   runtime_sha256=digest(runtime), prefix_sha256=hashlib.sha256(raw).hexdigest(),
                   binary_sha256=digest(output), qa_trace=args.qa_trace)
+    if args.bound_prefetch:
+        report.update(prefetch="tensor-range", loader_sha256=LOADER_SHA)
     (args.out / "provenance.json").write_text(json.dumps(report, indent=2) + "\n")
 
 
@@ -108,5 +115,7 @@ if __name__ == "__main__":
     for name in ("apk", "model", "native", "host", "device", "out"):
         p.add_argument("--" + name, type=Path, required=True)
     p.add_argument("--qa-trace", action="store_true", help="Private emulator builds only. Log restored byte counts.")
+    p.add_argument("--bound-prefetch", action="store_true",
+                   help="Limit read-ahead in the Android mapping to the packed model weights.")
     p.add_argument("--test-guides", action="store_true", help="Test every guide with the host model before linking.")
     build(p.parse_args())

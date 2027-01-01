@@ -110,6 +110,8 @@ python3 tools/pocket/compile_guide.py --native "$native" --model "$MODEL" \
   --out "$OUT/compiled" --test-guides
 ```
 
+For a separate Android QA comparison, add `--bound-prefetch` and choose a fresh output directory. This builds one source-pinned loader object in a temporary directory and links it before the static library. The APK mapping keeps its original offsets. The loader excludes the surrounding archive from eager reads when at least 1 MiB lies outside the tensor span on either side. Existing lazy ranges stay intact. The source tree, host compiler and normal player build are unchanged. Run `python3 tools/pocket/test_bound_prefetch.py` to check range handling and pin rejection. Validate the installed candidate using the matching provenance and APK alignment check. Measure process startup, actual file residency and time to first scheduled audio separately. Device and host caches can survive a force stop.
+
 In a fresh Avatar checkout stage the Android player with `--library "$OUT/compiled/libpocket_native.so"` in place of the baseline library. Keep the original notices. Build, align and check the actual signed package.
 
 ```bash

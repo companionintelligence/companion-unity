@@ -83,7 +83,12 @@ namespace Companion.AI.Unity
             }
         }
 
-        private void Update() => _conversation?.Tick();
+        private void Update()
+        {
+            _conversation?.Tick();
+            if (IsListening && languageModel != null && languageModel.WarmUpOnSpeech && speechToText.SpeechStarted())
+                languageModel.OnSpeech();
+        }
 
         /// <summary>Push to talk: the control went down.</summary>
         public void BeginTalking()

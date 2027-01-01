@@ -30,6 +30,42 @@ namespace Companion.AI.Tests
         }
 
         [Test]
+        public void SpeechStartsOneLoadAndKeepsTheLatestSuccessfulAnswerFresh()
+        {
+            _warmUp.Tick();
+            _warmUp.Hurry(true);
+            Assert.IsEmpty(_tries);
+            _warmUp.OnSpeech();
+            Assert.IsTrue(_warmUp.IsFirstTry);
+            _warmUp.OnSpeech();
+            Assert.AreEqual(1, _tries.Count);
+            _tries.Single()(null);
+            _now += 230;
+            _warmUp.Answered(_warmUp.Server);
+            _now += 239;
+            _warmUp.OnSpeech();
+            Assert.AreEqual(1, _tries.Count);
+            _now += 1;
+            _warmUp.OnSpeech();
+            Assert.AreEqual(2, _tries.Count);
+            _warmUp.Answered(_warmUp.Server);
+            _tries.Last()(Down);
+            Assert.IsNull(_warmUp.Problem, "a late hint must not override a checked answer");
+        }
+
+        [Test]
+        public void SpeechCannotBypassTheBackoffOnAnUnreachableServer()
+        {
+            _warmUp.OnSpeech();
+            _tries.Single()(Down);
+            _warmUp.OnSpeech();
+            Assert.AreEqual(1, _tries.Count);
+            _now += 5;
+            _warmUp.Tick();
+            Assert.AreEqual(2, _tries.Count);
+        }
+
+        [Test]
         public void AFailedTry_IsRepeated_WithGrowingPauses_UntilTheServerAnswers()
         {
             _warmUp.Restart();

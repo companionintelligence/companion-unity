@@ -23,6 +23,7 @@ namespace Companion.AI
         private bool _out;
         private int _failures;
         private double _next;
+        private double _lastReady;
 
         /// <param name="warmUp">One try (<see cref="OllamaClient.WarmUp"/>): it calls back with null, or with why it failed.</param>
         public WarmUpRetry(Action<Action<string>> warmUp, Func<double> clock)
@@ -53,6 +54,17 @@ namespace Companion.AI
             _failures = 0;
             Try();
             if (IsFirstTry) Changed?.Invoke();
+        }
+
+        /// <summary>
+        /// An opt-in load while the person talks. Recheck after four minutes without a successful answer or load.
+        /// A pending load or a failed server's retry schedule takes precedence.
+        /// </summary>
+        public void OnSpeech()
+        {
+            if (_out || HasFailed) return;
+            if (Problem == NotYet) Restart();
+            else if (_clock() - _lastReady >= 240) Try();
         }
 
         /// <summary>Starts the next try when its time has come. Called every frame.</summary>
@@ -99,6 +111,7 @@ namespace Companion.AI
 
         private void Say(string problem)
         {
+            if (problem == null) _lastReady = _clock();
             if (problem == Problem) return;
             Problem = problem;
             Changed?.Invoke();

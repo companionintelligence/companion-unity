@@ -73,9 +73,18 @@ step uses 1 only in a build made without the core builder and without the variab
   OpenAI. By default the provider is Self-hosted, the opt-in is off, and nothing is sent there.
 - **Other built-in addresses:** CI Portal (`hub.ci.computer`) for the Companion Account, and `avatar.ci.computer`, from
   which a model of the shared avatar catalog is downloaded when someone chooses it.
-- **The language model's server:** at start the app has it load both models, and the status line says "Loading the
+- **The language model server** loads both models at launch by default. The status line says "Loading the
   language model..." until it answers. If that fails, the status line says why, and the app asks again after 5, 10, 20
   and 40 seconds, then every minute, and at once when the person comes back to it.
+- **Load while speaking.** For a cold model test, launch with `-companionLoadOnSpeech` or select **Warm Up On Speech**
+  on the scene's **Language Model Backend** before building. During push-to-talk the first two sustained 20 ms audio
+  windows trigger parallel empty requests to the configured model and Guardian. Neither request includes microphone
+  samples or a question. Releasing the control sends the usual recording for transcription without waiting on the load.
+  An idle connection can load again after four minutes. Changing servers in Settings still reconnects immediately.
+  Keep both models available on the configured Ollama service. A model-only QA adapter cannot check the reply.
+  See [speech detection](../../../Packages/com.companionintelligence.ai/Tests/Editor/SpeechTests.cs),
+  [retry and idle tests](../../../Packages/com.companionintelligence.ai/Tests/Editor/WarmUpRetryTests.cs) and
+  [the two empty request bodies](../../../Packages/com.companionintelligence.ai/Tests/Editor/LlmTests.cs).
 - **Companion Account:** the second row opens CI Portal device-code sign-in (`AccountPage`; see the core package's README)
   with the shared `companion-unity-avatar` OAuth client. Portal access and refresh tokens stay in memory for this app run;
   sign in again after restart. The account currently supplies profile identity only; avatar, memory, AI and voice settings

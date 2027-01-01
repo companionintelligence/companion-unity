@@ -62,6 +62,14 @@ Use one thread on emulators. Other Android builds use half the reported core cou
 
 With an Android speech pack that provides `OfflineEar.prepare(Context)`, the same explicit native launch also starts the English recognizer model on a separate worker. The first speech worker can claim that handle while it loads. An unclaimed model expires 30 seconds after opening. Recognition still needs an explicit start. The preload opens no microphone and creates no decoder. Older speech packs keep their usual lazy behavior. To measure this change, restage the AAR with the updated `--ear-source` and rebuild the Android player. Compare `ear-ready` and `panel-frame` separately. The additional worker can contend with Unity on low-core targets.
 
+For scheduling experiments, the four-argument Android overload
+`PocketDevice.prepare(activity, threads, portrait, speechDelayMs)` asks a
+compatible speech pack to wait up to 350 ms before opening the recognizer.
+An early claim wakes its worker. The language model launches independently.
+The existing overloads use zero delay, and older packs retain their normal
+immediate or lazy path. Compare process-cold launches, cache probes and first
+active replies together before changing an app default.
+
 The Unity chat worker adopts a single fresh model with the matching APK path, offset and thread count. It always prepares the current system prompt again. The native runtime skips decoding only for an exact token match, so a different selection or stale pack cannot change which instructions the visitor receives. An unavailable guide prefix leaves ordinary model-only preparation in place. An unclaimed model closes 30 seconds after preparation. An absent hook, failed preload or incompatible source keeps the normal Unity open path. The staged Android library does not install a startup service or intent handler. Do not infer user consent from an untrusted launch intent.
 
 The staged Unity Android museum panel offers **Preload on open**. It starts off. Enable it to prepare the local model and, when bundled, the offline recognizer each time you open the museum's Pocket panel. The panel saves a single preference on the device. This does not start a conversation or prepare the model at application launch. Toggle it off to stop future preparation. An already-opened, unused model expires after 30 seconds. The museum panel keeps its explicit **Start on this device** action. A custom Unity host can overlap an opted-in model load with scene construction. Call these methods on the Unity thread. Pass the catalog ID for the desired guide so the first portrait and voice use the same profile as the prepared prompt.

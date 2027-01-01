@@ -45,10 +45,16 @@ public final class PocketDevice {
     // Select only a persona from the packaged catalog. Never accept a user
     // prompt, question or conversation on the speculative launch path.
     public static void prepare(Context context, int threads, int portrait) {
+        prepare(context, threads, portrait, 0);
+    }
+
+    // Experimental scheduling control for hosts with a measured startup
+    // bottleneck. Never sleep on the activity or on the model worker.
+    public static void prepare(Context context, int threads, int portrait, int speechDelayMs) {
         if (threads < 1 || threads > 3) throw new IllegalArgumentException("threads");
         Context app = context.getApplicationContext();
         new Thread(() -> {
-            prepareRecognition(app);
+            prepareRecognition(app, speechDelayMs);
             String source = direct(app, 229313568L);
             if (source == null) return; // The normal streaming copy handles this case.
             try {
@@ -78,10 +84,19 @@ public final class PocketDevice {
 
     // The speech pack is optional. stage.py preserves the full OfflineEar
     // API when included. Never wait for its model on the Unity thread.
-    static void prepareRecognition(Context app) {
+    static void prepareRecognition(Context app, int delayMs) {
         try {
-            Class.forName("computer.ci.avatar.OfflineEar")
-                    .getMethod("prepare", Context.class).invoke(null, app);
+            Class<?> ear = Class.forName("computer.ci.avatar.OfflineEar");
+            if (delayMs > 0) {
+                try {
+                    ear.getMethod("prepare", Context.class, int.class)
+                            .invoke(null, app, Math.min(delayMs, 350));
+                    return;
+                } catch (NoSuchMethodException olderPack) {
+                    // Older packs only expose immediate preparation.
+                }
+            }
+            ear.getMethod("prepare", Context.class).invoke(null, app);
         } catch (ReflectiveOperationException | LinkageError | SecurityException unavailable) {
             // No speech pack or an older implementation. Keep lazy loading.
         }

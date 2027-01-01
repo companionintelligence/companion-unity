@@ -1171,7 +1171,8 @@ namespace Companion.Apps.Scan
             if (was == Mode.Ask || was == Mode.Models)
             {
                 bool switching = (was == Mode.Ask && mode == Mode.Models) || (was == Mode.Models && mode == Mode.Ask);
-                CloseCompanion(keepDraft: switching && MayAskAboutWalk(AskServer));
+                bool keep = switching && MayAskAboutWalk(AskServer);
+                CloseCompanion(keepDraft: keep, keepFocus: keep);
             }
             if (was == Mode.Account && mode != Mode.Account)
             {
@@ -2632,6 +2633,7 @@ namespace Companion.Apps.Scan
                 if (target == _anchor.Hand) _anchor.SetPinned(false);
                 else MoveMenuTo(target);
             }
+            CheckAskFocus();
             UpdateWristRecall();
             HandlePhoneBack();
             UpdateKeyboard();

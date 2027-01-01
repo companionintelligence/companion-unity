@@ -430,6 +430,23 @@ keyframe upload, the upload, the session's finalize, or the server going away).
 The builder renders Quest builds at render scale 1.25 with 4x MSAA (Companion.Build's `BuildMatrix.QuestRender`, set on
 the URP asset for the build only): before this the URP mobile asset's 0.8 and no MSAA made everything look soft.
 
+### Ask about a selected tag
+
+During a signed-in walk on Quest 3 or XREAL Aura, open a supported tag, choose **Ask AI**,
+and check the selected label and number. Choose **Ask Hub** to submit “Which one did I select?”,
+type a question or use **Next question**. Changing models keeps the selection. **Back** returns
+to the tag. Opening **Ask** from the main menu starts a room question without a selection.
+
+The number counts tags of this type in first-seen order. Two tags can describe the same object.
+The client sends a known category, ordinal and temporary random reference with the normal Ask
+snapshot. It excludes tag IDs, names, positions and images from these selection fields. The server
+must echo the reference, category and ordinal. An older server can still take a room question
+through **Ask room**, which clears the selection and lets you review the next question before sending.
+
+Stopping, leaving Ask, losing tracking or changing the selected tag invalidates that reference.
+A saved-room question uses the count snapshot taken at Stop. See the editor tests in
+`Tests/Editor/ScanAskTests.cs` for two-camera selection, interrupted tracking and late responses.
+
 ## What a scan does on Quest 3
 
 1. At start the app asks for `com.oculus.permission.USE_SCENE`, then starts the plane, raycast, bounding box and mesh

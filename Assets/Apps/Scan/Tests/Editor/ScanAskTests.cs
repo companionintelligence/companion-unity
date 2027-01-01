@@ -106,6 +106,107 @@ namespace Companion.Apps.Scan.Tests
         }
 
         [Test]
+        public void SelectingOneOfTwoCamerasSharesOnlyItsOrdinalAndEphemeralReference()
+        {
+            var tags = new TagBook(() => "private-object-id");
+            tags.AddUser("first", "camera", default, null, 0, "");
+            tags.AddUser("middle", "cup", default, null, 0, "");
+            var selected = tags.AddUser("second", "Camera", new Vec3(7.813, 0, 0), null, 0, "private-time");
+            var ask = new ScanAsk();
+            var focus = ScanAsk.Focus.Select(tags, selected, true, 2);
+            Assert.AreEqual("camera #2", focus.Label);
+            Assert.IsTrue(focus.IsCurrent(tags, true, 2));
+            StringAssert.IsMatch("^[0-9a-f]{32}$", focus.Token);
+            string body = ask.Question("Which one did I select?", new ScanAsk.Room(tags.Listed(), true, 13, null, focus));
+            StringAssert.Contains("\"spatial\":{\"selected\":\"camera\"}", body);
+            StringAssert.Contains("\"focus\":{\"kind\":\"camera\",\"token\":\"" + focus.Token + "\",\"ordinal\":2}", body);
+            foreach (string blocked in new[] { "private", "7.813", "first", "second" }) StringAssert.DoesNotContain(blocked, body);
+            Assert.IsTrue(JsonText.TryParse(body, out _, out _));
+            StringAssert.Contains(focus.Token, ask.Question("How about now?", new ScanAsk.Room(tags.Listed(), true, 14, null, focus)));
+            var next = ScanAsk.Focus.Select(tags, selected, true, 2);
+            Assert.AreNotEqual(next.Token, focus.Token);
+            string saved = ask.Question(Question, new ScanAsk.Room(tags.Listed(), true, 19, null));
+            StringAssert.DoesNotContain("focus", saved);
+            StringAssert.DoesNotContain("spatial", saved);
+            StringAssert.DoesNotContain(focus.Token, saved);
+        }
+
+        [Test]
+        public void MissingStaleAndWrongTargetRepliesAreNeverShownAsFocusedAnswers()
+        {
+            var book = new TagBook();
+            var camera = book.AddUser("camera", "camera", default, null, 0, "");
+            var focus = ScanAsk.Focus.Select(book, camera, true, 0);
+            string ordinary = "{\"answer\":\"One tag\",\"mode\":\"evidence\"}";
+            string echoed = "{\"answer\":\"One tag\",\"mode\":\"evidence\",\"focus\":{\"kind\":\"camera\",\"token\":\"" + focus.Token + "\",\"ordinal\":1}}";
+            Assert.AreEqual("One tag", ScanAsk.Answer(echoed, out string source, focus));
+            Assert.AreEqual("Scan evidence", source);
+            Assert.AreEqual("One tag", ScanAsk.Answer(echoed.Replace("evidence", "context"), out source, focus));
+            Assert.AreEqual("Companion Hub", source);
+            Assert.AreEqual("One tag", ScanAsk.Answer(ordinary, out source));
+            Assert.IsNull(ScanAsk.Answer(echoed, out source));
+            foreach (string bad in new[] { ordinary, echoed.Replace("camera", "cup"), echoed.Replace(focus.Token, "another"),
+                echoed.Replace(":1}", ":2}"), echoed.Replace(":1}", ":\"1\"}") })
+            {
+                Assert.IsNull(ScanAsk.Answer(bad, out source, focus));
+                Assert.IsNull(source);
+            }
+            Assert.AreEqual(ScanAsk.FocusUnsupported, ScanAsk.Failure(new HttpReply { Status = 400, Text = "{\"code\":\"invalid\"}" }, false, focused: true));
+        }
+
+        [Test]
+        public void TrackingChangesRelabelsAndReusedTrackKeysEndSelection()
+        {
+            var tags = new TagBook();
+            var item = tags.AddUser("one", "chair", default, null, 0, "");
+            Assert.IsNull(ScanAsk.Focus.Select(tags, item, false, 0));
+            Assert.IsNull(ScanAsk.Focus.Select(tags, item, true, -1));
+            var focus = ScanAsk.Focus.Select(tags, item, true, 0);
+            Assert.IsTrue(focus.IsCurrent(tags, true, 0));
+            Assert.IsFalse(focus.IsCurrent(tags, false, 0));
+            Assert.IsFalse(focus.IsCurrent(tags, true, 1));
+            Assert.IsNull(new ScanAsk.Room(tags.Listed(), false, 0, null, focus).Json);
+            tags.Rename(item.Key, "private brand", "");
+            Assert.IsFalse(focus.IsCurrent(tags, true, 0));
+            Assert.IsNull(ScanAsk.Focus.Select(tags, item, true, 0));
+            tags.ClearSession();
+            var replacement = tags.AddUser("one", "chair", default, null, 0, "");
+            Assert.AreEqual(item.Key, replacement.Key);
+            Assert.IsFalse(focus.IsCurrent(tags, true, 0));
+            Assert.IsNull(ScanAsk.Focus.Select(tags, item, true, 0));
+            Assert.IsNull(new ScanAsk.Room(tags.Listed(), true, 0, null, focus).Json);
+        }
+
+        [Test]
+        public void RemovingAnEarlierPeerNeverReassignsTheSelectionToTheNextChair()
+        {
+            var tags = new TagBook();
+            var first = tags.AddUser("one", "chair", default, null, 0, "");
+            var second = tags.AddUser("two", "chair", default, null, 0, "");
+            var focus = ScanAsk.Focus.Select(tags, second, true, 1);
+            tags.AddUser("three", "chair", default, null, 0, "");
+            Assert.IsTrue(focus.IsCurrent(tags, true, 1));
+            Assert.IsTrue(tags.Delete(first.Key, ""));
+            Assert.IsFalse(focus.IsCurrent(tags, true, 1));
+            Assert.IsNull(new ScanAsk().Question(Question, new ScanAsk.Room(tags.Listed(), true, 1, null, focus)));
+        }
+
+        [Test]
+        public void TruncationKeepsTheSelectedCategoryAndItsExactCount()
+        {
+            var tags = new TagBook();
+            foreach (string label in TagVocabulary.Default.Tags) tags.AddUser(label, label, default, null, 0, "");
+            var last = tags.Listed().Last(ScanAsk.CanFocus);
+            var focus = ScanAsk.Focus.Select(tags, last, true, 0);
+            string json = new ScanAsk.Room(tags.Listed(), true, 1, null, focus).Json;
+            StringAssert.StartsWith("{\"observations\":[{\"kind\":\"" + focus.Category + "\"", json);
+            StringAssert.Contains("\"truncated\":true", json);
+            StringAssert.Contains(focus.Token, json);
+            Assert.IsTrue(JsonText.TryParse(json, out object root, out _));
+            Assert.AreEqual(32, ((List<object>)((Dictionary<string, object>)root)["observations"]).Count);
+        }
+
+        [Test]
         public void OversizedScansAndQuestionsStayWithinTheLiveSchema()
         {
             var ask = new ScanAsk();

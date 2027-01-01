@@ -355,6 +355,12 @@ namespace Companion.Apps.Scan
                     Tap = () => OpenTagPage(Mode.TagType),
                 },
             };
+            if (_askNow != null && Recording && MayAskAboutWalk(AskServer) && ScanAsk.CanFocus(item))
+                rows.Insert(0, new SheetRow
+                {
+                    Name = "AskTag", Key = "Ask AI", Value = "About this tag ›",
+                    Tap = () => AskAboutTag(item),
+                });
             foreach (FieldInfo field in MemoryFields)
             {
                 bool core = Array.IndexOf(CoreFields, field.Key) >= 0;

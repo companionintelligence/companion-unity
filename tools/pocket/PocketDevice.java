@@ -39,6 +39,12 @@ public final class PocketDevice {
     // An Android host may opt in after offline mode has explicitly been chosen,
     // before creating Unity's first scene. No service, provider or automatic start.
     public static void prepare(Context context, int threads) {
+        prepare(context, threads, 0);
+    }
+
+    // Select only a persona from the packaged catalog. Never accept a user
+    // prompt, question or conversation on the speculative launch path.
+    public static void prepare(Context context, int threads, int portrait) {
         if (threads < 1 || threads > 3) throw new IllegalArgumentException("threads");
         Context app = context.getApplicationContext();
         new Thread(() -> {
@@ -46,14 +52,28 @@ public final class PocketDevice {
             if (source == null) return; // The normal streaming copy handles this case.
             try {
                 System.loadLibrary("pocket_launch");
-                preload(source, threads);
+                preloadGuide(source, threads, launchPrompt(app.getAssets(), portrait));
             } catch (UnsatisfiedLinkError ignored) {
                 // Compatible with older packs. Unity still has its usual open path.
             }
         }, "Pocket model launch").start();
     }
 
-    private static native void preload(String source, int threads);
+    private static byte[] launchPrompt(AssetManager assets, int portrait) {
+        if (portrait < 0) return null;
+        try (BufferedReader input = new BufferedReader(new InputStreamReader(
+                assets.open("Pocket/launch.txt"), java.nio.charset.StandardCharsets.US_ASCII))) {
+            String line;
+            while ((line = input.readLine()) != null) {
+                if (portrait-- == 0) return java.util.Base64.getDecoder().decode(line);
+            }
+        } catch (IOException | IllegalArgumentException ignored) {
+            // Older or incomplete packs still support model-only preparation.
+        }
+        return null;
+    }
+
+    private static native void preloadGuide(String source, int threads, byte[] prompt);
 
     private static String direct(Context app, long bytes) {
         // The model hash is checked before packaging. Keep APK integrity protection and

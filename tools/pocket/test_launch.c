@@ -21,7 +21,28 @@ static int short_wait(pthread_cond_t *cond, pthread_mutex_t *mutex, const struct
 
 static int context, closes;
 static atomic_int opens;
-static int fail;
+static int fail, fail_prepare, preparations, resets;
+static const char prefix[] = "System prompt";
+static jsize length;
+int pocket_prepare(void *ctx, const char *prompt) {
+    assert(ctx == &context && !strcmp(prompt, prefix));
+    ++preparations;
+    return fail_prepare ? -1 : 0;
+}
+void pocket_reset(void *ctx) {
+    assert(ctx == &context);
+    ++resets;
+}
+static jsize bytes(JNIEnv *env, jarray value) {
+    (void)env; (void)value;
+    return length;
+}
+static void read_prefix(JNIEnv *env, jbyteArray a, jsize pos, jsize n, jbyte *out) {
+    (void)env; (void)a;
+    assert(pos == 0 && n == (int)sizeof(prefix) - 1);
+    memcpy(out, prefix, n);
+}
+static jboolean no_error(JNIEnv *env) { (void)env; return JNI_FALSE; }
 void *pocket_open(const char *path, int threads) {
     assert(!strcmp(path, "base.apk@123") && threads == 1);
     ++opens;
@@ -43,9 +64,10 @@ static void release(JNIEnv *env, jstring name, const char *source) {
 }
 static void *prepare(void *arg) {
     (void)arg;
-    struct JNINativeInterface_ api = {.GetStringUTFChars = chars, .ReleaseStringUTFChars = release};
+    struct JNINativeInterface_ api = {.GetStringUTFChars = chars, .ReleaseStringUTFChars = release,
+        .GetArrayLength = bytes, .GetByteArrayRegion = read_prefix, .ExceptionCheck = no_error};
     JNIEnv env = &api;
-    Java_computer_ci_avatar_PocketDevice_preload(&env, NULL, NULL, 1);
+    Java_computer_ci_avatar_PocketDevice_preloadGuide(&env, NULL, NULL, 1, (jbyteArray)arg);
     return NULL;
 }
 
@@ -53,7 +75,8 @@ int main(void) {
     pthread_t thread;
     const char *path = "base.apk@123";
     assert(pocket_launch_take(path, 1) == NULL);
-    assert(!pthread_create(&thread, NULL, prepare, NULL));
+    length = sizeof(prefix) - 1;
+    assert(!pthread_create(&thread, NULL, prepare, (void *)prefix));
     while (!opens) usleep(100);
     assert(pocket_launch_take("other.apk@3", 1) == NULL);
     assert(pocket_launch_take(path, 3) == NULL);
@@ -63,8 +86,15 @@ int main(void) {
     assert(opens == 1 && closes == 0); // Caller owns the context.
     prepare(NULL);
     assert(opens == 2 && closes == 1 && !pocket_launch_take(path, 1));
+    assert(preparations == 1 && !resets);
+    fail_prepare = 1;
+    prepare((void *)prefix);
+    assert(preparations == 2 && resets == 1 && closes == 2);
+    length = 4097;
+    prepare((void *)prefix);
+    assert(preparations == 2 && resets == 1 && closes == 3);
     fail = 1;
     prepare(NULL);
-    assert(opens == 3 && closes == 1 && !pocket_launch_take(path, 1));
-    puts("PASS no launch, in-flight adoption, mismatches, single use, expiry, failed open");
+    assert(opens == 5 && closes == 3 && !pocket_launch_take(path, 1));
+    puts("PASS no launch, in-flight adoption, mismatches, single use, expiry, failed open, prepared prefix, oversized prefix and failed prefill");
 }

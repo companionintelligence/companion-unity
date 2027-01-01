@@ -1,11 +1,13 @@
-// Android-only handoff of a newly opened, empty model to the Unity chat worker.
-// No prompts, user data or chat sessions are cached. No lock is taken by the UI.
+// Handoff of a fresh model with an optional packaged persona prefix.
+// No questions, answers or user data enter this path. The UI never takes the lock.
 #include <jni.h>
 #include <pthread.h>
 #include <string.h>
 #include <time.h>
 
 extern void *pocket_open(const char *, int);
+extern int pocket_prepare(void *, const char *);
+extern void pocket_reset(void *);
 extern void pocket_close(void *);
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
@@ -14,8 +16,8 @@ static const char *source;
 static int budget;
 static void *model;
 
-JNIEXPORT void JNICALL Java_computer_ci_avatar_PocketDevice_preload(
-        JNIEnv *env, jclass clazz, jstring path, jint threads) {
+JNIEXPORT void JNICALL Java_computer_ci_avatar_PocketDevice_preloadGuide(
+        JNIEnv *env, jclass clazz, jstring path, jint threads, jbyteArray prompt) {
     (void)clazz;
     const char *name = (*env)->GetStringUTFChars(env, path, NULL);
     if (!name) return;
@@ -27,6 +29,16 @@ JNIEXPORT void JNICALL Java_computer_ci_avatar_PocketDevice_preload(
         // before Unity's first scene avoids opening the same GGUF twice.
         model = pocket_open(name, threads);
         if (model) {
+            // The normal chat worker still calls pocket_prepare with the current
+            // persona. Only an exact token match can skip decoding the prefix.
+            jsize count = prompt ? (*env)->GetArrayLength(env, prompt) : 0;
+            if (count > 0 && count <= 4096) {
+                char text[4097];
+                (*env)->GetByteArrayRegion(env, prompt, 0, count, (jbyte *)text);
+                text[count] = 0;
+                if (!(*env)->ExceptionCheck(env) && !memchr(text, 0, count)
+                        && pocket_prepare(model, text) != 0) pocket_reset(model);
+            }
             struct timespec expiry;
             clock_gettime(CLOCK_REALTIME, &expiry);
             expiry.tv_sec += 30;

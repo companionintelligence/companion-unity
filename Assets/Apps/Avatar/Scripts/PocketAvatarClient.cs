@@ -13,7 +13,7 @@ namespace Companion.Avatar
     public sealed class PocketAvatarClient : MonoBehaviour
     {
         [Serializable] public class Character { public string id, name, voice; }
-        [Serializable] class Catalog { public Character[] characters; }
+        [Serializable] internal class Catalog { public Character[] characters; }
         [Serializable] class State
         {
             public string character, phase, text;

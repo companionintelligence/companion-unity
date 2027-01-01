@@ -12,6 +12,27 @@ namespace Companion.Avatar.Tests
     public class AvatarBuildHooksTests
     {
         [Test]
+        public void LaunchPromptsMatchThePlayerAndPreserveCatalogOrderAndUtf8()
+        {
+            string file = Path.GetTempFileName();
+            try
+            {
+                const string catalog = @"{""characters"":[{""name"":""Zoë""},{""name"":""Kai""}]}";
+                PocketModelPackaging.WriteLaunchPrompts(file, catalog);
+                var lines = File.ReadAllLines(file);
+                Assert.AreEqual(2, lines.Length);
+                var names = new[] { "Zoë", "Kai" };
+                for (int i = 0; i < lines.Length; i++)
+                {
+                    var bytes = System.Convert.FromBase64String(lines[i]);
+                    Assert.LessOrEqual(bytes.Length, 4096);
+                    Assert.AreEqual(PocketDeviceBrain.Prompt(names[i], ""), System.Text.Encoding.UTF8.GetString(bytes));
+                }
+            }
+            finally { File.Delete(file); }
+        }
+
+        [Test]
         public void OfflineModelIsStoredOnceWithoutChangingOtherGradleSettings()
         {
             string file = Path.GetTempFileName();

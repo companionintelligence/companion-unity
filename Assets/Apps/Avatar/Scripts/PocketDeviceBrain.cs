@@ -132,7 +132,7 @@ namespace Companion.Avatar
         internal static bool SplitBefore(int length, bool sent, char firstChar) =>
             !sent && length >= 33 && firstChar == ' ';
 
-        static string Prompt(string name, string note) =>
+        internal static string Prompt(string name, string note) =>
             SafetyPrompt.Text + " You are " + name +
             ", a museum guide. Give one short sentence. Admit uncertainty. You cannot see or act." +
             (note.Length == 0 ? "" : " Exhibit facts: " + note);

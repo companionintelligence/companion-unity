@@ -146,12 +146,29 @@ namespace Companion.Avatar.EditorTools
         public int callbackOrder => 1110;
         public void OnPostGenerateGradleAndroidProject(string path)
         {
+            string launch = Path.Combine(path, "src", "main", "assets", "Pocket", "launch.txt");
+            // A Gradle export can be reused for a later player without Pocket.
+            if (File.Exists(launch)) File.Delete(launch);
             if (!File.Exists("Assets/StreamingAssets/Pocket/model.gguf")) return;
+            string catalog = "Assets/Apps/Avatar/Resources/PocketData/catalog.json";
+            if (File.Exists(catalog)) WriteLaunchPrompts(launch, File.ReadAllText(catalog));
             foreach (var folder in new[] { path, Path.Combine(path, "..", "launcher") })
             {
                 var gradle = Path.Combine(folder, "build.gradle");
                 if (File.Exists(gradle)) KeepUncompressed(gradle);
             }
+        }
+
+        // Signed APK assets contain only the shipped persona prompts. One Base64
+        // line per catalog index preserves UTF-8 and embedded line breaks exactly.
+        public static void WriteLaunchPrompts(string output, string catalog)
+        {
+            var people = JsonUtility.FromJson<PocketAvatarClient.Catalog>(catalog)?.characters;
+            if (people == null || people.Length == 0) return;
+            Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(output)));
+            var utf8 = new System.Text.UTF8Encoding(false);
+            File.WriteAllLines(output, people.Select(person =>
+                Convert.ToBase64String(utf8.GetBytes(PocketDeviceBrain.Prompt(person.name, "")))), utf8);
         }
 
         public static void KeepUncompressed(string gradle)

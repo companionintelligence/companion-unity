@@ -54,10 +54,13 @@ Android launchers with an explicit local-mode choice can open the model while Un
 
 ```java
 // Use the same CPU budget as PocketDeviceBrain.ThreadBudget.
-computer.ci.avatar.PocketDevice.prepare(applicationContext, threads);
+// Use the saved guide index from this build's Pocket catalog. The two-argument overload uses index 0.
+computer.ci.avatar.PocketDevice.prepare(applicationContext, threads, portraitIndex);
 ```
 
-Use one thread on emulators. Other Android builds use half the reported core count rounded down and clamped to one through three threads. This hook starts a worker and returns immediately. It opens only the signed, uncompressed model and does not request camera or microphone access. The Unity chat worker adopts a single empty model with the matching APK path, offset and thread count. An unclaimed model closes 30 seconds after opening. An absent hook, failed preload or incompatible source keeps the normal Unity open path. The staged Android library does not install a startup service or intent handler. Do not infer user consent from an untrusted launch intent.
+Use one thread on emulators. Other Android builds use half the reported core count rounded down and clamped to one through three threads. This hook starts a worker and returns immediately. The worker opens the signed, uncompressed model and prepares the selected guide's system prompt. The build hook generates `Pocket/launch.txt` from the same catalog and compiled safety instructions as the player. Only the bundled guide prefix is eligible. The hook takes no visitor text or chat history, generates no answers and requests no camera or microphone access.
+
+The Unity chat worker adopts a single fresh model with the matching APK path, offset and thread count. It always prepares the current system prompt again. The native runtime skips decoding only for an exact token match, so a different selection or stale pack cannot change which instructions the visitor receives. An unavailable guide prefix leaves ordinary model-only preparation in place. An unclaimed model closes 30 seconds after preparation. An absent hook, failed preload or incompatible source keeps the normal Unity open path. The staged Android library does not install a startup service or intent handler. Do not infer user consent from an untrusted launch intent.
 
 The staged Unity Android museum panel offers **Preload on open**. It starts off. Enable it to prepare the local model and, when bundled, the offline recognizer each time you open the museum's Pocket panel. The panel saves a single preference on the device. This does not start a conversation or prepare the model at application launch. Toggle it off to stop future preparation. An already-opened, unused model expires after 30 seconds. The museum panel keeps its explicit **Start on this device** action. A custom Unity host can overlap an opted-in model load with scene construction. Call these methods on the Unity thread. Pass the catalog ID for the desired guide so the first portrait and voice use the same profile as the prepared prompt.
 

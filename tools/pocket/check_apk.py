@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Verify that a Unity Pocket QA APK can start from the package without a GGUF copy."""
 import argparse
+import base64
 import hashlib
 import json
 import os
@@ -18,6 +19,13 @@ def verify(apk, tools, ears):
         entries = package.namelist()
         if len(entries) != len(set(entries)):
             raise ValueError("Duplicate APK entries")
+        prompts = package.read("assets/Pocket/launch.txt").splitlines()
+        if not prompts:
+            raise ValueError("Missing Pocket launch prompts")
+        for index, line in enumerate(prompts):
+            prefix = base64.b64decode(line, validate=True)
+            if not 0 < len(prefix) <= 4096 or "\0" in prefix.decode("utf-8"):
+                raise ValueError(f"Invalid Pocket launch prompt {index}")
         for name in ("FLITE-LICENSE.txt", "FLITE-ACKNOWLEDGEMENTS.txt",
                      "LIQUID-LICENSE.txt", "LLAMA-CPP-LICENSE.txt"):
             if not package.getinfo("assets/Pocket/" + name).file_size:
@@ -43,7 +51,7 @@ def verify(apk, tools, ears):
         libraries = {
             "pocket_native": ["pocket_open", "pocket_prepare", "pocket_begin", "pocket_next",
                               "pocket_reset", "pocket_close"],
-            "pocket_launch": ["pocket_launch_take", "Java_computer_ci_avatar_PocketDevice_preload"],
+            "pocket_launch": ["pocket_launch_take", "Java_computer_ci_avatar_PocketDevice_preloadGuide"],
             "pocket_speech": ["pocket_unity_speak", "pocket_unity_free"]
         }
         if ears:
@@ -71,7 +79,7 @@ def verify(apk, tools, ears):
             missing = set(expected) - exports
             if missing:
                 raise ValueError(f"{library.name} missing {missing}")
-        return {"il2cpp_metadata_bytes": metadata.file_size, "gguf_offset": offset, "gguf_bytes": model.file_size,
+        return {"launch_prompts": len(prompts), "il2cpp_metadata_bytes": metadata.file_size, "gguf_offset": offset, "gguf_bytes": model.file_size,
                 "sha256": digest.hexdigest(), "verified_arm64": list(libraries)}
 
 

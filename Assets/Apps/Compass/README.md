@@ -186,8 +186,8 @@ steps are listed and the guide arrow follows the route. It needs north set and a
 (`CompassWalkingTests`, `CompassSearchFilterTests.ServiceMoves_CloseConsentAndCancelAnOutstandingRequest`).
 
 The headset's search keyboard has **Water**, **Restroom** and **Pharmacy**. Each lists the OpenStreetMap points already
-loaded within 1.5 km, nearest first, without asking your Memory. They need **OSM buildings** on in Filters
-(`CompassSearchFilterTests.ServiceShortcuts_StayLocalSortByDistanceAndRestoreTheDraft`).
+loaded within 1.5 km (less if the Filters radius is smaller), nearest first, without asking your Memory. They need
+**OSM buildings** on in Filters (`CompassSearchFilterTests.ServiceShortcuts_StayLocalSortByDistanceAndRestoreTheDraft`).
 
 ## Pins and depth
 

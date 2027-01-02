@@ -915,6 +915,18 @@ namespace Companion.Perception
             }
         }
 
+        /// A lost detection still has a dimmed tag. Never point at that old
+        /// estimate or at a tag currently being dragged to a new position.
+        public PinView InspectionPin(TaggedObject item)
+        {
+            if (item == null || !item.IsListed || item.Key == _movingKey ||
+                (item.TrackId.HasValue && _lostTracks.Contains(item.TrackId.Value)) ||
+                !_book.TryGet(item.Key, out var current) || current != item ||
+                !_pins.TryGetValue(item.Key, out PinView pin) || pin == null || !pin.isActiveAndEnabled)
+                return null;
+            return pin;
+        }
+
         /// <summary>The world position of an object's pin (for placing the edit panel), or null.</summary>
         public Vector3? PinPosition(string key)
         {

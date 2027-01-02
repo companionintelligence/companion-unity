@@ -80,13 +80,85 @@ namespace Companion.Apps.Scan
             return Kinds.Contains(label) ? label : "object";
         }
 
+        internal static bool CanFocus(TaggedObject item) =>
+            item != null && item.IsListed && Kind(item) != "object";
+
+        // Only the explicit selection lives across questions. A focus token has
+        // no meaning outside this selection. Never serialize the track or GLB id.
+        internal sealed class Focus
+        {
+            private readonly TaggedObject _item;
+            private readonly int _epoch;
+            private int _checkedVersion = -1;
+            internal readonly string Token = Guid.NewGuid().ToString("N");
+            internal readonly string Category;
+            internal readonly int Ordinal;
+            internal string Label => $"{Category} #{Ordinal}";
+
+            private Focus(TaggedObject item, int epoch, string category, int ordinal)
+            {
+                _item = item;
+                _epoch = epoch;
+                Category = category;
+                Ordinal = ordinal;
+            }
+
+            internal static Focus Select(TagBook book, TaggedObject item, bool tracked, int epoch)
+            {
+                if (!tracked || epoch < 0 || !CanFocus(item)) return null;
+                string category = Kind(item);
+                int ordinal = 0;
+                foreach (var listed in book.Listed())
+                {
+                    if (Kind(listed) != category) continue;
+                    if (++ordinal > 100000) break;
+                    if (listed == item) return new Focus(item, epoch, category, ordinal);
+                }
+                return null;
+            }
+
+            // Cheap enough for each frame. A deleted and recreated track may
+            // reuse a key, but will never be the same TaggedObject.
+            internal bool IsCurrent(TagBook book, bool tracked, int epoch)
+            {
+                if (!tracked || epoch != _epoch || !book.TryGet(_item.Key, out var item) ||
+                    item != _item || !item.IsListed) return false;
+                if (_checkedVersion == book.Version) return true;
+                // A prior peer was removed or relabeled. The ordinal printed on
+                // the current question must still identify the same tag.
+                if (Kind(item) != Category || !MatchesGroup(book.Listed().Where(other => Kind(other) == Category)))
+                    return false;
+                _checkedVersion = book.Version;
+                return true;
+            }
+
+            // Inspection is always a local, read-only action. Neither the
+            // model's prose nor a server action can select an arbitrary pin.
+            internal bool CanInspect(TagBook book, TaggedObject pinned, bool tracked, int epoch, double secondsSinceAsk) =>
+                pinned == _item && secondsSinceAsk >= 0 && secondsSinceAsk < 30 && IsCurrent(book, tracked, epoch);
+
+            internal string InspectionCue(TagBook book) =>
+                book.Listed().Any(other => other != _item && Kind(other) == Category)
+                    ? $"Compare {Label} with the other tags. Look for a detail that sets it apart."
+                    : $"Check {Label} from another angle before confirming its type.";
+
+            internal bool MatchesGroup(IEnumerable<TaggedObject> group) => group.ElementAtOrDefault(Ordinal - 1) == _item;
+
+            internal bool MatchesFields(Dictionary<string, object> fields) =>
+                fields != null && fields.TryGetValue("focus", out var value) &&
+                value is Dictionary<string, object> focus &&
+                focus.TryGetValue("token", out var token) && token as string == Token &&
+                focus.TryGetValue("kind", out var kind) && kind as string == Category &&
+                focus.TryGetValue("ordinal", out var n) && n is double number && number == Ordinal;
+        }
+
         internal string Question(string question, IEnumerable<TaggedObject> tags, bool tracked, int photos,
             IReadOnlyList<ScenePlaneRecord> planes) => Question(question, new Room(tags, tracked, photos, planes));
 
         internal string Question(string question, Room room)
         {
             question = question?.Trim();
-            if (room == null || string.IsNullOrEmpty(question) || question.Length > 1000) return null;
+            if (room?.Json == null || string.IsNullOrEmpty(question) || question.Length > 1000) return null;
 
             var body = new StringBuilder("{\"question\":").Append(JsonText.Quote(question));
             if (Selected != null) body.Append(",\"modelId\":").Append(JsonText.Quote(Selected));
@@ -99,20 +171,21 @@ namespace Companion.Apps.Scan
         {
             internal readonly string Json;
 
-            internal Room(IEnumerable<TaggedObject> tags, bool tracked, int photos, IReadOnlyList<ScenePlaneRecord> planes)
+            internal Room(IEnumerable<TaggedObject> tags, bool tracked, int photos, IReadOnlyList<ScenePlaneRecord> planes, Focus focus = null)
             {
-                Json = Counts(tags, tracked, photos, planes);
+                Json = Counts(tags, tracked, photos, planes, focus);
             }
         }
 
-        private static string Counts(IEnumerable<TaggedObject> tags, bool tracked, int photos, IReadOnlyList<ScenePlaneRecord> planes)
+        private static string Counts(IEnumerable<TaggedObject> tags, bool tracked, int photos, IReadOnlyList<ScenePlaneRecord> planes, Focus focus)
         {
             var body = new StringBuilder("{\"observations\":[");
-            bool truncated = false;
+            bool truncated = false, found = false;
             int rows = 0;
             foreach (var group in tags.Where(item => item.IsListed).GroupBy(Kind)
-                         .OrderBy(g => g.Key == "object").ThenByDescending(g => g.Count()))
+                         .OrderBy(g => g.Key != focus?.Category).ThenBy(g => g.Key == "object").ThenByDescending(g => g.Count()))
             {
+                if (group.Key == focus?.Category) found = focus.MatchesGroup(group);
                 if (rows == 32) { truncated = true; break; }
                 if (rows++ > 0) body.Append(',');
                 int count = group.Count();
@@ -134,6 +207,17 @@ namespace Companion.Apps.Scan
                     .Append(",\"walls\":").Append(Count("wall"))
                     .Append(",\"ceilings\":").Append(Count("ceiling")).Append('}');
             else body.Append("null");
+            if (focus != null)
+            {
+                // Losing an earlier peer changes the visible ordinal. Do not
+                // silently send a different tag or a room-only question.
+                if (!tracked || !found) return null;
+                string kind = JsonText.Quote(focus.Category);
+                body.Append(",\"spatial\":{\"selected\":").Append(kind).Append('}')
+                    .Append(",\"focus\":{\"kind\":").Append(kind)
+                    .Append(",\"token\":").Append(JsonText.Quote(focus.Token))
+                    .Append(",\"ordinal\":").Append(focus.Ordinal).Append('}');
+            }
             return body.Append('}').ToString();
         }
 
@@ -148,11 +232,12 @@ namespace Companion.Apps.Scan
         }
 
         // Never show server error bodies, tool output, or formatting instructions as UI.
-        internal static string Answer(string json, out string source)
+        internal static string Answer(string json, out string source, Focus focus = null)
         {
             source = null;
             var fields = Fields(json, 65536);
-            if (fields == null || !fields.TryGetValue("answer", out object text) || !(text is string answer) ||
+            if (fields == null || (focus == null ? fields.ContainsKey("focus") : !focus.MatchesFields(fields)) ||
+                !fields.TryGetValue("answer", out object text) || !(text is string answer) ||
                 !fields.TryGetValue("mode", out object kind) || !(kind is string mode)) return null;
             answer = Regex.Replace(answer.Replace('<', '‹').Replace('>', '›'), @"[\p{Cc}\p{Cf}]", " ").Trim();
             if (answer.Length == 0) return null;
@@ -162,8 +247,11 @@ namespace Companion.Apps.Scan
             return answer;
         }
 
-        internal static string Failure(HttpReply reply, bool catalog)
+        internal const string FocusUnsupported = "No tag confirmation. Choose Ask room to ask without a selection.";
+
+        internal static string Failure(HttpReply reply, bool catalog, bool focused = false)
         {
+            if (focused && reply?.IsSuccess == true) return FocusUnsupported;
             if (reply == null) return "Check your connection and try again.";
             if (reply.TimedOut || reply.Status == 408 || reply.Status == 504) return "The Hub timed out. Try again.";
             switch (reply.Status)
@@ -175,6 +263,7 @@ namespace Companion.Apps.Scan
                     var fields = Fields(reply.Text, 32768);
                     if (fields != null && fields.TryGetValue("code", out object code) && code as string == "invalid-model")
                         return "Model unavailable. Refresh the model list.";
+                    if (focused) return FocusUnsupported;
                     break;
                 case 409: return "The scan or account changed. Open Ask again.";
                 case 429: return "The Hub is busy. Try again shortly.";

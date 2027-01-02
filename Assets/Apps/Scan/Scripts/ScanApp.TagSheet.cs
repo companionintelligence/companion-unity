@@ -355,6 +355,12 @@ namespace Companion.Apps.Scan
                     Tap = () => OpenTagPage(Mode.TagType),
                 },
             };
+            if (_askNow != null && Recording && MayAskAboutWalk(AskServer) && ScanAsk.CanFocus(item))
+                rows.Insert(0, new SheetRow
+                {
+                    Name = "AskTag", Key = "Ask AI", Value = "About this tag ›",
+                    Tap = () => AskAboutTag(item),
+                });
             foreach (FieldInfo field in MemoryFields)
             {
                 bool core = Array.IndexOf(CoreFields, field.Key) >= 0;
@@ -1691,6 +1697,7 @@ namespace Companion.Apps.Scan
             _panel.Title.text = TagTitle(item);
             _panel.SetTitleIcon(TagIcons.For(item.Label));
             var sb = new StringBuilder();
+            if (_inspectingFocus != null) sb.AppendLine(_inspectingFocus.InspectionCue(_pinner.Book));
             if (!string.IsNullOrEmpty(_notice)) sb.AppendLine(_notice);
             if (!editable)
             {

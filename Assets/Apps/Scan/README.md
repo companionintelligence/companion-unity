@@ -430,6 +430,52 @@ keyframe upload, the upload, the session's finalize, or the server going away).
 The builder renders Quest builds at render scale 1.25 with 4x MSAA (Companion.Build's `BuildMatrix.QuestRender`, set on
 the URP asset for the build only): before this the URP mobile asset's 0.8 and no MSAA made everything look soft.
 
+### Check a surface from a second angle
+
+On Quest 3 and XREAL Aura, an amber ring can appear during a walk when a depth reading
+differs from the measured room plane. Keep the ring in view. If the area is clear, look
+from the suggested side. **Ring obscured** means something appears closer to the sensor.
+**Depth missing** means the sensor did not return enough valid readings. A mint ring and
+**Depth checked at ring** mean the readings now agree at that spot. This check does not
+measure the rest of the wall or repair the 3D model.
+
+While the ring is amber, open **Help → Scanning**. **Retry ring** gives you another
+20 seconds on the same spot. **Skip ring** hides that target for 20 seconds.
+Either choice keeps the scan running. No pending upload can complete the new check.
+
+The [depth guide](Scripts/ScanDepthGuide.cs) uses depth maps that the server accepted during this walk.
+It checks a nearly straight-on view for a consistent 4–12 cm difference over nine central samples.
+It can also flag a foreground edge when all five rows of a 5 × 5 patch show three columns
+over 12 cm nearer and two adjacent columns within 3 cm of the plane. It suggests the side
+that saw the background, subject to known map obstructions. Always check your surroundings.
+It then reprojects the original spot using the sensor pose and intrinsics. Confirmation requires at least
+12 cm of lateral movement and a 5° change in viewing angle. All 25 samples around the projection must
+land inside the measured boundary, avoid openings and agree with the original plane within 3 cm.
+Missing depth, an offline queue or a photo alone cannot
+confirm a spot. The ring expires after 20 seconds or when the target or tracking changes.
+[Replay tests](Tests/Editor/ScanDepthGuideTests.cs) cover walls, floors, ceilings and false confirmations.
+
+### Ask about a selected tag
+
+During a signed-in walk on Quest 3 or XREAL Aura, open a supported tag, choose **Ask AI**,
+and check the selected label and number. Choose **Ask Hub** to submit “Which one did I select?”,
+type a question or use **Next question**. Changing models keeps the selection. **Back** returns
+to the main menu. Opening **Ask** from there starts a room question without a selection.
+
+After the reply, **Inspect** opens the exact tag, lights its pin and suggests a check.
+The cue lasts up to 30 seconds from sending the question and disappears if the pin is lost,
+moved or no longer matches. Only a person can confirm or edit the tag.
+
+The number counts tags of this type in first-seen order. Two tags can describe the same object.
+The client sends a known category, ordinal and temporary random reference with the normal Ask
+snapshot. It excludes tag IDs, names, positions and images from these selection fields. The server
+must echo the reference, category and ordinal. An older server can still take a room question
+through **Ask room**, which clears the selection and lets you review the next question before sending.
+
+Stopping, leaving Ask, losing tracking or changing the selected tag invalidates that reference.
+A saved-room question uses the count snapshot taken at Stop. See the editor tests in
+`Tests/Editor/ScanAskTests.cs` for two-camera selection, interrupted tracking and late responses.
+
 ## What a scan does on Quest 3
 
 1. At start the app asks for `com.oculus.permission.USE_SCENE`, then starts the plane, raycast, bounding box and mesh

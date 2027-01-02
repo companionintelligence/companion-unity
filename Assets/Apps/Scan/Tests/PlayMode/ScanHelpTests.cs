@@ -1,5 +1,8 @@
 using System.Collections;
 using System.Linq;
+using Companion.Capture;
+using Companion.Perception;
+using Companion.Perception.Scene;
 using Companion.Core.Devices;
 using Companion.Core.Settings;
 using Companion.Core.UI;
@@ -119,6 +122,49 @@ namespace Companion.Apps.Scan.Tests.PlayMode
             Press("Help");
             yield return null;
             ReadTopic(app, 0);
+        }
+
+        [UnityTest]
+        public IEnumerator ReviewActionsOnlyReplaceTheLastScanningRowWhenARingNeedsDepth()
+        {
+            yield return LoadQuest();
+            var app = ScanTestScene.App();
+            app.enabled = false; // Exercise Help without live capture clearing the synthetic ring.
+            app.SetPhaseForTests("Recording");
+            Press("Help");
+            Assert.IsNull(ScanTestScene.FindButton("RetryDepth"));
+            Press("Back");
+            var room = new SceneGraph();
+            var plane = ScenePlaneRecord.FromUnity("wall", 0, "vertical", new PoseF(0, 0, 3, .70710678f, 0, 0, .70710678f),
+                new[] { new Vec2(-2, -2), new Vec2(2, -2), new Vec2(2, 2), new Vec2(-2, 2) }, true);
+            plane.SemanticLabel = "wall";
+            room.SetPlane(plane);
+            var view = new KeyframeDepthRecord
+            {
+                Pose = new PoseF(0, 0, 0, 0, 0, 0, 1),
+                Intrinsics = new PinholeIntrinsics(60, 60, 32, 24, 64, 48),
+            };
+            var guide = app.DepthGuideForTests;
+            guide.Observe(room, "walk", 1, 10, view, Enumerable.Repeat((ushort)3060, 64 * 48).ToArray(), Time.unscaledTime);
+            Press("Help");
+            Canvas.ForceUpdateCanvases();
+            var instructions = app.Panel.Content.Find("Hand help").GetComponentsInChildren<Text>();
+            Assert.AreEqual(6, instructions.Length);
+            foreach (var label in instructions) ScanTestScene.AssertAllShown(label);
+            foreach (var button in new[] { "RetryDepth", "SkipDepth" })
+                ScanTestScene.AssertAllShown(ScanTestScene.FindButton(button).GetComponent<IconButton>().Label);
+            Press("NextTopic");
+            Assert.IsNull(ScanTestScene.FindButton("SkipDepth"));
+            Press("PreviousTopic");
+            Press("RetryDepth");
+            Assert.AreEqual("Main", app.Page);
+            Assert.IsTrue(guide.Reviewing);
+            Press("Help");
+            Press("SkipDepth");
+            Assert.AreEqual("Main", app.Page);
+            Assert.IsFalse(guide.Reviewing);
+            Press("Help");
+            ReadTopic(app, 2);
         }
 
         [UnityTest]

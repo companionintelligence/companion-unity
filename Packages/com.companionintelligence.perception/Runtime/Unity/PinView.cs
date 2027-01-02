@@ -37,6 +37,8 @@ namespace Companion.Perception
         private bool _lost;
         private bool _reviewed;
         private bool _moving;
+        private bool _inspecting;
+        private string _latestFacts;
 
         /// <summary>The object's key in the tag book ("track-7", "volume-...", "user-...").</summary>
         public string Key { get; private set; }
@@ -115,11 +117,12 @@ namespace Companion.Perception
                 _icon.sprite = UiIcons.Get(icon);
             }
             _label.text = text;
-            _facts.text = facts ?? string.Empty;
+            _latestFacts = facts ?? string.Empty;
+            if (!_inspecting) _facts.text = _latestFacts;
             if (_reviewed != reviewed)
             {
                 _reviewed = reviewed;
-                _frame.enabled = reviewed || _moving;
+                _frame.enabled = reviewed || _moving || _inspecting;
             }
             SetLost(false);
         }
@@ -133,14 +136,27 @@ namespace Companion.Perception
         /// <summary>Shows the pin as being moved: drawn larger, with the accent frame, until it is dropped.</summary>
         public void SetMoving(bool moving)
         {
+            if (moving) SetInspecting(false);
             _moving = moving;
             transform.localScale = Vector3.one * (moving ? MovingScale : 1f);
-            _frame.enabled = _reviewed || moving;
+            _frame.enabled = _reviewed || moving || _inspecting;
+        }
+
+        /// A temporary cue only. Preserve the latest facts across detector
+        /// refreshes without changing any tag data or marking it reviewed.
+        public void SetInspecting(bool inspecting)
+        {
+            if ((inspecting && (_moving || _lost)) || _inspecting == inspecting) return;
+            _inspecting = inspecting;
+            _frame.enabled = _reviewed || _moving || inspecting;
+            _facts.text = inspecting ? "Inspect this tag" : _latestFacts;
+            _facts.color = inspecting ? _theme.Accent : _theme.Body;
         }
 
         public void SetLost(bool lost)
         {
             if (_lost == lost) return;
+            if (lost) SetInspecting(false);
             _lost = lost;
             float alpha = lost ? 0.35f : 1f;
             Color fill = _theme.Panel;

@@ -27,7 +27,7 @@ namespace Companion.Apps.Scan
         private readonly (Image icon, Text heading, Text detail)[] _helpRows = new (Image, Text, Text)[4];
         private Mode _helpFrom = Mode.Main;
         private int _helpTopic;
-        private Button _helpNext;
+        private Button _helpNext, _retryDepth, _skipDepth;
         // The pages with a Help button in the title band, whose title stops short of it (Show), and the button's width.
         private readonly HashSet<Mode> _helpInTitle = new HashSet<Mode>();
         private float _helpWidth;
@@ -134,7 +134,25 @@ namespace Companion.Apps.Scan
                 detail.lineSpacing = 1.08f;
                 _helpRows[i] = (icon, heading, detail);
             }
+            if (_wrist != null || HasQuestToolsRow)
+            {
+                _retryDepth = Add(Mode.Help, "RetryDepth", "Retry ring", UiIcon.Reset, ButtonTone.Primary, theme,
+                    1, 0, 2, () => ReviewRing(true));
+                _skipDepth = Add(Mode.Help, "SkipDepth", "Skip ring", UiIcon.Close, ButtonTone.Normal, theme,
+                    1, 1, 2, () => ReviewRing(false));
+            }
             _handHelp.SetActive(false);
+        }
+
+        // Both actions leave the scan running. Only observations captured after
+        // the tap can now steer the wearer, even if a previous upload was slow.
+        private void ReviewRing(bool retry)
+        {
+            if (_mode != Mode.Help || _helpTopic != 2 || !Recording || !_depthGuide.Reviewing) return;
+            _capture.RestartDepthReview();
+            if (retry) _depthGuide.Retry(Time.unscaledTime);
+            else _depthGuide.Skip(Time.unscaledTime);
+            Show(Mode.Main);
         }
 
         private void ShowHandHelp(bool visible)
@@ -157,6 +175,13 @@ namespace Companion.Apps.Scan
             bool aura = _wrist != null;
             bool local = PosesOnly;
             bool hands = _traits.Has(InputKinds.Hands);
+            bool review = _retryDepth != null && _helpTopic == 2 && Recording && _depthGuide.Reviewing;
+            if (_retryDepth != null)
+            {
+                _retryDepth.gameObject.SetActive(review);
+                _skipDepth.gameObject.SetActive(review);
+                _helpRows[3].heading.transform.parent.gameObject.SetActive(!review);
+            }
             switch (_helpTopic)
             {
                 case 0:
@@ -219,6 +244,15 @@ namespace Companion.Apps.Scan
                     }
                     break;
                 case 2:
+                    if (review)
+                    {
+                        HelpRow(0, UiIcon.Room, "Check one spot", _depthGuide.Cue);
+                        HelpRow(1, UiIcon.Keyframes, "Keep the ring in view",
+                            "If clear, look from the side. Mint means depth matched at the ring only.");
+                        HelpRow(2, UiIcon.Reset, "Keep scanning",
+                            "Retry gives you 20 seconds at the same spot. Skip hides this ring for 20 seconds.");
+                        break;
+                    }
                     HelpRow(0, local ? UiIcon.Room : UiIcon.Server, local ? "On this headset only" : "Check Settings", local
                         ? "Scan keeps your path and tags here. No photos are taken. Nothing is sent."
                         : aura && _portalPair != null
@@ -336,6 +370,7 @@ namespace Companion.Apps.Scan
 
         /// Tests only: the topic Help shows, from 0.
         internal int HelpTopicForTests => _helpTopic;
+        internal ScanDepthGuide DepthGuideForTests => _depthGuide;
 
         /// Tests only: a topic's text on this device.
         internal string HelpTextForTests(int topic) => HelpText(topic);

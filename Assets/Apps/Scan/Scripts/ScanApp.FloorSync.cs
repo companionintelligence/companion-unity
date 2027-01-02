@@ -177,13 +177,22 @@ namespace Companion.Apps.Scan
             RefreshFloorSync();
         }
 
-        private void DrawFloorPoints(int count)
+        private bool PrepareMarkerInk()
         {
             if (_floorInk == null)
             {
                 _floorInk = FaintFill("Floor sync", 1f);
-                if (_floorInk == null) return;
+                if (_floorInk == null) return false;
                 _floorInk.color = Color.white;
+            }
+            return true;
+        }
+
+        private void DrawFloorPoints(int count)
+        {
+            if (!PrepareMarkerInk()) return;
+            if (_floorAim == null)
+            {
                 _floorAim = FloorLine("Floor target", true);
                 _firstMark = FloorLine("Sync origin", true);
                 _secondMark = FloorLine("Sync direction", true);

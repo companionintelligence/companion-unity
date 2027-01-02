@@ -201,6 +201,10 @@ namespace Companion.Capture
         /// without retaining them. The sequence identifies the sensor view even on runtimes without timestamps.
         public event Action<KeyframeDepthRecord, ushort[], int, int> DepthAccepted;
 
+        /// Only an observation made after an explicit retry can satisfy the live guide.
+        /// This does not cancel any upload or affect depth stored with queued frames.
+        public void RestartDepthReview() => _depthGuideReset = Time.realtimeSinceStartupAsDouble;
+
         /// Called when the phase or the status line changes.
         public event Action Changed;
 

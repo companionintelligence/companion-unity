@@ -433,15 +433,25 @@ the URP asset for the build only): before this the URP mobile asset's 0.8 and no
 ### Check a surface from a second angle
 
 On Quest 3 and XREAL Aura, an amber ring can appear during a walk when a depth reading
-differs from the measured room plane. If the area is clear, look at the ring from the side.
-Keep the ring in view. A mint ring and **Depth checked at ring** mean the new readings
-agree at that spot. This check does not measure the rest of the wall or repair the 3D model.
+differs from the measured room plane. Keep the ring in view. If the area is clear, look
+from the suggested side. **Ring obscured** means something appears closer to the sensor.
+**Depth missing** means the sensor did not return enough valid readings. A mint ring and
+**Depth checked at ring** mean the readings now agree at that spot. This check does not
+measure the rest of the wall or repair the 3D model.
+
+While the ring is amber, open **Help → Scanning**. **Retry ring** gives you another
+20 seconds on the same spot. **Skip ring** hides that target for 20 seconds.
+Either choice keeps the scan running. No pending upload can complete the new check.
 
 The [depth guide](Scripts/ScanDepthGuide.cs) uses depth maps that the server accepted during this walk.
-It checks the centre of a nearly straight-on view for a consistent 4–12 cm difference over nine samples.
+It checks a nearly straight-on view for a consistent 4–12 cm difference over nine central samples.
+It can also flag a foreground edge when all five rows of a 5 × 5 patch show three columns
+over 12 cm nearer and two adjacent columns within 3 cm of the plane. It suggests the side
+that saw the background, subject to known map obstructions. Always check your surroundings.
 It then reprojects the original spot using the sensor pose and intrinsics. Confirmation requires at least
 12 cm of lateral movement and a 5° change in viewing angle. All 25 samples around the projection must
-agree with the original plane to within 3 cm. Missing depth, an offline queue or a photo alone cannot
+land inside the measured boundary, avoid openings and agree with the original plane within 3 cm.
+Missing depth, an offline queue or a photo alone cannot
 confirm a spot. The ring expires after 20 seconds or when the target or tracking changes.
 [Replay tests](Tests/Editor/ScanDepthGuideTests.cs) cover walls, floors, ceilings and false confirmations.
 

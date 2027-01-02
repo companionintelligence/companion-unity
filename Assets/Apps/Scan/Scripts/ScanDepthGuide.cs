@@ -17,7 +17,30 @@ namespace Companion.Apps.Scan
         private string _walk, _plane, _label, _semantic;
         private int _epoch, _sequence;
         private long? _timestamp;
-        private Vec3 _origin;
+        private Vec3 _origin, _side, _ignoredSpot;
+        private bool _edge;
+        private string _ignoredPlane;
+        private double _ignoreUntil;
+        public bool Reviewing => _plane != null && !Verified;
+
+        // A deliberate retry keeps the same world target. The capture loop also excludes
+        // any pending receipt whose sensor samples predate the tap.
+        public void Retry(double now)
+        {
+            if (!Reviewing) return;
+            if (now >= _expires) { Drop(); return; }
+            _expires = now + 20;
+            Cue = _label + " · Retry from the side";
+        }
+
+        public void Skip(double now)
+        {
+            if (!Reviewing) return;
+            _ignoredPlane = _plane;
+            _ignoredSpot = Point;
+            _ignoreUntil = now + 20;
+            Drop();
+        }
         private double _expires;
         private int _version;
 
@@ -34,6 +57,7 @@ namespace Companion.Apps.Scan
             {
                 _walk = walk;
                 _epoch = epoch;
+                _ignoredPlane = null;
                 _sequence = 0;
                 _timestamp = null;
                 Drop();
@@ -88,8 +112,13 @@ namespace Companion.Apps.Scan
                         _label = "Surface"; break;
                     default: return;
                 }
+                if (_ignoredPlane == nearest.Id && now < _ignoreUntil && Vec3.Distance(hit, _ignoredSpot) < .25) return;
                 var normal = Up(nearest);
-                if (Math.Abs(Vec3.Dot(normal, ray)) < .985 || !Patch(depth, mm, hit, normal, true)) return;
+                if (Math.Abs(Vec3.Dot(normal, ray)) < .985) return;
+                var sample = Patch(graph, nearest, depth, mm, hit, normal, true);
+                if (sample != Result.Offset && sample != Result.LeftEdge && sample != Result.RightEdge) return;
+                _side = SceneMath.Rotate(SceneMath.RotationOf(depth.Pose),
+                    new Vec3(sample == Result.LeftEdge ? -1 : 1, 0, 0));
                 _plane = nearest.Id;
                 _semantic = nearest.SemanticLabel;
                 _version = graph.Version;
@@ -97,7 +126,8 @@ namespace Companion.Apps.Scan
                 Normal = Vec3.Dot(normal, ray) > 0 ? -normal : normal;
                 Point = hit;
                 _expires = now + 20;
-                Cue = _label + " · Check ring from the side";
+                _edge = sample != Result.Offset;
+                Cue = SideCue(graph, depth);
                 return;
             }
 
@@ -119,45 +149,125 @@ namespace Companion.Apps.Scan
             if ((delta - originalRay * Vec3.Dot(delta, originalRay)).Length < .12 ||
                 Vec3.Dot(ray, originalRay) > Math.Cos(5 * Math.PI / 180))
             {
-                Cue = _label + " · Check ring from the side";
+                Cue = SideCue(graph, depth);
                 return;
             }
-            if (!Patch(depth, mm, Point, Normal, false))
+            switch (Patch(graph, nearest, depth, mm, Point, Normal, false))
             {
-                Cue = _label + " · Keep ring in clear view";
-                return;
+                case Result.Agree: break;
+                case Result.Blocked: Cue = "Ring obscured · Try a clear side view"; return;
+                case Result.Missing: Cue = "Depth missing · Hold the ring in view"; return;
+                case Result.Outside: Cue = _label + " · Centre the ring"; return;
+                default: Cue = "Depth differs · Retry or skip in Help"; return;
             }
             Verified = true;
             _expires = now + 3;
             Cue = _label + " · Depth checked at ring";
         }
 
-        // Near-normal 3×3 coherent offset for suspicion, all 25 native returns for verification.
-        // Offset is measured along the normal for suspicion and along the optical axis for verification.
-        private static bool Patch(KeyframeDepthRecord depth, ushort[] mm, Vec3 point, Vec3 normal, bool suspect)
+        // The side was measured in the original sensor view. Never keep a stale
+        // left/right instruction if the wearer turns their head or rolls the lens.
+        private string SideCue(SceneGraph graph, KeyframeDepthRecord depth)
+        {
+            var inverse = PoseMath.Inverse(depth.Pose);
+            PoseMath.TransformPoint(inverse, Point.X, Point.Y, Point.Z, out double x, out double y, out double z);
+            if (!FramePatch(depth.Intrinsics, x, y, z, out _, out _)) return _label + " · Centre the ring";
+            var right = SceneMath.Rotate(SceneMath.RotationOf(depth.Pose), new Vec3(1, 0, 0));
+            var eye = SceneMath.PositionOf(depth.Pose);
+            double shift = Vec3.Dot(eye - _origin, _side);
+            double preferred = !_edge && shift < -.025 ? -1 : 1;
+            double baseline = Math.Max(.15, Vec3.Distance(Point, eye) * .10);
+            for (int i = 0; i < (_edge ? 1 : 2); i++)
+            {
+                // A mapped obstruction can rule out a view. An empty map cannot
+                // promise that the wearer can safely move there.
+                var candidate = eye + _side * ((i == 0 ? preferred : -preferred) * baseline - shift);
+                var toward = (candidate - eye).Normalized();
+                if (FirstHit(graph, eye, toward, _epoch, out var obstruction) != null &&
+                    Vec3.Distance(eye, obstruction) <= Vec3.Distance(eye, candidate)) continue;
+                if (FirstHit(graph, candidate, (Point - candidate).Normalized(), _epoch, out _)?.Id != _plane) continue;
+                double side = Vec3.Dot(right, toward);
+                if (Math.Abs(side) < .8) return "If clear, view ring from the side";
+                return (_edge ? "Edge" : _label) + (side < 0 ? " · Left side if clear" : " · Right side if clear");
+            }
+            return "Side blocked · Retry or skip in Help";
+        }
+
+        private enum Result { Agree, Offset, LeftEdge, RightEdge, Missing, Blocked, Outside, Different }
+
+        private static bool FramePatch(PinholeIntrinsics k, double x, double y, double z, out double u, out double v)
+        {
+            u = v = 0;
+            if (-z < .12 || -z > 6) return false;
+            u = k.Cx - k.Fx * x / z;
+            v = k.Cy + k.Fy * y / z;
+            return u >= 2 && u < k.Width - 2 && v >= 2 && v < k.Height - 2;
+        }
+
+        // A coherent small offset may need review. A large foreground return only
+        // merits a ring when two clear columns see the measured plane alongside
+        // three nearer columns. Uniform blockers and unknown depth never seed pins.
+        private Result Patch(SceneGraph graph, ScenePlaneRecord plane, KeyframeDepthRecord depth,
+                             ushort[] mm, Vec3 point, Vec3 normal, bool suspect)
         {
             var k = depth.Intrinsics;
             var inverse = PoseMath.Inverse(depth.Pose);
             PoseMath.TransformPoint(inverse, point.X, point.Y, point.Z, out double x, out double y, out double z);
-            if (-z < .12 || -z > 6) return false;
-            double u = k.Cx - k.Fx * x / z, v = k.Cy + k.Fy * y / z;
-            if (!(u >= 2 && u < k.Width - 2 && v >= 2 && v < k.Height - 2)) return false;
+            if (!FramePatch(k, x, y, z, out double u, out double v)) return Result.Outside;
             var n = SceneMath.Rotate(SceneMath.RotationOf(inverse), normal);
             double c = n.X * x + n.Y * y + n.Z * z;
             double low = double.PositiveInfinity, high = double.NegativeInfinity;
-            int r = suspect ? 1 : 2;
-            for (int j = (int)v - r; j <= (int)v + r; j++)
-            for (int i = (int)u - r; i <= (int)u + r; i++)
+            bool left = true, right = true, foreground = false, disagrees = false;
+            var eye = SceneMath.PositionOf(depth.Pose);
+            var rotation = SceneMath.RotationOf(depth.Pose);
+            for (int j = (int)v - 2; j <= (int)v + 2; j++)
+            for (int i = (int)u - 2; i <= (int)u + 2; i++)
             {
                 double m = mm[j * k.Width + i] * .001;
-                double d = n.X * (i + .5 - k.Cx) / k.Fx + n.Y * (k.Cy - j - .5) / k.Fy - n.Z;
-                if (m < .12 || m > 16 || m <= depth.NearM || m >= depth.FarM || Math.Abs(d) < .1) return false;
-                double offset = m * d - c;
-                if (!suspect && Math.Abs(offset / d) > .03) return false;
-                low = Math.Min(low, offset);
-                high = Math.Max(high, offset);
+                var axis = new Vec3((i + .5 - k.Cx) / k.Fx, (k.Cy - j - .5) / k.Fy, -1);
+                double d = Vec3.Dot(n, axis);
+                if (m < .12 || m > 16 || m <= depth.NearM || m >= depth.FarM || Math.Abs(d) < .1)
+                    return Result.Missing;
+                double expected = c / d;
+                if (expected < .12 || expected > 6 || expected <= depth.NearM || expected >= depth.FarM)
+                    return Result.Missing;
+                double error = m - expected;
+                bool near = error < -.12, aligned = Math.Abs(error) <= .03;
+                int col = i - (int)u;
+                left &= col < 0 ? aligned : near;
+                right &= col > 0 ? aligned : near;
+                foreground |= near;
+                disagrees |= !aligned;
+                if (Math.Abs(col) <= 1 && Math.Abs(j - (int)v) <= 1)
+                {
+                    low = Math.Min(low, error * d);
+                    high = Math.Max(high, error * d);
+                }
             }
-            return !suspect || (high - low <= .02 && (low > .04 || high < -.04) && Math.Max(Math.Abs(low), Math.Abs(high)) <= .12);
+
+            // Only walk the map for viable targets or potential confirmations.
+            // This avoids testing every opening 25 times on ordinary frames.
+            Result result = Result.Agree;
+            if (suspect)
+            {
+                if (left) result = Result.LeftEdge;
+                else if (right) result = Result.RightEdge;
+                else if (high - low <= .02 && (low > .04 || high < -.04) && Math.Max(Math.Abs(low), Math.Abs(high)) <= .12)
+                    result = Result.Offset;
+                else return Result.Different;
+            }
+            else if (disagrees) return foreground ? Result.Blocked : Result.Different;
+
+            // A target near a boundary can reproject across an opening from
+            // another angle. Keep all samples on the same measured plane.
+            for (int j = (int)v - 2; j <= (int)v + 2; j++)
+            for (int i = (int)u - 2; i <= (int)u + 2; i++)
+            {
+                var axis = new Vec3((i + .5 - k.Cx) / k.Fx, (k.Cy - j - .5) / k.Fy, -1);
+                var sample = eye + SceneMath.Rotate(rotation, axis) * (c / Vec3.Dot(n, axis));
+                if (!Inside(plane, sample) || Opening(graph, sample, _epoch)) return Result.Outside;
+            }
+            return result;
         }
 
         private static Vec3 Up(ScenePlaneRecord p) => SceneMath.Rotate(SceneMath.RotationOf(p.Pose), new Vec3(0, 1, 0));

@@ -46,6 +46,120 @@ namespace Companion.Apps.Scan.Tests
             return guide;
         }
 
+        private static ushort[] Edge(bool left)
+        {
+            var mm = Returns(3000);
+            for (int y = 22; y <= 26; y++)
+            for (int dx = 0; dx < 3; dx++)
+                mm[y * 64 + 32 + (left ? dx : -dx)] = 2100;
+            return mm;
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public void ForegroundEdgeChoosesClearSideAndRejectsBlockedOrPartialReprojection(bool left)
+        {
+            var room = Room();
+            var guide = new ScanDepthGuide();
+            guide.Observe(room, "walk", 1, 1, View(), Edge(left), 1);
+            StringAssert.Contains(left ? "Left side" : "Right side", guide.Cue);
+            guide.Observe(room, "walk", 1, 2, View(), Returns(3000), 2);
+            Assert.IsFalse(guide.Verified, "Same view cannot verify the spot");
+            var side = View(left ? -.5f : .5f);
+            var mm = Returns(3000);
+            // Far corner of the reprojected grid. The image centre and inner 3x3 agree.
+            int corner = 26 * 64 + (left ? 44 : 24);
+            mm[corner] = 2100;
+            guide.Observe(room, "walk", 1, 3, side, mm, 3);
+            StringAssert.Contains("obscured", guide.Cue);
+            Assert.IsFalse(guide.Verified);
+            mm[corner] = 0;
+            guide.Observe(room, "walk", 1, 4, side, mm, 4);
+            StringAssert.Contains("missing", guide.Cue);
+            Assert.IsFalse(guide.Verified);
+            mm[corner] = 3000;
+            guide.Observe(room, "walk", 1, 5, side, mm, 5);
+            Assert.IsTrue(guide.Verified);
+            Assert.IsFalse(guide.Reviewing);
+        }
+
+        [Test]
+        public void MappedBarrierVetoesAnOtherwisePlausibleSide()
+        {
+            var room = Room();
+            var barrier = Plane("barrier");
+            barrier.Pose = new PoseF(.18f, 0, 0, 0, 0, -.70710678f, .70710678f);
+            room.SetPlane(barrier);
+            StringAssert.Contains("Left side", Pin(room).Cue);
+            var guide = new ScanDepthGuide();
+            guide.Observe(room, "walk", 1, 1, View(), Edge(false), 1);
+            StringAssert.Contains("blocked", guide.Cue, "The only side with measured background is blocked");
+            Assert.IsFalse(guide.Verified);
+        }
+
+        [Test]
+        public void LostFramingReplacesMovementCueBeforeTheWearerHasShifted()
+        {
+            var room = Room();
+            var guide = Pin(room);
+            var view = View();
+            view.Pose = new PoseF(0, 0, 0, 0, .38268343f, 0, .92387953f);
+            guide.Observe(room, "walk", 1, 11, view, Returns(3000), 2);
+            StringAssert.Contains("Centre the ring", guide.Cue);
+            Assert.IsFalse(guide.Verified);
+        }
+
+        [Test]
+        public void OpeningOutsideTheCentreButInsideTheReprojectedGridPreventsConfirmation()
+        {
+            var room = Room();
+            var guide = Pin(room);
+            var window = Plane("glass", "window");
+            var pose = window.Pose;
+            pose.X = 2.10f;
+            window.Pose = pose;
+            room.SetPlane(window);
+            guide.Observe(room, "walk", 1, 11, View(.5f), Returns(3000), 2);
+            Assert.IsTrue(guide.Reviewing);
+            Assert.IsFalse(guide.Verified);
+        }
+
+        [Test]
+        public void UnknownDepthAndUniformForegroundDoNotInventAnEdge()
+        {
+            var room = Room();
+            var guide = new ScanDepthGuide();
+            var mm = Edge(true);
+            mm[22 * 64 + 30] = 0;
+            guide.Observe(room, "walk", 1, 1, View(), mm, 1);
+            Assert.IsNull(guide.Cue);
+            guide.Observe(room, "walk", 1, 2, View(), Returns(2100), 2);
+            Assert.IsNull(guide.Cue);
+        }
+
+        [Test]
+        public void RetryKeepsOriginalSpotAndSkipOnlyMutesThatSpot()
+        {
+            var room = Room();
+            var guide = Pin(room);
+            var original = guide.Point;
+            guide.Observe(room, "walk", 1, 11, View(-.1f, ns: 110), Returns(3060), 3);
+            StringAssert.Contains("Left side", guide.Cue);
+            guide.Retry(19);
+            guide.Tick("walk", 1, true, 25);
+            Assert.IsTrue(guide.Reviewing);
+            Assert.AreEqual(original, guide.Point);
+            guide.Observe(room, "walk", 1, 12, View(.5f, ns: 110), Returns(3000), 26);
+            Assert.IsFalse(guide.Verified, "Replayed reading");
+            guide.Skip(27);
+            Assert.IsNull(guide.Cue);
+            guide.Observe(room, "walk", 1, 13, View(), Returns(3060), 28);
+            Assert.IsNull(guide.Cue);
+            guide.Observe(room, "walk", 1, 14, View(.5f), Returns(3060), 29);
+            Assert.IsTrue(guide.Reviewing);
+            Assert.AreNotEqual(original, guide.Point);
+        }
+
         [TestCase(3000)]
         [TestCase(3030)]
         [TestCase(3250)]

@@ -423,6 +423,45 @@ namespace Companion.Geo.Tests
         }
 
         [Test]
+        public void DeduplicationChecksEveryNamesakeAndPreservesSourceOrder()
+        {
+            var places = new[]
+            {
+                At("near", "St. Mary's", PlaceSource.OpenStreetMap, 0, 620),
+                At("first", "St Mary's", PlaceSource.Wikipedia, 0, 100),
+                At("second", "ST MARYS", PlaceSource.Wikipedia, 0, 600),
+                At("third", "St. Mary's", PlaceSource.Wikipedia, 0, 620),
+                At("far", "St Marys", PlaceSource.OpenStreetMap, 0, 900),
+                At("memory", "Museum", PlaceSource.Memory, 0, 100),
+                At("custom", "St. Mary's", PlaceSource.Custom, 0, 910),
+            };
+            CollectionAssert.AreEqual(new[] { "memory", "first", "second", "third", "far" },
+                PlaceSelection.Deduplicate(places).Select(p => p.Id));
+        }
+
+        [Test]
+        public void ADiscardedPlaceReservesItsIdButCannotHideAnotherNearbyPlace()
+        {
+            var places = new[]
+            {
+                At("memory", "Market", PlaceSource.Memory, 0, 100),
+                At("wiki", "Market", PlaceSource.Wikipedia, 0, 200),
+                At("wiki", "Different place", PlaceSource.OpenStreetMap, 0, 900),
+                At("osm", "Market", PlaceSource.OpenStreetMap, 0, 300),
+            };
+            CollectionAssert.AreEqual(new[] { "memory", "osm" }, PlaceSelection.Deduplicate(places).Select(p => p.Id));
+        }
+
+        [Test]
+        public void DenseSameSourceNamesRemainDistinct()
+        {
+            var places = Enumerable.Range(0, 14319)
+                .Select(i => new Place("osm_" + i, "Building", PlaceSource.OpenStreetMap, PlaceCategories.Buildings,
+                    51.506, -0.119)).ToList();
+            CollectionAssert.AreEqual(places, PlaceSelection.Deduplicate(places));
+        }
+
+        [Test]
         public void ALabelTakesTheLowestLevelThatNoLabelCloseInBearingHolds()
         {
             // Compass's cards are 13° wide: b overlaps a and c, but a and c (20° apart) do not overlap each other, so c

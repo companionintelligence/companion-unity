@@ -5,16 +5,16 @@ apps share one set of packages and one build pipeline, and build for every devic
 Unity supports.
 
 Created on 2026-11-25 by the planning session. It is the public GitHub repo `companionintelligence/companion-unity`, and
-#1 to #4 merged into `main` on 2026-11-26. The licence and the final app ids are the owner's calls.
+#1 to #4 merged into `main` on 2026-11-26. There is no licence file yet; the licence and the final app ids are
+the owner's calls.
 
 ## Unity version
 
-**6000.6.10f1**, the newest supported release (2026-11-19). Until it is installed, the installed 6000.6.9f1
-opens the project. Unity 7 is in alpha and 6.7 is in beta, so neither is used.
+**6000.6.10f1** (`ProjectSettings/ProjectVersion.txt`). Unity 6.7 and 7 are not used.
 
 ## Packages
 
-These are the newest releases that run on 6000.6:
+`Packages/manifest.json` pins:
 
 - OpenXR 1.19.0
 - AR Foundation 6.7.1, ARCore 6.7.1, ARKit 6.7.1
@@ -26,9 +26,9 @@ These are the newest releases that run on 6000.6:
 CI-AR-Common, the owner's own Unity AR base, uses the same set.
 
 Vendor SDKs that clash when installed together go in only for their device's build:
-- **Meta XR SDK 209** (core, MRUK): Quest builds, and only where a feature needs it.
-- **PICO**: PICO's OpenXR SDK (release_1.4.0) does not compile on 6000.6. The options are PICO's Integration
-  SDK 3.4.0 (2026-03-25), or OpenXR with the Khronos loader. The core session decides by building both.
+- **Meta XR Core SDK 209**: Quest development builds only, for XR Operator. Release builds have no Meta SDK.
+- **PICO**: the Khronos OpenXR loader by default. `COMPANION_PICO_ROUTE=integration` installs PICO's Integration
+  SDK 3.4.0 for that build. The Compass build for the PICO Store uses it ([Assets/Build](Assets/Build/README.md)).
 
 ## Layout
 
@@ -65,7 +65,7 @@ When a second app needs something, move it into a package.
 | iPhone | AR Foundation, ARKit | yes | yes | yes |
 | macOS | none: editor and desktop test builds | viewer only | yes | map only |
 
-One command builds any of them. This is the builder's contract; the core session writes it:
+One command builds any of them, `tools/build.sh <product> <device> <out-dir>`, which runs the builder:
 
 ```
 Unity -batchmode -quit -projectPath . -buildTarget <Android|iOS|StandaloneOSX> \
@@ -77,7 +77,8 @@ An Android build also needs its release key and version, or `-debugSigning` or `
 [A release](Assets/Build/README.md#a-release).
 
 The app ids are provisional: `com.companionintelligence.<product>.unity`, one per product. That lets a Unity build
-sit beside today's apps on the same device.
+sit beside today's apps on the same device. One exception: the Compass build on Google Play's Android XR track takes
+the phone app's ID, `com.companionintelligence.compass` ([Assets/Build](Assets/Build/README.md)).
 
 ## Servers the apps call
 
@@ -94,6 +95,10 @@ only after cloud speech is chosen and confirmed in Settings and a key is set (se
 
 Sign-in goes through CI Portal, and memories come from CI-Server (Companion Memory).
 
+The compass also calls public services: Wikipedia, OpenStreetMap through Overpass (`lz4.` and `z.overpass-api.de`),
+CelesTrak for the satellite layer and, only after you agree, the Valhalla walking router at
+`valhalla1.openstreetmap.de`. It calls the feed addresses you enter yourself.
+
 ## Where the code comes from
 
 - **Device setup and rigs:** CI-AR-Common (a separate repository). It belongs to the owner's
@@ -106,7 +111,8 @@ Sign-in goes through CI Portal, and memories come from CI-Server (Companion Memo
   - Companion-Scan's `meta/` and `android-xr/probe`, for how each device gets camera frames.
 - **Compass:**
   - Companion-Compass's geo maths and its shared test vectors;
-  - LAR (in CI-AR-Common), only if its licence allows it here.
+  - LAR (in CI-AR-Common) was read for its feature list only. It has no licence, so none of its code is here
+    ([geo package](Packages/com.companionintelligence.geo/README.md)).
 
 Port code with its tests.
 
@@ -114,7 +120,7 @@ Port code with its tests.
 
 - Each session works in its own git worktree, on its own branch (`unity/core`, `unity/avatar`, `unity/scan`,
   `unity/compass`), never on `main`. The planning session merges.
-- Commit as `Liam Broza <mrhegemon@users.noreply.github.com>`. Push only with the owner's yes, as a draft PR.
+- Commit as the repository owner, with their GitHub noreply address. Push only with the owner's yes, as a draft PR.
 - Run one heavy Unity, Gradle or Xcode job at a time, and check `uptime` first: this Mac is shared by many
   sessions. Each worktree needs its own `Library/`, so the first import is slow.
 - File owners:

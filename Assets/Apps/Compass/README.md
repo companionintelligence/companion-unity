@@ -173,9 +173,21 @@ Results say how far and which way (16 points of the compass). Picking one select
 - its pin is highlighted, and a memory that had no pin gets one;
 - the guide arrow points towards it when the panel is collapsed on a headset,
 - its card opens: its category's icon in its colour before the name, the source, the distance and bearing, a picture (an article's lead image, or the memory's photo by
-  `event(id)`), Photos, Calibrate (Aim here on a flat screen), and Clear.
+  `event(id)`), Photos, Calibrate (Aim here on a flat screen), and Clear. On a headset it also has Nearby and
+  Details, and Walk where it is offered (below).
 
 History's event card has Show on the ground, which selects the event the same way.
+
+## Walking directions and nearby services
+
+On Quest 3 and XREAL Aura, the card of a Wikipedia or OpenStreetMap place has **Walk**. It is not offered on PICO 4 Pro,
+Steam Frame or phones. A page asks before it sends the position and destination to Valhalla at openstreetmap.de; then the
+steps are listed and the guide arrow follows the route. It needs north set and a position good to 25 m
+(`CompassWalkingTests`, `CompassSearchFilterTests.ServiceMoves_CloseConsentAndCancelAnOutstandingRequest`).
+
+The headset's search keyboard has **Water**, **Restroom** and **Pharmacy**. Each lists the OpenStreetMap points already
+loaded within 1.5 km (less if the Filters radius is smaller), nearest first, without asking your Memory. They need
+**OSM buildings** on in Filters (`CompassSearchFilterTests.ServiceShortcuts_StayLocalSortByDistanceAndRestoreTheDraft`).
 
 ## Pins and depth
 
@@ -275,9 +287,11 @@ grant; client id `companion-unity-compass`), on Compass's own page (`PortalAccou
 Scan server's sign-in only). The page shows the Portal's address (an https one without `https://`, as it is typed) and
 the code and its lifetime, with New code and Cancel. On a phone the QR and Open link are visible right away.
 On a headset **QR for cast** is optional for scanning a private mirrored display. **Hide QR**, a replacement code, or
-approval removes it (`CompassAccountPageTests`). Signed in, it shows the account and the Memory read, with Sign out (and
-Find my Memory when none was found). Each state's text fits the panel, which cuts a body off past about nine lines;
-`CompassScreenshotTests` checks that on a Quest and a phone.
+approval removes it (`CompassAccountPageTests`). Quest 3 and XREAL Aura builds, with the public Portal, also offer **Scan
+browser QR**: open `hub.ci.computer/device` in a signed-in browser, choose **Compass QR**, scan it from the headset, and
+approve only if the letters match (`CompassPortalTests.BrowserQrOnlyBindsThePublicCodeToOurPortal`). Signed in, it
+shows the account and the Memory read, with Sign out (and Find my Memory when none was found). Each state's text fits the
+panel, which cuts a body off past about nine lines; `CompassScreenshotTests` checks that on a Quest and a phone.
 
 **Which Portal:** the `portalUrl` launch option, else core's order for `Companion.Url.Portal` (PlayerPrefs, where
 Settings > Companion Account > Portal address keeps a typed one, then `COMPANION_PORTAL_URL`, then the build's file,

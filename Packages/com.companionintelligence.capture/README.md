@@ -194,7 +194,8 @@ a device that sends none is told that nothing is sent.
   comes goes with the session's delete. Each delete is kept until that server confirms it (below). With no scan of this
   run, Withdraw is for the newest scan an earlier run left on the server in use (`WithdrawsEarlierScan`, below). Leaving
   the app pauses the walk (below). Where the device gives no frames, `LocalSessionRecorder` keeps
-  pose-only records on the device instead. When one cannot be written (the storage is full), the walk ends and the status
+  pose-only records on the device instead, each in a folder named for its start time (`local-20261214-101500`, then
+  `-2`, `-3` for more in the same second), so none is written over another. When one cannot be written (the storage is full), the walk ends and the status
   says so, and Withdraw still deletes what was written. Its `KeyframeCaptured` event hands each keyframe to the perception package.
   From the Aura scaffold's `AuraScanController`.
   - A headset camera permission granted at Start restarts the camera manager: Meta's provider checks it once, when it

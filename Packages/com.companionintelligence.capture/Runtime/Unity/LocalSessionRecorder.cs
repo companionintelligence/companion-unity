@@ -21,24 +21,37 @@ namespace Companion.Capture
         public string Problem { get; private set; }
 
         /// Opens a new local session; false (with a reason) when the folder cannot be written.
-        public bool Begin(string device, out string error)
+        public bool Begin(string device, out string error) => Begin(device, DateTime.UtcNow, out error);
+
+        internal bool Begin(string device, DateTime startedUtc, out string error)
         {
             error = null;
             End(null);
             Problem = null;
-            SessionId = "local-" + DateTime.UtcNow.ToString("yyyyMMdd-HHmmss", System.Globalization.CultureInfo.InvariantCulture);
+            string name = "local-" + startedUtc.ToString("yyyyMMdd-HHmmss", System.Globalization.CultureInfo.InvariantCulture);
+            SessionId = name;
             Folder = ScanCapture.SessionFolder(SessionId);
+            // A quick restart, or a clock set back, gives a second that already has a recording, and that recording is the
+            // only copy: this one gets a folder of its own.
+            for (int n = 2; Directory.Exists(Folder); n++)
+            {
+                SessionId = name + "-" + n.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                Folder = ScanCapture.SessionFolder(SessionId);
+            }
             try
             {
                 Directory.CreateDirectory(Folder);
-                _poses = new StreamWriter(Path.Combine(Folder, "poses.jsonl"), false, new UTF8Encoding(false));
-                WriteSessionJson(device, null);
+                // CreateNew: a recording that is there is never opened over.
+                _poses = new StreamWriter(new FileStream(Path.Combine(Folder, "poses.jsonl"), FileMode.CreateNew, FileAccess.Write, FileShare.Read),
+                    new UTF8Encoding(false));
                 Count = 0;
+                WriteSessionJson(device, null);
                 return true;
             }
             catch (Exception e)
             {
                 error = "the recording could not be opened in " + Folder + ": " + e.Message;
+                _poses?.Dispose();
                 _poses = null;
                 return false;
             }

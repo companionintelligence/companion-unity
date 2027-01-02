@@ -79,6 +79,7 @@ namespace Companion.Apps.Compass
         /// <summary>Opens the page and starts the sign-in (a code is asked for unless signed in, or one is shown already).</summary>
         public void Open()
         {
+            _confirmPairing = false;
             _portal.SignIn?.SignIn.Begin();
             Show();
         }
@@ -121,6 +122,8 @@ namespace Companion.Apps.Compass
             else _ui.SetBody(Body());
         }
 
+        private bool _confirmPairing;
+
         private DeviceSignInState State => _portal.SignIn != null ? _portal.SignIn.SignIn.State : DeviceSignInState.Idle;
 
         /// <summary>The screen as the sign-in stands now (EditMode tests read it without a panel).</summary>
@@ -128,6 +131,28 @@ namespace Companion.Apps.Compass
         {
             DeviceSignIn signIn = _portal.SignIn?.SignIn;
             DeviceSignInState state = State;
+            bool failed = _portal.SignedIn && _portal.State == CompassPortal.MemoryState.Failed;
+            bool missing = failed && _portal.SignIn.MemoryAudience == null;
+            if (!failed) _confirmPairing = false;
+            if (_confirmPairing)
+            {
+                var confirm = new CompassUi.Screen
+                {
+                    Title = "Choose a Memory",
+                    TitleIcon = UiIcon.Account,
+                    Primary = "Pair again",
+                    Body = "Sign out of Compass on this device and request a new code? " +
+                        "Choose a Memory when approving the code in your browser."
+                };
+                confirm.Actions.Add(("Pair again", () =>
+                {
+                    _confirmPairing = false;
+                    _portal.SignOut();
+                    Open();
+                }));
+                confirm.Actions.Add(("Back", () => { _confirmPairing = false; Show(); }));
+                return confirm;
+            }
             bool code = state == DeviceSignInState.ShowingCode && _portal.HasAddress;
             _pair.CheckCode(code && CanScan ? signIn.UserCode : null);
             // Never leave the previous code in a cast view after expiry, renewal or approval.
@@ -138,7 +163,7 @@ namespace Companion.Apps.Compass
                 Title = _portal.SignedIn ? SignedInTitle : Title,
                 TitleIcon = UiIcon.Account,
                 Primary = !_portal.HasAddress ? "Portal address" : _portal.SignedIn
-                    ? (_portal.State == CompassPortal.MemoryState.Failed ? "Find my Memory" : "Back")
+                    ? (missing ? "Choose a Memory" : failed ? "Retry" : "Back")
                     : code ? (_onScreen ? "Open link" : CanScan ? (_pair.Active ? "Stop scan" : "Scan browser QR") : _mirrorQr ? "Hide QR" : "QR for cast") : "New code",
                 Lead = code ? signIn.GroupedCode : null,
                 Body = Body(),
@@ -158,7 +183,11 @@ namespace Companion.Apps.Compass
             }
             if (_portal.SignedIn)
             {
-                if (_portal.State == CompassPortal.MemoryState.Failed) screen.Actions.Add(("Find my Memory", _portal.FindMemoryAgain));
+                if (failed)
+                {
+                    if (!missing) screen.Actions.Add(("Retry", _portal.FindMemoryAgain));
+                    screen.Actions.Add(("Choose a Memory", () => { _confirmPairing = true; Show(); }));
+                }
                 screen.Actions.Add(("Sign out", _portal.SignOut));
                 screen.Actions.Add(("Back", Close));
                 return screen;

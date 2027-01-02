@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Companion.Core.UI;
 using Companion.Geo;
 using Companion.Geo.Unity;
 using UnityEngine;
@@ -35,6 +36,13 @@ namespace Companion.Apps.Compass
         private const int PerPage = 5;
         private bool _paused, _disposed;
         private string _notice;
+        private bool _needsPosition;
+        internal static string AgencyFeed(LayerKind kind) => kind switch
+        {
+            LayerKind.Buses => "https://api-v3.mbta.com/vehicles?filter[route_type]=3",
+            LayerKind.Trains => "https://api-v3.mbta.com/vehicles?filter[route_type]=0,1,2",
+            _ => null,
+        };
         private string _selected;
         // Sleep clears the scene and all coordinates. Keep only a short-lived identity for the next response.
         private (LayerKind kind, string id, double observed, double expires)? _resume;
@@ -99,6 +107,39 @@ namespace Companion.Apps.Compass
             screen.Actions.Add(("Back", _back));
             _ui.Show(screen);
             _shown = _ui.ScreenVersion;
+            UpdateBadges();
+        }
+
+        internal string StateLabel(LayerKind kind)
+        {
+            if (kind == LayerKind.Stars || kind == LayerKind.Planets) return "Offline";
+            if (!Enabled(kind)) return kind == LayerKind.Satellites ? "Predicted" : "Needs feed";
+            if (_needsPosition) return "Set position";
+            if (_requests.ContainsKey(kind)) return "Updating";
+            if (_notes.TryGetValue(kind, out var note))
+            {
+                if (note.IndexOf("unavailable", StringComparison.OrdinalIgnoreCase) >= 0) return "Unavailable";
+                if (note.Contains("expired")) return "Expired";
+            }
+            if (kind == LayerKind.Satellites) return _orbits == null ? "Updating" : "Predicted";
+            if (kind == LayerKind.Weather) return Conditions == null ? "Updating" : "Connected";
+            if (!_reports.TryGetValue(kind, out var rows)) return "Updating";
+            return _targets.Any(t => t.Kind == kind) ? "Connected" : "None nearby";
+        }
+
+        private void UpdateBadges()
+        {
+            if (_ui.ScreenVersion != _shown || _editing.HasValue || _bearingsPage >= 0) return;
+            foreach (var button in _ui.List.GetComponentsInChildren<IconButton>())
+                if (Enum.TryParse(button.name, out LayerKind kind)) button.SetLabel(kind + " · " + StateLabel(kind));
+        }
+
+        private string EmptyTracks()
+        {
+            var modes = _enabled.Where(k => k >= LayerKind.Satellites && k <= LayerKind.Aircraft).ToList();
+            if (modes.Count == 0) return "Enable satellites or connect a vehicle feed first.";
+            return string.Join("\n", modes.Select(k => k + " · " +
+                (StateLabel(k) == "Predicted" ? "None above horizon" : StateLabel(k))));
         }
 
         // Also reachable when several labels share a bearing or the object is behind the user.
@@ -108,7 +149,7 @@ namespace Companion.Apps.Compass
             int last = Math.Max(0, (active.Count - 1) / PerPage);
             page = Math.Max(0, Math.Min(last, page));
             var screen = new CompassUi.Screen { Title = "Track a marker", Body = active.Count == 0
-                ? "Enable satellites or connect a vehicle feed first."
+                ? EmptyTracks()
                 : $"Page {page + 1} of {last + 1} · Choose a marker. Tap its card to stop." };
             foreach (var target in active.Skip(page * PerPage).Take(PerPage))
             {
@@ -167,24 +208,33 @@ namespace Companion.Apps.Compass
             if (Enabled(kind)) screen.List.Add(("Disconnect", () => { Toggle(kind); _addresses.Remove(kind); Edit(kind); }));
             else
             {
+                string agency = AgencyFeed(kind);
+                if (agency != null) screen.List.Add(("Boston · MBTA", () => Prepare(kind, agency)));
                 screen.List.Add(("Type URL", () =>
                 {
                     if (!_keyboard.Open("public feed", "https://", TouchScreenKeyboardType.URL, false, "Public HTTPS address",
-                        value => { if (_ui.ScreenVersion == _shown && _editing == kind) Connect(kind, value); }))
+                        value => { if (_ui.ScreenVersion == _shown && _editing == kind) Prepare(kind, value); }))
                         Edit(kind, "Keyboard unavailable. Copy the address, then use Paste.");
                 }));
                 screen.List.Add(("Paste URL", () =>
                 {
-                    string value = GUIUtility.systemCopyBuffer?.Trim();
-                    if (!LayerData.PublicAddress(value)) { Edit(kind, "Copy a public HTTPS address without a key."); return; }
-                    _addresses[kind] = value;
-                    Edit(kind, "Ready to connect to " + new Uri(value).Host);
+                    Prepare(kind, GUIUtility.systemCopyBuffer);
                 }));
                 if (_addresses.ContainsKey(kind)) screen.List.Add(("Connect", () => Connect(kind, _addresses[kind])));
             }
             screen.Actions.Add(("Back", Show));
             _ui.Show(screen);
             _shown = _ui.ScreenVersion;
+        }
+
+        // Typing, pasting and choosing a regional service all stop at the same confirmation.
+        internal void Prepare(LayerKind kind, string value)
+        {
+            if (Enabled(kind)) return;
+            _addresses.Remove(kind);
+            if (!LayerData.PublicAddress(value)) { Edit(kind, "Use a public HTTPS address without a key."); return; }
+            _addresses[kind] = value.Trim();
+            Edit(kind);
         }
 
         private string FeedBody(LayerKind kind)
@@ -196,7 +246,9 @@ namespace Companion.Apps.Compass
                 _ => "Single mode GTFS Realtime JSON, MBTA or SIRI",
             };
             string note = _notice ?? (_notes.TryGetValue(kind, out string n) ? n : "Public HTTPS only. No keys or device location.");
-            return format + "\n" + note + "\nThis session only.";
+            if (_addresses.TryGetValue(kind, out string url))
+                note = (Enabled(kind) ? new Uri(url).IdnHost + " · " + note : "Connect to " + new Uri(url).IdnHost + "?");
+            return format + "\n" + note + "\nThis session only. No location sent.";
         }
 
         internal void Connect(LayerKind kind, string input)
@@ -344,8 +396,10 @@ namespace Companion.Apps.Compass
         internal void Update(GeoPoint? here, IEnumerable<PlaceLabel> places)
         {
             if (_paused || _disposed || _enabled.Count == 0) return;
-            if (!here.HasValue || !here.Value.IsValid)
+            _needsPosition = !here.HasValue || !here.Value.IsValid;
+            if (_needsPosition)
             {
+                UpdateBadges();
                 StopTracking(); // Loss of position is a reset, even during wake-up.
                 if (_requests.Count > 0 || _targets.Count > 0 || Conditions != null) { Suspend(true); Suspend(false); }
                 return;
@@ -362,8 +416,8 @@ namespace Companion.Apps.Compass
                 {
                     if (kind == LayerKind.Stars || kind == LayerKind.Planets || _requests.ContainsKey(kind)) continue;
                     if (!_next.TryGetValue(kind, out double time) || now >= time) _ = Get(kind, now);
-                    else if (kind == LayerKind.Satellites) _notes[kind] = _orbits != null
-                        ? "CelesTrak · predicted positions" : "Waiting for the next CelesTrak refresh.";
+                    else if (kind == LayerKind.Satellites && _orbits != null && !_notes[kind].Contains("unavailable"))
+                        _notes[kind] = "CelesTrak · predicted positions";
                 }
                 if (Conditions != null && now > _expires) { Conditions = null; _notes[LayerKind.Weather] = "Station reading expired."; }
                 if (now >= _skyAt || now < _skyAt - 31 || !_skySite.HasValue || Math.Abs(site.LatitudeDeg - _skySite.Value.LatitudeDeg) > .01 ||
@@ -394,7 +448,9 @@ namespace Companion.Apps.Compass
                         nearby.Add((range, target.Value));
                         count++;
                     }
-                    _notes[group.Key] = count + " nearby";
+                    double latest = group.Value.Count == 0 ? 0 : group.Value.Max(row => row.Observed);
+                    _notes[group.Key] = latest > 0 && group.Value.All(row => row.Expires < now)
+                        ? "Reports expired." : count + " nearby" + (latest > 0 ? $" · newest report {Math.Max(0, now - latest):0}s ago" : "");
                 }
                 _targets.AddRange(VehicleWindow(nearby.OrderBy(p => p.distance).Select(p => p.target).ToList(), _selected));
                 if (_selected != null)
@@ -412,6 +468,7 @@ namespace Companion.Apps.Compass
                     }
                 }
                 _targets.AddRange(_fixed);
+                UpdateBadges();
                 if (_shown == _ui.ScreenVersion)
                     _ui.SetBody(_bearingsPage >= 0 ? Bearings() : _editing.HasValue ? FeedBody(_editing.Value) : Summary());
             }

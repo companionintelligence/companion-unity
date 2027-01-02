@@ -5,6 +5,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Companion.Geo;
+using Companion.Geo.Heading;
 using Companion.Geo.Places;
 using Companion.Geo.Registration;
 using Companion.Geo.Unity;
@@ -17,7 +18,7 @@ namespace Companion.Apps.Compass
         private readonly CompassUi _ui;
         private readonly GeoSession _session;
         private readonly GuideArrow _arrow;
-        private readonly Action _finish;
+        private readonly Action _finish, _position;
         private CancellationTokenSource _pending;
         private int _itinerary = -1;
         private Action _return;
@@ -26,12 +27,13 @@ namespace Companion.Apps.Compass
             { MaxResponseContentBufferSize = 2000000 });
         internal Func<GeoPoint, GeoPoint, CancellationToken, Task<string>> Fetch = Download;
 
-        internal WalkingPages(CompassUi ui, GeoSession session, GuideArrow arrow, Action finish)
+        internal WalkingPages(CompassUi ui, GeoSession session, GuideArrow arrow, Action finish, Action position)
         {
             _ui = ui;
             _session = session;
             _arrow = arrow;
             _finish = finish;
+            _position = position;
             ui.MinimisedChanged += hidden =>
             {
                 if (hidden) Cancel();
@@ -87,8 +89,35 @@ namespace Companion.Apps.Compass
             else Consent(place, back);
         }
 
+        // North and position can change while consent is on screen or the network request is pending.
+        private bool Ready(Place place, Action back)
+        {
+            if (_arrow.Target?.Id != place.Id) return false;
+            bool precise = _session.DevicePosition.HasValue && _session.Estimate.PositionSigmaM <= 25;
+            if (precise && _session.Estimate.IsPlaced) return true;
+            var screen = new CompassUi.Screen
+            {
+                Title = "Before walking",
+                Primary = precise ? "I face north" : "Position",
+                Body = SearchPages.Short(place.Name, 34) + " stays selected. " + (precise
+                    ? "Turn to face north, then confirm. You can review the route request next."
+                    : "Set your position within 25 m, then return to this destination. No route has been requested.")
+            };
+            if (precise)
+                screen.Actions.Add(("I face north", () =>
+                {
+                    if (_session.ConfirmAim(AimTarget.At(0, 20), out var problem)) Consent(place, back);
+                    else _ui.SetBody(problem);
+                }));
+            else screen.Actions.Add(("Position", _position));
+            screen.Actions.Add(("Back", back));
+            _ui.Show(screen);
+            return false;
+        }
+
         private void Consent(Place place, Action back, string error = "")
         {
+            if (!Ready(place, back)) return;
             string label = error == "" ? "Get route" : "Retry";
             var screen = new CompassUi.Screen
             {
@@ -104,11 +133,7 @@ namespace Companion.Apps.Compass
         private async Task Request(Place place, Action back)
         {
             var from = _session.DevicePosition;
-            if (!_session.Estimate.IsPlaced || !from.HasValue || !(_session.Estimate.PositionSigmaM <= 25))
-            {
-                Consent(place, back, "Set an accurate position and north first.\n");
-                return;
-            }
+            if (!Ready(place, back)) return;
             Cancel();
             using var source = new CancellationTokenSource();
             _pending = source;
@@ -128,6 +153,7 @@ namespace Companion.Apps.Compass
             if (_pending != source) return;
             _pending = null;
             if (_ui.ScreenVersion != version || !_session || !_arrow || _arrow.Target?.Id != place.Id) return;
+            if (!Ready(place, back)) return;
             var now = _session.DevicePosition;
             if (result == null || source.IsCancellationRequested)
                 Consent(place, back, (why ?? Why(new OperationCanceledException())) + "\n");

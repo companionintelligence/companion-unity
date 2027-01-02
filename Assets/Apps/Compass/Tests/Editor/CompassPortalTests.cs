@@ -297,6 +297,28 @@ namespace Companion.Apps.Compass.Tests
         }
 
         [Test]
+        public void MissingSelection_NeedsExplicitRepairAndOnlyThenRequestsANewCode()
+        {
+            _portalServer.PickedMemory = null;
+            CompassPortal portal = MakePortal();
+            SignIn(portal);
+            PortalAccountPage page = Page(portal, false);
+            CompassUi.Screen screen = page.Build();
+            Assert.AreEqual("Choose a Memory", screen.Primary);
+            CollectionAssert.DoesNotContain(Labels(screen), "Retry");
+            Press(screen, "Choose a Memory");
+            Assert.IsTrue(portal.SignedIn);
+            Assert.AreEqual("Pair again", page.Build().Primary);
+            Press(page.Build(), "Back");
+            Assert.IsTrue(portal.SignedIn);
+            Assert.AreEqual(0, _portalTransport.AppsCalls.Count);
+            Press(page.Build(), "Choose a Memory");
+            Press(page.Build(), "Pair again");
+            Assert.IsFalse(portal.SignedIn);
+            Assert.AreEqual(DeviceSignInState.ShowingCode, portal.SignIn.SignIn.State);
+        }
+
+        [Test]
         public void TheListRefusingTheToken_RenewsItOnce_ThenFindsTheMemory()
         {
             _portalTransport.RefuseNext = 1;
@@ -678,10 +700,10 @@ namespace Companion.Apps.Compass.Tests
 
             CompassUi.Screen screen = page.Build();
 
-            Assert.AreEqual(new[] { "Find my Memory", "Sign out", "Back" }, Labels(screen));
+            Assert.AreEqual(new[] { "Retry", "Choose a Memory", "Sign out", "Back" }, Labels(screen));
             StringAssert.Contains("The CI Portal lists no Memory for this account.", screen.Body);
             _portalTransport.AppsJson = null;
-            Press(screen, "Find my Memory");
+            Press(screen, "Retry");
             Assert.AreEqual(CompassPortal.MemoryState.Found, portal.State, portal.MemoryProblem);
             Assert.AreEqual(new[] { "Sign out", "Back" }, Labels(page.Build()));
         }

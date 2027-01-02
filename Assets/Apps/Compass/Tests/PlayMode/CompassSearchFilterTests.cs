@@ -86,6 +86,35 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             Assert.IsTrue(_app.Filters.Has(CompassFilters.Source.Wikipedia));
         }
 
+        [UnityTest]
+        public IEnumerator AgencySelection_SeparatesRailAndBusesAndRequiresConfirmation()
+        {
+            yield return StartCompass(memories: false);
+            var layers = _app.Layers;
+            int calls = 0;
+            layers.Read = (address, limit, token) =>
+            {
+                calls++;
+                Assert.AreEqual(LayerController.AgencyFeed(LayerKind.Buses), address);
+                return Task.FromResult("{\"data\":[]}");
+            };
+            Assert.AreNotEqual(LayerController.AgencyFeed(LayerKind.Buses), LayerController.AgencyFeed(LayerKind.Trains));
+            Assert.IsNull(LayerController.AgencyFeed(LayerKind.Aircraft));
+            yield return Press("Filters");
+            yield return Press("Sky & transport");
+            Assert.AreEqual("Needs feed", layers.StateLabel(LayerKind.Buses));
+            yield return Press("Buses");
+            yield return Press("Boston · MBTA");
+            StringAssert.Contains("api-v3.mbta.com", Body());
+            Assert.AreEqual(0, calls);
+            Assert.IsFalse(layers.Enabled(LayerKind.Buses));
+            yield return Press("Connect");
+            yield return Until(() => layers.StateLabel(LayerKind.Buses) == "None nearby", 5f, "empty agency response");
+            Assert.AreEqual(1, calls);
+            yield return Press("Disconnect");
+            Assert.AreEqual("Needs feed", layers.StateLabel(LayerKind.Buses));
+        }
+
         internal const string SampleCatalogue = "Aurora 7\n1 94001U 26001A   26327.50000000  .00010000  00000-0  50000-4 0  9998\n2 94001  51.6000  94.0000 0003100   3.0000  40.0000 14.45000000    17";
 
         [UnityTest]
@@ -509,7 +538,7 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             yield return Labels(5, "every place labelled");
             yield return Press("Filters");
             yield return Press("Sources");
-            foreach (string layer in new[] { "OSM nature", "OSM infrastructure", "OSM buildings" }) yield return Press(layer);
+            foreach (string layer in new[] { "OSM nature", "OSM infrastructure", "Buildings and local services" }) yield return Press(layer);
             yield return Labels(3, "the park's and the gate's labels gone");
             yield return new WaitForSecondsRealtime(0.6f); // the status line is refreshed twice a second
             StringAssert.DoesNotContain(OsmCredit, Status(), "nothing of OpenStreetMap's on show");
@@ -577,7 +606,7 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             Assert.IsTrue(selected.Selected, "its pin is highlighted");
             Assert.IsTrue(UnityEngine.Object.FindObjectsByType<PlaceLabel>(FindObjectsInactive.Include, FindObjectsSortMode.None).Where(l => l != selected).All(l => !l.Selected), "and no other");
             Assert.IsFalse(_app.Arrow.IsShown, "the card stays readable");
-            yield return Press("Follow guide");
+            yield return Press("Show bearing");
             Assert.IsTrue(_app.Arrow.IsShown, "the guide arrow shows");
             yield return Press(_app.Ui.Chip.Button);
             Assert.AreEqual("wiki_palace", _app.Arrow.Target.Id);
@@ -685,6 +714,32 @@ namespace Companion.Apps.Compass.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator LocalMatch_PreservesDraftAndRequiresAlignmentBeforeRouteConsent()
+        {
+            yield return StartCompass(memories: false);
+            PutPlaces();
+            yield return Press("Search");
+            foreach (string key in new[] { "E", "A", "S", "T" }) yield return Press(key);
+            var match = _app.Ui.Actions.GetComponentsInChildren<Button>().First(b => b.name.StartsWith("↗ "));
+            Assert.Greater(Find("Water").transform.position.y, Find("A").transform.position.y);
+            yield return Press(match);
+            Assert.IsEmpty(_server.Operations("CompanionCompassSearch"));
+            Assert.AreEqual("wiki_pier", _app.Selected.Id);
+            yield return Press("Walk");
+            Assert.IsNull(Find("Get route"));
+            yield return Press("I face north");
+            Assert.IsNotNull(Find("Get route"));
+            Assert.AreEqual("wiki_pier", _app.Selected.Id);
+            _app.RecentredForTests();
+            yield return Press("Get route");
+            Assert.IsNull(Find("Get route"));
+            Assert.IsNotNull(Find("I face north"));
+            yield return Press("Back");
+            yield return Press("Back");
+            StringAssert.StartsWith("east", Body());
+        }
+
+        [UnityTest]
         public IEnumerator GuideHint_FollowsPlacementAndRecentering()
         {
             yield return StartCompass(memories: false);
@@ -700,13 +755,13 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             yield return FaceNorth();
             yield return Press("Search");
             yield return Press(ListButtons()[0]);
-            Assert.IsNotNull(GameObject.Find("Follow guide"));
+            Assert.IsNotNull(GameObject.Find("Show bearing"));
             _app.RecentredForTests();
             yield return null;
             yield return null;
             StringAssert.Contains("north", Body());
             StringAssert.DoesNotContain("arrow below", Body());
-            Assert.IsNull(GameObject.Find("Follow guide"));
+            Assert.IsNull(GameObject.Find("Show bearing"));
             yield return Press("Align on Home");
             Assert.IsNotNull(Find("I face north"));
             Assert.IsFalse(_app.Arrow.IsShown);
@@ -769,7 +824,10 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             yield return Press("Search");
             yield return Press("Water");
             Assert.IsEmpty(_app.Search.Results);
-            StringAssert.Contains("OSM buildings", Body());
+            StringAssert.Contains("Buildings and local services", Body());
+            yield return Press("Enable services");
+            Assert.IsTrue(_app.Filters.Has(CompassFilters.Source.OsmBuildings));
+            Assert.IsEmpty(_server.Operations("CompanionCompassSearch"));
         }
 
         [UnityTest]
@@ -785,7 +843,7 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             StringAssert.Contains("Access unlisted", Body());
             StringAssert.Contains("Hours unlisted", Body());
             StringAssert.Contains("OpenStreetMap", Body());
-            Assert.IsNotNull(Find("Follow guide"));
+            Assert.IsNotNull(Find("Show bearing"));
             var pin = UnityEngine.Object.FindObjectsByType<PlaceLabel>(FindObjectsSortMode.None).Single(p => p.Place.Id == wc.Id);
             var fresh = Service("osm_wc", "Pier", "toilets", 50);
             fresh.Address = "1 Harbour Way";
@@ -961,7 +1019,7 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             _app.TypedSearchForTests("east pier");
             yield return null;
             yield return Press(ListButtons()[0]);
-            Assert.IsNotNull(Find("Follow guide"));
+            Assert.IsNotNull(Find("Show bearing"));
             var before = _app.Session.Estimate;
             yield return Press("Calibrate");
             StringAssert.Contains("north", Body());
@@ -970,7 +1028,7 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             Assert.AreEqual("wiki_pier", _app.Selected.Id);
             Assert.AreEqual(before.HasYaw, _app.Session.Estimate.HasYaw);
             Assert.AreEqual(before.YawDeg, _app.Session.Estimate.YawDeg, .01);
-            yield return Press("Follow guide");
+            yield return Press("Show bearing");
             Assert.IsTrue(_app.Ui.Minimised);
             Assert.AreEqual("wiki_pier", _app.Arrow.Target.Id);
         }
@@ -1008,7 +1066,7 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             yield return null;
             Assert.AreEqual("wiki_palace", _app.Selected.Id);
             Assert.AreEqual("Wiki Palace", Title());
-            yield return Press("Follow guide");
+            yield return Press("Show bearing");
             var label = UnityEngine.Object.FindObjectsByType<PlaceLabel>(FindObjectsSortMode.None)
                 .First(p => p.Place.Id == "wiki_palace");
             var head = _app.Session.viewer;
@@ -1063,7 +1121,7 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             _app.TypedSearchForTests("east pier");
             yield return null;
             yield return Press(ListButtons()[0]);
-            yield return Press("Follow guide");
+            yield return Press("Show bearing");
             yield return null;
             yield return null;
             Assert.AreEqual(90, _app.Arrow.TurnDeg, 3, "facing north, the pier 600 m east is a right turn of 90°");
@@ -1071,7 +1129,7 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             _app.TypedSearchForTests("south gate");
             yield return null;
             yield return Press(ListButtons()[0]);
-            yield return Press("Follow guide");
+            yield return Press("Show bearing");
             yield return null;
             yield return null;
             Assert.AreEqual(180, Mathf.Abs(_app.Arrow.TurnDeg), 3, "the gate behind");

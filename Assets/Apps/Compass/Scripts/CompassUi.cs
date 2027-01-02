@@ -193,6 +193,7 @@ namespace Companion.Apps.Compass
             _dial.PointNorth(angle);
             _degrees.text = angle < 0 ? "" : angle.ToString("000") + "°";
         }
+        private bool _keyboard;
         private int _actionCount;
         private int _actionColumns;
         private float _statusHeight = StatusHeight;
@@ -424,6 +425,7 @@ namespace Companion.Apps.Compass
             grid.cellSize = new Vector2((_panel.Content.rect.width - (columns - 1) * Gap) / columns, _rowHeight);
             _rows = (screen.List.Count + columns - 1) / columns;
             _back = screen.Actions.Find(a => a.label == "Back").action ?? screen.Actions.Find(a => a.label == "Cancel").action;
+            _keyboard = Headset && screen.ListColumns == 10;
             _actionCount = screen.Actions.Count;
             _actionColumns = screen.ActionColumns;
             _pictureShown = screen.HasPicture;
@@ -536,9 +538,10 @@ namespace Companion.Apps.Compass
                 Place(_status.rectTransform, y, _statusHeight);
                 y += _statusHeight + SectionGap;
             }
-            Place(_actions, y, actionsHeight);
+            // The service shortcuts and tappable matches sit above the letter keys.
+            Place(_actions, y + (_keyboard ? listHeight + SectionGap : 0f), actionsHeight);
+            Place(_list, y + (_keyboard ? 0f : actionsHeight + SectionGap), listHeight);
             y += actionsHeight + SectionGap;
-            Place(_list, y, listHeight);
             if (listHeight > 0f) y += listHeight + SectionGap;
             if (!Headset)
             {
@@ -711,6 +714,14 @@ namespace Companion.Apps.Compass
         }
 
         /// <summary>Changes the body text alone, leaving the buttons as they are (the panel grows if the text needs it).</summary>
+        internal void RefreshSearchActions(Screen screen)
+        {
+            if (!_keyboard) return;
+            Fill(_actions, screen.Actions, 33, null, null, screen.Primary);
+            _actionCount = screen.Actions.Count;
+            LayOut();
+        }
+
         public void SetBody(string text)
         {
             string value = text ?? string.Empty;
@@ -789,7 +800,7 @@ namespace Companion.Apps.Compass
                 "Companion Account" => UiIcon.Account,
                 "I face north" => UiIcon.Check,
                 "Aim at a place" => UiIcon.Mountain,
-                "Follow guide" => parent == _list ? UiIcon.Pin : UiIcon.None,
+                "Show bearing" => parent == _list ? UiIcon.Pin : UiIcon.None,
                 _ => UiIcon.None,
             };
             var theme = _panel.Theme;

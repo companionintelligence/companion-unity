@@ -177,10 +177,31 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             yield return Trigger(ListButtons().First());
             Assert.AreSame(fountain, _app.Selected);
             StringAssert.Contains(fountain.Address, Body());
+            Assert.AreEqual(_app.SeesSurroundings, Find("Walk") != null);
+            Assert.AreEqual(_app.SeesSurroundings, Find("Calibrate") != null);
             yield return Panel("services-place");
-            yield return Trigger(Find("Follow guide"));
+            yield return Trigger(Find("Show bearing"));
             Assert.IsTrue(_app.Ui.Minimised);
             Assert.AreSame(fountain, _app.Arrow.Target);
+            if (Environment.GetEnvironmentVariable("COMPASS_PAN_CAPTURE") != "1") yield break;
+            // Optional motion evidence. Move the actual viewer while the arrow and service stay selected.
+            var head = CompanionRig.Instance.Head;
+            var initial = head.rotation;
+            try
+            {
+                for (int i = 0; i < 60; ++i)
+                {
+                    var yaw = 42f * (1 - Mathf.Cos(i * 2 * Mathf.PI / 59f));
+                    head.rotation = Quaternion.Euler(0, yaw, 0) * initial;
+                    yield return null;
+                    yield return null;
+                    Assert.IsTrue(_app.Arrow.IsShown);
+                    Assert.AreSame(fountain, _app.Arrow.Target);
+                    var frameView = Render(960, 720, 76f, head.position, head.rotation * Quaternion.Euler(14, 0, 0));
+                    Keep(folder + "/pan", i.ToString("D3", CultureInfo.InvariantCulture), frameView, 2000);
+                }
+            }
+            finally { head.rotation = initial; }
         }
 
         [UnityTest]
@@ -317,9 +338,9 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             yield return Press("Filters");
             yield return capture(device, "13-filters");
             yield return Press("Sources");
-            yield return Press("OSM buildings");
+            yield return Press("Buildings and local services");
             yield return capture(device, "14-filters-sources");
-            yield return Press("OSM buildings");
+            yield return Press("Buildings and local services");
             yield return Press("Back");
             yield return Press("Categories");
             yield return Press("Airports");
@@ -446,7 +467,7 @@ namespace Companion.Apps.Compass.Tests.PlayMode
 
         /// <summary>
         /// Settings > Companion Account on the public CI Portal to the Memory read with the sign-in: the code at once (with
-        /// its QR code on a phone, none in a headset), signed in for a Memory the Portal does not list (Find my Memory), signed
+        /// its QR code on a phone, none in a headset), signed in for a Memory the Portal does not list (Retry), signed
         /// in with it found, Settings after, and the page for a typed address Compass can't use.
         /// </summary>
         private IEnumerator WalkTheAccountPages(string device, Func<string, string, IEnumerator> capture)
@@ -474,7 +495,7 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             yield return Shot("30-account-memory-not-found");
 
             _portalLists.ListsTheMemory = true;
-            yield return Press("Find my Memory");
+            yield return Press("Retry");
             yield return Until(() => _app.Portal.State == CompassPortal.MemoryState.Found && _app.Memory.UsesPortalSignIn, 5f, "the Memory");
             yield return Shot("31-account-signed-in");
 
@@ -553,13 +574,38 @@ namespace Companion.Apps.Compass.Tests.PlayMode
         /// <summary>The viewer's view with the panel out of the way: the guide arrow below the line of sight, the selected pin.</summary>
         private IEnumerator CaptureArrow(string device, string name)
         {
-            _app.Ui.Minimised = true; // the arrow shows once the card is put away
+            if (_app.Ui.Headset || _app.Ui.OnPhone) yield return Press("Show bearing");
+            else _app.Ui.Minimised = true;
+            Assert.IsTrue(_app.Ui.Minimised);
+            Assert.IsNotNull(_app.Arrow.Target);
             yield return new WaitForSecondsRealtime(0.25f);
             Transform head = CompanionRig.Instance.Head;
             Vector3 forward = head.forward;
             forward.y = 0f;
             Quaternion look = Quaternion.LookRotation(forward.normalized, Vector3.up) * Quaternion.Euler(18f, 0f, 0f);
             Texture2D picture = Render(device == "phone" ? 1080 : 1600, device == "phone" ? 2400 : 1200, device == "phone" ? 100f : 90f, head.position, look);
+            Assert.IsTrue(_app.Arrow.IsShown, "The selected marker must also show a guide");
+            // Compare the same frame with the arrow mesh suppressed. A pin or the guide label
+            // alone cannot satisfy this assertion. Restore the renderer even on a failed capture.
+            var renderer = _app.Arrow.transform.Find("Arrow").GetComponent<MeshRenderer>();
+            Texture2D noArrow = null;
+            try
+            {
+                renderer.enabled = false;
+                noArrow = Render(picture.width, picture.height, device == "phone" ? 100f : 90f, head.position, look);
+                var on = picture.GetPixels32();
+                var off = noArrow.GetPixels32();
+                int pixels = 0;
+                for (int i = 0; i < on.Length; i++)
+                    if (Mathf.Abs(on[i].r - off[i].r) + Mathf.Abs(on[i].g - off[i].g) + Mathf.Abs(on[i].b - off[i].b) > 24) pixels++;
+                Debug.Log($"[CompassArrow] {device} {pixels} visible arrow pixels");
+                Assert.Greater(pixels, 80, name + " must show more than the pin and label");
+            }
+            finally
+            {
+                renderer.enabled = true;
+                if (noArrow != null) UnityEngine.Object.Destroy(noArrow);
+            }
             Keep(device, name, picture, 2000);
             _app.Ui.Minimised = false;
         }

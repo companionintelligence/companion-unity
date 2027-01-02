@@ -260,7 +260,7 @@ namespace Companion.Apps.Compass
                     ClearSelection();
                     ShowHome();
                     _ui.Minimised = true;
-                });
+                }, ShowPosition);
                 _search.Walks = Walks;
             }
             // The Companion Account: a CI Portal sign-in (Settings > Companion Account) whose token reads the Memory the person
@@ -1054,7 +1054,7 @@ namespace Companion.Apps.Compass
                     }),
                     HomeStep.North => ("I face north", FaceNorth),
                     HomeStep.Guide when _arrow.Route != null => ("Walking steps", () => Walks.Open(_selected, ShowHome)),
-                    HomeStep.Guide => ("Follow guide", () => _ui.Minimised = true),
+                    HomeStep.Guide => ("Show bearing", () => _ui.Minimised = true),
                     _ => ("Show places", () => _ui.Minimised = true),
                 };
                 screen.List.Add(next);
@@ -1472,11 +1472,13 @@ namespace Companion.Apps.Compass
                         ? "Now find north. Turn to face north, then confirm below."
                         : "Now find north. Face north and confirm, or use Aim at a place to align with a landmark.",
                     HomeStep.Guide when _arrow.Route != null => "Walking to " + Short(_selected.Name) + ". " + _arrow.Route.Cue,
-                    HomeStep.Guide => "Heading to " + Short(_selected.Name) + ". Follow guide shows the bearing and distance.",
+                    HomeStep.Guide => "Heading to " + Short(_selected.Name) + ". Show bearing points straight to it.",
                     _ => _labels.Count == 0
                         ? PlacesProblem() ?? "No nearby pins yet. Check Filters or open Position for source details."
                         : _labels.Count + (_labels.Count == 1 ? " place" : " places") + " within " +
-                            CompassFilters.RadiusName(_filters.RadiusKm) + ". Point at a pin and press the trigger for details.",
+                            CompassFilters.RadiusName(_filters.RadiusKm) + (_rig.Traits.Device == CompanionDevice.XrealAura
+                                ? ". Pinch or hold the trigger, drag across pins and release."
+                                : ". Hold the trigger, drag across pins and release."),
                 };
                 if (!SeesSurroundings && Step != HomeStep.Position) hint += "\n" + NoSurroundings;
                 return string.IsNullOrEmpty(_message) ? hint : _message + "\n" + hint;

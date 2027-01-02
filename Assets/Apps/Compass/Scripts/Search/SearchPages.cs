@@ -326,14 +326,16 @@ namespace Companion.Apps.Compass
             int pages = Math.Max(1, (_results.Count + pageSize - 1) / pageSize);
             _page = Math.Min(_page, pages - 1);
             string range = Geodesy.FormatDistance(limit);
+            bool failed = CompassApp.FailedSources(_feed.DescribeShort()).Contains("OpenStreetMap");
             var screen = new CompassUi.Screen
             {
                 Title = _service == "drinking_water" ? "Drinking water" : _service == "toilets" ? "Restrooms" : "Pharmacies",
                 TitleIcon = PlaceStyle.Icon(_service), TitleIconColour = PlaceStyle.Colour(_service), ListColumns = 1, Primary = _query,
                 Body = !here.HasValue ? "Set your position on Home to find nearby places."
-                    : !enabled ? "Turn on OSM buildings in Filters › Sources."
+                    : !enabled ? $"Buildings and local services are off. Enable OpenStreetMap within {range}."
                     : _results.Count > 0 ? $"{Count(_results.Count)} within {range} · nearest first"
                     : _feed.IsRefreshing ? "Looking for nearby places on OpenStreetMap…"
+                    : failed ? "OpenStreetMap unavailable. Check your connection and retry."
                     : $"No matches in the loaded map within {range}."
             };
             if (pages > 1) screen.Body += $" · {_page + 1}/{pages}";
@@ -349,6 +351,20 @@ namespace Companion.Apps.Compass
                     ShowCard(place, ShowServices);
                 }));
             }
+            if (here.HasValue && !enabled)
+            {
+                screen.Primary = "Enable services";
+                screen.Actions.Add((screen.Primary, () =>
+                {
+                    // Changing a source clears searches. Restore this local shortcut, never submit its draft.
+                    var state = (_service, _query, _draftBeforeService);
+                    _filters.Set(true, CompassFilters.Source.OsmBuildings);
+                    (_service, _query, _draftBeforeService) = state;
+                    ShowServices();
+                }));
+            }
+            else if (here.HasValue && failed && !_feed.IsRefreshing)
+                screen.Actions.Add(("Retry", () => { _ = _feed.RefreshAsync(here.Value); ShowServices(); }));
             AddServices(screen, () => _draftBeforeService);
             if (_page > 0) screen.Actions.Add(("Previous", () => { _page--; ShowServices(); }));
             if (_page + 1 < pages) screen.Actions.Add(("Next", () => { _page++; ShowServices(); }));
@@ -366,16 +382,32 @@ namespace Companion.Apps.Compass
         // A headset can advertise a keyboard but never display its overlay. Keep a ray-operated
         // alternative available even when the platform reported success. Nothing is sent until Find.
         // Preview only already-loaded places. Memory receives a query only on explicit submission.
-        private void Preview(string draft)
+        private void Preview(string draft, CompassUi.Screen screen = null)
         {
             var here = _session.DevicePosition;
-            string line = _ui.Headset ? "Pick a service below or type a name and choose Find." : "Type a name or place · Find to search";
+            string line = _ui.Headset ? "Choose a service or type a place." : "Type a name or place · Find to search";
+            if (screen != null && _ui.Headset) screen.Actions.RemoveAll(a => a.label.StartsWith("↗ ", StringComparison.Ordinal));
             if (here.HasValue && !string.IsNullOrWhiteSpace(draft))
             {
                 var matches = LocalResults(here.Value, draft).Take(2).ToList();
                 line = matches.Count == 0 ? "No nearby match yet · Find to search" :
                     string.Join("    ", matches.Select(m => Short(m.Place.Name, 16) + " · " + Geodesy.FormatDistance(m.DistanceM)));
+                if (screen != null && _ui.Headset)
+                {
+                    int index = 3;
+                    foreach (var item in matches)
+                    {
+                        var place = item.Place;
+                        screen.Actions.Insert(index++, ("↗ " + Short(place.Name, 14), () =>
+                        {
+                            EndTyping();
+                            _select(place);
+                            ShowCard(place, () => ShowLetters(draft));
+                        }));
+                    }
+                }
             }
+            if (screen != null && _ui.Headset) _ui.RefreshSearchActions(screen);
             string tail = draft ?? string.Empty;
             if (tail.Length > 35) tail = "…" + tail.Substring(StringInfo.ParseCombiningCharacters(tail).Last(i => i <= tail.Length - 32));
             _ui.SetBody(tail + "▏\n" + line);
@@ -396,7 +428,7 @@ namespace Companion.Apps.Compass
                 Title = _ui.Headset && !_memory.IsConfigured ? "Search places" : "Search places and memories",
                 ListColumns = 10, Primary = "Find",
             };
-            void Draw() => Preview(draft);
+            void Draw() => Preview(draft, screen);
             void Add(string value)
             {
                 if (draft.Length + value.Length > 64) return;
@@ -415,8 +447,7 @@ namespace Companion.Apps.Compass
             if (_ui.Headset)
             {
                 AddServices(screen, () => draft);
-                // Keep four key rows and two action rows even with a system keyboard.
-                screen.ActionColumns = SystemKeyboard.IsSupported ? 5 : 4;
+                screen.ActionColumns = 5;
             }
             screen.Actions.Add(("Space", () => Add(" ")));
             screen.Actions.Add(("Delete", Delete));
@@ -698,7 +729,7 @@ namespace Companion.Apps.Compass
             _refreshSelection = latest => ShowNearby(latest, back);
         }
 
-        private string GuideAction => _cardPlaced ? "Follow guide" : "Align on Home";
+        private string GuideAction => _cardPlaced ? "Show bearing" : "Align on Home";
 
         private string CardBody() => (_ui.Headset || _ui.OnPhone) && _cardPlaced ? _cardDetails : _cardDetails + (_cardPlaced
             ? "\nThe arrow below your view points to it."

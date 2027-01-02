@@ -307,8 +307,8 @@ namespace Companion.Apps.Compass.Tests.PlayMode
                 Assert.IsNotNull(Find("Calibrate"), "alignment remains an explicit choice");
             }
             Assert.AreEqual("ahead", _app.Selected.Id);
-            Assert.IsNotNull(Find("Follow guide"));
-            yield return Press("Follow guide");
+            Assert.IsNotNull(Find("Show bearing"));
+            yield return Press("Show bearing");
             Assert.IsTrue(_app.Ui.Minimised);
             Assert.IsTrue(_app.Session.Estimate.IsPlaced);
         }

@@ -139,7 +139,7 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             StringAssert.Contains("blue puzzle", Body());
             yield return Shot("plan", 5, true, -1, 0);
             yield return Press("Back");
-            yield return Press("Follow guide");
+            yield return Press("Show bearing");
             yield return Until(() => _app.Arrow.IsShown, 5, "Guide arrow");
             yield return Shot("guide", 6, false, -18, 9, 14, 67, true);
             Assert.AreEqual("ciserver_place_club", _app.Selected.Id);
@@ -699,7 +699,7 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             yield return Press(ListButtons().First(b => b.name.StartsWith("Rose Garden", StringComparison.Ordinal)));
             Assert.AreEqual("osm_node_402", _app.Selected.Id);
             yield return Shot("05-place", 2.6f, true, 2, -1);
-            if (_app.Ui.Headset) yield return Press("Follow guide");
+            if (_app.Ui.Headset) yield return Press("Show bearing");
             else yield return Press(_app.Ui.MinimiseButton);
             yield return Until(() => _app.Arrow.IsShown, 5, "Guide arrow");
             if (_app.Ui.Headset && _movie)

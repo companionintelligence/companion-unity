@@ -615,7 +615,7 @@ namespace Companion.Apps.Compass.Tests.PlayMode
             _app.TypedSearchForTests("north tower");
             yield return null;
             yield return Press(ListButtons()[0]);
-            yield return Press("Follow guide");
+            yield return Press("Show bearing");
             yield return Until(() => _app.Arrow.IsShown, 2f, "the arrow");
             Rect chip = ScreenRect((RectTransform)_app.Ui.Chip.transform);
             Rect label = ScreenRect((RectTransform)GameObject.Find("Guide label").transform);

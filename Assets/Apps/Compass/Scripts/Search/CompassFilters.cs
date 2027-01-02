@@ -279,7 +279,7 @@ namespace Companion.Apps.Compass
                 case Source.Wikipedia: return "Wikipedia";
                 case Source.OsmNature: return "OSM nature";
                 case Source.OsmInfrastructure: return "OSM infrastructure";
-                default: return "OSM buildings";
+                default: return "Buildings and local services";
             }
         }
 
